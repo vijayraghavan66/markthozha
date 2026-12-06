@@ -40,6 +40,9 @@ executes the returned actions. This option is not selected automatically.
   as a requested action; the application must still verify the visible result.
 - Do not place API keys in the prompt. Codex CLI sign-in and the OpenAI API key
   are separate credentials.
-- A real computer-use acceptance still requires restarting Thozha 3.0 and
-  verifying a harmless native move/click on the Mac. The running original Mark
-  checkout was not changed or restarted by this branch.
+- On this Mac, the current branch interpreter passed both permission
+  preflights, captured the 1800×1169 desktop, and dispatched a four-pixel
+  pointer move through `screenact` before restoring the cursor. The packaged
+  Thozha 3.0 app still needs its own restart and acceptance because macOS
+  permissions are attached to the running app identity. The running original
+  Mark checkout was not changed or restarted by this branch.
