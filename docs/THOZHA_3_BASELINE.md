@@ -33,6 +33,9 @@
   present. The core fallback router returned a genuine text reply with the
   Gemini key path temporarily stubbed empty, and direct provider inference
   returned a valid Mark function-call object without executing it.
+- On a clean Thozha 3.0 config, Codex CLI is the default one-shot sidecar and
+  coding provider; Gemini Live remains the foreground voice engine. A saved
+  blank or different provider overrides that default. Ollama is not selected.
 - `computer_control` now exposes `computer_use` through the signed-in Codex CLI,
   with screenshot input and strict JSON actions routed through Mark's existing
   `screenact` dispatcher. A real Codex CLI synthetic-image loop planned one

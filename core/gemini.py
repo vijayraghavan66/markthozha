@@ -621,7 +621,9 @@ def _provider_settings() -> tuple[str, bool]:
     try:
         mtime = _KEY_FILE.stat().st_mtime
     except OSError:
-        return "", False
+        # A clean install still has the shipped Codex CLI fallback defaults;
+        # there may not be a config file until the first UI setting is saved.
+        mtime = 0.0
 
     with _prov_lock:
         if _prov_cache[0] == mtime:

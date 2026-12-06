@@ -548,7 +548,13 @@ def get_sidecar_provider() -> str:
     without changing the voice at all, is the cheapest useful thing this whole
     folder does.
     """
-    return str(get_providers().get("sidecar", "") or "").strip()
+    providers = get_providers()
+    # A clean personal Thozha 3.0 setup uses the authenticated Codex CLI only
+    # after Gemini's one-shot text rungs fail. An explicit blank still disables
+    # the sidecar, so the owner can turn this default off in Engine & Providers.
+    if "sidecar" not in providers:
+        return "codex_cli"
+    return str(providers.get("sidecar") or "").strip()
 
 
 @_locked
@@ -605,7 +611,12 @@ def get_coding_provider() -> str:
     Its own setting because coding is the one background job where the model
     matters most and the request is longest — somebody may well want a strong
     coding model there and something cheap and fast for reading the screen."""
-    return str(get_providers().get("coding", "") or "").strip()
+    providers = get_providers()
+    # Coding jobs default to the signed-in Codex CLI. A saved blank remains an
+    # explicit choice to use the background-request provider instead.
+    if "coding" not in providers:
+        return "codex_cli"
+    return str(providers.get("coding") or "").strip()
 
 
 def save_coding_provider(provider_id: str) -> None:
