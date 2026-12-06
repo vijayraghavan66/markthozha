@@ -59,6 +59,31 @@ def configured_model(explicit: str = "") -> str:
     return candidate if re.fullmatch(r"[A-Za-z0-9._-]{1,80}", candidate) else ""
 
 
+def _minimal_environment(command: str) -> dict[str, str]:
+    """Keep the signed-in Codex home, but do not forward app credentials.
+
+    The desktop process may carry Gemini, hosted-provider, proxy, or cloud
+    credentials in its environment. A one-shot Codex fallback has no reason to
+    inherit those values. Codex authentication remains available through its
+    existing CODEX_HOME store.
+    """
+    codex_home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").expanduser()
+    path_parts = [str(Path(command).resolve().parent), "/opt/homebrew/bin",
+                  "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+    env = {
+        "HOME": str(codex_home),
+        "CODEX_HOME": str(codex_home),
+        "PATH": os.pathsep.join(dict.fromkeys(path_parts)),
+        "NO_COLOR": "1",
+    }
+    # Windows process creation needs SYSTEMROOT; temp variables are benign and
+    # let the CLI and its subprocesses use the OS-managed temporary directory.
+    for key in ("SYSTEMROOT", "WINDIR", "TMP", "TEMP", "TMPDIR"):
+        if os.environ.get(key):
+            env[key] = os.environ[key]
+    return env
+
+
 def _text(content) -> str:
     if isinstance(content, str):
         return content
@@ -187,15 +212,14 @@ class CodexCLI:
         """
         if not self.command or not os.access(self.command, os.X_OK):
             return False, "Codex CLI was not found or is not executable."
-        env = os.environ.copy()
-        env["NO_COLOR"] = "1"
+        env = _minimal_environment(self.command)
         try:
             result = subprocess.run(
                 [self.command, "login", "status"],
                 capture_output=True,
                 text=True,
                 timeout=10,
-                cwd=str(Path.home()),
+            cwd=env["CODEX_HOME"],
                 env=env,
             )
         except subprocess.TimeoutExpired:
@@ -247,8 +271,7 @@ class CodexCLI:
             if self.model:
                 cmd.extend(["--model", self.model])
             cmd.append("-")  # prompt on stdin, so long/user text is not in argv
-            env = os.environ.copy()
-            env["NO_COLOR"] = "1"
+            env = _minimal_environment(self.command)
             try:
                 result = subprocess.run(
                     cmd, input=prompt, text=True, capture_output=True,

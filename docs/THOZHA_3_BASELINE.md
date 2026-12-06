@@ -20,6 +20,10 @@
   real-time audio engine. No Ollama provider is selected in the user's Mark config.
 - The Codex CLI provider now has a non-inference sign-in probe; it discards raw
   CLI output so account details are not sent to the provider panel or logs.
+- The one-shot Codex fallback now receives only its CLI authentication home,
+  executable path, and OS-required temporary/process variables. Gemini, hosted
+  provider, proxy, and cloud credential environment variables are not passed
+  through from Mark.
 - New-project builds can use the authenticated Codex CLI directly in a fresh
   project folder. Its command profile denies reads outside minimal runtime
   files, denies workspace escapes, and disables network. It does not install
