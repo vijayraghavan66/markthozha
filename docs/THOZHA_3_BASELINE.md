@@ -123,6 +123,10 @@ app-server/SDK integration remains a later milestone.
   a disposable workspace and the source passed a syntax parse. Dependency
   installation, executing generated programs, persistent previews, and the
   Windows sandbox path remain unimplemented.
+- For static websites, a loopback-only preview server is implemented with a
+  restrictive CSP, no directory listings, no hidden files/symlinks, and
+  read-only HTTP methods. A real generated single-file portfolio was rendered
+  in the in-app browser; its Projects navigation anchor was clicked and verified.
 - Thozha Android pairing is not proven end to end with the desktop gateway.
 - Existing Atticus repositories do not provide the requested ghost cursor.
 - Native OS permissions are required; never bypass TCC, Accessibility, Screen

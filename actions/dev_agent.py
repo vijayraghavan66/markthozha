@@ -360,6 +360,9 @@ def _build_project(
                "No project code was executed and no dependencies were installed."
                + dependency_note)
         _update("done")
+    preview_url = _start_static_preview(project_dir, player)
+    if preview_url:
+        msg += f" Static preview: {preview_url}"
     if speak:
         speak(msg[:900])
     return msg
@@ -370,6 +373,20 @@ def _codex_project_name(project_name: str, description: str) -> str:
     seed = project_name or description
     value = re.sub(r"[^a-zA-Z0-9]+", "_", str(seed or "").strip()).strip("_").lower()
     return value[:48].strip("_") or "new_project"
+
+
+def _start_static_preview(project_dir: Path, player=None) -> str:
+    """Start a loopback-only file server; never execute project source."""
+    if not (project_dir / "index.html").is_file():
+        return ""
+    try:
+        from core.preview_server import start_static_preview
+        info = start_static_preview(project_dir, approved_root=PROJECTS_DIR)
+    except Exception as e:
+        _log(player, f"Static preview unavailable ({type(e).__name__}).")
+        return ""
+    _log(player, f"Static preview ready at {info.url}")
+    return info.url
 
 
 def _build_project_with_codex(description: str, project_name: str, timeout: int,
@@ -411,9 +428,11 @@ def _build_project_with_codex(description: str, project_name: str, timeout: int,
             _JOB["summary"] = f"Created {len(result.files)} project files."
     _update("completed")
     _log(player, f"Codex created {len(result.files)} files in {result.elapsed_seconds:.0f}s.")
+    preview_url = _start_static_preview(project_dir, player)
+    preview_note = f" Static preview: {preview_url}." if preview_url else ""
     return (f"Created '{name}' with {len(result.files)} files in the restricted Codex "
             f"workspace. Saved to: {project_dir}. Dependencies were not installed and "
-            "the project was not executed.")
+            f"the project was not executed.{preview_note}")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1413,7 +1432,15 @@ def dev_agent(
     mode         = str(p.get("mode") or "").strip().lower()
     folder       = str(p.get("folder") or "").strip()
     if mode == "status":
-        return _status_report()
+        result = _status_report()
+        try:
+            from core.preview_server import active_previews
+            previews = active_previews()
+        except Exception:
+            previews = ()
+        if previews:
+            result += " Active static previews: " + ", ".join(info.url for info in previews[:5])
+        return result
     if mode == "cancel":
         if not _job_lock.locked():
             return "There is no active coding job to cancel, sir."
@@ -1423,6 +1450,24 @@ def dev_agent(
         _JOB_CANCEL_EVENT.set()
         _update("cancelling")
         return "Cancellation requested. I will stop the active Codex workspace job."
+    if mode in ("preview", "stop_preview"):
+        target = _resolve_folder(folder)
+        if target is None:
+            return "Name an existing project folder to preview or stop, sir."
+        try:
+            root = PROJECTS_DIR.resolve()
+            if target.parent.resolve() != root:
+                return "For safety, static previews are limited to project folders inside JarvisProjects."
+            if mode == "stop_preview":
+                from core.preview_server import stop_static_preview
+                stopped = stop_static_preview(target)
+                return ("Static preview stopped." if stopped
+                        else "There is no active preview for that project.")
+            from core.preview_server import start_static_preview
+            info = start_static_preview(target, approved_root=PROJECTS_DIR)
+            return f"Static preview is running at {info.url}."
+        except Exception as e:
+            return f"Static preview unavailable: {type(e).__name__}."
     if mode == "improve" or (folder and mode != "build"):
         if not description:
             return "Tell me what to change in the folder, sir."
@@ -1449,8 +1494,9 @@ TOOL = {
         "uploaded, ANY request to add, create or change something is improve. "
         "Both modes run in the background with progress on screen. "
         "mode='build' creates a brand-new standalone project, only when no "
-        "folder is meant. mode='status' reports progress, and mode='cancel' stops "
-        "the active job. "
+        "folder is meant. mode='preview' starts a loopback-only static preview "
+        "for a generated folder, and mode='stop_preview' stops it. "
+        "mode='status' reports jobs/previews, and mode='cancel' stops a Codex build. "
         "Before calling with improve or build, FIRST say one short sentence that "
         "you are handing it to the coding agent, then call it in the same turn."),
     "parameters": {
@@ -1462,11 +1508,11 @@ TOOL = {
             },
             "mode": {
                 "type": "STRING",
-                "description": "'improve' to change an existing folder, 'build' for a new project, 'status' to ask progress, or 'cancel' to stop the active job"
+                "description": "'improve' changes a folder; 'build' creates a new project; 'preview' or 'stop_preview' manages a safe static preview; 'status' reports progress; 'cancel' stops an active Codex build"
             },
             "folder": {
                 "type": "STRING",
-                "description": "improve only: the folder path. Leave empty to use the folder in the upload box"
+                "description": "improve, preview, or stop_preview: the folder path. Improve may use the upload box when this is empty."
             },
             "language": {
                 "type": "STRING",
