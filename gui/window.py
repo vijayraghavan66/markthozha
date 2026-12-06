@@ -62,6 +62,7 @@ from gui.metrics import (
 from gui.hud import (
     HudCanvas,
 )
+from gui.ghost_cursor import GhostCursorOverlay
 from gui.widgets import (
     FileDropZone,
     LogWidget,
@@ -144,6 +145,7 @@ class MainWindow(QMainWindow):
     _quiz_sig       = pyqtSignal(str, object, object)  # (topic, questions, grader)
     _quiz_hide_sig  = pyqtSignal()
     _review_sig     = pyqtSignal(str, str, object, object)  # document review payload
+    _pointer_sig    = pyqtSignal(object)     # dispatched pointer events -> passive overlay
 
     def __init__(self, face_path: str):
         super().__init__()
@@ -437,6 +439,7 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(1500, self._poll_apps)
 
         self._log_sig.connect(self._log.append_log)
+        self._pointer_sig.connect(self._show_pointer_event)
         self._state_sig.connect(self._apply_state)
         self._content_sig.connect(self._show_content)
         self._codejob_sig.connect(self._show_code_job)
@@ -459,6 +462,7 @@ class MainWindow(QMainWindow):
         self._quiz_hide_sig.connect(self._hide_quiz)
         self._review_sig.connect(self._show_review)
         self._cam_stop = threading.Event()
+        self._ghost_cursor = GhostCursorOverlay(self)
 
         # Camera preview overlay (child of central widget, positioned in resizeEvent)
         self._cam_preview = _CameraPreview(self.centralWidget())
@@ -1987,6 +1991,12 @@ class MainWindow(QMainWindow):
         new[0] = max(total - want, 120)
         new[idx] = want
         split.setSizes(new)
+
+    def _show_pointer_event(self, event: object) -> None:
+        """Run on the Qt thread; the visual pointer never generates input."""
+        overlay = getattr(self, "_ghost_cursor", None)
+        if overlay is not None:
+            overlay.observe_dispatched(event)
 
     def _show_content(self, title: str, text: str):
         """Slot — runs on Qt main thread. Updates and shows the content panel."""

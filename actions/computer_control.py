@@ -197,13 +197,38 @@ def _smart_type(text: str, clear_first: bool = True) -> str:
     return f"Smart-typed: {text[:60]}{'…' if len(text) > 60 else ''}"
 
 
-def _click(x=None, y=None, button: str = "left", clicks: int = 1) -> str:
-    _require_pyautogui()
-    if x is not None and y is not None:
-        pyautogui.click(x, y, button=button, clicks=clicks)
-        return f"{'Double-c' if clicks == 2 else 'C'}licked ({x}, {y}) [{button}]"
-    pyautogui.click(button=button, clicks=clicks)
-    return f"Clicked at current position [{button}]"
+def _pointer_observer(player):
+    """A passive UI callback. screenact emits only when real input is sent."""
+    callback = getattr(player, "show_pointer_event", None) if player is not None else None
+    return callback if callable(callback) else None
+
+
+def _act_result(act) -> str:
+    if not getattr(act, "ok", False):
+        return f"{getattr(act, 'action', 'pointer action')} failed: {getattr(act, 'error', '')}"
+    if getattr(act, "action", "") == "scroll" and not getattr(act, "target", ""):
+        return "Scroll input was dispatched; the application result is not verified yet."
+    x, y = getattr(act, "point", (0, 0))
+    return (f"{getattr(act, 'action', 'Pointer action')} input was dispatched at "
+            f"({x}, {y}); the application result is not verified yet.")
+
+
+def _click(x=None, y=None, button: str = "left", clicks: int = 1,
+           player=None) -> str:
+    from core import screenact
+    from core.screenact import Point
+    if x is None or y is None:
+        try:
+            _require_pyautogui()
+            x, y = pyautogui.position()
+        except Exception as exc:
+            return f"Click refused: could not read the current pointer ({type(exc).__name__})."
+    try:
+        point = Point(int(x), int(y), origin="vision", label="computer-control point")
+    except (TypeError, ValueError):
+        return "Click refused: screen coordinates must be integers."
+    return _act_result(screenact.click(point, button=button, clicks=clicks,
+                                       observer=_pointer_observer(player)))
 
 
 def _hotkey(*keys) -> str:
@@ -218,29 +243,37 @@ def _press(key: str) -> str:
     return f"Pressed: {key}"
 
 
-def _scroll(direction: str = "down", amount: int = 3) -> str:
-    _require_pyautogui()
-    vertical   = direction in ("up", "down")
-    amount     = max(1, min(60, abs(int(amount))))
-    # `amount` is wheel notches. pyautogui counts 1/120 of a notch on Windows and
-    # whole notches elsewhere, so "scroll 3" moved the page by nothing on Windows.
-    units      = amount * 120 if sys.platform == "win32" else amount
-    clicks     = units if direction in ("up", "right") else -units
-    pyautogui.scroll(clicks) if vertical else pyautogui.hscroll(clicks)
-    return f"Scrolled {direction} ×{amount}"
+def _scroll(direction: str = "down", amount: int = 3, player=None) -> str:
+    from core import screenact
+    try:
+        amount = max(1, min(20, abs(int(amount))))
+    except (TypeError, ValueError):
+        return "Scroll refused: amount must be a whole number."
+    return _act_result(screenact.scroll(
+        direction=direction, amount=amount, observer=_pointer_observer(player)))
 
 
-def _move(x: int, y: int, duration: float = 0.3) -> str:
-    _require_pyautogui()
-    pyautogui.moveTo(x, y, duration=duration)
-    return f"Mouse → ({x}, {y})"
+def _move(x: int, y: int, duration: float = 0.3, player=None) -> str:
+    from core import screenact
+    from core.screenact import Point
+    try:
+        point = Point(int(x), int(y), origin="vision", label="computer-control point")
+    except (TypeError, ValueError):
+        return "Move refused: screen coordinates must be integers."
+    return _act_result(screenact.hover(point, observer=_pointer_observer(player)))
 
 
-def _drag(x1: int, y1: int, x2: int, y2: int, duration: float = 0.5) -> str:
-    _require_pyautogui()
-    pyautogui.moveTo(x1, y1, duration=0.2)
-    pyautogui.dragTo(x2, y2, duration=duration, button="left")
-    return f"Dragged ({x1},{y1}) → ({x2},{y2})"
+def _drag(x1: int, y1: int, x2: int, y2: int,
+          duration: float = 0.5, player=None) -> str:
+    from core import screenact
+    from core.screenact import Point
+    try:
+        start = Point(int(x1), int(y1), origin="vision", label="drag start")
+        end = Point(int(x2), int(y2), origin="vision", label="drag destination")
+    except (TypeError, ValueError):
+        return "Drag refused: screen coordinates must be integers."
+    return _act_result(screenact.drag(start, end, duration=duration,
+                                      observer=_pointer_observer(player)))
 
 
 def _clipboard_get() -> str:
@@ -579,21 +612,21 @@ def computer_control(
             )
 
         if action in ("click", "left_click"):
-            return _click(params.get("x"), params.get("y"), "left", 1)
+            return _click(params.get("x"), params.get("y"), "left", 1, player=player)
 
         if action == "double_click":
-            return _click(params.get("x"), params.get("y"), "left", 2)
+            return _click(params.get("x"), params.get("y"), "left", 2, player=player)
 
         if action == "right_click":
-            return _click(params.get("x"), params.get("y"), "right", 1)
+            return _click(params.get("x"), params.get("y"), "right", 1, player=player)
 
         if action == "move":
-            return _move(int(params.get("x", 0)), int(params.get("y", 0)))
+            return _move(params.get("x", 0), params.get("y", 0), player=player)
 
         if action == "drag":
             return _drag(
-                int(params.get("x1", 0)), int(params.get("y1", 0)),
-                int(params.get("x2", 0)), int(params.get("y2", 0)),
+                params.get("x1", 0), params.get("y1", 0),
+                params.get("x2", 0), params.get("y2", 0), player=player,
             )
 
         if action == "hotkey":
@@ -607,7 +640,7 @@ def computer_control(
         if action == "scroll":
             return _scroll(
                 direction=params.get("direction", "down"),
-                amount=int(params.get("amount", 3)),
+                amount=params.get("amount", 3), player=player,
             )
 
         if action == "copy":
@@ -628,8 +661,8 @@ def computer_control(
             coords = _screen_find(desc)
             if coords:
                 time.sleep(0.2)
-                _click(x=coords[0], y=coords[1])
-                return f"Clicked '{desc}' at {coords}"
+                result = _click(x=coords[0], y=coords[1], player=player)
+                return f"Screen click for '{desc}': {result}"
             return f"Element not found on screen: '{desc}'"
 
         if action == "wait":

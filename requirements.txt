@@ -40,6 +40,8 @@ yt-dlp
 # ── Automation / input control ────────────────────────────────────────────────
 pyautogui
 pyperclip
+pyobjc-framework-Quartz>=10,<14; sys_platform == "darwin"
+pyobjc-framework-ApplicationServices>=10,<14; sys_platform == "darwin"
 
 # ── Vision & media ────────────────────────────────────────────────────────────
 pillow>=10,<13

@@ -1,4 +1,3 @@
-import subprocess
 import sys
 import hashlib
 import json
@@ -18,7 +17,6 @@ def get_base_dir():
 BASE_DIR         = get_base_dir()
 API_CONFIG_PATH  = BASE_DIR / "config" / "api_keys.json"
 PROJECTS_DIR     = Path.home() / "Desktop" / "JarvisProjects"
-MAX_FIX_ATTEMPTS = 5
 # Model choice, timeout and fallback ladder all live in core/gemini.py.
 from core import gemini
 
@@ -74,56 +72,6 @@ def _is_rate_limit(error: Exception) -> bool:
     msg = str(error).lower()
     return "429" in msg or "quota" in msg or "resource_exhausted" in msg
 
-
-def _parse_traceback(output: str, project_files: list[str]) -> tuple[str | None, int | None]:
-
-    pattern = re.compile(r'File ["\']([^"\']+\.py)["\'],\s+line\s+(\d+)', re.IGNORECASE)
-    matches = pattern.findall(output)
-
-    for raw_path, line_str in reversed(matches):
-        raw_name = Path(raw_path).name
-        for pf in project_files:
-            if Path(pf).name == raw_name or pf == raw_path or raw_path.endswith(pf):
-                return pf, int(line_str)
-
-    return None, None
-
-
-def _classify_error(output: str) -> str:
-
-    low = output.lower()
-
-    if any(x in low for x in ("no module named", "modulenotfounderror", "importerror")):
-        return "dependency_error"
-
-    if "syntaxerror" in low or "invalid syntax" in low:
-        return "syntax_error"
-    
-    if "cannot import" in low or "importerror" in low:
-        return "import_error"
-
-    if any(x in low for x in (
-        "traceback", "exception", "error:", "nameerror", "typeerror",
-        "attributeerror", "valueerror", "keyerror", "indexerror",
-        "zerodivisionerror", "filenotfounderror", "permissionerror",
-    )):
-        return "runtime_error"
-
-    return "none"
-
-
-def _has_error(output: str, run_command: str) -> bool:
-    
-    low = output.lower()
-
-    if "timed out" in low:
-        return False
-
-    if not output.strip():
-        return False
-
-    error_type = _classify_error(output)
-    return error_type != "none"
 
 class RateLimitError(Exception):
     pass
@@ -262,206 +210,6 @@ Code for {file_path}:"""
             raise RateLimitError(str(e))
         raise
 
-def _install_dependencies(dependencies: list[str], project_dir: Path) -> str:
-    if not dependencies:
-        return "No external dependencies."
-
-    to_install = []
-    for dep in dependencies:
-        pkg_name = re.split(r"[>=<!]", dep)[0].strip()
-        result = subprocess.run(
-            [sys.executable, "-m", "pip", "show", pkg_name],
-            capture_output=True, text=True
-        )
-        if result.returncode != 0:
-            to_install.append(dep)
-        else:
-            print(f"[DevAgent] ✓ Already installed: {pkg_name}")
-
-    if not to_install:
-        return f"All dependencies already installed: {', '.join(dependencies)}"
-
-    print(f"[DevAgent] 📦 Installing: {to_install}")
-    try:
-        result = subprocess.run(
-            [sys.executable, "-m", "pip", "install"] + to_install,
-            capture_output=True, text=True,
-            encoding="utf-8", errors="replace",
-            timeout=120, cwd=str(project_dir)
-        )
-        if result.returncode == 0:
-            return f"Installed: {', '.join(to_install)}"
-        return f"Install warning (non-fatal): {result.stderr[:200]}"
-    except subprocess.TimeoutExpired:
-        return "Dependency install timed out (non-fatal)."
-    except Exception as e:
-        return f"Install error (non-fatal): {e}"
-
-def _open_vscode(project_dir: Path) -> bool:
-    vscode_candidates = [
-        "code",
-        rf"C:\Users\{Path.home().name}\AppData\Local\Programs\Microsoft VS Code\bin\code.cmd",
-        r"C:\Program Files\Microsoft VS Code\bin\code.cmd",
-    ]
-    for cmd in vscode_candidates:
-        try:
-            subprocess.Popen(
-                [cmd, str(project_dir)],
-                shell=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL
-            )
-            time.sleep(1.5)
-            print(f"[DevAgent] 💻 VSCode opened: {project_dir}")
-            return True
-        except Exception:
-            continue
-    return False
-
-def _run_project(run_command: str, project_dir: Path, timeout: int = 30) -> str:
-    print(f"[DevAgent] 🚀 Running: {run_command}")
-    try:
-        parts = run_command.split()
-        if parts[0].lower() == "python":
-            parts[0] = sys.executable
-
-        result = subprocess.run(
-            parts,
-            capture_output=True, text=True,
-            encoding="utf-8", errors="replace",
-            timeout=timeout,
-            cwd=str(project_dir)
-        )
-
-        stdout = result.stdout.strip()
-        stderr = result.stderr.strip()
-
-        combined_parts = []
-        if stdout:
-            combined_parts.append(f"STDOUT:\n{stdout}")
-        if stderr:
-            combined_parts.append(f"STDERR:\n{stderr}")
-
-        return "\n\n".join(combined_parts) if combined_parts else "Ran with no output."
-
-    except subprocess.TimeoutExpired:
-        return f"Timed out after {timeout}s — long-running app (server/GUI) is likely working."
-    except FileNotFoundError as e:
-        return f"Command not found: {e}"
-    except Exception as e:
-        return f"Run error: {e}"
-
-def _try_auto_install(error_output: str, project_dir: Path) -> bool:
-    """If there is a ModuleNotFoundError, tries to auto-install the missing package."""
-    pattern = re.compile(
-        r"No module named ['\"]([a-zA-Z0-9_\-\.]+)['\"]", re.IGNORECASE
-    )
-    match = pattern.search(error_output)
-    if not match:
-        return False
-
-    pkg = match.group(1).replace("_", "-").split(".")[0]
-    print(f"[DevAgent] 🔧 Auto-installing missing package: {pkg}")
-    try:
-        result = subprocess.run(
-            [sys.executable, "-m", "pip", "install", pkg],
-            capture_output=True, text=True,
-            encoding="utf-8", errors="replace",
-            timeout=60, cwd=str(project_dir)
-        )
-        return result.returncode == 0
-    except Exception:
-        return False
-
-def _fix_files(
-    error_output: str,
-    project_description: str,
-    all_files: list[dict],
-    file_codes: dict[str, str],
-    language: str,
-    project_dir: Path,
-    entry_point: str,
-) -> dict[str, str]:
-
-    model = _get_model(MODEL_PLANNER)
-
-    error_file, error_line = _parse_traceback(error_output, list(file_codes.keys()))
-    error_type = _classify_error(error_output)
-
-    files_to_fix: list[str] = []
-
-    if error_file:
-        files_to_fix.append(error_file)
-        if error_type == "import_error":
-            for fi in all_files:
-                if error_file.replace("/", ".").replace(".py", "") in fi.get("imports", []):
-                    p = fi["path"]
-                    if p not in files_to_fix:
-                        files_to_fix.append(p)
-    else:
-        files_to_fix.append(entry_point)
-
-    updated_codes: dict[str, str] = {}
-
-    for fix_path in files_to_fix:
-        current_code = file_codes.get(fix_path, "")
-
-        other_ctx = ""
-        for fp, code in file_codes.items():
-            if fp != fix_path and code:
-                snippet = code[:1500] + ("..." if len(code) > 1500 else "")
-                other_ctx += f"\n--- {fp} ---\n{snippet}\n"
-
-        line_hint = f"\nError appears to be near line {error_line} in this file." if (
-            error_line and fix_path == error_file
-        ) else ""
-
-        prompt = f"""You are an expert {language} debugger. Fix the broken file below.
-
-Project goal: {project_description}
-
-All project files:
-{chr(10).join(f"  - {f['path']}: {f.get('description', '')}" for f in all_files)}
-
-Other files for context (read-only — fix only the target file):
-{other_ctx[:3500]}
-
-File to fix: {fix_path}{line_hint}
-Error type: {error_type}
-
-Error output:
-{error_output[:2500]}
-
-Current (broken) code:
-{current_code}
-
-Rules:
-- Output ONLY the complete fixed code. No explanation, no markdown, no backticks.
-- Fix ALL errors visible in the error output.
-- Keep all existing correct logic — do not remove working features.
-- Ensure import paths match the actual project file structure exactly.
-- Do NOT introduce new bugs or remove error handling.
-
-Fixed code for {fix_path}:"""
-
-        try:
-            response = model.generate_content(prompt)
-            fixed = _strip_fences(response.text)
-
-            full_path = project_dir / fix_path
-            full_path.parent.mkdir(parents=True, exist_ok=True)
-            full_path.write_text(fixed, encoding="utf-8")
-
-            updated_codes[fix_path] = fixed
-            print(f"[DevAgent] 🔧 Fixed: {fix_path}")
-
-        except Exception as e:
-            if _is_rate_limit(e):
-                raise RateLimitError(str(e))
-            print(f"[DevAgent] ⚠️ Could not fix {fix_path}: {e}")
-
-    return updated_codes
-
 def _build_project(
     description: str,
     language: str,
@@ -493,11 +241,36 @@ def _build_project(
     proj_name    = project_name or plan.get("project_name", "jarvis_project")
     proj_name    = re.sub(r"[^\w\-]", "_", proj_name)
     project_dir  = PROJECTS_DIR / proj_name
-    project_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        approved_root = PROJECTS_DIR.resolve()
+        if project_dir.is_symlink() or project_dir.parent.resolve() != approved_root:
+            return "Project refused: the destination is not a direct project folder."
+        if project_dir.exists():
+            if not project_dir.is_dir() or next(project_dir.iterdir(), None) is not None:
+                return (f"Project folder '{proj_name}' already contains files. "
+                        "Use improve mode to change an existing project.")
+        else:
+            project_dir.mkdir(parents=True, exist_ok=False)
+    except OSError:
+        return "Project refused: the new project folder could not be created safely."
 
-    files        = plan.get("files", [])
-    entry_point  = plan.get("entry_point", "main.py")
-    run_command  = plan.get("run_command", f"python {entry_point}")
+    raw_files    = plan.get("files", [])
+    files        = []
+    seen_paths   = set()
+    for info in raw_files if isinstance(raw_files, list) else []:
+        if not isinstance(info, dict):
+            continue
+        safe_path = _safe_rel(project_dir, info.get("path", ""))
+        if not safe_path or safe_path in seen_paths:
+            log("Skipped an invalid or duplicate project path.")
+            continue
+        safe_info = dict(info)
+        safe_info["path"] = safe_path
+        files.append(safe_info)
+        seen_paths.add(safe_path)
+    if not files:
+        return "Planning failed: there were no safe project file paths to create."
+    entry_point  = _safe_rel(project_dir, plan.get("entry_point", "main.py")) or files[-1]["path"]
     dependencies = plan.get("dependencies", [])
 
     log(f"Project: {proj_name} | Files: {len(files)} | Entry: {entry_point}")
@@ -506,7 +279,7 @@ def _build_project(
             _JOB["folder"] = proj_name
             _JOB["path"] = str(project_dir)
             _JOB["summary"] = (f"New {language} project '{proj_name}': "
-                               f"{len(files)} files, run with `{run_command}`.")
+                               f"{len(files)} files; generated files remain unexecuted.")
             _JOB["files"] = {f.get("path", ""): {"action": "create", "state": "waiting",
                                                  "what": str(f.get("description", ""))}
                              for f in files if f.get("path")}
@@ -557,73 +330,90 @@ def _build_project(
         if speak: speak(msg)
         return msg
 
-    if dependencies:
-        _update("installing")
-        log(f"Installing {', '.join(dependencies)}...")
-        install_result = _install_dependencies(dependencies, project_dir)
-        log(install_result)
+    _update("checking")
+    log("Checking source syntax without executing generated code.")
+    syntax_issues = []
+    for rel, code in file_codes.items():
+        issue = _syntax_error(rel, code)
+        if issue:
+            syntax_issues.append(f"{rel}: {issue}")
+            _update(file=rel, file_state="failed")
 
-    _open_vscode(project_dir)
-
-    last_output   = ""
-    auto_installs = 0  
-
-    _update("testing")
-    for attempt in range(1, MAX_FIX_ATTEMPTS + 1):
-        log(f"Running project (attempt {attempt}/{MAX_FIX_ATTEMPTS})...")
-        last_output = _run_project(run_command, project_dir, timeout)
-        log(f"Output preview: {last_output[:150]}")
-
-        if not _has_error(last_output, run_command):
-            msg = (
-                f"Project '{proj_name}' is working, sir. "
-                f"Built in {attempt} attempt{'s' if attempt > 1 else ''}. "
-                f"Saved to: {project_dir}"
-            )
-            if speak: speak(msg)
-            return f"{msg}\n\nOutput:\n{last_output}"
-
-        if attempt == MAX_FIX_ATTEMPTS:
-            break
-
-        error_type = _classify_error(last_output)
-        if error_type == "dependency_error" and auto_installs < 3:
-            installed = _try_auto_install(last_output, project_dir)
-            if installed:
-                auto_installs += 1
-                log("Missing dependency installed, retrying...")
-                time.sleep(1)
-                continue
-
-        log(f"Fixing errors (type: {error_type})...")
-        try:
-            updated = _fix_files(
-                error_output=last_output,
-                project_description=description,
-                all_files=files,
-                file_codes=file_codes,
-                language=language,
-                project_dir=project_dir,
-                entry_point=entry_point,
-            )
-            file_codes.update(updated)
-            for fixed in updated:
-                _update(file=fixed, file_state="done")
-                log(f"Fixed {fixed}")
-            time.sleep(1)
-        except RateLimitError:
-            msg = "Rate limit reached during fix. Project saved, check it manually in VSCode."
-            if speak: speak(msg)
-            return msg
-        except Exception as e:
-            log(f"Fix step failed: {e}")
-
-    msg = (
-        f"I couldn't fully fix '{proj_name}' after {MAX_FIX_ATTEMPTS} attempts, sir. "
-        f"Project is saved at {project_dir} — open it in VSCode and check manually."
+    requested_dependencies = (
+        [str(dep) for dep in dependencies if str(dep).strip()]
+        if isinstance(dependencies, list) else []
     )
-    if speak: speak(msg)
-    return f"{msg}\n\nLast error:\n{last_output[:600]}"
+    dependency_note = (
+        " Dependencies were recorded but not installed: "
+        + ", ".join(requested_dependencies[:20]) + "."
+        if requested_dependencies else ""
+    )
+    if syntax_issues:
+        msg = (f"Project '{proj_name}' was created at {project_dir}, but static syntax "
+               f"checks found issues: {'; '.join(syntax_issues[:5])}. "
+               "No project code was executed and no dependencies were installed."
+               + dependency_note)
+        _update("finished with problems")
+    else:
+        msg = (f"Project '{proj_name}' was created with {len(file_codes)} files at "
+               f"{project_dir}. Python and JSON syntax checks passed where applicable. "
+               "No project code was executed and no dependencies were installed."
+               + dependency_note)
+        _update("done")
+    if speak:
+        speak(msg[:900])
+    return msg
+
+
+def _codex_project_name(project_name: str, description: str) -> str:
+    """Choose a safe directory name without asking the model to name a path."""
+    seed = project_name or description
+    value = re.sub(r"[^a-zA-Z0-9]+", "_", str(seed or "").strip()).strip("_").lower()
+    return value[:48].strip("_") or "new_project"
+
+
+def _build_project_with_codex(description: str, project_name: str, timeout: int,
+                              player=None) -> str:
+    """Build a new project directly in an approved, empty Codex workspace."""
+    from core.codex_workspace import build_project
+
+    name = _codex_project_name(project_name, description)
+    project_dir = PROJECTS_DIR / name
+    _update("planning", summary="Codex CLI is preparing a new project workspace.")
+    _log(player, "Codex is preparing a new project in its restricted workspace…")
+
+    def progress(message: str) -> None:
+        if message.startswith("Codex is planning"):
+            _update("planning")
+        elif message.startswith("Codex finished"):
+            _update("checking")
+        else:
+            _update("writing")
+        _log(player, message)
+
+    try:
+        from memory.config_manager import get_provider_config
+        codex_model = str(get_provider_config("codex_cli").get("model") or "")
+    except Exception:
+        codex_model = ""
+    result = build_project(
+        project_dir, description, approved=True, approved_root=PROJECTS_DIR,
+        model=codex_model, timeout_seconds=timeout, cancel_event=_JOB_CANCEL_EVENT,
+        progress=progress,
+    )
+    with _state_lock:
+        if _JOB:
+            _JOB["files"] = {
+                rel: {"action": "create", "state": "done",
+                      "what": "Created in the restricted Codex workspace"}
+                for rel in result.files
+            }
+            _JOB["summary"] = f"Created {len(result.files)} project files."
+    _update("completed")
+    _log(player, f"Codex created {len(result.files)} files in {result.elapsed_seconds:.0f}s.")
+    return (f"Created '{name}' with {len(result.files)} files in the restricted Codex "
+            f"workspace. Saved to: {project_dir}. Dependencies were not installed and "
+            "the project was not executed.")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -672,6 +462,7 @@ _TEST_ROUNDS    = 2           # test → fix → test again
 # plans and leave a backup folder that restores neither.
 _job_lock = threading.Lock()
 _job_name = ""
+_JOB_CANCEL_EVENT = threading.Event()
 
 # The current (or last) folder job, as the panel draws it and as the assistant
 # reports it when asked "what is it doing?" or "what did it do?". Replaced as a
@@ -683,7 +474,7 @@ _player_ref = None
 
 
 _PHASES = {"improve": ["reading", "planning", "writing", "checking", "testing"],
-           "build": ["planning", "writing", "installing", "testing"]}
+           "build": ["planning", "writing", "checking"]}
 
 
 def _new_job(folder: Path, model: str, instruction: str, player,
@@ -920,7 +711,8 @@ def _safe_rel(folder: Path, rel: str) -> str | None:
     if ".." in parts or any(p in _SKIP_DIRS for p in parts):
         return None
     try:
-        (folder / rel).resolve().relative_to(folder)
+        base = folder.resolve()
+        (base / rel).resolve().relative_to(base)
     except (ValueError, OSError):
         return None
     return Path(rel).as_posix()
@@ -1541,20 +1333,34 @@ def _run_job(job, name: str, who: str, speak=None, player=None) -> str:
     one the server may drop. So the call returns straight away, the panel shows
     the work, and the result comes back into the conversation when it is done.
     The caller must already hold `_job_lock`; it is released here."""
+    _JOB_CANCEL_EVENT.clear()
+
     def work():
         status = "done"
         try:
             result = job()
             with _state_lock:
-                wrote = any(f.get("state") == "done" for f in _JOB["files"].values())
+                states = [f.get("state") for f in _JOB["files"].values()]
+                wrote = any(state == "done" for state in states)
+                file_failed = any(state == "failed" for state in states)
             if not wrote:
                 status = "nothing changed"
-            elif ("couldn't fully fix" in result or "could not" in result.lower()
+            elif (file_failed or "couldn't fully fix" in result or "could not" in result.lower()
+                  or "static syntax checks found issues" in result
                   or "still fail their test" in result):
                 status = "finished with problems"
         except Exception as e:
-            status = "failed"
-            result = f"The coding job on '{name}' failed: {type(e).__name__}: {str(e)[:200]}"
+            try:
+                from core.codex_workspace import CodexWorkspaceError
+                is_codex_error = isinstance(e, CodexWorkspaceError)
+            except Exception:
+                is_codex_error = False
+            if is_codex_error:
+                status = "cancelled" if _JOB_CANCEL_EVENT.is_set() else "failed"
+                result = f"The Codex project job on '{name}' {status}: {str(e)[:200]}"
+            else:
+                status = "failed"
+                result = f"The coding job on '{name}' failed: {type(e).__name__}: {str(e)[:200]}"
             _log(player, result)
         finally:
             _job_lock.release()
@@ -1578,13 +1384,21 @@ def _start_build(description: str, language: str, project_name: str,
     global _job_name
     if not _job_lock.acquire(blocking=False):
         return f"I am still working on '{_job_name}', sir. One job at a time."
-    name = re.sub(r"[^\w\-]", "_", project_name) if project_name else "new project"
+    codex_build = _coding_provider().split("@", 1)[0] == "codex_cli"
+    name = (_codex_project_name(project_name, description) if codex_build else
+            (re.sub(r"[^\w\-]", "_", project_name) if project_name else "new project"))
     _job_name = name
-    who = _coding_provider().partition("@")[2] or "the coding model"
+    selected = _coding_provider()
+    who = ("Codex CLI" if selected.split("@", 1)[0] == "codex_cli"
+           else selected.partition("@")[2] or "the coding model")
     _new_job(PROJECTS_DIR / name, who, description, player, kind="build")
-    return _run_job(lambda: _build_project(description, language, project_name,
-                                           timeout, speak=None, player=player),
-                    name, who, speak, player)
+    if codex_build:
+        job = lambda: _build_project_with_codex(description, project_name,
+                                                timeout, player=player)
+    else:
+        job = lambda: _build_project(description, language, project_name,
+                                     timeout, speak=None, player=player)
+    return _run_job(job, name, who, speak, player)
 
 
 def dev_agent(
@@ -1600,13 +1414,23 @@ def dev_agent(
     folder       = str(p.get("folder") or "").strip()
     if mode == "status":
         return _status_report()
+    if mode == "cancel":
+        if not _job_lock.locked():
+            return "There is no active coding job to cancel, sir."
+        current = _job_snapshot()
+        if current.get("kind") != "build" or current.get("model") != "Codex CLI":
+            return "Cancellation is available for active Codex CLI project builds only, sir."
+        _JOB_CANCEL_EVENT.set()
+        _update("cancelling")
+        return "Cancellation requested. I will stop the active Codex workspace job."
     if mode == "improve" or (folder and mode != "build"):
         if not description:
             return "Tell me what to change in the folder, sir."
         return _start_improve(folder, description, speak=speak, player=player)
     language     = p.get("language", "python").strip()
     project_name = p.get("project_name", "").strip()
-    timeout      = int(p.get("timeout", 30))
+    default_timeout = 600 if _coding_provider().split("@", 1)[0] == "codex_cli" else 30
+    timeout      = int(p.get("timeout", default_timeout))
 
     if not description:
         return "Please describe the project you want me to build, sir."
@@ -1625,8 +1449,8 @@ TOOL = {
         "uploaded, ANY request to add, create or change something is improve. "
         "Both modes run in the background with progress on screen. "
         "mode='build' creates a brand-new standalone project, only when no "
-        "folder is meant. mode='status' reports what the coding agent is doing or "
-        "did — use it whenever the user asks about the coding work. "
+        "folder is meant. mode='status' reports progress, and mode='cancel' stops "
+        "the active job. "
         "Before calling with improve or build, FIRST say one short sentence that "
         "you are handing it to the coding agent, then call it in the same turn."),
     "parameters": {
@@ -1638,7 +1462,7 @@ TOOL = {
             },
             "mode": {
                 "type": "STRING",
-                "description": "'improve' to change an existing folder, 'build' for a new project, 'status' to ask what the coding agent is doing or did"
+                "description": "'improve' to change an existing folder, 'build' for a new project, 'status' to ask progress, or 'cancel' to stop the active job"
             },
             "folder": {
                 "type": "STRING",
@@ -1654,7 +1478,7 @@ TOOL = {
             },
             "timeout": {
                 "type": "INTEGER",
-                "description": "Run timeout in seconds (default: 30)"
+                "description": "Build time limit in seconds (default: 600 for Codex CLI, 30 for the existing builder)"
             }
         },
         "required": [

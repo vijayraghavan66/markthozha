@@ -66,7 +66,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Optional, Union
+from typing import Any, Callable, Optional, Union
 
 from core.lazyimport import LazyModule, installed
 from core.screenview import Element
@@ -408,7 +408,55 @@ class OffTarget(RuntimeError):
     """The cursor did not arrive where it was sent."""
 
 
-def _place(x: int, y: int, duration: float = MOVE_S) -> None:
+PointerObserver = Callable[[dict], None]
+
+
+def _pointer_event(observer: Optional[PointerObserver], phase: str, action: str,
+                   x: int, y: int, *, target: str = "", origin: str = "",
+                   start: tuple[int, int] | None = None) -> None:
+    """Report an actual dispatch milestone without screen text or raw input."""
+    if observer is None:
+        return
+    action = str(action)
+    phases = {
+        ("landed", "hover"): "hover",
+        ("landed", "scroll"): "move",
+        ("landed", "drag_start"): "move",
+        ("landed", "click"): "move",
+        ("landed", "double_click"): "move",
+        ("landed", "triple_click"): "move",
+        ("landed", "right_click"): "move",
+        ("landed", "move"): "move",
+        ("dragging", "drag"): "drag_move",
+        ("pressed", "drag"): "down",
+        ("dispatched", "click"): "click",
+        ("dispatched", "double_click"): "double_click",
+        ("dispatched", "triple_click"): "click",
+        ("dispatched", "right_click"): "right_click",
+        ("dispatched", "drag"): "up",
+        ("dispatched", "scroll"): "scroll",
+    }
+    delivered_phase = phases.get((str(phase), action))
+    # Approaches are plans; failed moves are refusals. The overlay only receives
+    # milestones after a real cursor move or input dispatch.
+    if delivered_phase is None:
+        return
+    event = {"phase": delivered_phase, "delivered": True,
+             "x": int(x), "y": int(y), "label": str(target or "")[:48],
+             "origin": str(origin or "")[:20],
+             "button": "right" if action == "right_click" else ""}
+    if start is not None:
+        event["from_x"], event["from_y"] = int(start[0]), int(start[1])
+    try:
+        observer(event)
+    except Exception:
+        # A presentation-only failure must never change whether real input runs.
+        pass
+
+
+def _place(x: int, y: int, duration: float = MOVE_S, *,
+           observer: Optional[PointerObserver] = None, action: str = "move",
+           target: str = "", origin: str = "") -> None:
     """Move the cursor to (x, y) and make sure it got there.
 
     WHY IT IS CHECKED
@@ -423,6 +471,12 @@ def _place(x: int, y: int, duration: float = MOVE_S) -> None:
     from core import screenview
     screenview.ensure_per_monitor_dpi()
     x, y = _off_the_stop(int(x), int(y))
+    try:
+        start = tuple(int(v) for v in pyautogui.position())
+    except Exception:
+        start = None
+    _pointer_event(observer, "approach", action, x, y,
+                   target=target, origin=origin, start=start)
     # A JUMP, not a glide (beta 2026-10-12). Gliding from "Mesh" to
     # "Cylinder" in a cascading menu crossed "Curve" and "Surface" on the way,
     # which swapped the submenu, and the click found nothing; the same closes a
@@ -436,13 +490,19 @@ def _place(x: int, y: int, duration: float = MOVE_S) -> None:
     except Exception:
         return                       # the platform will not say; nothing to check
     if abs(int(at_x) - int(x)) > LANDING_SLACK_PX or abs(int(at_y) - int(y)) > LANDING_SLACK_PX:
+        _pointer_event(observer, "failed", action, x, y,
+                       target=target, origin=origin)
         raise OffTarget(f"the cursor was sent to {x},{y} but landed at {at_x},{at_y}; "
                         f"the screen's scaling or a locked cursor is in the way, so "
                         f"nothing was pressed")
+    _pointer_event(observer, "landed", action, x, y,
+                   target=target, origin=origin, start=start)
 
 
-def _move_to(point: Point) -> None:
-    _place(point.x, point.y)
+def _move_to(point: Point, *, observer: Optional[PointerObserver] = None,
+             action: str = "move") -> None:
+    _place(point.x, point.y, observer=observer, action=action,
+           target=point.label, origin=point.origin)
     if HOVER_S:
         time.sleep(HOVER_S)
 
@@ -451,7 +511,8 @@ def _move_to(point: Point) -> None:
 # Pointer
 # ---------------------------------------------------------------------------
 def click(target: Target, *, button: str = "left", clicks: int = 1,
-          expect_process: str = "", hold: tuple = ()) -> Act:
+          expect_process: str = "", hold: tuple = (),
+          observer: Optional[PointerObserver] = None) -> Act:
     """Click a control.
 
     `expect_process` is the executable the caller believes owns this control.
@@ -474,7 +535,7 @@ def click(target: Target, *, button: str = "left", clicks: int = 1,
 
     warnings: list[str] = _aim_warnings(target)
     try:
-        _move_to(point)
+        _move_to(point, observer=observer, action=action)
 
         if _lands_on_self(point.x, point.y):
             return _fail(action, SELF_POINT, target=point.label,
@@ -491,10 +552,14 @@ def click(target: Target, *, button: str = "left", clicks: int = 1,
         try:
             pyautogui.click(button=button, clicks=max(1, clicks),
                             interval=0.06 if clicks > 1 else 0.0)
+            _pointer_event(observer, "dispatched", action, point.x, point.y,
+                           target=point.label, origin=point.origin)
         finally:
             _release_keys(held)
         time.sleep(AFTER_CLICK_S)
     except Exception as e:
+        _pointer_event(observer, "failed", action, point.x, point.y,
+                       target=point.label, origin=point.origin)
         if type(e).__name__ == "FailSafeException":
             return _fail(action, FAILSAFE,
                          target=point.label, origin=point.origin,
@@ -688,7 +753,7 @@ def set_value(target: Target, value: float) -> Act:
         return _fail("set_value", f"the value could not be set: {e}", target=point.label)
 
 
-def hover(target: Target) -> Act:
+def hover(target: Target, *, observer: Optional[PointerObserver] = None) -> Act:
     """Move the cursor onto something without pressing anything.
 
     Menus that open on hover, tooltips that hold the only readable label, a
@@ -704,7 +769,7 @@ def hover(target: Target) -> Act:
         return refusal
     assert point is not None
     try:
-        _move_to(point)
+        _move_to(point, observer=observer, action="hover")
     except Exception as e:
         return _fail("hover", f"the cursor could not be moved: {e}",
                      target=point.label, origin=point.origin)
@@ -712,7 +777,8 @@ def hover(target: Target) -> Act:
                point=(point.x, point.y))
 
 
-def drag(start: Target, end: Target, *, duration: float = 0.45) -> Act:
+def drag(start: Target, end: Target, *, duration: float = 0.45,
+         observer: Optional[PointerObserver] = None) -> Act:
     ok, why = available()
     if not ok:
         return _fail("drag", why)
@@ -730,7 +796,8 @@ def drag(start: Target, end: Target, *, duration: float = 0.45) -> Act:
         # has started cannot be taken back halfway.
         if _lands_on_self(b.x, b.y):
             return _fail("drag", SELF_POINT, target=b.label, origin=b.origin)
-        _place(a.x, a.y)
+        _place(a.x, a.y, observer=observer, action="drag_start",
+               target=a.label, origin=a.origin)
         if _lands_on_self(a.x, a.y):
             return _fail("drag", SELF_POINT, target=a.label, origin=a.origin)
         time.sleep(HOVER_S)
@@ -739,17 +806,38 @@ def drag(start: Target, end: Target, *, duration: float = 0.45) -> Act:
         # before the program had handled the last move: measured in a text
         # box, a drag to the end of "beta" selected only up to "bet".
         pyautogui.mouseDown(button="left")
+        drag_completed = False
+        _pointer_event(observer, "pressed", "drag", a.x, a.y,
+                       target=a.label, origin=a.origin)
         try:
             steps = max(4, int(max(0.1, duration) / 0.03))
             for i in range(1, steps + 1):
-                pyautogui.moveTo(a.x + (b.x - a.x) * i / steps, a.y + (b.y - a.y) * i / steps,
-                                 duration=0)
+                move_x = int(a.x + (b.x - a.x) * i / steps)
+                move_y = int(a.y + (b.y - a.y) * i / steps)
+                pyautogui.moveTo(move_x, move_y, duration=0)
+                _pointer_event(observer, "dragging", "drag", move_x, move_y,
+                               target=b.label, origin=b.origin)
                 time.sleep(max(0.1, duration) / steps)
             pyautogui.moveTo(b.x, b.y, duration=0)
+            _pointer_event(observer, "dragging", "drag", b.x, b.y,
+                           target=b.label, origin=b.origin)
             time.sleep(DRAG_HOLD_S)
+            drag_completed = True
         finally:
-            pyautogui.mouseUp(button="left")
+            release_ok = False
+            try:
+                pyautogui.mouseUp(button="left")
+                release_ok = True
+            finally:
+                landed = drag_completed and release_ok
+                _pointer_event(observer, "dispatched" if landed else "failed",
+                               "drag", b.x if landed else a.x,
+                               b.y if landed else a.y,
+                               target=b.label if landed else a.label,
+                               origin=b.origin if landed else a.origin)
     except Exception as e:
+        _pointer_event(observer, "failed", "drag", a.x, a.y,
+                       target=a.label, origin=a.origin)
         if type(e).__name__ == "FailSafeException":
             return _fail("drag", FAILSAFE)
         return _fail("drag", f"the drag could not be delivered: {e}",
@@ -792,7 +880,8 @@ def _wheel(direction: str, notches: int) -> None:
 
 
 def scroll(direction: str = "down", amount: int = 3, *,
-           target: Optional[Target] = None) -> Act:
+           target: Optional[Target] = None,
+           observer: Optional[PointerObserver] = None) -> Act:
     """Scroll, optionally with the cursor parked over a particular container.
 
     Where the cursor is matters: a page with a scrollable sidebar scrolls
@@ -804,6 +893,7 @@ def scroll(direction: str = "down", amount: int = 3, *,
         return _fail("scroll", why)
 
     label, origin = "", ""
+    point: Optional[Point] = None
     if target is not None:
         point, refusal = _resolve(target, "scroll")
         if refusal is not None:
@@ -811,7 +901,8 @@ def scroll(direction: str = "down", amount: int = 3, *,
         assert point is not None
         label, origin = point.label, point.origin
         try:
-            _place(point.x, point.y)
+            _place(point.x, point.y, observer=observer, action="scroll",
+                   target=point.label, origin=point.origin)
         except Exception as e:
             return _fail("scroll", f"the cursor could not be moved: {e}")
         if _lands_on_self(point.x, point.y):
@@ -820,6 +911,9 @@ def scroll(direction: str = "down", amount: int = 3, *,
     clicks = max(1, min(20, int(amount or 3)))
     try:
         _wheel(str(direction or "down"), clicks)
+        if point is not None:
+            _pointer_event(observer, "dispatched", "scroll", point.x, point.y,
+                           target=point.label, origin=point.origin)
         time.sleep(AFTER_KEY_S)
     except Exception as e:
         return _fail("scroll", f"the scroll could not be delivered: {e}")

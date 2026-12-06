@@ -1,0 +1,380 @@
+"""Passive, output-only visual pointer for real desktop actions.
+
+The action layer may call :meth:`observe_dispatched` after it has actually sent
+an input event. This widget never reads the screen, moves the system cursor,
+or synthesizes input. It only paints a short-lived visualization of the event
+it was given.
+
+Coordinate contract:
+* macOS events are Quartz/AX points; Qt screen geometry is logical points.
+* Linux events are screenview mouse pixels (X11); mapping uses measured
+  monitor-to-Qt geometry ratios and refuses inconsistent mappings.
+* Windows events are physical pixels from the per-monitor-v2 screenview
+  thread; each display's Qt DPR must agree with its measured pixel/DIP ratio.
+"""
+from __future__ import annotations
+
+import math
+import os
+import platform
+import time
+from dataclasses import dataclass
+from typing import Mapping, Optional
+
+from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath, QPen
+from PyQt6.QtWidgets import QWidget
+
+
+_ALLOWED_PHASES = {"move", "hover", "drag_move", "down", "up", "click",
+                   "right_click", "double_click", "scroll"}
+_PLATFORM = {"Windows": "windows", "Darwin": "mac", "Linux": "linux"}.get(
+    platform.system(), "unsupported")
+
+
+@dataclass(frozen=True)
+class PointerEvent:
+    """A fact emitted by the action dispatcher after a real input dispatch.
+
+    Coordinates are in the canonical mouse space used by ``core.screenact``.
+    ``delivered`` must be true; failed or merely planned actions are ignored.
+    ``label`` should be a short accessibility target label, never a command or
+    the contents of a text field.
+    """
+
+    phase: str
+    x: int
+    y: int
+    delivered: bool
+    label: str = ""
+    origin: str = ""
+    button: str = ""
+    from_x: Optional[int] = None
+    from_y: Optional[int] = None
+
+
+def map_mouse_to_qt_local(
+    x: float,
+    y: float,
+    monitor: Mapping[str, float],
+    qt_geometry: tuple[float, float, float, float],
+    *,
+    platform_name: str,
+    device_pixel_ratio: float = 1.0,
+) -> Optional[tuple[float, float]]:
+    """Map a canonical mouse point to one QScreen's local logical coordinates.
+
+    ``monitor`` is one entry from ``core.screenview.monitors()[1:]`` and
+    ``qt_geometry`` is ``(left, top, width, height)`` from QScreen.geometry().
+    Returns None when the point is outside the monitor or the coordinate scales
+    cannot be reconciled. The function is pure so its semantics can be tested
+    without starting a GUI or touching the desktop.
+    """
+    try:
+        left = float(monitor["left"])
+        top = float(monitor["top"])
+        width = float(monitor["width"])
+        height = float(monitor["height"])
+        qleft, qtop, qwidth, qheight = map(float, qt_geometry)
+        x, y = float(x), float(y)
+        dpr = float(device_pixel_ratio)
+    except (KeyError, TypeError, ValueError):
+        return None
+    if (not all(math.isfinite(v) for v in
+                (left, top, width, height, qleft, qtop, qwidth, qheight, x, y, dpr))
+            or width <= 0 or height <= 0 or qwidth <= 0 or qheight <= 0 or dpr <= 0):
+        return None
+    if not (left <= x < left + width and top <= y < top + height):
+        return None
+
+    scale_x, scale_y = width / qwidth, height / qheight
+    # The display's measured physical-pixel/logical-unit scale must be
+    # consistent in both axes. A non-uniform transform is not a safe pointer
+    # mapping, regardless of what the OS reports.
+    if abs(scale_x - scale_y) > max(0.04, max(scale_x, scale_y) * 0.03):
+        return None
+    if platform_name == "mac":
+        # screenview's mouse units and Qt's screen geometry are both points.
+        if abs(scale_x - 1.0) > 0.08:
+            return None
+    elif platform_name == "windows":
+        # screenview uses per-monitor-v2 physical pixels; Qt paints in DIPs.
+        if abs(scale_x - dpr) > max(0.08, dpr * 0.04):
+            return None
+    elif platform_name == "linux":
+        # X11 mouse coordinates are pixels. A Qt scale factor is accepted only
+        # when the monitor bounds provide a consistent measured conversion.
+        if scale_x < 0.5 or scale_x > 4.0:
+            return None
+    else:
+        return None
+
+    local_x = (x - left) / scale_x
+    local_y = (y - top) / scale_y
+    if not (0 <= local_x < qwidth and 0 <= local_y < qheight):
+        return None
+    return local_x, local_y
+
+
+class GhostCursorOverlay(QWidget):
+    """A click-through Qt overlay that visualizes observer events only.
+
+    Call ``observe_dispatched`` from the action worker with a ``PointerEvent``
+    (or a matching mapping). A queued Qt signal moves all painting to this
+    widget's GUI thread. ``mapping_failed`` is emitted instead of drawing when
+    the OS/window-system coordinate spaces cannot be matched confidently.
+    """
+
+    _incoming = pyqtSignal(object)
+    mapping_failed = pyqtSignal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("GhostCursorOverlay")
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+        flags = (Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
+                 | Qt.WindowType.WindowStaysOnTopHint
+                 | Qt.WindowType.WindowDoesNotAcceptFocus)
+        transparent_flag = getattr(Qt.WindowType, "WindowTransparentForInput", None)
+        if transparent_flag is not None:
+            flags |= transparent_flag
+        self.setWindowFlags(flags)
+
+        self._screen = None
+        self._position: Optional[QPointF] = None
+        self._from = QPointF()
+        self._to = QPointF()
+        self._move_started = 0.0
+        self._move_duration = 0.14
+        self._last_event = 0.0
+        self._label = ""
+        self._button = ""
+        self._phase = "move"
+        self._ripple_started = 0.0
+        self._ripple_point = QPointF()
+        self._trail: list[tuple[float, float, float]] = []
+        self._last_mapping_error = ""
+
+        self._incoming.connect(self._apply_event, Qt.ConnectionType.QueuedConnection)
+        self._frame_timer = QTimer(self)
+        self._frame_timer.setInterval(16)
+        self._frame_timer.timeout.connect(self._tick)
+
+    def observe_dispatched(self, event: PointerEvent | Mapping) -> None:
+        """Queue an already-dispatched pointer event from any worker thread."""
+        try:
+            if isinstance(event, PointerEvent):
+                record = event
+            elif isinstance(event, Mapping):
+                record = PointerEvent(
+                    phase=str(event.get("phase") or ""),
+                    x=int(event["x"]), y=int(event["y"]),
+                    delivered=event.get("delivered") is True,
+                    label=str(event.get("label") or ""),
+                    origin=str(event.get("origin") or ""),
+                    button=str(event.get("button") or ""),
+                    from_x=(int(event["from_x"]) if event.get("from_x") is not None else None),
+                    from_y=(int(event["from_y"]) if event.get("from_y") is not None else None),
+                )
+            else:
+                return
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return
+        if record.phase not in _ALLOWED_PHASES or record.delivered is not True:
+            return
+        # Labels are a small visual hint, never a text transcript or command.
+        record = PointerEvent(record.phase, record.x, record.y, True,
+                              record.label[:48], record.origin[:20], record.button[:12],
+                              record.from_x, record.from_y)
+        self._incoming.emit(record)
+
+    def _display_mapping(self, x: int, y: int):
+        if _PLATFORM == "linux":
+            session = os.environ.get("XDG_SESSION_TYPE", "").strip().lower()
+            if session == "wayland":
+                return None
+            app = QGuiApplication.instance()
+            if app is not None and "wayland" in app.platformName().lower():
+                return None
+
+        try:
+            from core import screenview
+            all_monitors = screenview.monitors()
+        except Exception:
+            return None
+        monitors = all_monitors[1:] if len(all_monitors) > 1 else all_monitors
+        app = QGuiApplication.instance()
+        qt_screens = list(app.screens()) if app is not None else []
+        if len(monitors) != len(qt_screens) or not monitors:
+            return None
+
+        containing = [m for m in monitors
+                      if m.get("left", 0) <= x < m.get("left", 0) + m.get("width", 0)
+                      and m.get("top", 0) <= y < m.get("top", 0) + m.get("height", 0)]
+        if len(containing) != 1:
+            return None
+        monitor = containing[0]
+        virtual = all_monitors[0] if len(all_monitors) > 1 else monitor
+        qt_virtual = qt_screens[0].virtualGeometry()
+
+        candidates = []
+        for screen in qt_screens:
+            geo = screen.geometry()
+            dpr = float(screen.devicePixelRatio() or 1.0)
+            local = map_mouse_to_qt_local(
+                x, y, monitor, (geo.x(), geo.y(), geo.width(), geo.height()),
+                platform_name=_PLATFORM, device_pixel_ratio=dpr,
+            )
+            if local is None:
+                continue
+            # Resolve equal-size displays by their relative position in the
+            # full desktop. If the monitor ordering/scale still leaves a tie,
+            # fail closed instead of painting over the wrong display.
+            vwidth = max(1.0, float(virtual.get("width", 0)))
+            vheight = max(1.0, float(virtual.get("height", 0)))
+            center_x = (float(monitor["left"]) + float(monitor["width"]) / 2
+                        - float(virtual.get("left", 0))) / vwidth
+            center_y = (float(monitor["top"]) + float(monitor["height"]) / 2
+                        - float(virtual.get("top", 0))) / vheight
+            qwidth = max(1.0, float(qt_virtual.width()))
+            qheight = max(1.0, float(qt_virtual.height()))
+            qcenter_x = (geo.x() + geo.width() / 2 - qt_virtual.x()) / qwidth
+            qcenter_y = (geo.y() + geo.height() / 2 - qt_virtual.y()) / qheight
+            score = math.hypot(center_x - qcenter_x, center_y - qcenter_y)
+            candidates.append((score, screen, local))
+
+        if not candidates:
+            return None
+        candidates.sort(key=lambda row: row[0])
+        if len(candidates) > 1 and candidates[1][0] - candidates[0][0] < 0.025:
+            return None
+        _, screen, local = candidates[0]
+        return screen, local
+
+    def _apply_event(self, event) -> None:
+        mapped = self._display_mapping(event.x, event.y)
+        if mapped is None:
+            self.hide()
+            message = ("Ghost cursor hidden: this desktop point could not be mapped "
+                       "to one Qt display safely.")
+            if message != self._last_mapping_error:
+                self._last_mapping_error = message
+                self.mapping_failed.emit(message)
+            return
+
+        self._last_mapping_error = ""
+        screen, local = mapped
+        geo = screen.geometry()
+        now = time.monotonic()
+        self._trail = [(x, y, t) for x, y, t in self._trail if now - t < 0.45]
+        start_mapped = None
+        if event.from_x is not None and event.from_y is not None:
+            start_mapped = self._display_mapping(event.from_x, event.from_y)
+        if start_mapped is not None and start_mapped[0] is screen:
+            self._from = QPointF(*start_mapped[1])
+            self._position = QPointF(self._from)
+        elif self._position is not None and self._screen is screen:
+            self._from = QPointF(self._position)
+            self._trail.append((self._position.x(), self._position.y(), now))
+            self._position = QPointF(self._from)
+        else:
+            self._from = QPointF(*local)
+            self._position = QPointF(*local)
+            self._trail.clear()
+        self._to = QPointF(*local)
+        self._screen = screen
+        self._move_started = now
+        self._last_event = now
+        self._label = event.label
+        self._button = event.button
+        self._phase = event.phase
+        if event.phase in {"click", "right_click", "double_click", "down", "up"}:
+            self._ripple_started = now
+            self._ripple_point = QPointF(*local)
+
+        handle = self.windowHandle()
+        if handle is not None:
+            handle.setScreen(screen)
+        self.setGeometry(geo)
+        if not self.isVisible():
+            self.show()
+        if not self._frame_timer.isActive():
+            self._frame_timer.start()
+        self.update()
+
+    def _tick(self) -> None:
+        now = time.monotonic()
+        progress = min(1.0, max(0.0, (now - self._move_started) / self._move_duration))
+        eased = 1.0 - (1.0 - progress) ** 3
+        self._position = QPointF(
+            self._from.x() + (self._to.x() - self._from.x()) * eased,
+            self._from.y() + (self._to.y() - self._from.y()) * eased,
+        )
+        self._trail = [(x, y, t) for x, y, t in self._trail if now - t < 0.45]
+        if now - self._last_event > 1.1:
+            self._frame_timer.stop()
+            self.hide()
+        else:
+            self.update()
+
+    def paintEvent(self, _event) -> None:
+        if self._position is None:
+            return
+        now = time.monotonic()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        for x, y, born in self._trail:
+            age = max(0.0, min(1.0, (now - born) / 0.45))
+            color = QColor(145, 170, 255)
+            color.setAlphaF((1.0 - age) * 0.30)
+            p.setPen(QPen(color, max(1.0, 4.0 * (1.0 - age))))
+            p.drawLine(QPointF(x, y), self._position)
+
+        point = self._position
+        if now - self._ripple_started < 0.65:
+            age = (now - self._ripple_started) / 0.65
+            ripple = QColor(170, 190, 255)
+            ripple.setAlphaF((1.0 - age) * 0.72)
+            p.setPen(QPen(ripple, 1.5))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            radius = 8.0 + age * 18.0
+            p.drawEllipse(self._ripple_point, radius, radius)
+
+        # A modest halo plus a compact arrow. The real system cursor remains
+        # owned and moved by screenact; this shape never injects input.
+        halo = QColor(145, 170, 255, 58)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(halo)
+        p.drawEllipse(point, 15, 15)
+        arrow = QPainterPath()
+        arrow.moveTo(point)
+        arrow.lineTo(QPointF(point.x() + 1, point.y() + 19))
+        arrow.lineTo(QPointF(point.x() + 5, point.y() + 14))
+        arrow.lineTo(QPointF(point.x() + 10, point.y() + 21))
+        arrow.lineTo(QPointF(point.x() + 13, point.y() + 19))
+        arrow.lineTo(QPointF(point.x() + 8, point.y() + 12))
+        arrow.lineTo(QPointF(point.x() + 15, point.y() + 11))
+        arrow.closeSubpath()
+        p.setPen(QPen(QColor(250, 251, 255, 220), 1.2))
+        p.setBrush(QColor(119, 146, 233, 230))
+        p.drawPath(arrow)
+
+        if self._label:
+            label = self._label[:48]
+            box = QRectF(point.x() + 20, point.y() + 2, 236, 26)
+            p.setPen(QPen(QColor(255, 255, 255, 35), 1))
+            p.setBrush(QColor(24, 27, 35, 220))
+            p.drawRoundedRect(box, 8, 8)
+            p.setPen(QColor(238, 241, 248, 235))
+            p.drawText(box.adjusted(9, 0, -8, 0),
+                       Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label)
+        p.end()
+
+    def closeEvent(self, event) -> None:
+        self._frame_timer.stop()
+        super().closeEvent(event)

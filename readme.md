@@ -1,3 +1,15 @@
+# THOZHA 3.0
+
+Personal-assistant development branch based on Mark LVIII. It keeps Mark's
+voice and HUD as the starting point while adding verified capabilities in
+separate milestones. This branch is personal and non-commercial because the
+Mark-derived source is licensed CC BY-NC 4.0. See
+[`docs/THOZHA_3_PROVENANCE.md`](docs/THOZHA_3_PROVENANCE.md) for source and
+license records, and [`docs/THOZHA_3_BASELINE.md`](docs/THOZHA_3_BASELINE.md)
+for the current integration status.
+
+The upstream Mark LVIII installation notes are preserved below.
+
 # ⚙️ MARK LVIII (58)
 ### The Ultimate Cross-Platform Personal AI Assistant — By FatihMakes
 

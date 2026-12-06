@@ -20,6 +20,21 @@
   real-time audio engine. No Ollama provider is selected in the user's Mark config.
 - The Codex CLI provider now has a non-inference sign-in probe; it discards raw
   CLI output so account details are not sent to the provider panel or logs.
+- New-project builds can use the authenticated Codex CLI directly in a fresh
+  project folder. Its command profile denies reads outside minimal runtime
+  files, denies workspace escapes, and disables network. It does not install
+  dependencies or execute the finished project. Other provider builds now
+  create files and run Python/JSON syntax checks only; they do not install or
+  execute model-generated code on the host.
+- Pointer actions from Mark's `computer_control` flow through `core/screenact`
+  and emit a passive cursor overlay event only after a real movement or input
+  dispatch. The overlay does not synthesize input. A live native click remains
+  unverified; the browser-based disposable fixture was blocked by the local
+  file-URL security policy, and no native test click was sent.
+- Local checks currently pass: 7 mocked/unit safety tests, pointer-coordinate
+  mapping checks, Python compilation, and the macOS app-bundle plist check.
+  One real Codex CLI build smoke created a single Python file inside a temporary
+  workspace and static syntax parsing passed; generated code was not executed.
 
 ## Existing Thozha status
 
@@ -44,6 +59,16 @@ runtime. Add only bounded background execution behind existing interfaces:
    input dispatch. Any visible cursor overlay must be attached to real actions.
 5. External source text, screens and repository content remain untrusted input.
 6. User credentials and signing identities stay in their original secure stores.
+
+## Codex integration choice
+
+OpenAI's [Codex non-interactive guidance](https://learn.chatgpt.com/docs/non-interactive-mode)
+positions `codex exec` for bounded script/CI workflows with explicit sandbox
+and approval settings. The [Codex SDK guidance](https://learn.chatgpt.com/docs/codex-sdk)
+recommends the SDK or app-server for persistent application workflows with
+history and streamed events. Thozha 3.0 currently uses `codex exec` only for a
+bounded new-project build in a custom workspace-only profile. A persistent
+app-server/SDK integration remains a later milestone.
 
 ## Incremental sequence
 
@@ -94,6 +119,10 @@ runtime. Add only bounded background execution behind existing interfaces:
   take over the live audio stream.
 - The current Codex CLI adapter is one-shot, non-streaming, text-only, and has
   no vision; longer development tasks need a supported persistent lifecycle.
+- The Codex workspace builder was verified to create one Python source file in
+  a disposable workspace and the source passed a syntax parse. Dependency
+  installation, executing generated programs, persistent previews, and the
+  Windows sandbox path remain unimplemented.
 - Thozha Android pairing is not proven end to end with the desktop gateway.
 - Existing Atticus repositories do not provide the requested ghost cursor.
 - Native OS permissions are required; never bypass TCC, Accessibility, Screen

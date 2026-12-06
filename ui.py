@@ -258,6 +258,11 @@ class JarvisUI:
     def write_log(self, text: str):
         self._win._log_sig.emit(text)
 
+    def show_pointer_event(self, event: dict) -> None:
+        """Thread-safe, passive visualization of a real screenact dispatch."""
+        if isinstance(event, dict):
+            self._win._pointer_sig.emit(dict(event))
+
     def wait_for_api_key(self):
         while not self._win._ready:
             time.sleep(0.1)

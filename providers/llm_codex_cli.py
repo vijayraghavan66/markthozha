@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import re
 from pathlib import Path
 from typing import AsyncIterator
 
@@ -41,6 +42,21 @@ def _command(config: dict | None = None) -> str:
 
 def available() -> bool:
     return bool(_command())
+
+
+def configured_model(explicit: str = "") -> str:
+    """Resolve only the CLI model preference, never load or copy CLI secrets."""
+    candidate = str(explicit or "").strip()
+    if not candidate:
+        codex_home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").expanduser()
+        try:
+            import tomllib
+            parsed = tomllib.loads((codex_home / "config.toml").read_text(encoding="utf-8"))
+            candidate = str(parsed.get("model") or "").strip()
+        except (OSError, ValueError, TypeError):
+            candidate = ""
+    # A model identifier is a single CLI argument; discard malformed config.
+    return candidate if re.fullmatch(r"[A-Za-z0-9._-]{1,80}", candidate) else ""
 
 
 def _text(content) -> str:
@@ -152,7 +168,7 @@ class CodexCLI:
             self.timeout = max(10, min(300, int(cfg.get("timeout") or 90)))
         except (TypeError, ValueError):
             self.timeout = 90
-        self.model = str(cfg.get("model") or "").strip()
+        self.model = configured_model(str(cfg.get("model") or ""))
         self.caps = {
             **DEFAULT_CAPS,
             "tools": True,
