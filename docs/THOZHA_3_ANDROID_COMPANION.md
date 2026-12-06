@@ -71,8 +71,16 @@ to use Mark's local confirmation gate.
 
 ## Status
 
-Architecture and route mapping are documented; gateway and pairing code are
-not implemented. The source checkout's untracked OpenAPI file and existing
-Thozha project were not modified. The Android and Jarvis Link code must remain
-unreused unless their ownership/license boundary is confirmed or the integration
-is independently implemented against the user's API contract.
+The engine-side adapter is implemented in `core/tasks/companion.py`. It adds
+device-scoped list/get/cancel, request-size and profile checks, a durable
+SQLite idempotency index, crash recovery from task metadata, and a small public
+task projection that omits filesystem paths and internal pairing metadata.
+Five focused tests cover duplicate and concurrent submissions, restart
+recovery, ownership, cancellation, bounds, and redaction. These checks use
+temporary directories and do not call a model or open a network listener.
+
+Pairing and the gateway transport are not implemented. The source checkout's
+untracked OpenAPI file and existing Thozha project were not modified. Android
+and Jarvis Link code remain unreused unless their ownership/license boundary
+is confirmed or the integration is independently implemented against the
+user's API contract.
