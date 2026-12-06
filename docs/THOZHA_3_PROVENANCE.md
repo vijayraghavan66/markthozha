@@ -41,3 +41,4 @@ CLI authentication files.
 | 2026-12-06 | Pushed the isolated baseline checkpoint to `vijayraghavan66/Thozha:thozha-3.0`; no pull request or merge was created. | User-authorized HTTPS Git push. |
 | 2026-12-06 | Selected the empty `vijayraghavan66/markthozha` repository as the new canonical destination. | User supplied the repository URL. |
 | 2026-12-06 | Published the sanitized checkpoint `5bb1d89` to `vijayraghavan66/markthozha:thozha-3.0`; GitHub now uses this branch as the repository default. The pre-push scan found no credentials, private-key material, secret config files, or local home paths. | User-authorized HTTPS Git push. |
+| 2026-12-06 | Added and locally verified a no-inference Codex CLI sign-in probe; it discards raw CLI output. | Existing signed-in Codex CLI; no model inference was made by the probe. |

@@ -162,6 +162,34 @@ class CodexCLI:
             "vision": False,
         }
 
+    def probe(self) -> tuple[bool, str]:
+        """Check binary and sign-in state without making a model request.
+
+        `codex login status` reads the CLI's existing authentication state; its
+        raw output is deliberately discarded so account details never reach
+        Mark's logs or provider panel.
+        """
+        if not self.command or not os.access(self.command, os.X_OK):
+            return False, "Codex CLI was not found or is not executable."
+        env = os.environ.copy()
+        env["NO_COLOR"] = "1"
+        try:
+            result = subprocess.run(
+                [self.command, "login", "status"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                cwd=str(Path.home()),
+                env=env,
+            )
+        except subprocess.TimeoutExpired:
+            return False, "Codex CLI sign-in check timed out."
+        except OSError as exc:
+            return False, f"Codex CLI sign-in check failed ({type(exc).__name__})."
+        if result.returncode == 0:
+            return True, "Codex CLI is signed in; no API key is stored by Mark."
+        return False, "Codex CLI is not signed in. Run `codex login` in Terminal."
+
     def complete(self, messages: list[dict], tools: list[dict] | None = None,
                  *, timeout: float | None = None,
                  temperature: float | None = None) -> tuple[str, list[FunctionCall]]:

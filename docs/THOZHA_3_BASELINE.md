@@ -18,6 +18,8 @@
   not upstream Mark behavior.
 - Codex CLI fallback is non-streaming and text-only; Gemini Live remains the
   real-time audio engine. No Ollama provider is selected in the user's Mark config.
+- The Codex CLI provider now has a non-inference sign-in probe; it discards raw
+  CLI output so account details are not sent to the provider panel or logs.
 
 ## Existing Thozha status
 
