@@ -143,11 +143,30 @@ class PairingAuthority:
                     created_at REAL NOT NULL
                 )
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS device_scopes (
+                    device_id TEXT NOT NULL,
+                    scope TEXT NOT NULL,
+                    granted_at REAL NOT NULL,
+                    revoked_at REAL NOT NULL DEFAULT 0,
+                    PRIMARY KEY (device_id, scope),
+                    FOREIGN KEY(device_id) REFERENCES devices(device_id) ON DELETE CASCADE
+                )
+            """)
+            # Existing pairings receive the least-privilege ordinary companion
+            # scope. Development is always a separate local-owner grant.
+            for (device_id,) in db.execute("SELECT device_id FROM devices").fetchall():
+                db.execute(
+                    "INSERT OR IGNORE INTO device_scopes(device_id, scope, granted_at, revoked_at) "
+                    "VALUES (?, 'assistant', ?, 0)",
+                    (device_id, float(self._clock())),
+                )
 
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=5.0, isolation_level=None)
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("PRAGMA synchronous=FULL")
+        db.execute("PRAGMA foreign_keys=ON")
         try:
             os.chmod(self.database_path, 0o600)
         except OSError:
@@ -241,7 +260,7 @@ class PairingAuthority:
         except Exception:
             raise PairingError("the phone's signature could not be verified") from None
 
-    def create_invitation(self, server_url: str = "http://127.0.0.1:8000") -> dict[str, str]:
+    def create_invitation(self, server_url: str) -> dict[str, str]:
         """Create one short-lived, signed QR object; it contains no bearer token."""
         server_url = _private_loopback_url(server_url)
         now = float(self._clock())
@@ -424,11 +443,16 @@ class PairingAuthority:
                 db.execute("ROLLBACK")
                 raise PairingError("OS-backed credential storage did not protect the device token")
             token_expiry = now + _TOKEN_TTL
+            db.execute("DELETE FROM device_scopes WHERE device_id=?", (device_id,))
             db.execute(
                 "INSERT OR REPLACE INTO devices(device_id, device_name, public_key, fingerprint, "
                 "token_sha256, token_cipher, token_expires_at, revoked_at, created_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)",
                 (device_id, name, key_der, fingerprint, token_hash, encrypted, token_expiry, now),
+            )
+            db.execute(
+                "INSERT OR REPLACE INTO device_scopes(device_id, scope, granted_at, revoked_at) "
+                "VALUES (?, 'assistant', ?, 0)", (device_id, now),
             )
             db.execute("UPDATE invitations SET state='CLAIMED' WHERE invitation_id=?", (inv,))
             db.execute("COMMIT")
@@ -452,7 +476,12 @@ class PairingAuthority:
         if (not hmac.compare_digest(token_hash, str(stored_hash))
                 or float(revoked) or now >= float(expires)):
             return None
-        return CompanionPrincipal(device_id, name)
+        with self._connection() as db:
+            scopes = tuple(row[0] for row in db.execute(
+                "SELECT scope FROM device_scopes WHERE device_id=? AND revoked_at=0 ORDER BY scope",
+                (device_id,),
+            ).fetchall())
+        return CompanionPrincipal(device_id, name, scopes)
 
     def revoke(self, device_id: str) -> bool:
         device = str(device_id or "").lower()
@@ -463,7 +492,55 @@ class PairingAuthority:
                 "UPDATE devices SET revoked_at=? WHERE device_id=? AND revoked_at=0",
                 (float(self._clock()), device),
             )
+            if cursor.rowcount == 1:
+                db.execute("UPDATE device_scopes SET revoked_at=? WHERE device_id=? AND revoked_at=0",
+                           (float(self._clock()), device))
         return cursor.rowcount == 1
+
+    def grant_scope(self, device_id: str, scope: str) -> bool:
+        """Grant only the elevated development capability through owner UI."""
+        device = str(device_id or "").lower()
+        capability = str(scope or "").strip().lower()
+        if not _DEVICE_ID.fullmatch(device) or capability != "development":
+            raise PairingError("only the development capability can be granted here")
+        now = float(self._clock())
+        with self._connection() as db:
+            active = db.execute(
+                "SELECT 1 FROM devices WHERE device_id=? AND revoked_at=0 AND token_expires_at>?",
+                (device, now),
+            ).fetchone()
+            if not active:
+                raise PairingError("active, unexpired paired device was not found")
+            db.execute(
+                "INSERT INTO device_scopes(device_id, scope, granted_at, revoked_at) "
+                "VALUES (?, 'development', ?, 0) ON CONFLICT(device_id, scope) DO UPDATE SET "
+                "granted_at=excluded.granted_at, revoked_at=0", (device, now),
+            )
+        return True
+
+    def revoke_scope(self, device_id: str, scope: str) -> bool:
+        device = str(device_id or "").lower()
+        capability = str(scope or "").strip().lower()
+        if not _DEVICE_ID.fullmatch(device) or capability != "development":
+            raise PairingError("only the development capability can be revoked here")
+        with self._connection() as db:
+            cursor = db.execute(
+                "UPDATE device_scopes SET revoked_at=? WHERE device_id=? AND scope='development' "
+                "AND revoked_at=0", (float(self._clock()), device),
+            )
+        return cursor.rowcount == 1
+
+    def has_scope(self, device_id: str, scope: str) -> bool:
+        device = str(device_id or "").lower()
+        capability = str(scope or "").strip().lower()
+        if not _DEVICE_ID.fullmatch(device) or not capability:
+            return False
+        with self._connection() as db:
+            return bool(db.execute(
+                "SELECT 1 FROM device_scopes s JOIN devices d USING(device_id) "
+                "WHERE s.device_id=? AND s.scope=? AND s.revoked_at=0 AND d.revoked_at=0 "
+                "AND d.token_expires_at>?", (device, capability, float(self._clock())),
+            ).fetchone())
 
     def pending_devices(self) -> list[dict]:
         now = float(self._clock())
@@ -476,3 +553,26 @@ class PairingAuthority:
         return [{"invitation_id": row[0], "device_id": row[1], "device_name": row[2],
                  "device_fingerprint": row[3], "created_at": _utc(float(row[4]))}
                 for row in rows]
+
+    def devices(self) -> list[dict]:
+        """Return owner-display fields only; never return keys or credentials."""
+        with self._connection() as db:
+            rows = db.execute(
+                "SELECT device_id, device_name, fingerprint, token_expires_at, revoked_at, created_at "
+                "FROM devices ORDER BY created_at DESC LIMIT 100"
+            ).fetchall()
+            scopes_by_device = {}
+            for device_id, scope in db.execute(
+                    "SELECT s.device_id, s.scope FROM device_scopes s JOIN devices d USING(device_id) "
+                    "WHERE s.revoked_at=0 AND d.revoked_at=0 AND d.token_expires_at>?",
+                    (float(self._clock()),)):
+                scopes_by_device.setdefault(device_id, []).append(scope)
+        return [{
+            "device_id": row[0],
+            "device_name": row[1],
+            "device_fingerprint": row[2],
+            "expires_at": _utc(float(row[3])),
+            "revoked": bool(float(row[4])),
+            "created_at": _utc(float(row[5])),
+            "scopes": sorted(scopes_by_device.get(row[0], [])),
+        } for row in rows]

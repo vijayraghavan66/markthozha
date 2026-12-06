@@ -20,6 +20,11 @@
   real-time audio engine. No Ollama provider is selected in the user's Mark config.
 - The Codex CLI provider now has a non-inference sign-in probe; it discards raw
   CLI output so account details are not sent to the provider panel or logs.
+- The `computer_control` tool now has an optional `computer_use` path driven by
+  screenshot input to the signed-in Codex CLI, with Mark's `screenact` as the
+  only input dispatcher. A separate `openai_computer_use` Responses API path
+  exists for users who configure an OpenAI API key. Details and limits are in
+  `docs/THOZHA_3_COMPUTER_USE.md`.
 - The one-shot Codex fallback now receives only its CLI authentication home,
   executable path, and OS-required temporary/process variables. Gemini, hosted
   provider, proxy, and cloud credential environment variables are not passed
@@ -28,6 +33,11 @@
   present. The core fallback router returned a genuine text reply with the
   Gemini key path temporarily stubbed empty, and direct provider inference
   returned a valid Mark function-call object without executing it.
+- `computer_control` now exposes `computer_use` through the signed-in Codex CLI,
+  with screenshot input and strict JSON actions routed through Mark's existing
+  `screenact` dispatcher. A real Codex CLI synthetic-image loop planned one
+  click; its executor was mocked, so no native action was sent. The optional
+  Responses API backend is separately named and requires an OpenAI API key.
 - New-project builds can use the authenticated Codex CLI directly in a fresh
   project folder. Its command profile denies reads outside minimal runtime
   files, denies workspace escapes, and disables network. It does not install
@@ -146,9 +156,14 @@ app-server/SDK integration remains a later milestone.
   rotation acceptance still needs to occur in the restarted Thozha 3.0 app.
 - Thozha Android pairing is not proven end to end with the desktop gateway.
   Route mapping, security boundaries, and acceptance gates are documented in
-  `docs/THOZHA_3_ANDROID_COMPANION.md`; the task-engine adapter and pairing
-  authority primitives are implemented, while owner UI, HTTP routes, TLS
-  gateway, and physical-device acceptance remain open.
+  `docs/THOZHA_3_ANDROID_COMPANION.md`; pairing authority, durable task adapter,
+  default-off loopback transport, owner QR/approval UI, and scoped Codex
+  development jobs are implemented. Wi-Fi TLS and physical-device acceptance
+  remain open.
+- The Live API watchdog now arms on recognized mic transcripts and clears only
+  on assistant output or tool calls. An inbound transcript/keepalive no longer
+  cancels the timeout while Mark is waiting for its answer; focused classification
+  checks pass, but the live Gemini voice retry still needs app-restart acceptance.
 - Existing Atticus repositories do not provide the requested ghost cursor.
 - Native OS permissions are required; never bypass TCC, Accessibility, Screen
   Recording, UAC, MDM or application security prompts.

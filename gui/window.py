@@ -188,6 +188,8 @@ class MainWindow(QMainWindow):
         self._current_file: str | None = None
         self._remote_overlay: RemoteKeyOverlay | None = None
         self._customize_overlay: CustomizeOverlay | None = None
+        self._companion_runtime = None
+        self._companion_panel = None
 
         # Mark 58: the window's ground is painted (gui/look.HudRoot) and
         # every panel on it is transparent, so the whole window is one scene.
@@ -206,8 +208,6 @@ class MainWindow(QMainWindow):
 
         self._left_panel = self._build_left_panel()
         body.addWidget(self._left_panel, stretch=0)
-        if not LOOK.hud:
-            body.setAlignment(self._left_panel, Qt.AlignmentFlag.AlignTop)
 
         # Center column: HUD + resizable content panel via QSplitter
         self.hud = HudCanvas(face_path, _display)
@@ -463,6 +463,7 @@ class MainWindow(QMainWindow):
         self._review_sig.connect(self._show_review)
         self._cam_stop = threading.Event()
         self._ghost_cursor = GhostCursorOverlay(self)
+        self._ghost_cursor.mapping_failed.connect(self._on_pointer_mapping_failed)
 
         # Camera preview overlay (child of central widget, positioned in resizeEvent)
         self._cam_preview = _CameraPreview(self.centralWidget())
@@ -1320,20 +1321,33 @@ class MainWindow(QMainWindow):
                 if display.replace(".", "") == "JARVIS" else "Personal AI Assistant")
 
     def _fit_side_columns(self) -> None:
-        """Side columns grow with the window, within limits, so the centre keeps
-        the space a larger window was opened for."""
+        """Keep side rails readable while preserving a useful center at small sizes.
+
+        In the compact appearance the task rail used to stay at its content
+        size and leave most of the left side empty, cutting its scrollable task
+        list down to one row. Let it use a bounded share of the window height;
+        the task list then scrolls inside the rail instead of being clipped.
+        """
         W = self.width()
         compact = not LOOK.hud
         if hasattr(self, "_left_panel"):
-            self._left_panel.setFixedWidth(max(190, min(250, int(W * 0.19))))
-            self._left_panel.setMaximumHeight(320 if compact else 16777215)
+            if W < 900:
+                left_width = max(168, min(220, int(W * 0.21)))
+            else:
+                left_width = max(190, min(250, int(W * 0.19)))
+            self._left_panel.setFixedWidth(left_width)
+            self._left_panel.setSizePolicy(
+                QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding
+            )
+            self._left_panel.setMaximumHeight(
+                max(260, min(460, int(self.height() * 0.56))) if compact else 16777215
+            )
             if hasattr(self, "_body_layout"):
-                self._body_layout.setAlignment(
-                    self._left_panel,
-                    Qt.AlignmentFlag.AlignTop if compact else Qt.AlignmentFlag(0),
-                )
+                self._body_layout.setAlignment(self._left_panel, Qt.AlignmentFlag(0))
         if hasattr(self, "_right_panel"):
-            self._right_panel.setFixedWidth(max(290, min(400, int(W * 0.27))))
+            right_width = (max(248, min(330, int(W * 0.30))) if W < 900
+                           else max(290, min(400, int(W * 0.27))))
+            self._right_panel.setFixedWidth(right_width)
         # The network graph is the first thing to give up its space: below this
         # height the gauges and the task list need it more, and the rate itself
         # is still in STATUS.
@@ -1714,6 +1728,7 @@ class MainWindow(QMainWindow):
             return b
 
         _btn("◉  REMOTE CONTROL", self._open_remote, self._BTN_PRI)
+        _btn("▣  ANDROID COMPANION", self._open_companion)
         _btn("⊞  CREATE DESKTOP SHORTCUT", self._create_desktop_shortcut)
         self._autostart_btn = _btn("◉  AUTO-START: OFF", self._toggle_autostart)
         _btn("⚙  CUSTOMISE ASSISTANT", self._open_customize)
@@ -1998,6 +2013,13 @@ class MainWindow(QMainWindow):
         if overlay is not None:
             overlay.observe_dispatched(event)
 
+    def _on_pointer_mapping_failed(self, message: str) -> None:
+        """Make a hidden ghost cursor's mapping failure visible to the user."""
+        text = " ".join(str(message or "").split())[:200]
+        if not text:
+            text = "Ghost cursor could not be mapped to a display."
+        self._log.append_log("SYS: " + text)
+
     def _show_content(self, title: str, text: str):
         """Slot — runs on Qt main thread. Updates and shows the content panel."""
         import time as _time
@@ -2014,7 +2036,9 @@ class MainWindow(QMainWindow):
         self._content_display.moveCursor(
             self._content_display.textCursor().MoveOperation.Start
         )
-        self._reveal_below_hud(self._content_panel, 220)
+        available = self._center_split.height() or _DEFAULT_H
+        content_height = max(180, min(320, int(available * 0.42)))
+        self._reveal_below_hud(self._content_panel, content_height)
 
     # ── the coding agent, live ───────────────────────────────────────────────
     # The panel under the head shows a coding job while it runs: what was asked,
@@ -2608,6 +2632,55 @@ class MainWindow(QMainWindow):
         self._remote_overlay = ov
         self._log.append_log(f"SYS: Remote key generated — manual: {manual or url}")
 
+    def _open_companion(self):
+        """Open the opt-in, USB-only Android pairing controls."""
+        try:
+            from gui.companion_panel import CompanionPanel
+            panel = self._companion_panel
+            if panel is None:
+                panel = CompanionPanel(
+                    start_runtime=self._start_companion_runtime,
+                    stop_runtime=self._stop_companion_runtime,
+                    get_runtime=lambda: self._companion_runtime,
+                    parent=self.centralWidget(),
+                )
+                panel.dismissRequested.connect(panel.hide)
+                self._companion_panel = panel
+            self._show_popup(panel, 760, 600)
+            panel.refresh()
+        except Exception as exc:
+            self._log.append_log(f"SYS: Android companion unavailable ({type(exc).__name__}).")
+
+    def _start_companion_runtime(self):
+        if self._companion_runtime is not None:
+            return self._companion_runtime
+        from core.companion.runtime import start_companion_runtime
+        runtime = start_companion_runtime(enabled=True, host="127.0.0.1", port=8765)
+        if runtime is None:
+            raise RuntimeError("the loopback companion runtime did not start")
+        self._companion_runtime = runtime
+        host, port = runtime.server.address
+        self._log.append_log(
+            f"SYS: USB companion enabled on {host}:{port}; Wi-Fi access is off."
+        )
+        return runtime
+
+    def _stop_companion_runtime(self):
+        runtime, self._companion_runtime = self._companion_runtime, None
+        if runtime is not None:
+            runtime.close()
+            self._log.append_log("SYS: USB companion disabled; loopback listener closed.")
+
+    def closeEvent(self, event):
+        # Pairing is opt-in and process-scoped. Closing the desktop always
+        # closes the loopback listener; credentials remain revocable in the
+        # owner store for the next explicit enable.
+        try:
+            self._stop_companion_runtime()
+        except Exception as exc:
+            print(f"[Companion] shutdown failed ({type(exc).__name__})")
+        super().closeEvent(event)
+
     # ── Auto-start ──────────────────────────────────────────────────────────────
 
     def _check_autostart(self) -> bool:
@@ -3018,7 +3091,7 @@ class MainWindow(QMainWindow):
         self._show_popup(ov)
 
     # ── Pop-ups: one at a time, always inside the window ─────────────────────
-    _POPUP_TYPES = ("SetupOverlay", "CustomizeOverlay", "PluginManagerOverlay",
+    _POPUP_TYPES = ("SetupOverlay", "CustomizeOverlay", "PluginManagerOverlay", "CompanionPanel",
                     "AudioDeviceOverlay", "MemoryOverlay", "PluginSettingsOverlay",
                     "RemoteKeyOverlay", "ProvidersOverlay", "AppearanceOverlay")
 

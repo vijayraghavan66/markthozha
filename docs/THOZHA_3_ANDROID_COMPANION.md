@@ -4,11 +4,9 @@
 
 - Mark LVIII has a desktop-attached durable task engine in `core/tasks/` and
   desktop lifecycle binding in `core/tasks/desktop.py`.
-- Mark's current branch does not implement the companion routes
-  `/v1/jarvis/pair/*`, `/v1/jarvis/system/info`, `/v1/jarvis/tasks*`,
-  `/v1/jarvis/link/tasks*`, or `/v1/jarvis/local-gateway/*`. Its existing
-  `core/cloud.py` pairing flow is a separate cloud-client feature and is not a
-  substitute for a local Android gateway.
+- Mark's branch now implements USB-loopback routes for pairing, `/system/info`,
+  `/tasks`, and `/link/tasks`. The separate `/local-gateway/*` Wi-Fi/TLS routes
+  are still absent. Mark's `core/cloud.py` pairing flow remains unrelated.
 - The existing Thozha checkout contains a source-derived OpenAPI contract at
   `openapi/thozha-v1.yaml`; it is currently untracked in that checkout and was
   read only. That repository working tree remains untouched by this branch.
@@ -90,8 +88,25 @@ cover signature verification, expiry, owner approval, claim replay, revocation,
 protected persistence, and storage-unavailable failure. These tests use a
 temporary fake secret store and do not initialize credentials on this Mac.
 
-The HTTP route layer, owner-facing approval UI, local TLS gateway, and actual
-Android-device acceptance are not implemented. The source checkout's
+The composition root in `core/companion/runtime.py` starts the HTTP transport
+only with an explicit enable flag, passes the actual bound loopback port into
+the signed invitation, and provides owner operations for approvals and device
+revocation. The transport in `core/companion/http_server.py` is IPv4-loopback
+only, has a fixed route allowlist, rejects unknown fields/routes, caps JSON
+bodies at 8 KiB, and times out partial requests. Task IDs and progress events
+use the Android client's expected 32-hex ID and event fields. Runtime and HTTP
+contract tests use ephemeral ports and fake secrets; they do not create a
+listener in normal startup.
+
+The owner-facing QR, approve/reject, device revoke, and separate Development
+grant controls are implemented in Setup. Development scope uses a durable
+Codex CLI workspace queue: it writes only into a new project folder, has no
+network, installs no dependencies, runs no generated code, supports cancel,
+and marks interrupted builds for review. New builds require both an explicit
+per-device Development grant and Codex CLI sign-in; revoking that grant cancels
+queued/running jobs. An optional `conversation_id` is explicitly rejected
+because chat-context continuation is not implemented. The local Wi-Fi TLS
+gateway and actual Android-device acceptance remain open. The source checkout's
 untracked OpenAPI file and existing Thozha project were not modified. Android
 and Jarvis Link code remain unreused unless their ownership/license boundary
 is confirmed or the integration is independently implemented against the

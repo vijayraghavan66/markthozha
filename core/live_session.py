@@ -4,6 +4,24 @@ from __future__ import annotations
 import math
 
 
+def contains_assistant_output(response) -> bool:
+    """Whether a Live frame contains model output rather than inbound audio text.
+
+    Input-transcription and session-metadata frames prove the socket is alive,
+    but they do not prove the assistant answered the user's turn. The voice
+    watchdog must stay armed through those frames.
+    """
+    if getattr(response, "data", None):
+        return True
+    content = getattr(response, "server_content", None)
+    output = getattr(content, "output_transcription", None) if content is not None else None
+    if str(getattr(output, "text", "") or "").strip():
+        return True
+    tool_call = getattr(response, "tool_call", None)
+    calls = getattr(tool_call, "function_calls", None) if tool_call is not None else None
+    return bool(calls)
+
+
 def goaway_wait_seconds(message, *, default: float = 20.0,
                         maximum: float = 600.0) -> float:
     """Return the bounded delay before reconnecting on a Live GoAway message.

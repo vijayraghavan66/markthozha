@@ -6,6 +6,8 @@ import re
 import string
 import subprocess
 import sys
+import threading
+from contextlib import contextmanager
 
 if platform.system() == "Windows":
     _WIN_HIDE: dict = {"creationflags": subprocess.CREATE_NO_WINDOW}
@@ -43,6 +45,31 @@ def _base_dir() -> Path:
 _BASE         = _base_dir()
 _CONFIG_PATH  = _BASE / "config" / "api_keys.json"
 _MEMORY_PATH  = _BASE / "memory" / "long_term.json"
+
+
+@contextmanager
+def _user_interrupt_event(player):
+    """Bridge Mark's existing ESC/interrupt callback to a cancellable computer loop."""
+    event = threading.Event()
+    original = getattr(player, "on_interrupt", None) if player is not None else None
+    wrapper = None
+    if callable(original):
+        def wrapper():
+            event.set()
+            return original()
+        try:
+            player.on_interrupt = wrapper
+        except Exception:
+            wrapper = None
+    try:
+        yield event
+    finally:
+        if wrapper is not None:
+            try:
+                if getattr(player, "on_interrupt", None) is wrapper:
+                    player.on_interrupt = original
+            except Exception:
+                pass
 
 def _load_config() -> dict:
     try:
@@ -598,9 +625,27 @@ def computer_control(
         # core/outcome.is_problem().
         print(f"[ComputerControl] {action}")
 
-    print(f"[ComputerControl] ▶ {action}  {params}")
+    if action in ("computer_use", "openai_computer_use"):
+        # Do not duplicate the user's prompt or any screen-derived text in logs.
+        print(f"[ComputerControl] ▶ {action} [task redacted]")
+    else:
+        print(f"[ComputerControl] ▶ {action}  {params}")
 
     try:
+
+        if action == "computer_use":
+            from core.codex_computer_use import run_codex_cli_computer_use
+            goal = params.get("text") or params.get("description") or ""
+            with _user_interrupt_event(player) as cancel_event:
+                return run_codex_cli_computer_use(
+                    str(goal), player=player, cancel_event=cancel_event)
+
+        if action == "openai_computer_use":
+            from core.computer_use_openai import run_configured_computer_use
+            goal = params.get("text") or params.get("description") or ""
+            with _user_interrupt_event(player) as cancel_event:
+                return run_configured_computer_use(
+                    str(goal), player=player, cancel_event=cancel_event)
 
         if action == "type":
             return _type(params.get("text", ""))
@@ -710,7 +755,13 @@ TOOL = {
     "name": "computer_control",
     "description": (
         "Direct computer control: type, click, hotkeys, scroll, move mouse, "
-        "screenshots, find elements on screen, and CLOSE an application. "
+            "screenshots, find elements on screen, and CLOSE an application. "
+            "For an explicitly requested Codex CLI screenshot-driven visual session, call "
+            "action='computer_use' with the complete task in 'text'. It uses the "
+        "existing signed-in Codex CLI (no API key); screenshots are sent to the Codex "
+        "service. Mark dispatches returned actions through its single native screenact "
+        "dispatcher. For OpenAI Responses Computer Use via a "
+            "separate API key, use action='openai_computer_use'. "
         "Use action='close_app' with 'app_name' whenever the user asks to "
         "close, quit or exit a program - 'close Spotify', 'quit Chrome', "
         "'Ferme Steam', 'Schließ Word', 'Discord'u kapat' - in any language. "
@@ -735,7 +786,7 @@ TOOL = {
         "properties": {
             "action": {
                 "type": "STRING",
-                "description": "type | smart_type | click | double_click | right_click | hotkey | press | scroll | move | copy | paste | screenshot | wait | clear_field | focus_window | close_app | screen_find | screen_click | random_data | user_data"
+                "description": "type | smart_type | click | double_click | right_click | hotkey | press | scroll | move | copy | paste | screenshot | wait | clear_field | focus_window | close_app | screen_find | screen_click | random_data | user_data | computer_use (Codex CLI, no API key) | openai_computer_use (Responses API key required)"
             },
             "app_name": {
                 "type": "STRING",
@@ -755,7 +806,7 @@ TOOL = {
             },
             "text": {
                 "type": "STRING",
-                "description": "Text to type or paste"
+                "description": "For type/paste: text to enter. For computer_use/openai_computer_use: the complete user-authorized visual task. computer_use uses the signed-in Codex CLI; openai_computer_use uses the configured OpenAI API key."
             },
             "x": {
                 "type": "INTEGER",

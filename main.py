@@ -63,7 +63,7 @@ from memory.memory_manager import (
 # (screen_process, close_camera, save_memory, manage_monitor, shutdown_jarvis,
 # system_status).
 from core import inputlock, outcome
-from core.live_session import goaway_wait_seconds
+from core.live_session import contains_assistant_output, goaway_wait_seconds
 from core.action_loader import strip_meta
 from actions.screen_processor  import _capture_camera, _capture_screen
 from actions.system_monitor    import SystemMonitor, get_system_status
@@ -1116,7 +1116,7 @@ class JarvisLive:
             self._rx_deadline = time.monotonic() + _STALL_LIMIT
 
     def _clear_stall(self) -> None:
-        """The server spoke, so the return path is alive."""
+        """Assistant output arrived, so this request has received a response."""
         self._rx_deadline = None
 
     async def _watch_stall(self) -> None:
@@ -2005,11 +2005,13 @@ class JarvisLive:
         try:
             while True:
                 async for response in self.session.receive():
-                    # Anything at all from the server proves the return path is
-                    # alive, so the stall clock stops here rather than in any of
-                    # the branches below — a tool call, a transcript or a bare
-                    # keepalive all count.
-                    self._clear_stall()
+                    # Only assistant output/tool calls satisfy the answer
+                    # watchdog. Input transcription, resumption metadata and
+                    # keepalives show the socket is alive but do not answer the
+                    # user's request.
+                    _assistant_output = contains_assistant_output(response)
+                    if _assistant_output:
+                        self._clear_stall()
 
                     # Live API connection rotations arrive before the socket is
                     # terminated. Schedule the resume while there is still time
@@ -2077,10 +2079,19 @@ class JarvisLive:
                                 # exchange finish before rotating the socket.
                                 if self._turn_done_event:
                                     self._turn_done_event.clear()
+                                if not _assistant_output:
+                                    self._arm_stall()
                                 in_buf.append(txt)
                                 self._last_user_speech = time.monotonic()
 
                         if sc.turn_complete:
+                            if (in_buf and not out_buf and not _assistant_output
+                                    and not getattr(response, "tool_call", None)):
+                                # Some Live model revisions emit the complete
+                                # input transcript only with turn_complete.
+                                # Keep a deadline for the reply that should
+                                # follow it, even if no assistant frame arrived.
+                                self._arm_stall()
                             if self._turn_done_event:
                                 self._turn_done_event.set()
 
@@ -2135,6 +2146,7 @@ class JarvisLive:
                                 self._keep_task(asyncio.create_task(_cam_close()))
 
                     if response.tool_call:
+                        self._clear_stall()
                         fn_responses = []
                         for fc in response.tool_call.function_calls:
                             print(f"[JARVIS] 📞 {fc.name}")
@@ -2143,6 +2155,7 @@ class JarvisLive:
                         await self.session.send_tool_response(
                             function_responses=fn_responses
                         )
+                        self._arm_stall()
                         await self._flush_pending_vision()
         except Exception as e:
             print(f"[JARVIS] ❌ Recv: {e}")

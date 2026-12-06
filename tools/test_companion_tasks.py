@@ -90,6 +90,25 @@ class CompanionTaskAdapterTests(unittest.TestCase):
         with self.assertRaises(CompanionTaskError):
             self.adapter.submit("not-a-device", "request-key-000007", "Research something")
 
+    def test_progress_projection_matches_android_task_event_fields(self):
+        task = {
+            "id": "mark-internal-id",
+            "status": "running",
+            "title": "Research something",
+            "created": 1_800_000_000,
+            "events": [{"t": 1_800_000_001, "kind": "progress", "text": "Reading the source page."}],
+            "companion_request": {"device_id": DEVICE_A, "idempotency_key": "request-key-000009"},
+            "report": "/private/local/report.md",
+        }
+        projected = self.adapter._public_task(task)
+        event = projected["events"][0]
+        self.assertEqual(event["event_type"], "progress")
+        self.assertIn("created_at", event)
+        self.assertEqual(event["payload"]["step"], "Reading the source page.")
+        self.assertEqual(event["message"], "Reading the source page.")
+        self.assertRegex(projected["id"], r"^[0-9a-f]{32}$")
+        self.assertNotIn("mark-internal-id", repr(projected))
+
 
 if __name__ == "__main__":
     unittest.main()

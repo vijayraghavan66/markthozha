@@ -9,6 +9,7 @@ not include native desktop control.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import os
 import re
 import sqlite3
@@ -124,28 +125,39 @@ class CompanionTaskAdapter:
         return None
 
     @staticmethod
-    def _public_task(task: dict | None) -> dict | None:
+    def _external_task_id(task: dict) -> str:
+        metadata = task.get("companion_request")
+        if not isinstance(metadata, dict):
+            return ""
+        device = str(metadata.get("device_id") or "")
+        key = str(metadata.get("idempotency_key") or "")
+        material = f"companion-task-v1\n{device}\n{key}".encode("utf-8")
+        return hashlib.sha256(material).hexdigest()[:32]
+
+    @staticmethod
+    def _public_task(task: dict | None, *, idempotent_replay: bool | None = None) -> dict | None:
         """Project only companion-safe fields; never return storage paths/metadata."""
         if not task:
             return None
         events = []
-        for event in task.get("events") or []:
+        for seq, event in enumerate(task.get("events") or [], 1):
             if not isinstance(event, dict) or event.get("kind") != "progress":
                 continue
             try:
                 timestamp = datetime.fromtimestamp(float(event.get("t") or 0), timezone.utc).isoformat()
             except (TypeError, ValueError, OSError, OverflowError):
                 timestamp = ""
-            events.append({"at": timestamp, "kind": "progress",
-                           "text": str(event.get("text") or "")[:500]})
+            text = str(event.get("text") or "")[:500]
+            events.append({"seq": seq, "event_type": "progress", "created_at": timestamp,
+                           "message": text, "payload": {"step": text}})
         events = events[-50:]
         try:
             created = datetime.fromtimestamp(float(task.get("created") or 0), timezone.utc).isoformat()
         except (TypeError, ValueError, OSError, OverflowError):
             created = ""
-        current = events[-1]["text"] if events else ""
-        return {
-            "id": str(task.get("id") or ""),
+        current = events[-1]["message"] if events else ""
+        projected = {
+            "id": CompanionTaskAdapter._external_task_id(task),
             "state": str(task.get("status") or "unknown"),
             "title": str(task.get("title") or "")[:70],
             "current_step": current,
@@ -154,6 +166,9 @@ class CompanionTaskAdapter:
             "report_available": bool(task.get("report")),
             "events": events,
         }
+        if idempotent_replay is not None:
+            projected["idempotent_replay"] = bool(idempotent_replay)
+        return projected
 
     def submit(self, device_id: str, idempotency_key: str, objective: str,
                agent: str = "general") -> dict:
@@ -188,7 +203,7 @@ class CompanionTaskAdapter:
                         db.execute("COMMIT")
                         raise CompanionTaskExpired("the original task has expired from local history")
                     db.execute("COMMIT")
-                    return self._public_task(task)
+                    return self._public_task(task, idempotent_replay=True)
                 recovered = self._find_task(device, key, request_hash)
                 if recovered:
                     db.execute(
@@ -197,7 +212,7 @@ class CompanionTaskAdapter:
                         (recovered["id"], recovered.get("status", "queued"), now, device, key),
                     )
                     db.execute("COMMIT")
-                    return self._public_task(recovered)
+                    return self._public_task(recovered, idempotent_replay=True)
                 if state == "pending" and now - float(created_at) < _PENDING_RECOVERY_SECONDS:
                     db.execute("COMMIT")
                     raise CompanionTaskPending("the identical task submission is still being committed")
@@ -246,7 +261,7 @@ class CompanionTaskAdapter:
                 "WHERE device_id=? AND idempotency_key=? AND request_sha256=?",
                 (task["id"], task.get("status", "queued"), time.time(), device, key, request_hash),
             )
-        return self._public_task(task)
+        return self._public_task(task, idempotent_replay=False)
 
     def get(self, device_id: str, idempotency_key: str) -> dict | None:
         device = str(device_id or "").strip().lower()
@@ -274,11 +289,37 @@ class CompanionTaskAdapter:
         return None
 
     def cancel(self, device_id: str, idempotency_key: str) -> dict | None:
-        task = self.get(device_id, idempotency_key)
-        if task is None:
+        public = self.get(device_id, idempotency_key)
+        if public is None:
             return None
-        self.engine.cancel(task["id"], finish=False)
-        return self._public_task(self.engine.get(task["id"]))
+        device = str(device_id or "").strip().lower()
+        key = str(idempotency_key or "").strip()
+        with self._connection() as db:
+            row = db.execute(
+                "SELECT task_id FROM companion_requests WHERE device_id=? AND idempotency_key=?",
+                (device, key),
+            ).fetchone()
+        internal_id = row[0] if row else ""
+        if not internal_id:
+            internal = self._find_task(device, key)
+            internal_id = str(internal.get("id") or "") if internal else ""
+        if not internal_id:
+            return public
+        self.engine.cancel(internal_id, finish=False)
+        return self._public_task(self.engine.get(internal_id))
+
+    def get_task(self, device_id: str, task_id: str) -> dict | None:
+        device = str(device_id or "").strip().lower()
+        tid = str(task_id or "").strip().lower()
+        if not _DEVICE_ID.fullmatch(device) or not re.fullmatch(r"[0-9a-f]{32}", tid):
+            raise CompanionTaskError("the paired device or task identity is invalid")
+        for task in self.engine.store.all():
+            metadata = task.get("companion_request")
+            if not isinstance(metadata, dict) or metadata.get("device_id") != device:
+                continue
+            if hmac.compare_digest(self._external_task_id(task), tid):
+                return self._public_task(task)
+        return None
 
     def list(self, device_id: str, *, state: str = "active", limit: int = 100) -> list[dict]:
         device = str(device_id or "").strip().lower()

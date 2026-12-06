@@ -66,7 +66,7 @@ class CompanionPairingTests(unittest.TestCase):
         return base64.b64encode(signature).decode("ascii")
 
     def _pending(self, name="Pixel 9"):
-        invitation = self.authority.create_invitation()
+        invitation = self.authority.create_invitation("http://127.0.0.1:8765")
         signed_fields = {k: v for k, v in invitation.items() if k != "server_signature"}
         public_key = serialization.load_der_public_key(
             base64.b64decode(invitation["server_public_key"]))
@@ -135,7 +135,7 @@ class CompanionPairingTests(unittest.TestCase):
             )
 
     def test_expiry_invalid_proofs_and_device_names_fail_closed(self):
-        invitation = self.authority.create_invitation()
+        invitation = self.authority.create_invitation("http://127.0.0.1:8765")
         self.clock.value += 601
         with self.assertRaises(PairingError):
             self.authority.complete_pairing(
@@ -149,7 +149,7 @@ class CompanionPairingTests(unittest.TestCase):
             self.authority.create_invitation("http://127.0.0.1:8000/path")
 
         self.clock.value += 1
-        invitation = self.authority.create_invitation()
+        invitation = self.authority.create_invitation("http://127.0.0.1:8765")
         with self.assertRaises(PairingError):
             self.authority.complete_pairing(
                 invitation["invitation_id"], "Pixel\nInjected", self.phone_b64,
@@ -168,7 +168,7 @@ class CompanionPairingTests(unittest.TestCase):
         self.assertEqual(identity_path.stat().st_mode & 0o777, 0o600)
         restarted = PairingAuthority(self.root, secret_store=self.secrets, clock=self.clock)
         self.assertEqual(restarted.fingerprint, self.authority.fingerprint)
-        invitation = restarted.create_invitation()
+        invitation = restarted.create_invitation("http://127.0.0.1:8765")
         self.assertEqual(invitation["server_fingerprint"], self.authority.fingerprint)
 
     def test_pairing_fails_if_os_backed_secret_storage_is_unavailable(self):
