@@ -131,6 +131,10 @@ app-server/SDK integration remains a later milestone.
   restrictive CSP, no directory listings, no hidden files/symlinks, and
   read-only HTTP methods. A real generated single-file portfolio was rendered
   in the in-app browser; its Projects navigation anchor was clicked and verified.
+- Mark's existing background-task engine is attached by the desktop startup
+  path. A disposable recovery check confirmed that an interrupted running task
+  reloads its saved turns, returns to the queue, completes, and writes a report.
+  This test used a stub response and did not contact a model provider.
 - Thozha Android pairing is not proven end to end with the desktop gateway.
 - Existing Atticus repositories do not provide the requested ghost cursor.
 - Native OS permissions are required; never bypass TCC, Accessibility, Screen
