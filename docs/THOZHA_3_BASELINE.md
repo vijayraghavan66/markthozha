@@ -24,6 +24,10 @@
   executable path, and OS-required temporary/process variables. Gemini, hosted
   provider, proxy, and cloud credential environment variables are not passed
   through from Mark.
+- Explicit Codex provider selection now remains eligible when no Gemini key is
+  present. The core fallback router returned a genuine text reply with the
+  Gemini key path temporarily stubbed empty, and direct provider inference
+  returned a valid Mark function-call object without executing it.
 - New-project builds can use the authenticated Codex CLI directly in a fresh
   project folder. Its command profile denies reads outside minimal runtime
   files, denies workspace escapes, and disables network. It does not install

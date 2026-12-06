@@ -763,10 +763,14 @@ def call(contents, tier: str = FAST, config=None,
         # A provider does not need a Gemini key. Before this, a missing key
         # meant every one-shot call in the app failed — which is exactly the
         # situation somebody configuring another provider is trying to leave.
-        if not rungs:
+        # Include a provider selected for this particular job as well as the
+        # configured sidecar; otherwise `provider="codex_cli"` was present in
+        # the ladder above but got discarded by this key check.
+        provider_only = tuple(m for m in ladder if str(m).startswith(PROVIDER_PREFIX))
+        if not provider_only:
             print("[Gemini] no Gemini API key is configured")
             return None
-        ladder = rungs
+        ladder = provider_only
 
     # A recording can only be read by the REST models. Dropping the two rungs
     # that cannot take one is not a fallback — it is declining to make a request
