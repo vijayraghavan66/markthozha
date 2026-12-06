@@ -79,7 +79,19 @@ Five focused tests cover duplicate and concurrent submissions, restart
 recovery, ownership, cancellation, bounds, and redaction. These checks use
 temporary directories and do not call a model or open a network listener.
 
-Pairing and the gateway transport are not implemented. The source checkout's
+The pairing authority is implemented in `core/companion/pairing.py`. It
+creates a P-256 host key protected by `core.secretstore`, signs the Android
+v1 invitation payload, verifies a phone's P-256 challenge proof, exposes only
+pending-device metadata for owner review, requires an explicit approval before
+issuing a claim challenge, and issues a revocable 90-day token only after the
+phone signs that challenge. Token hashes are used for authentication; the
+retryable claim token is stored only in protected form. Five isolated tests
+cover signature verification, expiry, owner approval, claim replay, revocation,
+protected persistence, and storage-unavailable failure. These tests use a
+temporary fake secret store and do not initialize credentials on this Mac.
+
+The HTTP route layer, owner-facing approval UI, local TLS gateway, and actual
+Android-device acceptance are not implemented. The source checkout's
 untracked OpenAPI file and existing Thozha project were not modified. Android
 and Jarvis Link code remain unreused unless their ownership/license boundary
 is confirmed or the integration is independently implemented against the
