@@ -63,6 +63,38 @@ class Support:
                 and self.can_focus_windows)
 
 
+def macos_permissions() -> dict[str, bool | None]:
+    """Read the current process' macOS TCC permissions without prompting.
+
+    ``True`` and ``False`` are authoritative results from Apple's preflight
+    APIs. ``None`` means that the API could not be loaded or called, so the
+    permission is unknown. This function never calls a request/prompt API.
+    """
+    result: dict[str, bool | None] = {
+        "accessibility": None,
+        "screen_recording": None,
+    }
+    if platform.system() != "Darwin":
+        return result
+
+    try:
+        import ApplicationServices as AS
+        check = getattr(AS, "AXIsProcessTrusted", None)
+        if callable(check):
+            result["accessibility"] = bool(check())
+    except Exception:
+        pass
+
+    try:
+        import Quartz
+        check = getattr(Quartz, "CGPreflightScreenCaptureAccess", None)
+        if callable(check):
+            result["screen_recording"] = bool(check())
+    except Exception:
+        pass
+    return result
+
+
 def _linux_session() -> str:
     """'wayland', 'x11', or '' when there is no graphical session at all."""
     session = (os.environ.get("XDG_SESSION_TYPE") or "").strip().lower()
@@ -91,16 +123,34 @@ def detect() -> Support:
 
     if system == "Darwin":
         support = Support(os_name="macOS")
-        # There is no reliable way to READ the Accessibility permission without
-        # a native extension, so this cannot be a hard answer — it is a warning
-        # attached to the thing people actually get wrong.
-        support.notes.append(
-            "macOS asks for two permissions before an assistant can drive the "
-            "computer: Accessibility (to type and click) and Screen Recording "
-            "(to see the screen), both under System Settings > Privacy & "
-            "Security. Until they are granted, those actions appear to succeed "
-            "and do nothing."
-        )
+        permissions = macos_permissions()
+        if permissions["accessibility"] is False:
+            support.can_control_input = False
+            support.notes.append(
+                "macOS Accessibility permission is denied for this app. Enable "
+                "it in System Settings > Privacy & Security > Accessibility, "
+                "then restart the app."
+            )
+        elif permissions["accessibility"] is None:
+            support.notes.append(
+                "macOS Accessibility permission could not be checked because "
+                "the native preflight API is unavailable; input permission is "
+                "unknown."
+            )
+
+        if permissions["screen_recording"] is False:
+            support.can_capture_screen = False
+            support.notes.append(
+                "macOS Screen Recording permission is denied for this app. "
+                "Enable it in System Settings > Privacy & Security > Screen "
+                "Recording, then restart the app."
+            )
+        elif permissions["screen_recording"] is None:
+            support.notes.append(
+                "macOS Screen Recording permission could not be checked "
+                "because the native preflight API is unavailable; capture "
+                "permission is unknown."
+            )
         return support
 
     # ── Linux ────────────────────────────────────────────────────────────────

@@ -30,8 +30,12 @@ executes the returned actions. This option is not selected automatically.
 ## Runtime requirements and limits
 
 - The Thozha 3.0 process needs the macOS Screen Recording permission to capture
-  the display and Accessibility permission for native input. The app reports
-  mapping failures in the activity log.
+  the display and Accessibility permission for native input. Startup diagnostics
+  use Apple's read-only `CGPreflightScreenCaptureAccess` and
+  `AXIsProcessTrusted` checks. A denied permission blocks the corresponding
+  capture or input action with a direct System Settings path; permission checks
+  never request access or display a prompt. If a preflight API is unavailable,
+  the permission is reported as unknown and normal platform behavior is kept.
 - Both paths use Mark's existing `screenact` dispatcher and report the result
   as a requested action; the application must still verify the visible result.
 - Do not place API keys in the prompt. Codex CLI sign-in and the OpenAI API key

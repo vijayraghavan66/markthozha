@@ -1725,7 +1725,7 @@ def capabilities() -> dict:
         "mac": ("ax", _HAS_PYOBJC, "pyobjc-framework-ApplicationServices"),
         "linux": ("atspi", _HAS_ATSPI, "pyatspi"),
     }[_OS]
-    return {
+    result = {
         "os": _OS,
         "accessibility_backend": backend[0],
         "accessibility_available": backend[1],
@@ -1733,6 +1733,12 @@ def capabilities() -> dict:
         "ocr_available": _HAS_OCR,
         "capture_available": _HAS_MSS and _HAS_PIL,
     }
+    if _OS == "mac":
+        from core.platform_support import macos_permissions
+        permissions = macos_permissions()
+        result["accessibility_permission"] = permissions["accessibility"]
+        result["screen_recording_permission"] = permissions["screen_recording"]
+    return result
 
 
 def scale_factor() -> float:
@@ -1806,6 +1812,16 @@ def capture(monitor: Optional[dict] = None) -> tuple[Any, dict, float]:
     click. It is read off the capture itself, so it is right on a Retina panel,
     on a 150% Windows display and on a plain monitor without knowing which.
     """
+    if _OS == "mac":
+        # This is a read-only TCC preflight. Never request permission here:
+        # capture can run inside an agent/OCR loop and must not summon a prompt.
+        from core.platform_support import macos_permissions
+        if macos_permissions()["screen_recording"] is False:
+            raise PermissionError(
+                "macOS Screen Recording permission is denied for this app; "
+                "enable it in System Settings > Privacy & Security > Screen "
+                "Recording, then restart the app"
+            )
     import PIL.Image
 
     monitor = dict(monitor or monitor_rect())

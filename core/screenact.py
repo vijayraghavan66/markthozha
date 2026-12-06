@@ -207,7 +207,10 @@ def _permitted() -> tuple[bool, str]:
         return True, ""
     if getattr(_support, "can_control_input", True):
         return True, ""
-    notes = "; ".join(getattr(_support, "notes", []) or [])
+    notes = getattr(_support, "notes", []) or []
+    if getattr(_support, "os_name", "") == "macOS":
+        notes = [line for line in notes if "Accessibility permission" in line]
+    notes = "; ".join(notes)
     return False, (notes or "this session does not permit programs to drive "
                             "the keyboard and mouse")
 
