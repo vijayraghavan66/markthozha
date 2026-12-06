@@ -139,6 +139,11 @@ app-server/SDK integration remains a later milestone.
   path. A disposable recovery check confirmed that an interrupted running task
   reloads its saved turns, returns to the queue, completes, and writes a report.
   This test used a stub response and did not contact a model provider.
+- The Gemini Live receive loop now watches for `GoAway`, waits for an active
+  turn to complete when the server's time budget allows, then reconnects with
+  the latest resumable handle. Timing parsing and the watcher turn-wait behavior
+  are unit-tested; live server
+  rotation acceptance still needs to occur in the restarted Thozha 3.0 app.
 - Thozha Android pairing is not proven end to end with the desktop gateway.
 - Existing Atticus repositories do not provide the requested ghost cursor.
 - Native OS permissions are required; never bypass TCC, Accessibility, Screen

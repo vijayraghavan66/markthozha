@@ -63,6 +63,7 @@ from memory.memory_manager import (
 # (screen_process, close_camera, save_memory, manage_monitor, shutdown_jarvis,
 # system_status).
 from core import inputlock, outcome
+from core.live_session import goaway_wait_seconds
 from core.action_loader import strip_meta
 from actions.screen_processor  import _capture_camera, _capture_screen
 from actions.system_monitor    import SystemMonitor, get_system_status
@@ -665,6 +666,9 @@ class JarvisLive:
         # "yesterday we talked about…" line silently disappears.
         self._resume_handle: str | None = None
         self._turn_done_event: asyncio.Event | None = None
+        self._goaway_event: asyncio.Event | None = None
+        self._goaway_seconds = 20.0
+        self._goaway_pending = False
         self._dashboard     = None
         self._briefing_sent    = False          # morning briefing fires once per process
         self._sys_monitor      = SystemMonitor()  # persistent cooldown state
@@ -1134,6 +1138,32 @@ class JarvisLive:
             self.request_reconnect(keep_context=True, reason="no response")
             return          # this session is going away; the new one gets its own watcher
 
+    async def _watch_goaway(self) -> None:
+        """Reconnect before the Live API closes a rotating connection.
+
+        When a user turn is in flight, give it time to finish while keeping a
+        short margin before the server's deadline. Idle sessions reconnect
+        immediately using the most recent resumable handle.
+        """
+        event = self._goaway_event
+        if event is None:
+            return
+        await event.wait()
+        remaining = max(0.0, float(self._goaway_seconds))
+        turn_done = self._turn_done_event
+        if turn_done is not None and not turn_done.is_set():
+            margin = min(8.0, remaining * 0.2)
+            wait_for_turn = max(0.0, remaining - margin)
+            if wait_for_turn:
+                try:
+                    await asyncio.wait_for(turn_done.wait(), timeout=wait_for_turn)
+                except asyncio.TimeoutError:
+                    pass
+        self.ui.write_log(
+            "SYS: Gemini is rotating the live connection — reconnecting with context."
+        )
+        self.request_reconnect(keep_context=True, reason="server connection rotation")
+
     def request_reconnect(self, keep_context: bool = True, reason: str = ""):
         """Thread-safe: ask the run loop to tear down and rebuild the Live
         session. Called from the Qt thread. No-op until the async loop and
@@ -1494,14 +1524,8 @@ class JarvisLive:
             # that carries neither comes back as the same object, so what
             # Gemini receives is unchanged from the previous release.
             tools=[{"function_declarations": strip_meta(_all_decls)}],
-            # Asks the server to issue session-resumption handles. Enabled but
-            # NOT yet used: no handle is captured from the resumption update and
-            # none is passed back here, so a reconnect starts a fresh session
-            # rather than continuing the old one. Left on because the handles
-            # cost nothing and are the prerequisite for doing it properly.
-            # Hand back the handle captured from the last session_resumption
-            # update. `handle=None` is exactly the old behaviour (ask for
-            # handles, start fresh), so the first connect of a run is unchanged.
+            # Ask for resumable handles and pass the latest valid one back on
+            # reconnect. `handle=None` starts a fresh session on first launch.
             session_resumption=types.SessionResumptionConfig(
                 handle=self._resume_handle
             ),
@@ -1987,6 +2011,17 @@ class JarvisLive:
                     # keepalive all count.
                     self._clear_stall()
 
+                    # Live API connection rotations arrive before the socket is
+                    # terminated. Schedule the resume while there is still time
+                    # to use the latest resumable handle rather than waiting for
+                    # a hard close and risking a context reset.
+                    _goaway = getattr(response, "go_away", None)
+                    if (_goaway is not None and self._goaway_event is not None
+                            and not self._goaway_pending):
+                        self._goaway_pending = True
+                        self._goaway_seconds = goaway_wait_seconds(_goaway)
+                        self._goaway_event.set()
+
                     # ── Session resumption ───────────────────────────────────
                     # The server sends this periodically. `resumable` goes false
                     # while a turn is mid-flight — replaying a handle from that
@@ -2036,6 +2071,12 @@ class JarvisLive:
                         if sc.input_transcription and sc.input_transcription.text:
                             txt = _clean_transcript(sc.input_transcription.text)
                             if txt:
+                                # A new spoken turn may arrive while a previous
+                                # turn's completion event is still set. Mark the
+                                # session busy so a GoAway watcher lets this
+                                # exchange finish before rotating the socket.
+                                if self._turn_done_event:
+                                    self._turn_done_event.clear()
                                 in_buf.append(txt)
                                 self._last_user_speech = time.monotonic()
 
@@ -2817,6 +2858,9 @@ class JarvisLive:
                     self.audio_in_queue   = asyncio.Queue()
                     self.out_queue        = asyncio.Queue(maxsize=200)
                     self._turn_done_event = asyncio.Event()
+                    self._goaway_event    = asyncio.Event()
+                    self._goaway_pending  = False
+                    self._goaway_seconds = 20.0
                     self._rx_deadline     = None
 
                     # Reset transient state that must not carry over from a previous session
@@ -2890,6 +2934,7 @@ class JarvisLive:
                     self._reconnect_event.clear()  # ignore requests from before this session
                     tg.create_task(self._watch_reconnect())
                     tg.create_task(self._watch_stall())
+                    tg.create_task(self._watch_goaway())
                     tg.create_task(self._send_realtime())
                     tg.create_task(self._listen_audio())
                     tg.create_task(self._receive_audio())
