@@ -145,6 +145,8 @@ app-server/SDK integration remains a later milestone.
   are unit-tested; live server
   rotation acceptance still needs to occur in the restarted Thozha 3.0 app.
 - Thozha Android pairing is not proven end to end with the desktop gateway.
+  Route mapping, security boundaries, and acceptance gates are documented in
+  `docs/THOZHA_3_ANDROID_COMPANION.md`; gateway implementation remains open.
 - Existing Atticus repositories do not provide the requested ghost cursor.
 - Native OS permissions are required; never bypass TCC, Accessibility, Screen
   Recording, UAC, MDM or application security prompts.
