@@ -40,6 +40,14 @@ class NoModel(RuntimeError):
 _NETWORK_HINTS = ("connecterror", "connection", "timed out", "timeout", "getaddrinfo",
                   "temporarily", "network", "unreachable", "reset by peer")
 
+# Background tasks produce much larger prompts than a foreground turn: they
+# carry role instructions, artifact schemas, child-task tools, and accumulated
+# checkpoints. A 120-second cap caused the first general coordinator request to
+# expire even though the same signed-in Codex CLI successfully completed a
+# portfolio build in 184 seconds. Keep short live chat turns fast while giving
+# this durable worker enough room for one complex planning pass.
+_PROVIDER_TASK_TIMEOUT_SECONDS = 240
+
 
 def _is_network(msg: str) -> bool:
     low = msg.lower()
@@ -131,7 +139,8 @@ def _ask_provider(model: str, system: str, turns: list, decls) -> dict:
     pid = model[len(gemini.PROVIDER_PREFIX):]
     llm = registry.build(pid, get_provider_config(pid))
     text, calls = llm.complete(to_openai(turns, system),
-                               tools=schema.to_openai(decls) if decls else None, timeout=120)
+                               tools=schema.to_openai(decls) if decls else None,
+                               timeout=_PROVIDER_TASK_TIMEOUT_SECONDS)
     return {"text": (text or "").strip(),
             "calls": [{"id": c.id or f"call_{i}", "name": c.name, "args": dict(c.args or {}), "sig": ""}
                       for i, c in enumerate(calls or [])]}
