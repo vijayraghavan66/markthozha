@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import importlib.util
 import tempfile
 import unittest
 from http.server import ThreadingHTTPServer
@@ -45,7 +46,7 @@ class BrowserAcceptanceTests(unittest.TestCase):
                 thread.join(timeout=1)
 
     def test_playwright_absence_is_reported_as_unverified(self):
-        if __import__("importlib").util.find_spec("playwright"):
+        if importlib.util.find_spec("playwright"):
             self.skipTest("Playwright is installed in this test environment")
 
         with tempfile.TemporaryDirectory() as temp:
@@ -57,7 +58,7 @@ class BrowserAcceptanceTests(unittest.TestCase):
         self.assertFalse(result.passed)
         self.assertIn("unverified", result.summary)
 
-    @unittest.skipUnless(__import__("importlib").util.find_spec("playwright"),
+    @unittest.skipUnless(importlib.util.find_spec("playwright"),
                          "Playwright is optional in the test environment")
     def test_real_browser_checks_navigation_interaction_forms_and_viewports(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -98,7 +99,7 @@ class BrowserAcceptanceTests(unittest.TestCase):
             self.assertEqual(report["status"], "passed")
             self.assertTrue(report["limitations"])
 
-    @unittest.skipUnless(__import__("importlib").util.find_spec("playwright"),
+    @unittest.skipUnless(importlib.util.find_spec("playwright"),
                          "Playwright is optional in the test environment")
     def test_runtime_errors_broken_links_and_mobile_overflow_fail(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -115,7 +116,7 @@ class BrowserAcceptanceTests(unittest.TestCase):
             self.assertTrue(result.checks["internal_links"])
             self.assertGreater(result.checks["responsive"]["mobile"]["scrollWidth"], 360)
 
-    @unittest.skipUnless(__import__("importlib").util.find_spec("playwright"),
+    @unittest.skipUnless(importlib.util.find_spec("playwright"),
                          "Playwright is optional in the test environment")
     def test_file_scheme_navigation_cannot_replace_preview_with_host_content(self):
         with tempfile.TemporaryDirectory() as temp:
