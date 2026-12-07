@@ -212,29 +212,33 @@ def _keyboard_fallback_enabled() -> bool:
 def _type(text: str, interval: float = 0.03) -> str:
     if not _keyboard_fallback_enabled():
         return "Typing refused: keyboard injection is off; enable Keyboard Fallback in Controls."
-    _require_pyautogui()
-    time.sleep(0.3)
-    pyautogui.typewrite(text, interval=interval)
-    return f"Typed: {text[:60]}{'…' if len(text) > 60 else ''}"
+    from core import screenact
+    act = screenact.type_text(str(text))
+    return f"Typed {len(str(text))} characters." if act.ok else f"Typing refused: {act.error}"
 
 
 def _smart_type(text: str, clear_first: bool = True) -> str:
     if not _keyboard_fallback_enabled():
         return "Typing refused: keyboard injection is off; enable Keyboard Fallback in Controls."
-    _require_pyautogui()
+    from core import screenact
     if clear_first:
-        _clear_field()
-        time.sleep(0.1)
+        cleared = screenact.press("command+a" if _get_os() == "mac" else "ctrl+a")
+        if not cleared.ok:
+            return f"Smart typing refused: {cleared.error}"
+        deleted = screenact.press("delete")
+        if not deleted.ok:
+            return f"Smart typing refused: {deleted.error}"
 
     if len(text) > 20 and _require_pyperclip():
         pyperclip.copy(text)
-        time.sleep(0.1)
         paste_key = "command" if _get_os() == "mac" else "ctrl"
-        pyautogui.hotkey(paste_key, "v")
-        return f"Smart-typed (clipboard): {text[:60]}{'…' if len(text) > 60 else ''}"
+        pasted = screenact.press(f"{paste_key}+v")
+        if not pasted.ok:
+            return f"Smart typing refused: {pasted.error}"
+        return f"Smart-typed {len(str(text))} characters using the clipboard."
 
-    pyautogui.typewrite(text, interval=0.04)
-    return f"Smart-typed: {text[:60]}{'…' if len(text) > 60 else ''}"
+    act = screenact.type_text(str(text))
+    return f"Smart-typed {len(str(text))} characters." if act.ok else f"Smart typing refused: {act.error}"
 
 
 def _pointer_observer(player):
@@ -274,16 +278,20 @@ def _click(x=None, y=None, button: str = "left", clicks: int = 1,
 def _hotkey(*keys) -> str:
     if not _keyboard_fallback_enabled():
         return "Hotkey refused: keyboard injection is off; enable Keyboard Fallback in Controls."
-    _require_pyautogui()
-    pyautogui.hotkey(*keys)
+    from core import screenact
+    act = screenact.press("+".join(str(k) for k in keys))
+    if not act.ok:
+        return f"Hotkey refused: {act.error}"
     return f"Hotkey: {'+'.join(keys)}"
 
 
 def _press(key: str) -> str:
     if not _keyboard_fallback_enabled():
         return "Key press refused: keyboard injection is off; enable Keyboard Fallback in Controls."
-    _require_pyautogui()
-    pyautogui.press(key)
+    from core import screenact
+    act = screenact.press(str(key))
+    if not act.ok:
+        return f"Key press refused: {act.error}"
     return f"Pressed: {key}"
 
 
@@ -336,10 +344,12 @@ def _clipboard_paste(text: str) -> str:
     if _require_pyperclip():
         pyperclip.copy(text)
         time.sleep(0.1)
-        _require_pyautogui()
         paste_key = "command" if _get_os() == "mac" else "ctrl"
-        pyautogui.hotkey(paste_key, "v")
-        return f"Pasted: {text[:60]}{'…' if len(text) > 60 else ''}"
+        from core import screenact
+        act = screenact.press(f"{paste_key}+v")
+        if not act.ok:
+            return f"Paste refused: {act.error}"
+        return f"Pasted {len(str(text))} characters."
     return "pyperclip not available"
 
 
@@ -354,11 +364,14 @@ def _screenshot(save_path: str | None = None) -> str:
 def _clear_field() -> str:
     if not _keyboard_fallback_enabled():
         return "Clear refused: keyboard injection is off; enable Keyboard Fallback in Controls."
-    _require_pyautogui()
     select_key = "command" if _get_os() == "mac" else "ctrl"
-    pyautogui.hotkey(select_key, "a")
-    time.sleep(0.1)
-    pyautogui.press("delete")
+    from core import screenact
+    selected = screenact.press(f"{select_key}+a")
+    if not selected.ok:
+        return f"Field clear refused: {selected.error}"
+    deleted = screenact.press("delete")
+    if not deleted.ok:
+        return f"Field clear refused: {deleted.error}"
     return "Field cleared"
 
 def _focus_window(title: str) -> str:
@@ -638,11 +651,13 @@ def _wait_for_explicit_target_foreground(app_name: str, timeout: float = 2.0) ->
         return 0
 
 
-def computer_control(
+def _computer_control_dispatch(
     parameters: dict,
     response=None,
     player=None,
     session_memory=None,
+    *,
+    _approved_external_transfer: bool = False,
 ) -> str:
     """
     Dispatch table for all computer control actions.
@@ -702,9 +717,64 @@ def computer_control(
         # Do not duplicate the user's prompt or any screen-derived text in logs.
         print(f"[ComputerControl] ▶ {action} [task redacted]")
     else:
-        print(f"[ComputerControl] ▶ {action}  {params}")
+        print(f"[ComputerControl] ▶ {action} [arguments redacted]")
 
     try:
+
+        local_calculator = False
+        if action == "computer_use":
+            target_name = str(params.get("target_app") or params.get("app_name") or "").strip().casefold()
+            if target_name == "calculator":
+                try:
+                    from core.calculator_ax import parse_product
+                    from core.screenview import _OS as _screen_os
+                    local_calculator = _screen_os == "mac" and parse_product(
+                        params.get("text") or params.get("description") or "") is not None
+                except Exception:
+                    local_calculator = False
+        if (action in {"computer_use", "openai_computer_use", "screen_find", "screen_click"}
+                and not _approved_external_transfer and not local_calculator):
+            from core import confirm
+            if confirm.pending_title():
+                return "Another confirmation is already waiting on the HUD; resolve it before requesting visual computer use."
+            goal = str(params.get("text") or params.get("description") or "").strip()
+            title = "Send screen context for computer use"
+            detail = ("After you confirm, Mark will capture the requested screen or Accessibility context and send it "
+                      "to the configured external AI service to plan the task. Confirm only if you want this screen "
+                      "content shared. Task: " + goal[:180])
+
+            def run_approved():
+                approved_actions = {"openai_computer_use", "screen_find", "screen_click"}
+                if action in approved_actions:
+                    from core.native_desktop import owner_lease
+                    with _user_interrupt_event(player) as cancelled:
+                        with owner_lease(cancel_event=cancelled) as check:
+                            check()
+                            result = _computer_control_dispatch(
+                                params, response=response, player=player,
+                                session_memory=session_memory,
+                                _approved_external_transfer=True,
+                            )
+                            check()
+                            return result
+                return _computer_control_dispatch(
+                    params, response=response, player=player,
+                    session_memory=session_memory,
+                    _approved_external_transfer=True,
+                )
+
+            def report(result):
+                speak = getattr(player, "request_say", None) if player is not None else None
+                if callable(speak):
+                    speak("[APPROVED COMPUTER TASK FINISHED] Tell the user in one short sentence that the approved visual task ended. Result: "
+                          + outcome.untrusted("computer-task-result", str(result)[:1800]))
+
+            return confirm.request(
+                key="external_screen_transfer", title=title, detail=detail,
+                run=run_approved, report=report,
+                on_cancel=lambda: getattr(player, "write_log", lambda *_: None)(
+                    "SYS: External screen transfer cancelled; no screenshot or Accessibility context was sent."),
+            )
 
         if action == "computer_use":
             from core.codex_computer_use import run_codex_cli_computer_use
@@ -840,6 +910,31 @@ def computer_control(
     except Exception as e:
         print(f"[ComputerControl] ❌ {action}: {e}")
         return f"computer_control '{action}' failed: {e}"
+
+
+def computer_control(parameters: dict, response=None, player=None,
+                     session_memory=None) -> str:
+    """Serialize synthetic input with the native desktop owner."""
+    params = parameters or {}
+    action = str(params.get("action") or "").lower().strip()
+    external = {"computer_use", "openai_computer_use", "screen_find", "screen_click"}
+    if action in external:
+        return _computer_control_dispatch(params, response, player, session_memory)
+    input_actions = {"type", "smart_type", "click", "left_click", "double_click",
+                     "right_click", "move", "drag", "hotkey", "press", "scroll",
+                     "paste", "clear_field", "focus_window", "close_app"}
+    if action not in input_actions:
+        return _computer_control_dispatch(params, response, player, session_memory)
+    try:
+        from core.native_desktop import owner_lease
+        with _user_interrupt_event(player) as cancelled:
+            with owner_lease(cancel_event=cancelled) as check:
+                check()
+                result = _computer_control_dispatch(params, response, player, session_memory)
+                check()
+                return result
+    except Exception as exc:
+        return outcome.failed("computer_control", str(exc)[:240])
 
 
 # ── Tool declaration (auto-discovered by core/action_loader.py) ──────────────

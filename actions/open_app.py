@@ -99,22 +99,24 @@ def _desktop_search(app_name: str) -> bool:
     if not _PYAUTOGUI:
         return False
     try:
-        if _SYSTEM == "Darwin":
-            pyautogui.hotkey("command", "space")
-        else:
-            pyautogui.press("win")
-        time.sleep(_SEARCH_SETTLE)
-        # Characters, not US-layout key presses: pyautogui.write sends the key
-        # a US keyboard would use, so on another layout "-", ":" and others
-        # arrive as different characters. core/screenact types Unicode on
-        # every platform, whatever the layout.
-        from core import screenact
-        typed = screenact.type_text(app_name)
-        if not typed.ok:
-            pyautogui.write(app_name, interval=0.05)
-        time.sleep(_SEARCH_SETTLE)
-        pyautogui.press("enter")
-        return True
+        from core.native_desktop import owner_lease
+        with owner_lease() as check:
+            check()
+            if _SYSTEM == "Darwin":
+                pyautogui.hotkey("command", "space")
+            else:
+                pyautogui.press("win")
+            time.sleep(_SEARCH_SETTLE)
+            # Characters, not US-layout key presses: use Unicode where available.
+            from core import screenact
+            typed = screenact.type_text(app_name)
+            if not typed.ok:
+                pyautogui.write(app_name, interval=0.05)
+            time.sleep(_SEARCH_SETTLE)
+            check()
+            pyautogui.press("enter")
+            check()
+            return True
     except Exception as exc:
         print(f"[open_app] desktop search failed: {exc}")
         return False
@@ -417,7 +419,12 @@ def open_app(parameters=None, response=None, player=None,
         # reporting failure. Typing the name into the Start Menu raises a
         # running Store app, and that is the path that ends up serving them.
         for candidate in existing[:8]:
-            if appidentity.focus(candidate):
+            from core.native_desktop import owner_lease
+            with owner_lease() as check:
+                check()
+                focused = appidentity.focus(candidate)
+                check()
+            if focused:
                 _log(player, f"{get_assistant_name()}: {candidate.label} brought to the front.")
                 return _then_screen_agent(outcome.done(
                     "open_app", app=spoken, matched=candidate.label,

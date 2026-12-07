@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Callable, Literal
@@ -143,7 +144,82 @@ class _Stop(RuntimeError):
         self.status = status
 
 
-_owner = threading.Lock()
+# The same reentrant lock covers one-shot legacy actions and whole Codex runs.
+# Reentrancy is required because those runs dispatch verified individual actions
+# through submit() while retaining ownership of the desktop.
+_owner = threading.RLock()
+_lease_state = threading.local()
+
+
+def checkpoint() -> None:
+    """Check the active full-task lease immediately before synthetic input."""
+    check = getattr(_lease_state, "check", None)
+    if callable(check):
+        check()
+
+
+@contextmanager
+def owner_lease(*, cancel_event: threading.Event | None = None,
+                timeout: float = 600.0, verify_context: bool = True):
+    """Own desktop input for one bounded operation, including nested dispatches.
+
+    The HID counters describe physical input only. Any change interrupts the
+    owner before it can issue its next action. A lease is non-blocking so two
+    automation tasks can never queue and unexpectedly take over later.
+    """
+    inherited = getattr(_lease_state, "check", None)
+    if inherited is not None:
+        if not _owner.acquire(blocking=False):
+            raise DesktopUnavailable("Another desktop-control request is active.")
+        try:
+            inherited()
+            yield inherited
+            inherited()
+        finally:
+            _owner.release()
+        return
+    if not _owner.acquire(blocking=False):
+        raise DesktopUnavailable("Another desktop-control request is active.")
+    started = time.monotonic()
+    cancelled = cancel_event if cancel_event is not None else threading.Event()
+    counters = None
+    try:
+        if verify_context and sys.platform == "darwin":
+            require_desktop(input_action=True)
+            from core.desktop_session import hardware_activity
+            counters = hardware_activity()
+
+        def check():
+            nonlocal counters
+            if cancelled.is_set():
+                raise _Stop(Status.CANCELLED, "The desktop request was cancelled.")
+            if time.monotonic() - started >= timeout:
+                raise _Stop(Status.DEADLINE, "The desktop request ran out of time.")
+            if verify_context and sys.platform == "darwin":
+                require_desktop(input_action=True)
+                from core.desktop_session import hardware_activity
+                current = hardware_activity()
+                if counters is not None and current != counters:
+                    raise _Stop(Status.CANCELLED,
+                                "Human keyboard or pointer activity interrupted the request.")
+                counters = current
+            return max(0.0, timeout - (time.monotonic() - started))
+
+        previous = getattr(_lease_state, "check", None)
+        _lease_state.check = check
+        try:
+            yield check
+        finally:
+            if previous is None:
+                try:
+                    del _lease_state.check
+                except AttributeError:
+                    pass
+            else:
+                _lease_state.check = previous
+        check()
+    finally:
+        _owner.release()
 
 
 def capabilities() -> dict:

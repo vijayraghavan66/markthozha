@@ -579,7 +579,26 @@ def code_helper(
         return _optimize_action(file_path, code, language, output_path, player)
 
     elif action == "screen_debug":
-        return _screen_debug_action(description, file_path, player, speak)
+        from core import confirm, outcome
+        if confirm.pending_title():
+            return outcome.ask("code_helper",
+                               "another confirmation is already waiting on screen; answer it first",
+                               wanted="screen_debug")
+
+        def report(result):
+            request_say = getattr(player, "request_say", None) if player is not None else None
+            if callable(request_say):
+                request_say("[SCREEN DEBUG FINISHED] Tell the user briefly that the approved screenshot analysis finished. Result: "
+                             + outcome.untrusted("screen-debug-result", str(result)[:1800]))
+
+        return confirm.request(
+            key="external_screen_debug", title="Send screenshot for screen debugging",
+            detail=("After you confirm, Mark will capture the current screen and send it to Gemini "
+                    "for analysis. Visible information may be included. Confirm only if you want "
+                    "the screenshot shared."),
+            run=lambda: _screen_debug_action(description, file_path, player, speak),
+            report=report,
+        )
 
     else:
         return f"Unknown action: '{action}'. Use write, edit, explain, run, build, optimize, or screen_debug."

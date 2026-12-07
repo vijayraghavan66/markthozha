@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import unittest
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -10,6 +11,11 @@ from core.screenview import Element
 
 
 class PointerLandingTests(unittest.TestCase):
+    @staticmethod
+    @contextmanager
+    def _owner_lease(**_kwargs):
+        yield lambda: None
+
     @staticmethod
     def _fake_mouse(position_fn, move_fn=None):
         return SimpleNamespace(position=position_fn, moveTo=move_fn or (lambda *_a, **_k: None),
@@ -55,6 +61,7 @@ class PointerLandingTests(unittest.TestCase):
         target = Element(4, "button", "2", "", 364, 640, 48, 48)
         events = []
         with patch.object(screenact, "_OS", "mac"), \
+                patch("core.native_desktop.owner_lease", side_effect=self._owner_lease), \
                 patch.object(screenact, "available", return_value=(True, "")), \
                 patch("core.screenview.perform_mac_accessibility_action",
                       return_value=(True, "AXPress dispatched")) as native, \
@@ -73,6 +80,7 @@ class PointerLandingTests(unittest.TestCase):
         target = Element(4, "button", "2", "", 364, 640, 48, 48)
         events = []
         with patch.object(screenact, "_OS", "mac"), \
+                patch("core.native_desktop.owner_lease", side_effect=self._owner_lease), \
                 patch.object(screenact, "available", return_value=(True, "")), \
                 patch("core.screenview.perform_mac_accessibility_action",
                       return_value=(False, "control changed")):
@@ -101,6 +109,7 @@ class PointerLandingTests(unittest.TestCase):
             FAILSAFE_POINTS=[],
         )
         with patch.object(screenact, "available", return_value=(True, "")), \
+                patch("core.native_desktop.owner_lease", side_effect=self._owner_lease), \
                 patch.object(screenact, "pyautogui", mouse), \
                 patch("memory.config_manager.get_screen_pointer_fallback_enabled", return_value=False):
             act = screenact.click(Point(400, 300, origin="vision", label="screenshot target"))

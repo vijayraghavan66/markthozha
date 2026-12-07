@@ -999,7 +999,7 @@ def _suggest(description: str) -> str:
         f"are: {hint}. Which was meant?",
         said=description)
 
-def computer_settings(
+def _computer_settings_dispatch(
     parameters: dict = None,
     response=None,
     player=None,
@@ -1027,7 +1027,7 @@ def computer_settings(
     if not action:
         return _suggest(description or raw_action)
 
-    print(f"[Settings] Action: {action}  Value: {value}  OS: {_OS}")
+    print(f"[Settings] Action: {action}  Value redacted  OS: {_OS}")
     if player:
         print(f"[Settings] {action}")            # terminal, not the HUD
 
@@ -1298,6 +1298,37 @@ def computer_settings(
 
     return outcome.done("computer_settings", wanted=action,
                         times=times if times > 1 else None)
+
+
+_DESKTOP_INPUT_ACTIONS = frozenset({
+    "close_app", "close_window", "full_screen", "fullscreen", "minimize", "maximize",
+    "snap_left", "snap_right", "switch_window", "show_desktop", "task_manager",
+    "focus_search", "pause_video", "play_pause", "refresh_page", "reload",
+    "close_tab", "new_tab", "next_tab", "prev_tab", "go_back", "go_forward",
+    "zoom_in", "zoom_out", "zoom_reset", "find_on_page", "scroll_up", "scroll_down",
+    "scroll_top", "scroll_bottom", "page_up", "page_down", "copy", "paste", "cut",
+    "undo", "redo", "select_all", "save", "enter", "escape", "press_key", "type_text",
+    "write_on_screen", "type", "write", "screenshot", "lock_screen", "open_settings",
+    "file_explorer", "open_run",
+})
+
+
+def computer_settings(parameters=None, response=None, player=None, session_memory=None) -> str:
+    params = parameters or {}
+    action = str(params.get("action") or "").strip().lower().replace(" ", "_").replace("-", "_")
+    if not action and params.get("description"):
+        action = str(_detect_action(str(params["description"])).get("action") or "").strip().lower()
+    if action not in _DESKTOP_INPUT_ACTIONS:
+        return _computer_settings_dispatch(parameters, response, player, session_memory)
+    try:
+        from core.native_desktop import owner_lease
+        with owner_lease() as check:
+            check()
+            result = _computer_settings_dispatch(parameters, response, player, session_memory)
+            check()
+            return result
+    except Exception as exc:
+        return outcome.failed("computer_settings", str(exc)[:240], wanted=action)
 
 
 # ── Tool declaration (auto-discovered by core/action_loader.py) ──────────────
