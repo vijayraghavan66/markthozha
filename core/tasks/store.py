@@ -116,11 +116,32 @@ class TaskStore:
 
     # ── housekeeping ─────────────────────────────────────────────────────────
     def _prune(self) -> None:
-        """Keep the newest finished tasks; their reports live on regardless."""
+        """Keep recent finished tasks and outcomes still needed by active work.
+
+        A completed child can remain the only durable copy of a specialist's
+        result and workspace artifacts until its parent synthesizes. Likewise,
+        an active dependent needs its completed prerequisite. Retention must
+        not delete either relationship just because many unrelated tasks
+        finished in the meantime.
+        """
+        active = {"queued", "scheduled", "running", "waiting_quota",
+                  "waiting_children", "waiting_dependency"}
+        protected: set[str] = set()
+        for task in self._tasks.values():
+            if task.get("status") not in active:
+                continue
+            protected.update(str(tid) for tid in task.get("children") or [] if tid)
+            protected.update(str(tid) for tid in task.get("depends_on") or [] if tid)
+            parent_id = str(task.get("parent_task_id") or "")
+            parent = self._tasks.get(parent_id) if parent_id else None
+            if parent and parent.get("status") in active:
+                protected.add(str(task.get("id") or ""))
         finished = sorted((t for t in self._tasks.values()
                            if t.get("status") in ("done", "failed", "cancelled")),
                           key=lambda t: t.get("created", 0))
         for t in finished[:-_KEEP_FINISHED]:
+            if t["id"] in protected:
+                continue
             tid = t["id"]
             self._tasks.pop(tid, None)
             for p in [self._path(tid)] + list(self.root.glob(f"{tid}.*turns.json")):

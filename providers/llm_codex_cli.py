@@ -21,6 +21,10 @@ from typing import AsyncIterator
 
 from .base import DEFAULT_CAPS, Field, FunctionCall
 
+_MAX_TRANSCRIPT_CHARS = 96_000
+_OLD_TOOL_RESULT_CHARS = 1_200
+_KEEP_RECENT_TOOL_MESSAGES = 8
+
 
 def _command(config: dict | None = None) -> str:
     cfg = config or {}
@@ -195,9 +199,56 @@ def _response_schema(tools: list[dict] | None = None) -> dict:
     }
 
 
+def _compact_messages(messages: list[dict], *, max_chars: int = _MAX_TRANSCRIPT_CHARS,
+                      old_tool_chars: int = _OLD_TOOL_RESULT_CHARS,
+                      keep_recent_tools: int = _KEEP_RECENT_TOOL_MESSAGES) -> list[dict]:
+    """Bound repeated Codex prompt cost without breaking tool-call pairing.
+
+    The complete current turn and recent tool outputs stay intact. Only older
+    tool-result bodies are shortened; roles, call IDs, names, and all user and
+    assistant messages are retained. This is deliberately a soft bound: if
+    user/assistant content alone exceeds it, that content is never silently
+    discarded.
+    """
+    rows = [dict(row) if isinstance(row, dict) else row for row in (messages or [])]
+
+    def size() -> int:
+        return sum(len(json.dumps(row, ensure_ascii=False, separators=(",", ":")))
+                   for row in rows)
+
+    if size() <= max(1, int(max_chars)):
+        return rows
+    tool_indices = [i for i, row in enumerate(rows)
+                    if isinstance(row, dict) and str(row.get("role") or "") == "tool"]
+    old_indices = tool_indices[:-max(0, int(keep_recent_tools))] if keep_recent_tools else tool_indices
+    for index in old_indices:
+        row = dict(rows[index])
+        value = row.get("content")
+        cap = max(0, int(old_tool_chars))
+        if isinstance(value, str) and len(value) > cap:
+            row["content"] = value[:cap] + "\n[earlier tool output shortened to reduce repeated prompt cost]"
+        elif isinstance(value, list):
+            remaining = cap
+            compacted = []
+            for part in value:
+                if isinstance(part, dict) and isinstance(part.get("text"), str):
+                    item = dict(part)
+                    text = item["text"]
+                    item["text"] = text[:remaining]
+                    remaining = max(0, remaining - len(item["text"]))
+                    compacted.append(item)
+                else:
+                    compacted.append(part)
+            row["content"] = compacted
+        rows[index] = row
+        if size() <= max(1, int(max_chars)):
+            break
+    return rows
+
+
 def _prompt(messages: list[dict], tools: list[dict] | None) -> str:
     transcript = []
-    for msg in messages or []:
+    for msg in _compact_messages(messages):
         if not isinstance(msg, dict):
             continue
         role = str(msg.get("role") or "user")
@@ -235,7 +286,7 @@ def _prompt(messages: list[dict], tools: list[dict] | None) -> str:
         "these calls.\n\n"
         "Return one JSON object matching the required schema: `content` is the "
         "assistant's text, and `tool_calls` is an array of objects with `name` "
-        "and `arguments_json` (a JSON-encoded object string). Use an empty array "
+        "and `arguments` as a structured object. Use an empty array "
         "when no Mark function is needed.\n\n"
         "AVAILABLE MARK FUNCTIONS:\n"
         + json.dumps(functions, ensure_ascii=False, separators=(",", ":"))

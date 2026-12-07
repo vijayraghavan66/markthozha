@@ -123,6 +123,12 @@ class RoutineEngine:
     def _save(self) -> None:
         from core.tasks.store import write_json
         write_json(self.path, self._doc)
+        try:
+            self.path.chmod(0o600)
+        except OSError:
+            # Some filesystems do not implement POSIX mode bits. The atomic
+            # writer still keeps schedule contents out of partial files.
+            pass
 
     @property
     def seeded(self) -> bool:

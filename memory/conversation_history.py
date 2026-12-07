@@ -22,10 +22,21 @@ MAX_TEXT_CHARS = 12_000
 MAX_IMPORT_BYTES = 8 * 1024 * 1024
 MAX_ARCHIVE_BYTES = 100 * 1024 * 1024
 _lock = threading.RLock()
+_HISTORY_STOPWORDS = frozenset({
+    "a", "an", "and", "are", "as", "at", "be", "but", "by", "did", "do",
+    "for", "from", "have", "how", "i", "in", "is", "it", "me", "my", "of",
+    "on", "or", "our", "the", "this", "to", "was", "we", "what", "when",
+    "where", "which", "who", "why", "with", "you", "your",
+})
 
 
 class HistoryCapacityError(ValueError):
     """The archive reached its cap; owner export/clear is needed to continue."""
+
+
+def _search_tokens(text: str) -> list[str]:
+    normalized = re.sub(r"[^\w]+", " ", str(text or "").casefold(), flags=re.UNICODE)
+    return [word for word in normalized.split() if word and word not in _HISTORY_STOPWORDS]
 
 
 _SECRET_PATTERNS = (
@@ -154,14 +165,35 @@ class ConversationHistory:
         return sorted(groups.values(), key=lambda g: g["updated"], reverse=True)
 
     def search(self, query: str, *, limit: int = 100) -> list[dict[str, Any]]:
-        """Search saved transcript text without adding it to the model context."""
+        """Search saved text by phrase or overlapping query terms.
+
+        Exact phrase matches rank highest. When wording differs, at least half
+        of the meaningful query terms must occur in a turn. Results remain in
+        transcript order, with better matches later so callers taking the last
+        N rows retain the most useful evidence.
+        """
         term = " ".join(str(query or "").casefold().split())[:120]
         if not term:
             return []
         limit = max(1, min(int(limit), 500))
+        query_words = _search_tokens(term)
+        if not query_words:
+            query_words = [term]
         with _lock:
             rows = _read(self.path)
-        return [row for row in rows if term in row["text"].casefold()][-limit:]
+        ranked = []
+        minimum_overlap = max(1, (len(set(query_words)) + 1) // 2)
+        for index, row in enumerate(rows):
+            text = row["text"].casefold()
+            words = set(_search_tokens(text))
+            overlap = set(query_words) & words
+            exact = term in text
+            if not exact and len(overlap) < minimum_overlap:
+                continue
+            score = len(overlap) + (len(query_words) if exact else 0)
+            ranked.append((score, index, row))
+        ranked.sort(key=lambda item: (item[0], item[1]))
+        return [row for _score, _index, row in ranked[-limit:]]
 
     def delete_message(self, message_id: str) -> bool:
         return self._rewrite(lambda row: row.get("id") != str(message_id))

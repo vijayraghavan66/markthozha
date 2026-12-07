@@ -4,8 +4,10 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from core.tasks.engine import TaskEngine
+from core.tasks.store import TaskStore
 
 
 class _NoopTools:
@@ -19,6 +21,40 @@ class _NoopTools:
 
 
 class TaskRecoveryTests(unittest.TestCase):
+    def test_pruning_preserves_children_and_dependencies_of_active_tasks(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("core.tasks.store._KEEP_FINISHED", 1):
+            root = Path(tmp) / "tasks"
+            store = TaskStore(root)
+            store.create({"id": "parent", "status": "waiting_children", "created": 1,
+                          "children": ["old-child"]})
+            child = {"id": "old-child", "status": "done", "created": 2,
+                     "parent_task_id": "parent", "result": "Research result"}
+            store.create(child)
+            store.workdir("old-child").mkdir(parents=True)
+            artifact = store.workdir("old-child") / "files" / "candidate.txt"
+            artifact.parent.mkdir()
+            artifact.write_text("preserved artifact", encoding="utf-8")
+            store.save_turns("old-child", [{"role": "model", "text": "checkpoint"}])
+
+            store.create({"id": "dependent", "status": "waiting_dependency", "created": 3,
+                          "depends_on": ["old-dependency"]})
+            store.create({"id": "old-dependency", "status": "done", "created": 4,
+                          "result": "dependency result"})
+            store.create({"id": "unrelated", "status": "done", "created": 5})
+            store.create({"id": "newest", "status": "done", "created": 6})
+
+            self.assertIsNotNone(store.get("old-child"))
+            self.assertEqual(store.get("old-child")["result"], "Research result")
+            self.assertEqual(store.load_turns("old-child")[0]["text"], "checkpoint")
+            self.assertEqual(artifact.read_text(encoding="utf-8"), "preserved artifact")
+            self.assertIsNotNone(store.get("old-dependency"))
+            self.assertIsNone(store.get("unrelated"))
+
+            reopened = TaskStore(root)
+            self.assertEqual(reopened.get("old-child")["result"], "Research result")
+            self.assertTrue((reopened.workdir("old-child") / "files" /
+                             "candidate.txt").is_file())
+
     def test_interrupted_task_resumes_from_checkpoint_and_completes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

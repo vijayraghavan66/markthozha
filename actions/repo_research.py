@@ -1,6 +1,7 @@
 """Read-only, evidence-bearing research for public GitHub repositories.
 
-This action uses GitHub's public REST API without a token. It is intended to
+This action uses GitHub's public REST API with optional environment-based
+authentication. It is intended to
 give the assistant primary-source facts and README material to analyze, not to
 run repository code or clone arbitrary projects.
 """
@@ -8,7 +9,13 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
+import threading
+import time
+from collections import OrderedDict
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from urllib.parse import quote, urlparse
 
 from core import outcome
@@ -30,11 +37,82 @@ _MAX_DIRECTORY_ENTRIES = 40
 _MAX_MANIFESTS = 5
 _MAX_REPOSITORIES = 3
 _MAX_EXCERPT_CHARS = 12_000
+_CACHE_TTL_SECONDS = 180
+_CACHE_MAX_ENTRIES = 96
+_CACHE_MAX_BYTES = 4_000_000
 _MANIFESTS = {
     "package.json", "package-lock.json", "pyproject.toml", "requirements.txt",
     "Pipfile", "poetry.lock", "setup.cfg", "Cargo.toml", "go.mod",
     "pom.xml", "build.gradle", "build.gradle.kts", "composer.json", "Gemfile",
 }
+
+
+_CACHE_LOCK = threading.RLock()
+_RESPONSE_CACHE: OrderedDict[tuple[str, str], tuple[float, dict, bytes]] = OrderedDict()
+_RESPONSE_CACHE_BYTES = 0
+
+
+def clear_response_cache() -> None:
+    """Clear the bounded in-process GitHub response cache (also useful in tests)."""
+    global _RESPONSE_CACHE_BYTES
+    with _CACHE_LOCK:
+        _RESPONSE_CACHE.clear()
+        _RESPONSE_CACHE_BYTES = 0
+
+
+class _CachedResponse:
+    """Small requests.Response-compatible view over a cached successful body."""
+    def __init__(self, headers: dict, body: bytes):
+        self.status_code = 200
+        self.headers = headers
+        self._thozha_bounded_content = body
+        self._thozha_truncated = False
+        self.text = body.decode("utf-8", errors="replace")
+
+    def json(self):
+        return json.loads(self._thozha_bounded_content.decode("utf-8", errors="strict"))
+
+    def iter_content(self, chunk_size=65536):
+        for offset in range(0, len(self._thozha_bounded_content), chunk_size):
+            yield self._thozha_bounded_content[offset:offset + chunk_size]
+
+    def close(self):
+        pass
+
+
+def _cache_get(key: tuple[str, str]):
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        entry = _RESPONSE_CACHE.get(key)
+        if entry is None:
+            return None
+        expiry, headers, body = entry
+        if expiry <= now:
+            global _RESPONSE_CACHE_BYTES
+            _RESPONSE_CACHE_BYTES -= len(body)
+            del _RESPONSE_CACHE[key]
+            return None
+        _RESPONSE_CACHE.move_to_end(key)
+        return _CachedResponse(dict(headers), body)
+
+
+def _cache_put(key: tuple[str, str], response, body: bytes) -> None:
+    global _RESPONSE_CACHE_BYTES
+    if not body or len(body) > _CACHE_MAX_BYTES:
+        return
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        old = _RESPONSE_CACHE.pop(key, None)
+        if old:
+            _RESPONSE_CACHE_BYTES -= len(old[2])
+        _RESPONSE_CACHE[key] = (now + _CACHE_TTL_SECONDS,
+                                dict(response.headers), bytes(body))
+        _RESPONSE_CACHE_BYTES += len(body)
+        while (_RESPONSE_CACHE and
+               (len(_RESPONSE_CACHE) > _CACHE_MAX_ENTRIES
+                or _RESPONSE_CACHE_BYTES > _CACHE_MAX_BYTES)):
+            _old_key, _old = _RESPONSE_CACHE.popitem(last=False)
+            _RESPONSE_CACHE_BYTES -= len(_old[2])
 
 
 class _RequestBudget:
@@ -43,8 +121,12 @@ class _RequestBudget:
     def __init__(self):
         self.calls = 0
         self.bytes = 0
+        self.cache_hits = 0
+        self.blocked: str | None = None
 
     def start(self):
+        if self.blocked:
+            raise GitHubResearchError(self.blocked)
         if self.calls >= _MAX_API_CALLS:
             raise GitHubResearchError("GitHub research reached its 18-request limit")
         self.calls += 1
@@ -57,6 +139,68 @@ class _RequestBudget:
 
 class GitHubResearchError(RuntimeError):
     pass
+
+
+def _github_token() -> str:
+    """Read an optional fine-grained token from the process environment only.
+
+    The token is never included in errors, URLs, or research output. Keeping it
+    out of the app's general settings avoids introducing a second secret UI;
+    deployments can provide the standard GH_TOKEN or GITHUB_TOKEN variable.
+    """
+    for name in ("GH_TOKEN", "GITHUB_TOKEN"):
+        token = str(os.environ.get(name) or "").strip()
+        if token:
+            return token
+    return ""
+
+
+def _retry_delay(response) -> int | None:
+    headers = response.headers
+    raw = headers.get("Retry-After") or headers.get("retry-after")
+    if raw:
+        try:
+            return max(0, int(float(raw)))
+        except (TypeError, ValueError):
+            try:
+                retry_at = parsedate_to_datetime(str(raw))
+                if retry_at.tzinfo is None:
+                    retry_at = retry_at.replace(tzinfo=timezone.utc)
+                return max(0, int(retry_at.timestamp() - time.time()))
+            except (TypeError, ValueError, OverflowError):
+                pass
+    reset = headers.get("X-RateLimit-Reset") or headers.get("x-ratelimit-reset")
+    try:
+        return max(0, int(float(reset)) - int(time.time())) if reset else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _rate_limit_message(response) -> str:
+    status = int(response.status_code)
+    headers = response.headers
+    remaining = str(headers.get("X-RateLimit-Remaining")
+                    or headers.get("x-ratelimit-remaining") or "")
+    resource = str(headers.get("X-RateLimit-Resource")
+                   or headers.get("x-ratelimit-resource") or "REST API")
+    reset_raw = (headers.get("X-RateLimit-Reset")
+                 or headers.get("x-ratelimit-reset"))
+    delay = _retry_delay(response)
+    if remaining == "0":
+        try:
+            reset = datetime.fromtimestamp(float(reset_raw), timezone.utc)
+            when = reset.strftime("%Y-%m-%d %H:%M UTC")
+        except (TypeError, ValueError, OverflowError, OSError):
+            when = "the reset time reported by GitHub"
+        wait = f" (about {delay} seconds)" if delay is not None else ""
+        return (f"GitHub's primary {resource} rate limit is exhausted; retry after {when}{wait}. "
+                "No further GitHub requests were sent for this research. Set GH_TOKEN or "
+                "GITHUB_TOKEN in the app's launch environment to use authenticated limits.")
+    if delay is not None:
+        return (f"GitHub returned HTTP {status} for a secondary or abuse rate limit. "
+                f"Wait at least {delay} seconds before retrying; no automatic retry was made.")
+    return (f"GitHub returned HTTP {status} for a rate limit. Wait at least 60 seconds before "
+            "retrying; no automatic retry was made to avoid extending the limit.")
 
 
 def _repository(value: str) -> tuple[str, str]:
@@ -83,13 +227,28 @@ def _get(url: str, *, accept: str = "application/vnd.github+json",
          max_bytes: int = 0, budget: _RequestBudget | None = None):
     import requests
 
+    cache_key = (url, accept)
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        if budget is not None:
+            budget.cache_hits += 1
+        byte_limit = int(max_bytes or (_MAX_JSON_BYTES if budget is not None else 0))
+        if byte_limit and len(cached._thozha_bounded_content) > byte_limit:
+            raise GitHubResearchError("Cached GitHub response exceeds this request's size limit")
+        if budget is not None:
+            budget.account(len(cached._thozha_bounded_content))
+        return cached
     if budget is not None:
         budget.start()
+    headers = {"Accept": accept, "X-GitHub-Api-Version": "2022-11-28",
+               "User-Agent": _UA}
+    token = _github_token()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     try:
         response = requests.get(
             url,
-            headers={"Accept": accept, "X-GitHub-Api-Version": "2022-11-28",
-                     "User-Agent": _UA},
+            headers=headers,
             timeout=(3.0, 10.0),
             allow_redirects=False,
             stream=bool(max_bytes or budget is not None),
@@ -97,10 +256,23 @@ def _get(url: str, *, accept: str = "application/vnd.github+json",
     except Exception as exc:
         raise GitHubResearchError(f"GitHub request failed ({type(exc).__name__})") from None
     if 300 <= response.status_code < 400:
+        response.close()
         raise GitHubResearchError("GitHub redirected this repository; retry with its current URL")
-    if response.status_code == 403 and response.headers.get("X-RateLimit-Remaining") == "0":
-        raise GitHubResearchError("GitHub's unauthenticated API rate limit is exhausted")
+    if response.status_code in (403, 429):
+        remaining = str(response.headers.get("X-RateLimit-Remaining")
+                        or response.headers.get("x-ratelimit-remaining") or "")
+        # A 403 is also used for permissions and not-found cases. Treat it as a
+        # rate limit only when GitHub marks exhaustion or supplies Retry-After.
+        retry_after = (response.headers.get("Retry-After")
+                       or response.headers.get("retry-after"))
+        if response.status_code == 429 or remaining == "0" or retry_after is not None:
+            message = _rate_limit_message(response)
+            response.close()
+            if budget is not None:
+                budget.blocked = message
+            raise GitHubResearchError(message)
     if response.status_code >= 400:
+        response.close()
         raise GitHubResearchError(f"GitHub returned HTTP {response.status_code}")
     byte_limit = int(max_bytes or (_MAX_JSON_BYTES if budget is not None else 0))
     if byte_limit:
@@ -135,6 +307,15 @@ def _get(url: str, *, accept: str = "application/vnd.github+json",
         response._thozha_truncated = truncated
         if budget is not None:
             budget.account(size)
+        if not truncated:
+            _cache_put(cache_key, response, response._thozha_bounded_content)
+    else:
+        try:
+            body = bytes(response.content)
+        except Exception:
+            body = b""
+        if body:
+            _cache_put(cache_key, response, body)
     return response
 
 
@@ -507,7 +688,7 @@ def _topic(parameters: dict) -> str:
     if repositories:
         lines.extend(_repo_compare(repositories, budget))
 
-    lines.extend(["\n## Scope", f"Read-only public repository metadata and bounded text only ({budget.calls} API requests, {budget.bytes} downloaded bytes). "
+    lines.extend(["\n## Scope", f"Read-only public repository metadata and bounded text only ({budget.calls} API requests, {budget.cache_hits} cache hits, {budget.bytes} response bytes). "
                   "No repository was cloned, executed, or modified."])
     return outcome.untrusted("web", "\n".join(lines))
 

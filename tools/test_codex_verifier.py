@@ -127,10 +127,22 @@ class CodexVerifierTests(unittest.TestCase):
         from core.codex_verifier import _copy_candidate
         (self.candidate / ".env.local").write_text("SECRET=not-in-stage", encoding="utf-8")
         (self.candidate / "private.key").write_text("not-in-stage", encoding="utf-8")
+        (self.candidate / "config").mkdir()
+        (self.candidate / "config" / "api_keys.json").write_text(
+            '{"gemini_api_key":"not-in-stage"}', encoding="utf-8")
+        (self.candidate / ".npmrc").write_text("//registry.example/:_authToken=not-in-stage",
+                                                encoding="utf-8")
+        aws = self.candidate / ".aws"
+        aws.mkdir()
+        (aws / "credentials").write_text("[default]\naws_secret_access_key=not-in-stage",
+                                         encoding="utf-8")
         with tempfile.TemporaryDirectory(dir=self.root) as temp:
             manifest, count, _size = _copy_candidate(self.candidate, Path(temp))
             self.assertNotIn(".env.local", manifest)
             self.assertNotIn("private.key", manifest)
+            self.assertNotIn("config/api_keys.json", manifest)
+            self.assertNotIn(".npmrc", manifest)
+            self.assertNotIn(".aws/credentials", manifest)
             self.assertEqual(count, 2)
 
     def test_node_builtin_tests_are_independently_executed(self):

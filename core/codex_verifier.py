@@ -39,7 +39,12 @@ _LIMITS = "ulimit -t 45 -f 16384 -n 64 && "
 _TEST_SUFFIX = "PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 "
 _SKIP_DIRS = {".git", ".venv", "venv", "env", "node_modules", "__pycache__",
               ".pytest_cache", ".mypy_cache", ".tox", "dist", "build", ".next"}
-_SECRET_NAMES = {".env", ".env.local", ".env.development", ".env.production"}
+_SECRET_NAMES = {
+    ".env", ".env.local", ".env.development", ".env.production",
+    ".npmrc", ".pypirc", ".netrc", ".git-credentials",
+    "api_keys.json", "credentials.json", "token.json",
+}
+_SECRET_DIRS = {".ssh", ".aws", ".azure", ".gnupg"}
 _SECRET_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".jks", ".keystore"}
 
 
@@ -60,6 +65,8 @@ class Verification:
 
 def _eligible(path: Path, relative: Path) -> bool:
     if any(part in _SKIP_DIRS for part in relative.parts):
+        return False
+    if any(part.lower() in _SECRET_DIRS for part in relative.parts):
         return False
     name = path.name.lower()
     if name in _SECRET_NAMES or path.suffix.lower() in _SECRET_SUFFIXES:

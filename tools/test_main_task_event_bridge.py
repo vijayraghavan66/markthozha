@@ -139,6 +139,55 @@ class MainTaskEventBridgeTests(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_failed_delivery_replays_after_live_session_reconnects(self):
+        async def run():
+            event = {
+                "task_id": "task-reconnect", "seq": 2, "kind": "state",
+                "status": "done", "terminal": True, "deliver": "voice",
+                "title": "Build site", "task": "Build a site",
+                "result": "The project is ready.", "error": "", "report": "",
+            }
+            live = JarvisLive.__new__(JarvisLive)
+            live.session = None
+            live._task_event_cursor = {"task-reconnect": 1}
+            live._task_event_cursor_path = None
+            live._task_event_wakeup = asyncio.Event()
+            live._task_event_sent = set()
+            live._task_event_last_log = {}
+            live.ui = SimpleNamespace(write_log=lambda _text: None)
+            live._task_event_idle = lambda _session: True
+
+            class DisconnectedSession:
+                async def send_client_content(self, **_kwargs):
+                    live.session = None
+                    raise ConnectionError("connection closed")
+
+            class ReconnectedSession:
+                deliveries = []
+
+                async def send_client_content(self, **kwargs):
+                    self.deliveries.append(kwargs)
+                    live.session = None
+
+            disconnected = DisconnectedSession()
+            live.session = disconnected
+            with patch("core.tasks.desktop.events_since", return_value={"events": [event]}):
+                await asyncio.wait_for(
+                    live._pump_background_task_events(disconnected), 1)
+
+            # The failed send must leave the durable cursor untouched so the
+            # next Gemini session can replay the completion.
+            self.assertEqual(live._task_event_cursor["task-reconnect"], 1)
+            connected = ReconnectedSession()
+            live.session = connected
+            with patch("core.tasks.desktop.events_since", return_value={"events": [event]}):
+                await asyncio.wait_for(live._pump_background_task_events(connected), 1)
+
+            self.assertEqual(len(connected.deliveries), 1)
+            self.assertEqual(live._task_event_cursor["task-reconnect"], 2)
+
+        asyncio.run(run())
+
 
 if __name__ == "__main__":
     unittest.main()
