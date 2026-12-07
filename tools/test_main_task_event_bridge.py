@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from core.tasks.store import TaskStore
 from main import JarvisLive
@@ -51,6 +53,91 @@ class MainTaskEventBridgeTests(unittest.TestCase):
         self.assertIn("<<<UNTRUSTED source=task-result>>>", message)
         self.assertNotIn("/private/report.md", message)
         self.assertIn("Do not start another task", message)
+
+    def test_terminal_result_is_delivered_once_and_cursor_is_persisted(self):
+        async def run():
+            event = {
+                "task_id": "task-1", "seq": 3, "kind": "state",
+                "status": "done", "terminal": True, "deliver": "voice",
+                "title": "Build portfolio", "task": "Build a portfolio",
+                "result": "Built and checked the site.", "error": "",
+                "report": "",
+            }
+            live = JarvisLive.__new__(JarvisLive)
+            live.session = None
+            live._task_event_cursor = {"task-1": 2}
+            live._task_event_cursor_path = Path(tempfile.mkdtemp()) / "cursor.json"
+            live._task_event_wakeup = asyncio.Event()
+            live._task_event_sent = set()
+            live._task_event_last_log = {}
+            live.ui = SimpleNamespace(write_log=lambda _text: None)
+            live._task_event_idle = lambda _session: True
+
+            class Session:
+                deliveries = []
+
+                async def send_client_content(self, **kwargs):
+                    self.deliveries.append(kwargs)
+                    live.session = None
+
+            session = Session()
+            live.session = session
+
+            def events_since(cursor, limit=100):
+                rows = [event] if cursor.get("task-1", 0) < 3 else []
+                return {"events": rows}
+
+            with patch("core.tasks.desktop.events_since", side_effect=events_since):
+                await asyncio.wait_for(live._pump_background_task_events(session), 1)
+
+            self.assertEqual(len(session.deliveries), 1)
+            self.assertEqual(live._task_event_cursor["task-1"], 3)
+            saved = json.loads(live._task_event_cursor_path.read_text())
+            self.assertEqual(saved["cursor"]["task-1"], 3)
+            self.assertIn("[BACKGROUND_TASK_EVENT]", session.deliveries[0]["turns"]["parts"][0]["text"])
+
+    def test_completion_waits_until_session_is_idle(self):
+        async def run():
+            event = {
+                "task_id": "task-2", "seq": 1, "kind": "state",
+                "status": "done", "terminal": True, "deliver": "voice",
+                "title": "Research", "task": "Research this",
+                "result": "Finished.", "error": "", "report": "",
+            }
+            live = JarvisLive.__new__(JarvisLive)
+            live.session = None
+            live._task_event_cursor = {}
+            live._task_event_cursor_path = None
+            live._task_event_wakeup = asyncio.Event()
+            live._task_event_sent = set()
+            live._task_event_last_log = {}
+            live.ui = SimpleNamespace(write_log=lambda _text: None)
+            idle_checks = 0
+
+            def idle(_session):
+                nonlocal idle_checks
+                idle_checks += 1
+                return idle_checks > 1
+
+            live._task_event_idle = idle
+
+            class Session:
+                deliveries = []
+
+                async def send_client_content(self, **kwargs):
+                    self.deliveries.append(kwargs)
+                    live.session = None
+
+            session = Session()
+            live.session = session
+            with patch("core.tasks.desktop.events_since", return_value={"events": [event]}):
+                await asyncio.wait_for(live._pump_background_task_events(session), 1)
+
+            self.assertGreaterEqual(idle_checks, 2)
+            self.assertEqual(len(session.deliveries), 1)
+            self.assertEqual(live._task_event_cursor["task-2"], 1)
+
+        asyncio.run(run())
 
 
 if __name__ == "__main__":
