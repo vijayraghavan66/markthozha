@@ -201,14 +201,49 @@ def _recursive_update(target: dict, updates: dict) -> bool:
     return changed
 
 
+def mutate_memory(mutator):
+    """Apply a read-modify-write callback under the shared memory lock.
+
+    The callback must be fast and local. Perform network or model work before
+    calling it, then validate the current record inside the callback before
+    applying any result based on an earlier snapshot.
+    """
+    if not callable(mutator):
+        raise TypeError("memory mutator must be callable")
+    with _lock:
+        memory = load_memory()
+        before = json.dumps(memory, ensure_ascii=False, sort_keys=True)
+        result = mutator(memory)
+        after = json.dumps(memory, ensure_ascii=False, sort_keys=True)
+        if after != before:
+            save_memory(memory)
+        return result
+
+
 def update_memory(memory_update: dict) -> dict:
     if not isinstance(memory_update, dict) or not memory_update:
         return load_memory()
-    memory = load_memory()
-    if _recursive_update(memory, memory_update):
-        save_memory(memory)
+    changed = False
+
+    def apply(memory):
+        nonlocal changed
+        updates = dict(memory_update)
+        # Monitored topics are a replaceable collection (deleting a topic must
+        # remove it), unlike ordinary fact categories which merge by key.
+        monitors = updates.get("monitors")
+        if isinstance(monitors, dict):
+            updates.pop("monitors")
+            if memory.get("monitors") != monitors:
+                memory["monitors"] = monitors
+                changed = True
+        if updates and _recursive_update(memory, updates):
+            changed = True
+        return memory
+
+    result = mutate_memory(apply)
+    if changed:
         print(f"[Memory] 💾 Saved: {list(memory_update.keys())}")
-    return memory
+    return result
 
 def _entry_value(entry) -> str:
     """Accept both the {'value': ..., 'updated': ...} shape and a bare string,
@@ -475,14 +510,15 @@ def remember(key: str, value: str, category: str = "notes") -> str:
 
 
 def forget(key: str, category: str = "notes") -> str:
-    memory = load_memory()
-    cat    = memory.get(category, {})
-    if key in cat:
-        del cat[key]
-        memory[category] = cat
-        save_memory(memory)
-        return f"Forgotten: {category}/{key}"
-    return f"Not found: {category}/{key}"
+    with _lock:
+        memory = load_memory()
+        cat = memory.get(category, {})
+        if key in cat:
+            del cat[key]
+            memory[category] = cat
+            save_memory(memory)
+            return f"Forgotten: {category}/{key}"
+        return f"Not found: {category}/{key}"
 
 
 forget_memory = forget
@@ -586,11 +622,12 @@ def import_memory_json(payload, *, merge: bool = True) -> int:
 
 def clear_memory() -> int:
     """Clear saved facts and session summaries, retaining the same empty schema."""
-    memory = load_memory()
-    count = sum(len(v) for k, v in memory.items() if isinstance(v, dict))
-    count += len(memory.get("sessions", [])) if isinstance(memory.get("sessions"), list) else 0
-    save_memory(_empty_memory())
-    return count
+    with _lock:
+        memory = load_memory()
+        count = sum(len(v) for k, v in memory.items() if isinstance(v, dict))
+        count += len(memory.get("sessions", [])) if isinstance(memory.get("sessions"), list) else 0
+        save_memory(_empty_memory())
+        return count
 
 
 # ── Session memory ─────────────────────────────────────────────────────────────
@@ -617,7 +654,7 @@ def save_session_summary(summary: str, language: str = "") -> None:
         sessions.append(entry)
         memory["sessions"] = sessions[-_SESSION_MAX:]
         save_memory(memory)
-    print(f"[Memory] 📝 Session saved ({entry['date']})")
+    print(f"[Memory] 📝 Session saved ({entry['date']}).")
 
 
 def pop_last_session() -> dict | None:
@@ -629,16 +666,14 @@ def pop_last_session() -> dict | None:
         if not MEMORY_PATH.exists():
             return None
         try:
-            ensure_private_dir(MEMORY_PATH.parent)
-            ensure_private_file(MEMORY_PATH)
-            memory   = json.loads(MEMORY_PATH.read_text(encoding="utf-8"))
+            memory = load_memory()
             sessions = memory.get("sessions", [])
             if not isinstance(sessions, list) or not sessions:
                 return None
-            entry = sessions.pop()          # remove the last entry
+            entry = sessions.pop()
             memory["sessions"] = sessions
-            write_private_text(MEMORY_PATH, json.dumps(memory, indent=2, ensure_ascii=False))
+            save_memory(memory)
             return entry
         except Exception as e:
-            print(f"[Memory] ⚠️ pop_last_session error: {type(e).__name__}")
+            print(f"[Memory] ⚠️ pop_last_session error ({type(e).__name__}).")
             return None

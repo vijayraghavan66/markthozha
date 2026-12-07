@@ -6,6 +6,7 @@ import os
 import contextlib
 import io
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -186,8 +187,115 @@ class ReviewedMemoryTests(unittest.TestCase):
             self.assertEqual(self.memory_path.stat().st_mode & 0o777, 0o600)
             self.assertEqual(memory_manager.load_memory()["monitors"]["sample"]["topic"],
                              "public news")
+            memory_manager.update_memory({"notes": {"keep": "an unrelated fact"}})
+            background_monitor._save({})
+            memory = memory_manager.load_memory()
+            self.assertEqual(memory["monitors"], {})
+            self.assertEqual(memory["notes"]["keep"]["value"], "an unrelated fact")
         finally:
             os.umask(old_umask)
+
+    def _assert_monitor_change_is_serialized_with_clear(self, operation):
+        entered = threading.Event()
+        release = threading.Event()
+        clear_started = threading.Event()
+        clear_done = threading.Event()
+        original = memory_manager.mutate_memory
+
+        def gated(mutator):
+            def apply(memory):
+                entered.set()
+                if not release.wait(2):
+                    raise TimeoutError("test did not release monitor mutation")
+                return mutator(memory)
+            return original(apply)
+
+        def clear():
+            clear_started.set()
+            memory_manager.clear_memory()
+            clear_done.set()
+
+        result = []
+        with patch.object(memory_manager, "mutate_memory", side_effect=gated), \
+                patch.object(background_monitor, "_load",
+                             side_effect=AssertionError("monitor mutation used a stale snapshot")):
+            worker = threading.Thread(target=lambda: result.append(operation()))
+            worker.start()
+            self.assertTrue(entered.wait(1))
+            clearer = threading.Thread(target=clear)
+            clearer.start()
+            self.assertTrue(clear_started.wait(1))
+            release.set()
+            worker.join(2)
+            clearer.join(2)
+        self.assertFalse(worker.is_alive())
+        self.assertFalse(clearer.is_alive())
+        self.assertTrue(clear_done.is_set())
+        self.assertEqual(background_monitor._load(), {})
+        self.assertEqual(len(result), 1)
+
+    def test_monitor_add_mutation_serializes_with_clear_without_stale_snapshot(self):
+        background_monitor._save({"old": {"topic": "old topic"}})
+        self._assert_monitor_change_is_serialized_with_clear(
+            lambda: background_monitor.add_monitor("new topic"))
+
+    def test_monitor_remove_mutation_serializes_with_clear_without_stale_snapshot(self):
+        background_monitor._save({"old": {"topic": "old topic"}})
+        self._assert_monitor_change_is_serialized_with_clear(
+            lambda: background_monitor.remove_monitor("old topic"))
+
+    def test_check_all_drops_results_if_memory_was_cleared_during_fetch(self):
+        background_monitor._save({"old": {
+            "topic": "release notes", "added": "2026-12-08",
+            "last_check": "", "last_hash": "", "_generation": "old-generation",
+        }})
+        fetch_started = threading.Event()
+        release_fetch = threading.Event()
+        alerts = []
+
+        def fetch(_topic, max_results=5):
+            fetch_started.set()
+            if not release_fetch.wait(2):
+                raise TimeoutError("test did not release topic fetch")
+            return [{"title": "A new headline", "snippet": "Details", "source": "Fixture"}]
+
+        with patch("actions.web_search._ddg_news", side_effect=fetch):
+            worker = threading.Thread(target=lambda: alerts.extend(background_monitor.check_all()))
+            worker.start()
+            self.assertTrue(fetch_started.wait(1))
+            memory_manager.clear_memory()
+            release_fetch.set()
+            worker.join(2)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(background_monitor._load(), {})
+        self.assertEqual(alerts, [])
+
+    def test_monitor_topic_headline_and_error_text_are_not_logged(self):
+        topic = "PRIVATE_MONITOR_TOPIC_SENTINEL"
+        headline = "PRIVATE_MONITOR_HEADLINE_SENTINEL"
+        error = "PRIVATE_MONITOR_ERROR_SENTINEL"
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            background_monitor.add_monitor(topic)
+            with patch("actions.web_search._ddg_news",
+                       return_value=[{"title": headline, "snippet": "private snippet"}]):
+                alerts = background_monitor.check_all()
+        self.assertTrue(alerts)
+        self.assertNotIn(topic, output.getvalue())
+        self.assertNotIn(headline, output.getvalue())
+        self.assertNotIn("private snippet", output.getvalue())
+
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), patch(
+                "actions.web_search._ddg_news", side_effect=RuntimeError(error)):
+            background_monitor._save({"error_topic": {
+                "topic": topic, "added": "2026-12-08", "last_check": "", "last_hash": "",
+                "_generation": "error-generation",
+            }})
+            background_monitor.check_all()
+        self.assertNotIn(topic, output.getvalue())
+        self.assertNotIn(error, output.getvalue())
+        self.assertIn("details redacted", output.getvalue())
 
     @unittest.skipIf(os.name == "nt", "POSIX permission bits are not Windows ACLs")
     def test_config_directory_and_api_key_are_private_under_umask_022(self):
@@ -239,6 +347,45 @@ class ReviewedMemoryTests(unittest.TestCase):
 
         color_result = memory_manager.search_memory("favorite color")
         self.assertIn("preferences/favorite color: blue", color_result.splitlines()[1])
+
+    def test_clear_cannot_be_undone_by_an_inflight_memory_update(self):
+        memory_manager.edit_memory("favorite_color", "blue", "preferences")
+        update_entered = threading.Event()
+        release_update = threading.Event()
+        clear_started = threading.Event()
+        clear_done = threading.Event()
+        original_update = memory_manager._recursive_update
+
+        def pause_update(memory, changes):
+            update_entered.set()
+            if not release_update.wait(2):
+                raise TimeoutError("test did not release the in-flight memory update")
+            return original_update(memory, changes)
+
+        def clear_worker():
+            clear_started.set()
+            memory_manager.clear_memory()
+            clear_done.set()
+
+        with patch.object(memory_manager, "_recursive_update", side_effect=pause_update):
+            updater = threading.Thread(target=memory_manager.update_memory,
+                                      args=({"notes": {"pending": "new value"}},))
+            updater.start()
+            self.assertTrue(update_entered.wait(1))
+            clearer = threading.Thread(target=clear_worker)
+            clearer.start()
+            self.assertTrue(clear_started.wait(1))
+            # On the old split-lock implementation the clear completed while
+            # the update held a stale snapshot, then that snapshot rewrote it.
+            clear_done.wait(0.1)
+            release_update.set()
+            updater.join(2)
+            clearer.join(2)
+
+        self.assertFalse(updater.is_alive())
+        self.assertFalse(clearer.is_alive())
+        self.assertTrue(clear_done.is_set())
+        self.assertEqual(memory_manager.load_memory(), memory_manager._empty_memory())
 
 
 if __name__ == "__main__":
