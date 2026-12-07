@@ -515,6 +515,10 @@ class View:
     # A second, deliberately blunter fingerprint. See _digest_stable.
     stable_digest: str = ""
     scan_ms: float = 0.0
+    # macOS target-app views may inspect one app without activating it. The
+    # window ID lets computer use capture that exact window, never the user's
+    # current foreground application.
+    window_id: int = 0
 
     # -- queries ------------------------------------------------------------
     def find(self, text: str = "", *, role: str = "", roles: Iterable[str] = (),
@@ -1267,7 +1271,8 @@ def _element_from_uia(info: Any, eid: int, depth: int, scale: float) -> Optional
 # and leaves the POINTS alone, and converting would put every click at twice
 # its correct offset.
 # ---------------------------------------------------------------------------
-def _scan_mac(pid: int, deadline: float) -> tuple[list[Element], str]:
+def _scan_mac(pid: int, deadline: float, *, window_only: bool = False
+              ) -> tuple[list[Element], str]:
     import ApplicationServices as AS
 
     if not AS.AXIsProcessTrusted():
@@ -1282,7 +1287,19 @@ def _scan_mac(pid: int, deadline: float) -> tuple[list[Element], str]:
 
     out: list[Element] = []
     title = ""
-    frontier: list[tuple[Any, int]] = [(app, 0)]
+    root = app
+    if window_only:
+        # AXChildren on a background app may expose only its menu bar. Its
+        # AXFocusedWindow remains a process-scoped reference, so start at that
+        # exact window and never walk another application's foreground tree.
+        focused = _ax_attr(AS, app, "AXFocusedWindow")
+        if focused is not None:
+            root = focused
+        else:
+            windows = _ax_attr(AS, app, "AXWindows") or []
+            if windows:
+                root = windows[0]
+    frontier: list[tuple[Any, int]] = [(root, 0)]
 
     while frontier and len(out) < MAX_ELEMENTS:
         if time.monotonic() > deadline:
@@ -1302,6 +1319,128 @@ def _scan_mac(pid: int, deadline: float) -> tuple[list[Element], str]:
                 frontier.append((child, depth + 1))
 
     return out, title
+
+
+def _mac_window_for_pid(pid: int, title: str = "") -> tuple[int, tuple[int, int, int, int]]:
+    """Find the largest ordinary window owned by one explicitly selected PID."""
+    try:
+        import Quartz
+        rows = Quartz.CGWindowListCopyWindowInfo(
+            Quartz.kCGWindowListOptionAll, Quartz.kCGNullWindowID) or []
+        matches = []
+        for row in rows:
+            if int(row.get("kCGWindowOwnerPID", 0) or 0) != int(pid):
+                continue
+            if int(row.get("kCGWindowLayer", 0) or 0) != 0:
+                continue
+            if float(row.get("kCGWindowAlpha", 1.0) or 0.0) <= 0.01:
+                continue
+            name = str(row.get("kCGWindowName") or "")
+            bounds = row.get("kCGWindowBounds") or {}
+            rect = (int(bounds.get("X", 0)), int(bounds.get("Y", 0)),
+                    int(bounds.get("Width", 0)), int(bounds.get("Height", 0)))
+            if rect[2] < 2 or rect[3] < 2:
+                continue
+            matches.append((int(row.get("kCGWindowNumber", 0) or 0), name, rect))
+        exact = [row for row in matches if title and row[1] == title]
+        pool = exact or matches
+        if not pool:
+            return 0, (0, 0, 0, 0)
+        number, _name, rect = max(pool, key=lambda row: row[2][2] * row[2][3])
+        return number, rect
+    except Exception:
+        return 0, (0, 0, 0, 0)
+
+
+def look_application(pid: int, app_name: str = "", *,
+                     budget_s: float = SCAN_BUDGET_S,
+                     allow_ocr: bool = False) -> View:
+    """Read only the named app's AX tree without bringing it to the front.
+
+    The caller must already have an exact PID for the application the user
+    named. No other app's windows, pixels, or titles are inspected.
+    """
+    if _OS != "mac":
+        return look(budget_s=budget_s, allow_ocr=allow_ocr)
+    started = time.monotonic()
+    bounds = _logical_screen()
+    view = View(os_name=_OS, app=str(app_name or ""), pid=int(pid or 0), bounds=bounds)
+    if not pid:
+        view.reason = "the requested application process could not be identified"
+        return view
+    try:
+        elements, title = _scan_mac(int(pid), started + max(0.2, budget_s),
+                                    window_only=True)
+        if not elements:
+            view.reason = "the requested application exposed no accessibility elements"
+            return view
+        if not view.app:
+            try:
+                from AppKit import NSRunningApplication
+                running = NSRunningApplication.runningApplicationWithProcessIdentifier_(int(pid))
+                view.app = str(running.localizedName() or "") if running else ""
+            except Exception:
+                view.app = ""
+        view.title = title or view.app
+        window_element = next((e for e in elements if e.role == ROLE_WINDOW), None)
+        if window_element:
+            view.window_rect = tuple(int(v) for v in window_element.rect)
+        window_id, window_rect = _mac_window_for_pid(int(pid), view.title)
+        view.window_id = int(window_id or 0)
+        if window_rect[2] > 0 and window_rect[3] > 0:
+            view.window_rect = window_rect
+        view.elements = elements
+        view.source = "ax"
+        view.degraded = False
+        view.digest = _digest_elements(view.app, view.title, elements)
+        view.stable_digest = _digest_stable(view.app, view.title, elements)
+        view.scan_ms = (time.monotonic() - started) * 1000.0
+        return view
+    except PermissionError as exc:
+        view.reason = str(exc)
+    except PartialScan as exc:
+        view.elements = exc.elements
+        view.title = exc.title or view.app
+        view.reason = "the requested application's accessibility tree is partial"
+    except Exception as exc:
+        view.reason = f"the requested application's accessibility tree failed ({type(exc).__name__})"
+    view.degraded = True
+    view.source = "none"
+    return view
+
+
+def capture_mac_window(pid: int, window_id: int):
+    """Capture one specified macOS window, including when another app is front."""
+    if _OS != "mac" or not pid or not window_id:
+        raise RuntimeError("an exact macOS target window is required")
+    from core.platform_support import macos_permissions
+    if macos_permissions()["screen_recording"] is False:
+        raise PermissionError("macOS Screen Recording permission is denied")
+    import Quartz
+    import AppKit
+    import io
+    from PIL import Image
+
+    options = (Quartz.kCGWindowImageBoundsIgnoreFraming
+               | Quartz.kCGWindowImageNominalResolution)
+    cgimage = Quartz.CGWindowListCreateImage(
+        Quartz.CGRectNull, Quartz.kCGWindowListOptionIncludingWindow,
+        int(window_id), options)
+    if cgimage is None:
+        raise RuntimeError("macOS could not capture the requested window")
+    bitmap = AppKit.NSBitmapImageRep.alloc().initWithCGImage_(cgimage)
+    data = bitmap.representationUsingType_properties_(
+        AppKit.NSBitmapImageFileTypePNG, {})
+    if data is None:
+        raise RuntimeError("macOS could not encode the requested window image")
+    image = Image.open(io.BytesIO(bytes(data))).convert("RGB")
+    _same_pid, rect = _mac_window_for_pid(int(pid))
+    if rect[2] <= 0 or rect[3] <= 0:
+        raise RuntimeError("the requested window bounds are unavailable")
+    scale = image.width / float(rect[2]) if rect[2] else 1.0
+    return image, {"left": rect[0], "top": rect[1], "width": rect[2],
+                   "height": rect[3], "window_id": int(window_id),
+                   "pid": int(pid), "target_window": True}, max(scale, 1.0)
 
 
 def _ax_attr(AS: Any, node: Any, attribute: str) -> Any:
@@ -1392,7 +1531,8 @@ def _element_from_ax(AS: Any, node: Any, eid: int, depth: int
 
 
 def perform_mac_accessibility_action(pid: int, target: Element,
-                                     action: str = "AXPress") -> tuple[bool, str]:
+                                     action: str = "AXPress", *,
+                                     allow_background: bool = False) -> tuple[bool, str]:
     """Invoke an exact foreground AX control without moving the mouse.
 
     The incoming Element is only a snapshot. Re-scan the active app and bind
@@ -1406,14 +1546,18 @@ def perform_mac_accessibility_action(pid: int, target: Element,
         return False, "target is not an actionable accessibility control"
     if str(action) != "AXPress":
         return False, "only AXPress is supported for native control activation"
-    if not pid or foreground_pid() != int(pid):
+    if not pid or (not allow_background and foreground_pid() != int(pid)):
         return False, "the target app is no longer in the foreground"
     try:
         import ApplicationServices as AS
         if not AS.AXIsProcessTrusted():
             return False, "macOS Accessibility permission is not granted"
         app = AS.AXUIElementCreateApplication(int(pid))
-        frontier: list[tuple[Any, int]] = [(app, 0)]
+        root = app
+        if allow_background:
+            root = (_ax_attr(AS, app, "AXFocusedWindow")
+                    or next(iter(_ax_attr(AS, app, "AXWindows") or ()), app))
+        frontier: list[tuple[Any, int]] = [(root, 0)]
         eid = 0
         matches: list[Any] = []
         deadline = time.monotonic() + 2.0
@@ -1894,6 +2038,11 @@ def monitor_rect(view: Optional["View"] = None) -> dict:
     blind to everything on the second one, which is where a great many people
     keep the program they are working in.
     """
+    if view is not None and _OS == "mac" and view.window_id and view.pid:
+        left, top, width, height = view.window_rect
+        return {"left": int(left), "top": int(top), "width": int(width),
+                "height": int(height), "window_id": int(view.window_id),
+                "pid": int(view.pid), "target_window": True}
     mons = monitors()
     screens = mons[1:] or mons
     if view is not None:

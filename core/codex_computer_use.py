@@ -11,11 +11,13 @@ import hashlib
 import io
 import json
 import os
+import re
 import signal
 import subprocess
 import tempfile
 import threading
 import time
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Callable
 
@@ -109,16 +111,32 @@ def _accessibility_context(view) -> str:
         return f"Unavailable ({reason}). Use screenshot coordinates cautiously."
     targets = []
     for element in view.elements:
-        if not element.interactable or element.protected:
+        if element.protected:
             continue
-        targets.append({
-            "id": element.eid,
-            "role": element.role,
-            "name": element.label[:160],
-            "rect": list(element.rect),
-            "focused": bool(element.focused),
-            "protected": bool(element.protected),
-        })
+        if element.interactable:
+            targets.append({
+                "id": element.eid,
+                "role": element.role,
+                "name": element.label[:160],
+                "rect": list(element.rect),
+                "focused": bool(element.focused),
+                "protected": False,
+            })
+        elif element.role in ("text", "list", "table", "row", "cell"):
+            # Postconditions often live in a read-only value (Calculator's
+            # display, a status label, a row count). Include that evidence from
+            # the already-authorized target window; never include protected
+            # fields or field values.
+            observed = str(element.value or element.label or "").strip()
+            if observed:
+                targets.append({
+                    "id": element.eid,
+                    "role": element.role,
+                    "name": element.label[:120],
+                    "text": observed[:160],
+                    "rect": list(element.rect),
+                    "read_only": True,
+                })
     if not targets:
         return "No interactable controls were exposed. Use screenshot coordinates cautiously."
     return json.dumps({"app": view.app, "window_title": view.title,
@@ -129,6 +147,7 @@ def _accessibility_context(view) -> str:
 def _planner_prompt(task: str, history: list[str], accessibility: str = "", *,
                     pending_postcondition: str = "", replan_used: bool = False,
                     replan_requested: bool = False,
+                    target_window_only: bool = False,
                     pointer_fallback_enabled: bool = False,
                     keyboard_fallback_enabled: bool = False) -> str:
     recent = "\n".join(f"- {line}" for line in history[-8:]) or "(no actions yet)"
@@ -152,9 +171,15 @@ def _planner_prompt(task: str, history: list[str], accessibility: str = "", *,
         "the native dispatcher applies the captured monitor origin and pixel scale. Do not add offsets. "
         "Do not substitute typing or keyboard presses for clicking a visible control. Use `type` only "
         "when the screenshot shows the intended editable text field is focused; if focus is unclear, "
-        "click the field first or ask the user. If the target app is behind JARVIS, switch to it with "
-        "a visible app-switch action, then inspect the next screenshot before acting.\n"
-        "For macOS text insertion, use `type` with the exact focused editable element's id, name and "
+        "click the field first or ask the user. "
+        + ("The screenshot and Accessibility snapshot are scoped to the explicitly named target "
+           "window even if another app has focus. Use its exact AX controls directly. AXPress does "
+           "not raise the target app or move the physical pointer; do not switch apps or reason "
+           "about controls in the foreground app.\n"
+           if target_window_only else
+           "If the target app is behind JARVIS, switch to it with a visible app-switch action, then "
+           "inspect the next screenshot before acting.\n")
+        + "For macOS text insertion, use `type` with the exact focused editable element's id, name and "
         "role from the Accessibility snapshot. It is inserted through AXSelectedText without keystrokes. "
         + ("Keyboard injection is explicitly enabled for this session. "
            if keyboard_fallback_enabled else
@@ -178,7 +203,8 @@ def _planner_prompt(task: str, history: list[str], accessibility: str = "", *,
         "For arithmetic in Calculator, entering the last operand is not completion: inspect for the "
         "Equals control, activate it, then verify the displayed numeric result matches the requested "
         "calculation. Never click an operand again to try to force a result.\n\n"
-        f"Task: {task}\n\nAccessibility targets (current foreground window):\n"
+        f"Task: {task}\n\nAccessibility targets "
+        f"({'named target window' if target_window_only else 'current foreground window'}):\n"
         f"{accessibility or 'Unavailable.'}\n\n"
         f"Pending postcondition: {pending_postcondition or 'none'}\n"
         f"A corrective replan was already used for this unexpected result: {bool(replan_used)}\n\n"
@@ -269,6 +295,71 @@ def _frame_fingerprint(frame: ScreenFrame) -> str:
         return ""
 
 
+def _calculator_expected_result(task: str, target_app: str) -> Decimal | None:
+    """Compute a simple requested multiplication for read-only AX verification."""
+    if "calculator" not in str(target_app or "").casefold():
+        return None
+    match = re.search(
+        r"(\d+(?:\.\d+)?)\s*(?:\*|×|x|times|multiplied\s+by|multiply(?:ing)?\s+by)\s*"
+        r"(\d+(?:\.\d+)?)",
+        str(task or ""), re.IGNORECASE,
+    )
+    if not match:
+        return None
+    return Decimal(match.group(1)) * Decimal(match.group(2))
+
+
+def _calculator_ax_value(view) -> Decimal | None:
+    if view is None or view.degraded or view.source != "ax":
+        return None
+    for element in view.elements:
+        if element.role not in ("text", "edit") or not element.value:
+            continue
+        raw = str(element.value).strip().replace(",", "")
+        try:
+            return Decimal(raw)
+        except InvalidOperation:
+            # Before Equals, macOS Calculator exposes expressions such as
+            # "27 × 13" in its display edit element. The trailing operand is
+            # still a useful exact pre-Equals postcondition for the planner.
+            values = re.findall(r"(?<![A-Za-z])[-+]?\d+(?:\.\d+)?", raw)
+            if values:
+                try:
+                    return Decimal(values[-1])
+                except InvalidOperation:
+                    pass
+    return None
+
+
+def _calculator_ax_text(view, expected: Decimal) -> str:
+    if view is None:
+        return str(expected)
+    for element in view.elements:
+        if element.role not in ("text", "edit") or not element.value:
+            continue
+        text = str(element.value).strip()
+        try:
+            if Decimal(text.replace(",", "")) == expected:
+                return text
+        except InvalidOperation:
+            continue
+    return str(expected)
+
+
+def _calculator_postcondition_value(postcondition: str) -> Decimal | None:
+    """Extract a numeric display expectation from a concise AX postcondition."""
+    text = str(postcondition or "")
+    if not re.search(r"\b(?:display|screen|result)\b", text, re.IGNORECASE):
+        return None
+    values = re.findall(r"(?<![A-Za-z])[-+]?\d+(?:\.\d+)?", text)
+    if not values:
+        return None
+    try:
+        return Decimal(values[-1])
+    except InvalidOperation:
+        return None
+
+
 def _resolve_accessibility_target(action: dict, planned_view, fresh_view):
     """Resolve a planned AX element against a fresh scan, rejecting ambiguity."""
     if not _same_foreground(planned_view, fresh_view):
@@ -308,7 +399,8 @@ def _resolve_accessibility_target(action: dict, planned_view, fresh_view):
 
 
 def _dispatch_accessible_click(action: dict, planned_view, *, observe_fn,
-                               player=None, fresh_view=None) -> str:
+                               player=None, fresh_view=None,
+                               allow_background: bool = False) -> str:
     """Freshly resolve and activate an AX target through Mark's single owner."""
     from core import screenact
     fresh_view = fresh_view or observe_fn(budget_s=1.2, allow_ocr=False)
@@ -317,8 +409,11 @@ def _dispatch_accessible_click(action: dict, planned_view, *, observe_fn,
     if not callable(observer):
         observer = None
     if screenact._OS == "mac":
+        click_options = {"observer": observer}
+        if allow_background:
+            click_options["allow_background"] = True
         act = screenact.accessibility_click(element, pid=fresh_view.pid,
-                                            observer=observer)
+                                            **click_options)
     else:
         act = screenact.click(element, observer=observer)
     if not getattr(act, "ok", False):
@@ -485,6 +580,7 @@ class CodexCLIComputerUse:
         self.capture = capture_fn
         self.dispatch = dispatch_fn
         self.invoke = invoke_fn
+        self._custom_observer = observe_fn is not None
         self.observe = observe_fn or self._observe_screen
         self.allow_pointer_fallback = allow_pointer_fallback
         self.refocus = refocus_fn or self._refocus_explicit_target
@@ -514,6 +610,23 @@ class CodexCLIComputerUse:
         focus_recovery_used = False
         target_app = str(target_app or "").strip()
         target_pid = int(target_pid or 0)
+        calculator_expected = _calculator_expected_result(task, target_app)
+        calculator_equals_dispatched = False
+        observe_fn = self.observe
+        target_scoped_background = False
+        if target_app and target_pid and not self._custom_observer:
+            try:
+                from core import screenview
+                if screenview._OS == "mac":
+                    # Read only the user-named target's window, even if their
+                    # keyboard focus is in another app. This avoids capturing
+                    # or interpreting the foreground window while keeping the
+                    # physical mouse and active app available to the user.
+                    observe_fn = lambda **kw: screenview.look_application(
+                        target_pid, target_app, **kw)
+                    target_scoped_background = True
+            except Exception:
+                pass
         with tempfile.TemporaryDirectory(prefix="codex-computer-use-") as tmp:
             workdir = Path(tmp)
             schema_path = workdir / "action-schema.json"
@@ -526,7 +639,7 @@ class CodexCLIComputerUse:
 
             for _step in range(self.max_steps):
                 self._check(cancel_event, started)
-                planned_view = self.observe(budget_s=1.2, allow_ocr=False)
+                planned_view = observe_fn(budget_s=1.2, allow_ocr=False)
                 if target_app and target_pid and planned_view is not None \
                         and planned_view.pid != target_pid:
                     if planned_view.pid != os.getpid() or focus_recovery_used:
@@ -534,6 +647,38 @@ class CodexCLIComputerUse:
                             f"The explicit target {target_app} (pid {target_pid}) is not foreground; "
                             f"{_foreground_description(planned_view)} is active. No focus was stolen."
                         )
+                if (target_scoped_background and planned_view is not None
+                        and (planned_view.degraded or planned_view.source != "ax")):
+                    raise ComputerUseError(
+                        f"The named {target_app} window did not expose a usable Accessibility tree: "
+                        f"{str(planned_view.reason or 'no exact controls were available')[:200]}"
+                    )
+                if (pending_postcondition and "calculator" in target_app.casefold()
+                        and planned_view is not None):
+                    expected_value = _calculator_postcondition_value(pending_postcondition)
+                    observed_value = _calculator_ax_value(planned_view)
+                    if expected_value is not None and observed_value == expected_value:
+                        history.append(
+                            f"Verified postcondition from fresh Calculator AX value: "
+                            f"{_calculator_ax_text(planned_view, expected_value)}"
+                        )
+                        pending_postcondition = ""
+                        replan_used = False
+                        replan_requested = False
+                        last_action_signature = None
+                        last_action_frame = None
+                        last_action_view = None
+                if (calculator_expected is not None and calculator_equals_dispatched
+                        and _calculator_ax_value(planned_view) == calculator_expected):
+                    shown = _calculator_ax_text(planned_view, calculator_expected)
+                    result = f"Fresh Calculator Accessibility value verified: {shown}."
+                    log = getattr(player, "write_log", None) if player is not None else None
+                    if callable(log):
+                        try:
+                            log(f"SYS: {result.strip()}")
+                        except Exception:
+                            pass
+                    return result.strip()
                     restored = self.refocus(player, target_app, target_pid)
                     if not _matches_explicit_target(restored, target_app, target_pid):
                         raise ComputerUseError(
@@ -582,6 +727,7 @@ class CodexCLIComputerUse:
                     pending_postcondition=pending_postcondition,
                     replan_used=replan_used,
                     replan_requested=replan_requested,
+                    target_window_only=target_scoped_background,
                     pointer_fallback_enabled=self._pointer_fallback_enabled(),
                     keyboard_fallback_enabled=self._keyboard_fallback_enabled(),
                 )
@@ -685,7 +831,7 @@ class CodexCLIComputerUse:
                         "computer use stopped before repeating it."
                     )
                 if clean_action.get("type") == "click_element":
-                    fresh_view = self.observe(budget_s=1.2, allow_ocr=False)
+                    fresh_view = observe_fn(budget_s=1.2, allow_ocr=False)
                     if not _same_foreground(planned_view, fresh_view):
                         if (target_app and target_pid and fresh_view is not None
                                 and fresh_view.pid == os.getpid() and not focus_recovery_used):
@@ -704,14 +850,15 @@ class CodexCLIComputerUse:
                             "for an explicit target_app. Bring the intended app forward and retry."
                         )
                     result = _dispatch_accessible_click(
-                        clean_action, planned_view, observe_fn=self.observe,
+                        clean_action, planned_view, observe_fn=observe_fn,
                         player=player, fresh_view=fresh_view,
+                        allow_background=target_scoped_background,
                     )
                 elif clean_action.get("type") == "type":
                     from core import screenact
                     if screenact._OS == "mac":
                         result = _dispatch_accessible_type(
-                            clean_action, planned_view, observe_fn=self.observe,
+                            clean_action, planned_view, observe_fn=observe_fn,
                             player=player,
                         )
                     else:
@@ -719,7 +866,7 @@ class CodexCLIComputerUse:
                             raise ComputerUseError(
                                 "Keyboard injection is disabled; enable Keyboard Fallback in Controls."
                             )
-                        self._ensure_plan_current(frame, planned_view)
+                        self._ensure_plan_current(frame, planned_view, observe_fn=observe_fn)
                         result = self.dispatch(clean_action, frame, player=player,
                                                label="Codex CLI computer use")
                 else:
@@ -729,7 +876,7 @@ class CodexCLIComputerUse:
                             "Keyboard injection is disabled; enable Keyboard Fallback in Controls."
                         )
                     if clean_action.get("type") not in ("wait", "screenshot"):
-                        self._ensure_plan_current(frame, planned_view)
+                        self._ensure_plan_current(frame, planned_view, observe_fn=observe_fn)
                     result = self.dispatch(clean_action, frame, player=player,
                                            label="Codex CLI computer use")
                 actions_done += 1
@@ -737,6 +884,10 @@ class CodexCLIComputerUse:
                 last_action_frame = frame
                 last_action_view = planned_view
                 pending_postcondition = expected_postcondition
+                if (calculator_expected is not None
+                        and clean_action.get("type") == "click_element"
+                        and str(clean_action.get("element_name") or "").strip().casefold() == "equals"):
+                    calculator_equals_dispatched = True
                 history.append(
                     f"{clean_action.get('type', 'action')}: precondition={precondition[:120]}; "
                     f"expected={expected_postcondition[:120]}; {str(result)[:160]}"
@@ -797,13 +948,13 @@ class CodexCLIComputerUse:
         if time.monotonic() - started >= self.max_total_seconds:
             raise ComputerUseError("Codex computer use reached its time limit.")
 
-    def _ensure_plan_current(self, frame: ScreenFrame, planned_view) -> None:
+    def _ensure_plan_current(self, frame: ScreenFrame, planned_view, *, observe_fn=None) -> None:
         """Reject input if the app/window or planned screen changed during inference."""
         if planned_view is None:
             # Tests and explicit alternate backends may not offer local AX
             # observation. The runtime's default observer always returns a View.
             return
-        current_view = self.observe(budget_s=1.2, allow_ocr=False)
+        current_view = (observe_fn or self.observe)(budget_s=1.2, allow_ocr=False)
         if not _same_window(planned_view, current_view):
             raise ComputerUseError(
                 "The foreground window changed while Codex was planning; no input was dispatched."

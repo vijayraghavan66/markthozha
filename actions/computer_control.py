@@ -589,13 +589,12 @@ def _screen_find(description: str) -> tuple[int, int] | None:
     return None
 
 def _wait_for_explicit_target_foreground(app_name: str, timeout: float = 2.0) -> int:
-    """Wait for the explicitly requested app to own foreground focus.
+    """Resolve the named app; macOS AX can safely act on it behind other apps.
 
-    LaunchServices and System Events acknowledge activation asynchronously.
-    Reading the frontmost PID immediately after `open_app` could capture the
-    old Thozha PID and later reject every AX click. This waits only for the app
-    the user named; it never activates an app itself and returns 0 if another
-    program remains in front.
+    On macOS, observe only the explicitly requested process and require a
+    usable Accessibility window. This avoids stealing focus while the owner
+    keeps working in another app. Other platforms still require a verified
+    foreground target because their dispatcher operates in global input space.
     """
     try:
         from core import screenview
@@ -603,6 +602,22 @@ def _wait_for_explicit_target_foreground(app_name: str, timeout: float = 2.0) ->
         target_pids = {int(getattr(item, "pid", 0) or 0) for item in candidates}
         deadline = time.monotonic() + max(0.0, min(5.0, float(timeout)))
         while True:
+            if screenview._OS == "mac":
+                for pid in target_pids:
+                    if not pid:
+                        continue
+                    try:
+                        view = screenview.look_application(pid, app_name,
+                                                           budget_s=0.5)
+                    except Exception:
+                        continue
+                    if (view.source == "ax" and not view.degraded
+                            and int(view.pid or 0) == pid):
+                        return pid
+                if time.monotonic() >= deadline:
+                    return 0
+                time.sleep(0.05)
+                continue
             # NSWorkspace's frontmostApplication can briefly return no PID on
             # a worker thread while the AX scan still identifies the active
             # app. Prefer the same View that will drive the planner, then use

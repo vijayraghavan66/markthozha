@@ -646,7 +646,8 @@ def right_click(target: Target, **kw) -> Act:
 
 
 def accessibility_click(target: Element, *, pid: int,
-                        observer: Optional[PointerObserver] = None) -> Act:
+                        observer: Optional[PointerObserver] = None,
+                        allow_background: bool = False) -> Act:
     """Press an exact macOS AX control without moving the user's mouse.
 
     The passive cursor overlay is emitted only after ``AXPress`` succeeds; it
@@ -666,8 +667,9 @@ def accessibility_click(target: Element, *, pid: int,
         return _fail(action, why, target=target.label, origin="element")
     try:
         from core import screenview
+        background_option = ({"allow_background": True} if allow_background else {})
         succeeded, detail = screenview.perform_mac_accessibility_action(
-            int(pid), target, "AXPress")
+            int(pid), target, "AXPress", **background_option)
     except Exception as exc:
         return _fail(action, f"native Accessibility activation failed ({type(exc).__name__})",
                      target=target.label, origin="element")

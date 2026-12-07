@@ -13,7 +13,9 @@ from unittest.mock import patch
 
 from core.computer_use_openai import ScreenFrame
 from core.codex_computer_use import (
-    ACTION_SCHEMA, MAX_STEPS, CodexCLIComputerUse, _invoke_codex, action_schema,
+    ACTION_SCHEMA, MAX_STEPS, CodexCLIComputerUse, _accessibility_context,
+    _calculator_ax_value, _calculator_postcondition_value, _invoke_codex,
+    action_schema,
 )
 from core.screenview import Element, View
 
@@ -29,6 +31,28 @@ def _response(*, done, action=None, message="", postcondition_met=None, observat
 
 
 class CodexCLIComputerUseTests(unittest.TestCase):
+    def test_accessibility_context_includes_read_only_postcondition_values(self):
+        view = View(source="ax", degraded=False, app="Calculator", pid=123, elements=[
+            Element(1, "button", "Equals", "", 10, 10, 20, 20, True),
+            Element(2, "text", "Edit field", "351", 30, 10, 30, 20),
+            Element(3, "text", "Password", "secret-value", 0, 0, 20, 20,
+                    protected=True),
+        ])
+        context = _accessibility_context(view)
+        self.assertIn('"text":"351"', context)
+        self.assertIn('"name":"Equals"', context)
+        self.assertNotIn("secret-value", context)
+
+    def test_calculator_display_postcondition_extracts_exact_numeric_value(self):
+        self.assertEqual(
+            _calculator_postcondition_value("Calculator display shows 27."), 27)
+        self.assertIsNone(
+            _calculator_postcondition_value("The Multiply button is selected."))
+        expression = View(source="ax", degraded=False, elements=[
+            Element(1, "text", "Edit field", "27 × 13", 1, 1, 100, 20),
+        ])
+        self.assertEqual(_calculator_ax_value(expression), 13)
+
     def _frame(self, image_data="iVBORw0KGgo="):
         return ScreenFrame(
             "data:image/png;base64," + image_data, 640, 360,
@@ -807,7 +831,8 @@ class CodexCLIComputerUseTests(unittest.TestCase):
             self.assertEqual((target_app, target_pid), ("Calculator", 321))
             return "Codex computer use finished."
 
-        with patch("core.screenview.look", return_value=SimpleNamespace(pid=321)), \
+        with patch("core.screenview._OS", "windows"), \
+                patch("core.screenview.look", return_value=SimpleNamespace(pid=321)), \
                 patch("core.screenview.foreground_pid", return_value=321), \
                 patch("actions.computer_control.appidentity.running",
                       return_value=[SimpleNamespace(pid=321)]), \

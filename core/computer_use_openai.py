@@ -71,7 +71,12 @@ def _capture_frame(monitor: dict | None = None) -> ScreenFrame:
             # coordinates were still interpreted relative to that primary.
             view = screenview.look(budget_s=1.2, allow_ocr=False)
             monitor = screenview.monitor_rect(view)
-        image, bounds, scale = screenview.capture(monitor)
+        if (isinstance(monitor, dict) and monitor.get("target_window")
+                and screenview._OS == "mac"):
+            image, bounds, scale = screenview.capture_mac_window(
+                int(monitor.get("pid") or 0), int(monitor.get("window_id") or 0))
+        else:
+            image, bounds, scale = screenview.capture(monitor)
         width, height = image.size
         if width <= 0 or height <= 0 or width * height > _MAX_SCREEN_PIXELS:
             raise ComputerUseError("The captured display exceeds the computer-use size limit.")
