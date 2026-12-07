@@ -88,6 +88,21 @@ def _minimal_environment(command: str) -> dict[str, str]:
     return env
 
 
+def _readonly_workspace_filesystem(workspace: Path) -> str:
+    """Codex shell tools may read only the request workspace and OS essentials."""
+    workspace = workspace.resolve()
+    entries = {
+        ":root": "deny",
+        ":minimal": "read",
+        ":workspace_roots": "deny",
+        ":tmpdir": "deny",
+        ":slash_tmp": "deny",
+        str(workspace): "read",
+    }
+    return "{" + ",".join(f"{json.dumps(key)}={json.dumps(value)}"
+                         for key, value in entries.items()) + "}"
+
+
 def _text(content) -> str:
     if isinstance(content, str):
         return content
@@ -395,6 +410,10 @@ class CodexCLI:
                 self.command, "exec", "--ephemeral", "--ignore-user-config",
                 "--sandbox", "read-only", "--skip-git-repo-check",
                 "--config", 'approval_policy="never"',
+                "--config", 'default_permissions="workspace_only"',
+                "--config", "permissions.workspace_only.filesystem="
+                + _readonly_workspace_filesystem(root),
+                "--config", "permissions.workspace_only.network.enabled=false",
                 "--cd", tmp, "--output-schema", str(schema_path),
                 "--output-last-message", str(output_path),
             ]
