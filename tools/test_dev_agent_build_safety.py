@@ -10,6 +10,14 @@ from actions import dev_agent
 
 
 class DevAgentBuildSafetyTests(unittest.TestCase):
+    def test_relative_preview_folder_resolves_inside_jarvis_projects(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "JarvisProjects"
+            project = root / "portfolio"
+            project.mkdir(parents=True)
+            with patch.object(dev_agent, "PROJECTS_DIR", root):
+                self.assertEqual(dev_agent._resolve_folder("portfolio"), project.resolve())
+
     def test_non_codex_build_only_writes_validated_files(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "projects"

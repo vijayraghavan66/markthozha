@@ -652,8 +652,8 @@ def _resolve_folder(raw: str) -> Path | None:
     raw = (raw or "").strip().strip('"')
     if not raw:
         return None
-    for cand in (Path(raw).expanduser(), Path.home() / "Desktop" / raw,
-                 Path.home() / raw):
+    for cand in (Path(raw).expanduser(), PROJECTS_DIR / raw,
+                 Path.home() / "Desktop" / raw, Path.home() / raw):
         try:
             if cand.is_dir():
                 return cand.resolve()
