@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -21,6 +22,45 @@ class _NoopTools:
 
 
 class TaskRecoveryTests(unittest.TestCase):
+    def test_concurrent_followup_survives_atomic_note_drain(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = TaskStore(Path(tmp) / "tasks")
+            store.create({"id": "followup-race", "notes_in": ["first update"]})
+            entered_write = threading.Event()
+            release_write = threading.Event()
+            drained = []
+            original_write = __import__("core.tasks.store", fromlist=["write_json"]).write_json
+            paused = {"value": False}
+
+            def pause_first_task_write(path, data):
+                if path.name == "followup-race.json" and not paused["value"]:
+                    paused["value"] = True
+                    entered_write.set()
+                    if not release_write.wait(2):
+                        raise TimeoutError("test did not release the note drain")
+                return original_write(path, data)
+
+            def drain():
+                drained.extend(store.take_notes("followup-race"))
+
+            def append_concurrent_note():
+                store.mutate("followup-race", lambda task: task["notes_in"].append("late update"))
+
+            with patch("core.tasks.store.write_json", side_effect=pause_first_task_write):
+                reader = threading.Thread(target=drain)
+                reader.start()
+                self.assertTrue(entered_write.wait(1))
+                writer = threading.Thread(target=append_concurrent_note)
+                writer.start()
+                release_write.set()
+                reader.join(2)
+                writer.join(2)
+
+            self.assertFalse(reader.is_alive())
+            self.assertFalse(writer.is_alive())
+            self.assertEqual(drained, ["first update"])
+            self.assertEqual(store.take_notes("followup-race"), ["late update"])
+
     def test_cancel_during_inflight_model_call_cannot_become_done(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
