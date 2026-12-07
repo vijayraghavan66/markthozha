@@ -6,6 +6,7 @@ import os
 import contextlib
 import io
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -239,6 +240,45 @@ class ReviewedMemoryTests(unittest.TestCase):
 
         color_result = memory_manager.search_memory("favorite color")
         self.assertIn("preferences/favorite color: blue", color_result.splitlines()[1])
+
+    def test_clear_cannot_be_undone_by_an_inflight_memory_update(self):
+        memory_manager.edit_memory("favorite_color", "blue", "preferences")
+        update_entered = threading.Event()
+        release_update = threading.Event()
+        clear_started = threading.Event()
+        clear_done = threading.Event()
+        original_update = memory_manager._recursive_update
+
+        def pause_update(memory, changes):
+            update_entered.set()
+            if not release_update.wait(2):
+                raise TimeoutError("test did not release the in-flight memory update")
+            return original_update(memory, changes)
+
+        def clear_worker():
+            clear_started.set()
+            memory_manager.clear_memory()
+            clear_done.set()
+
+        with patch.object(memory_manager, "_recursive_update", side_effect=pause_update):
+            updater = threading.Thread(target=memory_manager.update_memory,
+                                      args=({"notes": {"pending": "new value"}},))
+            updater.start()
+            self.assertTrue(update_entered.wait(1))
+            clearer = threading.Thread(target=clear_worker)
+            clearer.start()
+            self.assertTrue(clear_started.wait(1))
+            # On the old split-lock implementation the clear completed while
+            # the update held a stale snapshot, then that snapshot rewrote it.
+            clear_done.wait(0.1)
+            release_update.set()
+            updater.join(2)
+            clearer.join(2)
+
+        self.assertFalse(updater.is_alive())
+        self.assertFalse(clearer.is_alive())
+        self.assertTrue(clear_done.is_set())
+        self.assertEqual(memory_manager.load_memory(), memory_manager._empty_memory())
 
 
 if __name__ == "__main__":
