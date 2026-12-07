@@ -69,6 +69,7 @@ class DesktopTests(unittest.TestCase):
         before = nd.Screenshot((-200, 0, 100, 100), (200, 200), "a" * 64, b"")
         current = nd.Screenshot(before.bounds, before.size, "b" * 64, b"")
         with patch.object(nd.sys, "platform", "darwin"), patch.object(nd, "require_desktop"), \
+                patch("core.desktop_session.hardware_activity", return_value=(0,) * 10), \
                 patch.object(nd, "_capture", return_value=current), \
                 patch.object(screenview, "is_own_pid", return_value=False), patch("core.screenact.click") as click:
             result = nd.submit(nd.VisualClickRequest(nd.WindowTarget(1, 2), before, (10, 10), "c" * 64),

@@ -274,7 +274,12 @@ def _handle_steam_profile_selection() -> bool:
         pass
 
     print("[GameUpdater] 👤 Profile selection detected — clicking the first profile")
-    return _click_first_profile_by_screenshot()
+    from core.native_desktop import owner_lease
+    with owner_lease() as check:
+        check()
+        clicked = _click_first_profile_by_screenshot()
+        check()
+        return clicked
 
 def _find_best_drive() -> dict | None:
     import shutil, string
@@ -329,13 +334,29 @@ def _select_drive_in_dialog(dialog, drive_letter: str) -> bool:
 
 def _click_button(window, keywords: list[str]) -> bool:
     try:
+        from core.native_desktop import owner_lease
+        from core.native_desktop import _Stop as _LeaseStop
+        from core.desktop_session import DesktopUnavailable as _DesktopUnavailable
+        with owner_lease() as check:
+            check()
+            return _click_button_owned(window, keywords, check, (_LeaseStop, _DesktopUnavailable))
+    except Exception:
+        return False
+
+
+def _click_button_owned(window, keywords: list[str], check, lease_stop) -> bool:
+    try:
         for btn in window.descendants(control_type="Button"):
             try:
                 txt = btn.window_text().lower().strip()
                 if txt in keywords or any(kw in txt for kw in keywords):
+                    check()
                     btn.click_input()
+                    check()
                     return True
-            except Exception:
+            except Exception as exc:
+                if isinstance(exc, lease_stop):
+                    raise
                 continue
     except Exception:
         pass
@@ -350,7 +371,8 @@ def _handle_install_dialog_pyautogui(game_name: str, best_drive: dict) -> str:
         return (f"Install dialog opened for '{game_name}'. "
                 f"Please select '{best_drive['letter']}:' and click Install manually.")
 
-    pyautogui.FAILSAFE = False
+    # Keep PyAutoGUI's physical failsafe enabled; never suppress its emergency stop.
+    pyautogui.FAILSAFE = True
     drive_label = f"{best_drive['letter']}:"
     install_win = None
 
@@ -375,11 +397,17 @@ def _handle_install_dialog_pyautogui(game_name: str, best_drive: dict) -> str:
 
     wx, wy = install_win.left, install_win.top
     ww, wh = install_win.width, install_win.height
-    pyautogui.click(wx + int(ww * 0.35), wy + int(wh * 0.45))
-    time.sleep(0.2)
-    pyautogui.typewrite(best_drive["letter"], interval=0.05)
-    time.sleep(0.2)
-    pyautogui.click(wx + int(ww * 0.72), wy + int(wh * 0.88))
+    from core.native_desktop import owner_lease, checkpoint
+    with owner_lease() as check:
+        check()
+        pyautogui.click(wx + int(ww * 0.35), wy + int(wh * 0.45))
+        time.sleep(0.2)
+        checkpoint()
+        pyautogui.typewrite(best_drive["letter"], interval=0.05)
+        time.sleep(0.2)
+        check()
+        pyautogui.click(wx + int(ww * 0.72), wy + int(wh * 0.88))
+        check()
     return f"Attempted drive {drive_label} selection and Install click for '{game_name}'."
 
 

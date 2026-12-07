@@ -811,7 +811,9 @@ class CodexCLIComputerUseTests(unittest.TestCase):
             capture["cancelled"] = cancel_event.is_set()
             return "Codex computer use was cancelled."
 
-        with patch("core.codex_computer_use.run_codex_cli_computer_use", side_effect=run) as mocked:
+        with patch("core.confirm.pending_title", return_value=""), \
+                patch("core.confirm.request", side_effect=lambda **kwargs: kwargs["run"]()), \
+                patch("core.codex_computer_use.run_codex_cli_computer_use", side_effect=run) as mocked:
             result = computer_control({"action": "computer_use", "text": "Open the calendar"},
                                       player=player)
         self.assertEqual(result, "Codex computer use was cancelled.")
@@ -831,7 +833,9 @@ class CodexCLIComputerUseTests(unittest.TestCase):
             self.assertEqual((target_app, target_pid), ("Calculator", 321))
             return "Codex computer use finished."
 
-        with patch("core.screenview._OS", "windows"), \
+        with patch("core.confirm.pending_title", return_value=""), \
+                patch("core.confirm.request", side_effect=lambda **kwargs: kwargs["run"]()), \
+                patch("core.screenview._OS", "windows"), \
                 patch("core.screenview.look", return_value=SimpleNamespace(pid=321)), \
                 patch("core.screenview.foreground_pid", return_value=321), \
                 patch("actions.computer_control.appidentity.running",

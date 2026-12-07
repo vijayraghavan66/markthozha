@@ -255,7 +255,10 @@ def _linux_ids(app: str) -> list[str]:
 
 
 def _linux_do(action: str, wid: str, monitor: str = "") -> tuple[bool, str]:
-    run = lambda *a: subprocess.run(list(a), capture_output=True, timeout=5).returncode == 0
+    def run(*args):
+        from core.native_desktop import checkpoint
+        checkpoint()
+        return subprocess.run(list(args), capture_output=True, timeout=5).returncode == 0
     if action == "minimize":
         return run("xdotool", "windowminimize", wid), "minimized"
     if action == "maximize":
@@ -380,7 +383,7 @@ def _close_others(keep: list[str]) -> str:
 
 # ── the tool ──────────────────────────────────────────────────────────────────
 
-def window_control(parameters: dict, player=None, **_ignored) -> str:
+def _window_control_dispatch(parameters: dict, player=None, **_ignored) -> str:
     p = parameters or {}
     action = str(p.get("action") or "").strip().lower()
     app = str(p.get("app") or p.get("app_name") or "").strip()
@@ -441,6 +444,22 @@ def window_control(parameters: dict, player=None, **_ignored) -> str:
                               else failed[0], app=who)
     except Exception as e:                                          # noqa: BLE001
         return outcome.failed("window_control", f"{type(e).__name__}: {e}", app=app)
+
+
+def window_control(parameters: dict, player=None, **_ignored) -> str:
+    p = parameters or {}
+    action = str(p.get("action") or "").strip().lower()
+    if action in {"list", "volume", "close_others"}:
+        return _window_control_dispatch(p, player, **_ignored)
+    try:
+        from core.native_desktop import owner_lease
+        with owner_lease() as check:
+            check()
+            result = _window_control_dispatch(p, player, **_ignored)
+            check()
+            return result
+    except Exception as exc:
+        return outcome.failed("window_control", str(exc)[:240], app=str(p.get("app") or ""))
 
 
 TOOL = {

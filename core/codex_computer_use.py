@@ -499,7 +499,7 @@ def _terminate_process(proc) -> None:
 
 def _invoke_codex(command: str, model: str, prompt: str, image_path: Path,
                   workdir: Path, schema_path: Path, output_path: Path, *,
-                  timeout: float, cancel_event) -> dict:
+                  timeout: float, cancel_event, owner_check=None) -> dict:
     """Run a no-network, workspace-only CLI turn and read its bounded JSON result."""
     args = [
         command, "exec", "--strict-config", "--ignore-user-config", "--ignore-rules",
@@ -543,6 +543,12 @@ def _invoke_codex(command: str, model: str, prompt: str, image_path: Path,
 
     deadline = time.monotonic() + max(1.0, float(timeout))
     while proc.poll() is None:
+        if callable(owner_check):
+            try:
+                owner_check()
+            except Exception:
+                _terminate_process(proc)
+                raise
         if cancel_event is not None and cancel_event.is_set():
             _terminate_process(proc)
             raise CodexComputerUseCancelled("Codex computer use was cancelled by the user.")
@@ -590,7 +596,7 @@ class CodexCLIComputerUse:
         self.max_total_seconds = max(self.timeout, min(600.0, float(max_total_seconds)))
 
     def run(self, goal: str, *, player=None, cancel_event=None,
-            target_app: str = "", target_pid: int = 0) -> str:
+            target_app: str = "", target_pid: int = 0, owner_check=None) -> str:
         task = str(goal or "").strip()
         try:
             task_bytes = len(task.encode("utf-8"))
@@ -638,7 +644,7 @@ class CodexCLIComputerUse:
                 pass
 
             for _step in range(self.max_steps):
-                self._check(cancel_event, started)
+                self._check(cancel_event, started, owner_check)
                 planned_view = observe_fn(budget_s=1.2, allow_ocr=False)
                 if target_app and target_pid and planned_view is not None \
                         and planned_view.pid != target_pid:
@@ -738,13 +744,19 @@ class CodexCLIComputerUse:
                     action_schema(pending_postcondition=bool(pending_postcondition)),
                     separators=(",", ":"),
                 ), encoding="utf-8")
+                self._check(cancel_event, started, owner_check)
+                invoke_options = {
+                    "timeout": min(self.timeout, max(1.0, remaining)),
+                    "cancel_event": cancel_event,
+                }
+                if callable(owner_check):
+                    invoke_options["owner_check"] = owner_check
                 response = self.invoke(
                     self.cli.command, self.cli.model or "", prompt, image_path, workdir,
                     schema_path, output_path,
-                    timeout=min(self.timeout, max(1.0, remaining)),
-                    cancel_event=cancel_event,
+                    **invoke_options,
                 )
-                self._check(cancel_event, started)
+                self._check(cancel_event, started, owner_check)
                 if not isinstance(response, dict) or not isinstance(response.get("done"), bool):
                     if pending_postcondition and not replan_used and not replan_requested:
                         replan_requested = True
@@ -943,11 +955,13 @@ class CodexCLIComputerUse:
             return (kind, action.get("ms") if kind == "wait" else None)
         return None
 
-    def _check(self, cancel_event, started):
+    def _check(self, cancel_event, started, owner_check=None):
         if cancel_event is not None and cancel_event.is_set():
             raise CodexComputerUseCancelled("Codex computer use was cancelled by the user.")
         if time.monotonic() - started >= self.max_total_seconds:
             raise ComputerUseError("Codex computer use reached its time limit.")
+        if callable(owner_check):
+            owner_check()
 
     def _ensure_plan_current(self, frame: ScreenFrame, planned_view, *, observe_fn=None) -> None:
         """Reject input if the app/window or planned screen changed during inference."""
@@ -1050,8 +1064,11 @@ def run_codex_cli_computer_use(goal: str, *, player=None, cancel_event=None,
     if callable(log):
         log("SYS: This Codex computer-use request sends screenshots and task context to OpenAI.")
     try:
-        return runner.run(goal, player=player, cancel_event=cancel_event,
-                          target_app=target_app, target_pid=target_pid)
+        from core.native_desktop import owner_lease
+        with owner_lease(cancel_event=cancel_event, timeout=runner.max_total_seconds) as check:
+            return runner.run(goal, player=player, cancel_event=cancel_event,
+                              target_app=target_app, target_pid=target_pid,
+                              owner_check=check)
     except Exception:
         pointer = getattr(player, "show_pointer_event", None)
         if callable(pointer):

@@ -339,8 +339,7 @@ def send_message(
             to=receiver, platform=platform,
         )
 
-    preview = message_text[:50] + ("…" if len(message_text) > 50 else "")
-    print(f"[SendMessage] 📨 {platform} → {receiver}: {preview}")
+    print(f"[SendMessage] 📨 {platform} → {receiver}: [message redacted, {len(message_text)} chars]")
     if player:
         player.write_log(f"[msg] {platform} → {receiver}")   # the message itself IS the news
 
@@ -357,8 +356,8 @@ def send_message(
     return outcome.started("send_message", platform=platform, to=receiver)
 
 
-def _send_and_report(player, platform: str, receiver: str,
-                     message_text: str) -> None:
+def _send_and_report_impl(player, platform: str, receiver: str,
+                          message_text: str) -> None:
     """Do the sending, then say what actually happened — including when it did
     not happen, and including when nobody can tell.
 
@@ -404,6 +403,27 @@ def _send_and_report(player, platform: str, receiver: str,
             )
         except Exception:
             pass
+
+
+def _send_and_report(player, platform: str, receiver: str,
+                     message_text: str) -> None:
+    """Keep the desktop lease across the complete multi-step send workflow."""
+    try:
+        from core.native_desktop import owner_lease
+        with owner_lease(timeout=120.0) as check:
+            check()
+            _send_and_report_impl(player, platform, receiver, message_text)
+            check()
+    except Exception as exc:
+        print(f"[SendMessage] Desktop action stopped ({type(exc).__name__}); message not confirmed.")
+        if player and hasattr(player, "request_say"):
+            try:
+                player.request_say(
+                    "Tell the user in one short sentence that the desktop message action stopped "
+                    "before successful delivery was confirmed. Do not claim it was sent."
+                )
+            except Exception:
+                pass
 
 
 # ── Tool declaration (auto-discovered by core/action_loader.py) ──────────────

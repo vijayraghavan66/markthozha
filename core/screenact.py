@@ -515,6 +515,8 @@ def _place(x: int, y: int, duration: float = MOVE_S, *,
         is told about. Same pixel space first (core/screenview), then check.
     """
     from core import screenview
+    from core.native_desktop import checkpoint
+    checkpoint()
     screenview.ensure_per_monitor_dpi()
     x, y = _off_the_stop(int(x), int(y))
     try:
@@ -660,6 +662,11 @@ def accessibility_click(target: Element, *, pid: int,
     represents the real action while the physical system pointer stays free.
     Coordinate-only targets are deliberately refused here.
     """
+    from core.native_desktop import checkpoint
+    try:
+        checkpoint()
+    except Exception as exc:
+        return _fail("click", str(exc)[:180])
     action = "click"
     if _OS != "mac":
         return _fail(action, "native AX activation is available only on macOS")
@@ -695,6 +702,11 @@ def accessibility_click(target: Element, *, pid: int,
 def accessibility_type_text(text: str, *, pid: int, target: Optional[Element] = None,
                              observer: Optional[PointerObserver] = None) -> Act:
     """Insert text into a verified focused macOS AX selection, pointer-free."""
+    from core.native_desktop import checkpoint
+    try:
+        checkpoint()
+    except Exception as exc:
+        return _fail("type", str(exc)[:180])
     value = str(text or "")
     if len(value) > 4000:
         return _fail("type", "native text insertion is limited to 4000 characters")
@@ -997,6 +1009,8 @@ _NOTCH = {"windows": 120, "mac": 3, "linux": 1}
 
 
 def _wheel(direction: str, notches: int) -> None:
+    from core.native_desktop import checkpoint
+    checkpoint()
     """Turn the wheel `notches` times, in any of the four directions."""
     d = direction.strip().lower()
     horizontal = d.startswith(("l", "r"))
@@ -1133,6 +1147,8 @@ HOLDABLE = ("ctrl", "shift", "alt", "cmd", "win")
 
 
 def _hold_keys(keys) -> list:
+    from core.native_desktop import checkpoint
+    checkpoint()
     """Press and keep down the given modifier keys; returns what to release."""
     held = []
     for raw in keys or ():
@@ -1161,6 +1177,8 @@ def _release_keys(held: list) -> None:
 
 def _send_keys(events: list) -> bool:
     """Windows SendInput for [(vk, scan, flags), ...]; True when all went in."""
+    from core.native_desktop import checkpoint
+    checkpoint()
     import ctypes
     from ctypes import wintypes
 
@@ -1355,6 +1373,8 @@ def type_text(text: str, *, target: Optional[Target] = None,
 
 
 def _deliver_text(text: str) -> tuple[str, str]:
+    from core.native_desktop import checkpoint
+    checkpoint()
     """(how it was delivered, "") or ("", why it could not be)."""
     if not text:
         return "nothing to type", ""
@@ -2011,6 +2031,37 @@ def _self_test() -> None:
     resolved, refusal = _resolve(guessed, "click")
     verdict = refusal.error if refusal else f"allowed, origin={resolved.origin}"
     print(f"  guessed point    -> {verdict}   [resolved only, not clicked]")
+
+
+def _with_desktop_owner(fn):
+    """Make every public actuation share the native lock and HID checks."""
+    from functools import wraps
+
+    @wraps(fn)
+    def owned(*args, **kwargs):
+        try:
+            from core.native_desktop import owner_lease
+            with owner_lease(timeout=60.0) as check:
+                check()
+                result = fn(*args, **kwargs)
+                check()
+                return result
+        except Exception as exc:
+            name = fn.__name__
+            if name in {"minimize_window_at", "step_aside", "maximize_front_if_small"}:
+                return False
+            return _fail(name, str(exc)[:180])
+    return owned
+
+
+# Compatibility callers may still reach screenact directly. Keep those paths
+# under the same lease as native_desktop.submit and full Codex sessions.
+for _name in (
+    "click", "accessibility_click", "accessibility_type_text", "hover", "drag",
+    "scroll", "press", "type_text", "set_value", "focus_app", "focus_window",
+    "minimize_window_at", "step_aside", "maximize_front_if_small",
+):
+    globals()[_name] = _with_desktop_owner(globals()[_name])
 
 
 if __name__ == "__main__":

@@ -55,6 +55,13 @@ import sys
 from typing import Any, Callable, Optional
 
 
+_DESKTOP_INPUT_METHODS = frozenset({
+    "click", "doubleClick", "rightClick", "middleClick", "moveTo", "moveRel",
+    "dragTo", "dragRel", "scroll", "hscroll", "vscroll", "press", "hotkey",
+    "keyDown", "keyUp", "write", "typewrite", "mouseDown", "mouseUp",
+})
+
+
 def installed(name: str) -> bool:
     """Is this package importable, without importing it?
 
@@ -152,7 +159,16 @@ class LazyModule:
     def __getattr__(self, attr: str) -> Any:
         # Reached only for names not found normally. `_name`, `_configure`,
         # `_module` and `_resolve` all resolve before this, so no recursion.
-        return getattr(self._resolve(), attr)
+        value = getattr(self._resolve(), attr)
+        if (object.__getattribute__(self, "_name") == "pyautogui"
+                and attr in _DESKTOP_INPUT_METHODS and callable(value)):
+            def checked_input(*args, **kwargs):
+                from core.native_desktop import checkpoint
+                checkpoint()
+                return value(*args, **kwargs)
+            checked_input.__name__ = getattr(value, "__name__", attr)
+            return checked_input
+        return value
 
     def __setattr__(self, attr: str, value: Any) -> None:
         setattr(self._resolve(), attr, value)
