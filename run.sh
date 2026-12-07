@@ -9,4 +9,5 @@ if [[ ! -x .venv/bin/python ]]; then
   exit 1
 fi
 
+# `./run.sh --setup` opens the masked Gemini Live key/provider panel.
 exec .venv/bin/python main.py "$@"

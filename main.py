@@ -50,6 +50,7 @@ import sounddevice as sd
 import numpy as np
 from google import genai
 from google.genai import types
+from PyQt6.QtCore import QTimer
 from ui import JarvisUI
 from memory.memory_manager import (
     load_memory, update_memory, format_memory_for_prompt,
@@ -3559,8 +3560,23 @@ def _exit_process(code: int = 0) -> None:
     _os._exit(code)
 
 
+def _open_provider_setup_if_requested(ui, argv=None) -> bool:
+    """Open the masked Gemini/provider panel for `run.sh --setup` launches."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    if "--setup" not in args:
+        return False
+    window = getattr(ui, "_win", None)
+    if window is not None and getattr(window, "_ready", False):
+        QTimer.singleShot(0, window._open_providers)
+        return True
+    # On a keyless first run, MainWindow already presents its initialization
+    # overlay, so the caller can enter the key there.
+    return False
+
+
 def main():
     ui = JarvisUI("face.png")
+    _open_provider_setup_if_requested(ui)
     holder: dict = {}
 
     def runner():
