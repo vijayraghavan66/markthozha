@@ -2363,6 +2363,8 @@ class JarvisLive:
                                   "the Gemini session is unavailable; no image was captured or sent")
         angle = str(args.get("angle") or "screen").strip().lower()
         source = "camera frame" if angle == "camera" else "screen capture"
+        title = ("Share one camera frame with Gemini" if angle == "camera"
+                 else "Share one screen image with Gemini")
         task = " ".join(str(args.get("text") or "What do you see?").split())[:180]
         detail = (f"After you confirm, Thozha will capture one {source} and send it to Google Gemini "
                   f"to answer this request: {task}. Nothing is captured or sent unless you confirm.")
@@ -2378,7 +2380,7 @@ class JarvisLive:
                                       f"approved capture could not be sent ({type(exc).__name__})")
 
         return confirm_gate.request(
-            key="external_screen_transfer", title="Share one screen image with Gemini",
+            key="external_screen_transfer", title=title,
             detail=detail, run=run_after_approval,
             on_cancel=lambda: self.ui.write_log(
                 "SYS: Screen transfer declined; no screen or camera image was captured."),

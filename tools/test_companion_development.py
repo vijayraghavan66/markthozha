@@ -70,7 +70,10 @@ class CompanionDevelopmentTests(unittest.TestCase):
             authorized_scopes=("assistant", "development"),
         )
         self.assertRegex(task["task_id"], r"^[0-9a-f]{32}$")
-        self.assertEqual(task["state"], "queued")
+        # A fast worker may finish before submit() returns its first snapshot.
+        # Accept any observable nonterminal or successfully completed state;
+        # failure still remains an error.
+        self.assertIn(task["state"], {"queued", "running", "completed"})
         completed = self._wait(DEVICE, task["task_id"])
         replay = self.adapter.submit(
             DEVICE, "dev-request-key-0003", "Create a small Python calculator",

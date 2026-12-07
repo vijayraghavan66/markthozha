@@ -153,15 +153,18 @@ class ComputerUseOpenAITests(unittest.TestCase):
             with self.assertRaisesRegex(ComputerUseError, "password or protected"):
                 _dispatch_action({"type": "type", "text": "secret?"}, frame)
 
-    def test_computer_control_keeps_api_backend_separate(self):
+    def test_computer_control_requires_hud_approval_before_api_dispatch(self):
         from actions.computer_control import computer_control
-        with patch("core.computer_use_openai.run_configured_computer_use", return_value="Completed.") as run:
+        with patch("core.confirm.pending_title", return_value=""), \
+                patch("core.confirm.request", return_value="[CONFIRMATION_PENDING]") as request, \
+                patch("core.computer_use_openai.run_configured_computer_use",
+                      return_value="Completed.") as run:
             result = computer_control({"action": "openai_computer_use", "text": "Open the calendar"})
-        self.assertEqual(result, "Completed.")
-        run.assert_called_once()
-        self.assertEqual(run.call_args.args[0], "Open the calendar")
-        self.assertIsNone(run.call_args.kwargs["player"])
-        self.assertFalse(run.call_args.kwargs["cancel_event"].is_set())
+        self.assertEqual(result, "[CONFIRMATION_PENDING]")
+        request.assert_called_once()
+        self.assertIn("configured external AI service", request.call_args.kwargs["detail"])
+        self.assertIn("Open the calendar", request.call_args.kwargs["detail"])
+        run.assert_not_called()
 
 
 if __name__ == "__main__":

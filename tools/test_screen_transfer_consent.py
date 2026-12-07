@@ -62,6 +62,20 @@ class ScreenTransferConsentTests(unittest.TestCase):
         self.assertIn("session is unavailable", result)
         request.assert_not_called()
 
+    def test_camera_approval_names_the_camera_as_the_source(self):
+        live = main.JarvisLive.__new__(main.JarvisLive)
+        live._loop = SimpleNamespace(is_closed=lambda: False)
+        live.session = object()
+        pending = {}
+        with patch.object(main.confirm_gate, "pending_title", return_value=""), \
+             patch.object(main.confirm_gate, "request",
+                          side_effect=lambda **kwargs: pending.update(kwargs) or "ask"):
+            result = live._request_screen_transfer_confirmation(
+                {"angle": "camera", "text": "Describe the view"})
+        self.assertEqual(result, "ask")
+        self.assertEqual(pending["title"], "Share one camera frame with Gemini")
+        self.assertIn("camera frame", pending["detail"])
+
 
 if __name__ == "__main__":
     unittest.main()
