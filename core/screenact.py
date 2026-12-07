@@ -1018,7 +1018,8 @@ def _wheel(direction: str, notches: int) -> None:
 
 def scroll(direction: str = "down", amount: int = 3, *,
            target: Optional[Target] = None,
-           observer: Optional[PointerObserver] = None) -> Act:
+           observer: Optional[PointerObserver] = None,
+           before_wheel: Optional[Callable[[], None]] = None) -> Act:
     """Scroll, optionally with the cursor parked over a particular container.
 
     Where the cursor is matters: a page with a scrollable sidebar scrolls
@@ -1047,12 +1048,19 @@ def scroll(direction: str = "down", amount: int = 3, *,
 
     clicks = max(1, min(20, int(amount or 3)))
     try:
+        if before_wheel is not None:
+            before_wheel()
+            if point is None or _mouse_position() != (point.x, point.y):
+                raise OffTarget("the pointer moved before scrolling; nothing was scrolled")
         _wheel(str(direction or "down"), clicks)
         if point is not None:
             _pointer_event(observer, "dispatched", "scroll", point.x, point.y,
                            target=point.label, origin=point.origin)
         time.sleep(AFTER_KEY_S)
     except Exception as e:
+        if point is not None:
+            _pointer_event(observer, "failed", "scroll", point.x, point.y,
+                           target=point.label, origin=point.origin)
         return _fail("scroll", f"the scroll could not be delivered: {e}")
 
     return Act(ok=True, action="scroll", target=label, origin=origin,

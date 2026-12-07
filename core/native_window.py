@@ -52,6 +52,24 @@ def execute(request, check, sent, pause, verify) -> str:
 
     node, rect = selected()
     op = request.operation
+    if op == "raise":
+        if request.pair is not None:
+            raise ValueError("Raise does not take geometry.")
+        if screenview.foreground_pid() != target.pid or attr(node, "AXMinimized"):
+            raise ValueError("Switch to the selected application and restore the window before raising it.")
+        def focused():
+            return screenview.foreground_pid() == target.pid and attr(app, "AXFocusedWindow") == node
+        if focused():
+            return "The selected window is already focused."
+        current, current_rect = selected()
+        check()
+        if current != node or current_rect != rect or screenview.foreground_pid() != target.pid:
+            raise ValueError("The selected window changed before dispatch.")
+        if ax.AXUIElementPerformAction(node, "AXRaise") != 0:
+            raise RuntimeError("macOS did not confirm the window raise.")
+        sent(op)
+        verify(focused, check, pause)
+        return "Selected window focus verified."
     if op in ("minimize", "restore"):
         if request.pair is not None:
             raise ValueError("Minimize/restore do not take geometry.")

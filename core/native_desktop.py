@@ -50,7 +50,7 @@ class WindowTarget:
 @dataclass(frozen=True)
 class WindowRequest:
     target: WindowTarget
-    operation: Literal["minimize", "restore", "move", "resize"]
+    operation: Literal["minimize", "restore", "move", "resize", "raise"]
     pair: tuple[int, int] | None = None
 
 
@@ -105,7 +105,19 @@ class VisualClickRequest:
     expected_after: str  # digest of exact expected pixels, for deterministic fixtures
 
 
-Request = AppRequest | WindowRequest | ObserveRequest | CalculatorRequest | ElementRequest | VisualClickRequest
+@dataclass(frozen=True)
+class VisualScrollRequest:
+    """One bounded wheel action; verifies a caller-approved exact after frame."""
+    target: WindowTarget
+    before: Screenshot = field(repr=False)
+    pixel: tuple[int, int]
+    expected_after: str
+    direction: Literal["up", "down", "left", "right"]
+    amount: int
+
+
+Request = (AppRequest | WindowRequest | ObserveRequest | CalculatorRequest | ElementRequest
+           | VisualClickRequest | VisualScrollRequest)
 
 
 @dataclass(frozen=True)
@@ -138,7 +150,7 @@ def capabilities() -> dict:
     if sys.platform != "darwin":
         return {"supported": False, "reason": "The typed native desktop interface currently requires macOS."}
     return {"supported": True, "operations": ("open", "switch", "quit", "minimize", "restore",
-            "move", "resize", "observe", "calculator", "ax_press", "ax_type", "visual_click"),
+            "move", "resize", "raise", "observe", "calculator", "ax_press", "ax_type", "visual_click", "visual_scroll"),
             "perception": screenview.capabilities(), "external_transfers": False}
 
 
@@ -268,6 +280,8 @@ def submit(request: Request, *, cancel_event: threading.Event | None = None,
     mutable = not isinstance(request, ObserveRequest)
 
     human_input = None
+    physical = isinstance(request, (VisualClickRequest, VisualScrollRequest))
+    include_motion = True
 
     def check():
         nonlocal human_input
@@ -277,10 +291,11 @@ def submit(request: Request, *, cancel_event: threading.Event | None = None,
         if left <= 0:
             raise _Stop(Status.DEADLINE, "The desktop request ran out of time.")
         require_desktop(input_action=mutable)
-        if mutable and not isinstance(request, VisualClickRequest):
+        if mutable:
             from core.desktop_session import hardware_activity
             counters = hardware_activity()
-            if human_input is not None and counters != human_input:
+            if human_input is not None and (counters != human_input if include_motion
+                                             else counters[:6] != human_input[:6]):
                 raise _Stop(Status.CANCELLED, "Human keyboard or pointer activity interrupted the request.")
             human_input = counters
         return left
@@ -353,7 +368,11 @@ def submit(request: Request, *, cancel_event: threading.Event | None = None,
                         and control.value == request.expected_value)
             _verify(value_verified, check, pause)
             detail = "The Accessibility value was independently verified."
-        elif isinstance(request, VisualClickRequest):
+        elif physical:
+            scrolling = isinstance(request, VisualScrollRequest)
+            if scrolling and (request.direction not in ("up", "down", "left", "right")
+                              or type(request.amount) is not int or not 1 <= request.amount <= 20):
+                raise ValueError("Supply a wheel direction and 1–20 notches.")
             if not re.fullmatch(r"[a-f0-9]{64}", request.expected_after) or request.expected_after == request.before.digest:
                 raise ValueError("Supply a distinct expected screenshot digest.")
             if screenview.is_own_pid(request.target.pid):
@@ -369,39 +388,46 @@ def submit(request: Request, *, cancel_event: threading.Event | None = None,
                         or screenview.window_pid_at(x, y) != request.target.pid
                         or screenview.mac_window_id_at(x, y) != request.target.window_id):
                     raise _Stop(Status.STALE, "The selected window no longer owns this point.")
-            from core.desktop_session import hardware_activity
-            activity = hardware_activity(include_motion=False)
             aim()
-
+            # During our own pointer move, use non-motion HID counters plus the
+            # dispatcher's exact cursor landing check. Keep the prior counters so
+            # no new baseline can accidentally mask a user's click or keystroke.
+            include_motion = False
             refusal = None
 
-            def before_press():
+            def before_dispatch():
                 nonlocal shot, refusal
                 try:
+                    check()
                     shot = _capture(scope)
                     if (shot.digest, shot.bounds, shot.size) != (
                             request.before.digest, request.before.bounds, request.before.size):
                         raise _Stop(Status.STALE, "The target window changed before the press.")
                     aim()
-                    if hardware_activity(include_motion=False) != activity:
-                        raise _Stop(Status.CANCELLED, "Human input interrupted the click before dispatch.")
                 except (_Stop, DesktopUnavailable) as exc:
                     refusal = exc
                     raise
 
-            act = screenact.click(screenact.Point(x, y, "vision", "Selected control"),
-                                  observer=pointer, before_press=before_press)
+            point = screenact.Point(x, y, "vision", "Selected scroll area" if scrolling else "Selected control")
+            if scrolling:
+                act = screenact.scroll(request.direction, request.amount, target=point,
+                                       observer=pointer, before_wheel=before_dispatch)
+            else:
+                act = screenact.click(point, observer=pointer, before_press=before_dispatch)
             if refusal is not None:
                 raise refusal
             if not act.ok:
-                raise _Stop(Status.UNVERIFIED, "The click could not be confirmed; no retry was attempted.")
-            sent("visual_click")
+                raise _Stop(Status.UNVERIFIED, "The pointer action could not be confirmed; no retry was attempted.")
+            sent("visual_scroll" if scrolling else "visual_click")
+            human_input = None  # start a new post-dispatch HID baseline
+            include_motion = True
             def pixels_verified():
                 nonlocal shot
                 shot = _capture(scope)
-                return shot.digest == request.expected_after
+                return (shot.digest == request.expected_after and shot.bounds == request.before.bounds
+                        and shot.size == request.before.size)
             _verify(pixels_verified, check, pause)
-            detail = "The click's expected screenshot was verified."
+            detail = "The pointer action's expected screenshot was verified."
         else:
             raise ValueError("Unsupported native desktop request.")
         check()

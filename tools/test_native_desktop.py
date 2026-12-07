@@ -137,6 +137,42 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(result.dispatched, 1)
         native_click.assert_called_once()
 
+    def test_scroll_rechecks_then_verifies_same_geometry(self):
+        before = nd.Screenshot((10, 20, 100, 80), (200, 160), "a" * 64, b"")
+        moved = nd.Screenshot((11, 20, 100, 80), before.size, "b" * 64, b"")
+        after = nd.Screenshot(before.bounds, before.size, moved.digest, b"")
+
+        def scroll(direction, amount, *, target, observer, before_wheel):
+            self.assertEqual((direction, amount, target.x, target.y), ("down", 2, 60, 60))
+            before_wheel()
+            return SimpleNamespace(ok=True)
+
+        with patch.object(nd.sys, "platform", "darwin"), patch.object(nd, "require_desktop"), \
+                patch("core.desktop_session.hardware_activity", return_value=(0,) * 10), \
+                patch.object(nd, "_capture", side_effect=[before, before, moved, after]) as capture, \
+                patch.object(screenview, "is_own_pid", return_value=False), \
+                patch.object(screenview, "foreground_pid", return_value=1), \
+                patch.object(screenview, "window_pid_at", return_value=1), \
+                patch.object(screenview, "mac_window_id_at", return_value=2), \
+                patch("core.screenact.scroll", side_effect=scroll) as native_scroll:
+            result = nd.submit(nd.VisualScrollRequest(nd.WindowTarget(1, 2), before, (100, 80),
+                                                     after.digest, "down", 2))
+        self.assertEqual(result.status, nd.Status.VERIFIED)
+        self.assertEqual(result.dispatched, 1)
+        self.assertEqual(capture.call_count, 4)
+        native_scroll.assert_called_once()
+
+    def test_visual_input_interrupts_during_initial_capture(self):
+        before = nd.Screenshot((10, 20, 100, 80), (200, 160), "a" * 64, b"")
+        with patch.object(nd.sys, "platform", "darwin"), patch.object(nd, "require_desktop"), \
+                patch("core.desktop_session.hardware_activity", side_effect=[(0,) * 10, (0,) * 9 + (1,)]), \
+                patch.object(nd, "_capture", return_value=before), \
+                patch.object(screenview, "is_own_pid", return_value=False), \
+                patch("core.screenact.click") as native_click:
+            result = nd.submit(nd.VisualClickRequest(nd.WindowTarget(1, 2), before, (100, 80), "b" * 64))
+        self.assertEqual(result.status, nd.Status.CANCELLED)
+        native_click.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
