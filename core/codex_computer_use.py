@@ -648,7 +648,7 @@ class CodexCLIComputerUse:
                             f"{_foreground_description(planned_view)} is active. No focus was stolen."
                         )
                 if (target_scoped_background and planned_view is not None
-                        and (planned_view.degraded or planned_view.source != "ax")):
+                        and (planned_view.degraded or planned_view.source != "ax" or not planned_view.window_id)):
                     raise ComputerUseError(
                         f"The named {target_app} window did not expose a usable Accessibility tree: "
                         f"{str(planned_view.reason or 'no exact controls were available')[:200]}"
@@ -744,6 +744,7 @@ class CodexCLIComputerUse:
                     timeout=min(self.timeout, max(1.0, remaining)),
                     cancel_event=cancel_event,
                 )
+                self._check(cancel_event, started)
                 if not isinstance(response, dict) or not isinstance(response.get("done"), bool):
                     if pending_postcondition and not replan_used and not replan_requested:
                         replan_requested = True
@@ -1031,7 +1032,31 @@ class CodexCLIComputerUse:
 
 def run_codex_cli_computer_use(goal: str, *, player=None, cancel_event=None,
                               target_app: str = "", target_pid: int = 0) -> str:
-    """Use only the user's authenticated Codex CLI; no API key is read."""
+    """Prefer the local Calculator workflow; otherwise use authenticated Codex CLI."""
+    from core import screenview
+    if screenview._OS == "mac" and target_pid and target_app.strip().casefold() == "calculator":
+        from core.calculator_ax import parse_product
+        product = parse_product(goal)
+        if product is not None:
+            from core.native_desktop import CalculatorRequest, Status, submit
+            result = submit(CalculatorRequest(pid=target_pid, product=product),
+                            cancel_event=cancel_event,
+                            pointer=getattr(player, "show_pointer_event", None))
+            if result.status is not Status.VERIFIED:
+                raise ComputerUseError(result.detail)
+            return result.detail
     runner = CodexCLIComputerUse()
-    return runner.run(goal, player=player, cancel_event=cancel_event,
-                      target_app=target_app, target_pid=target_pid)
+    log = getattr(player, "write_log", None)
+    if callable(log):
+        log("SYS: This Codex computer-use request sends screenshots and task context to OpenAI.")
+    try:
+        return runner.run(goal, player=player, cancel_event=cancel_event,
+                          target_app=target_app, target_pid=target_pid)
+    except Exception:
+        pointer = getattr(player, "show_pointer_event", None)
+        if callable(pointer):
+            try:
+                pointer({"phase": "clear"})
+            except Exception:
+                pass
+        raise

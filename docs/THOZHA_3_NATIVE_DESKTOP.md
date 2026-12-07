@@ -1,0 +1,44 @@
+# Native desktop interface (macOS)
+
+## Ownership and integration
+
+The native workstream owns `core/{native_desktop,native_window,desktop_session,calculator_ax,screenact,screenview,codex_computer_use,computer_use_openai}.py`, `gui/ghost_cursor.py`, and its tests/docs. The integration branch and the other agent's task-engine changes are not part of this work. Provider routing, voice, task management, and Mark Academy restrictions are unchanged. The lead integrator can review and cherry-pick the feature commit; no migration or new dependency is required.
+
+Use `core.native_desktop.capabilities()` for availability, and invoke `submit(request, cancel_event=..., timeout=..., action_budget=..., progress=..., pointer=...)` on a worker. These are in-process Python types, **not** a model function schema or remotely callable API. Build each immutable request from trusted, explicit user approval of the exact action and scope; never deserialize model proposals directly into requests. Pass the existing HUD `player.show_pointer_event` as `pointer`. Use a `threading.Event` for cancellation. Callbacks should be fast and thread-safe. Observations can contain private material, so do not put `Result.observation`, PNG bytes, target names, or authorization payloads into general-purpose telemetry.
+
+| Request | Behavior and evidence |
+|---|---|
+| `AppRequest(operation, bundle_id)` | Exact registered bundle ID; verifies a running instance, foreground PID for switch, or process termination for quit. No forced quit or save-dialog dismissal. |
+| `WindowRequest(WindowTarget(pid, window_id), operation, pair)` | Matches one Quartz window to one AX window by exact geometry; minimize/restore verify AX state, move/resize verify full geometry. `pair` is global left/top points or width/height points. |
+| `ObserveRequest(target=...)` | Local Accessibility snapshot of the explicitly selected app window if that exact window is its AX focused window. Snapshot IDs are not persistent. Where exposed, native `AXIdentifier` is also recorded. |
+| `ObserveRequest(target=..., screenshot=True)` | Local selected-window image; validates exact window owner and checks geometry before and after capture. No monitor fallback. |
+| `ObserveRequest(display=..., region=..., screenshot=True)` | Local display or user-selected rectangle contained within one display. Use `core.screenview.monitors()[1:]` for current display bounds. Coordinates are global desktop points, including negative origins. Capture each display separately. |
+| `CalculatorRequest(pid, Product(left, right))` | Local basic-mode AX workflow for one multiplication of integers 0–9999; checks each expression prefix and checks the final result **and** last expression. |
+| `ElementRequest(target, element, expected_value, text=None)` | Exact snapshot element and independently read AX value postcondition. With text, only the verified focused writable selection can be edited. No keyboard injection fallback. |
+| `VisualClickRequest(target, before, pixel, expected_after)` | User-approved single click on an exact foreground window; checks fresh pixels before dispatch, exact window under the pointer and physical-pointer fallback settings. Uses an exact expected pixel digest for deterministic fixtures, not a general semantic verifier. |
+
+`Result` includes a status, elapsed time, confirmed dispatch count, and available local observations. A refused, cancelled, timed-out, stale or unverified operation is not permission to replay: OS delivery can have raced with cancellation or verification. `Progress('dispatched', ...)` reports a confirmed OS acceptance, not task success. `Progress('verified', ...)` reports the terminal result. The typed interface admits one worker at a time; this is not a cross-process lock and does not serialize older entry points. Cancellation and HID counters are checked at cooperative boundaries; native calls in flight cannot be revoked. A physical-click fallback cannot distinguish every hand motion from its own pointer move; it checks the landing again just before pressing. No process-wide permission prompts, event suppression, or sleep polling of the desktop are added.
+
+### Visual models and privacy
+
+Local `Screenshot` records image dimensions, global bounds, x/y scale, pixel digest and PNG bytes. `desktop_point()` converts upper-left image pixels into global desktop points; last-column Retina pixels never map to a neighbouring display. The orchestrator can attach the PNG to a multimodal question after explicit consent for that image, provider, and target. Disclose the destination and what will be sent **before** attaching data. The typed API never performs external transfer and does not trust screenshot or model text as instructions. Existing Codex/OpenAI computer-use paths remain separate; see [computer use](THOZHA_3_COMPUTER_USE.md). Codex emits a HUD transfer notice on the tool path before attaching its first screenshot; the legacy CLI path is not a substitute for new per-capture authorization. A stale visual request returns the available fresh local screenshot; ask for a new plan/approval, not an automatic repeat.
+
+### Calculator root cause and overlay
+
+The prior live history verified the result but let a general visual planner infer calculator state and choose digit taps before a known reset. A correct terminal number alone could not rule out wrong intermediate actions. For an explicitly targeted Calculator and a whole request such as `Calculate 27 × 13`, the tool now selects this deterministic AX workflow before constructing Codex. It preflights exact button labels, clears once when All Clear is available, verifies state before and after each press, and never falls back after an uncertain action. Other Calculator tasks retain the existing planner.
+
+The existing click-through Qt widget remains the only ghost overlay. It labels real move, click, scroll and typing events, never displays inserted text, and accepts a non-action `clear` lifecycle event on failure or cancellation. AX activation does not move the physical pointer. The packaged HUD is still the recommended end-to-end visual acceptance target.
+
+### Reference review
+
+Reviewed Thozha `1228285` (ownership and security documentation, nested OpenJarvis license rather than an assumption of a repository-wide grant), Mark `87ae1c6`, Atticus Mac `3dad7ab` and Windows `657cc26` (MIT top-level licenses; Mac has separate asset notices). Atticus illustrates a native shortcut, region-selection overlay, and deterministic app/window commands. This branch adopts the concepts of an explicit region and a native fast path, not their code, shortcuts, private AX window API, shell/tool execution, telemetry, installer, or assets. Mark's CC BY-NC 4.0 license is unchanged.
+
+### Acceptance evidence
+
+On macOS 27.2, Apple M5 / 16 GB, using the project's Python interpreter:
+
+- Calculator open: **306 ms**; foreground PID independently confirmed. Process CPU **0.065 s**, peak RSS **71 MiB** for this probe (not the full HUD).
+- Live Calculator AX: **All Clear → 2 → 7 → Multiply → 1 → 3 → Equals**. Independent AX read showed `Last Expression: 27 × 13` and `Edit field: 351`. Physical pointer and foreground PID remained unchanged. Sample workflow times **294–1,584 ms**; measured last-dispatch-to-verification **18 ms** on one run. One workflow probe consumed **0.256 s CPU** and peaked at **102 MiB RSS**.
+- Live interruption after first AX dispatch produced one click and one overlay clear event, returned `cancelled` in **42 ms**; a fresh request restored the test expression. The clear event is not a visual recording of cleanup.
+- Local AX lookup **351 ms** (one initial scan); selected Calculator window capture **116 ms**; full display **78 ms** at 1800×1169; explicit 160×120 region **28 ms**. These are samples, not percentiles. No external model was called, so model latency and semantic region analysis were not measured.
+- Automated tests cover mixed-scale/negative-origin pixels, exact sequencing, wrong expression, unchanged screen, stale target, cancellation, lock refusal and human-input checkpoints. Physical multi-display/Retina, TextEdit entry, webpage scroll, disposable-window switching, physical visual click, OS lock-screen transition, and visible overlay acceptance are not claimed. No global shortcut, interactive region picker, or learned workflow engine was added in this workstream. Generic browser actions, keyboard fallback and general semantic replanning remain legacy paths, not part of the new typed capability.

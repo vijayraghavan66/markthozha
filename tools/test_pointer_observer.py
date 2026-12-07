@@ -89,5 +89,15 @@ overlay = GhostCursorOverlay()
 overlay.observe_dispatched({"phase": "click", "x": 20, "y": 20, "delivered": False})
 app.processEvents()
 check("passive overlay ignores undelivered actions", not overlay.isVisible())
+with patch.object(overlay, "_display_mapping", return_value=(app.primaryScreen(), (20, 20))):
+    overlay.observe_dispatched({"phase": "type", "x": 20, "y": 20, "delivered": True,
+                                "label": "never paint inserted text"})
+    app.processEvents()
+    check("typing visual appears without echoing its contents",
+          overlay.isVisible() and overlay._label == "Type" and overlay._frame_timer.isActive())
+    overlay.observe_dispatched({"phase": "clear"})
+    app.processEvents()
+    check("cancellation hides the overlay and stops its timer",
+          not overlay.isVisible() and not overlay._frame_timer.isActive() and overlay._position is None)
 overlay.close()
 print("Pointer observer checks complete; no native input was sent.")

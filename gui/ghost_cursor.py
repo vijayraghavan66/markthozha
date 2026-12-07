@@ -27,7 +27,11 @@ from PyQt6.QtWidgets import QWidget
 
 
 _ALLOWED_PHASES = {"move", "hover", "drag_move", "down", "up", "click",
-                   "right_click", "double_click", "scroll"}
+                   "right_click", "double_click", "scroll", "type"}
+_ACTION_NAMES = {"move": "Move", "hover": "Point", "click": "Click",
+                 "right_click": "Right-click", "double_click": "Double-click",
+                 "scroll": "Scroll", "type": "Type", "drag_move": "Drag",
+                 "down": "Press", "up": "Release"}
 _CURSOR_HOLD_SECONDS = 2.5
 _PLATFORM = {"Windows": "windows", "Darwin": "mac", "Linux": "linux"}.get(
     platform.system(), "unsupported")
@@ -195,6 +199,9 @@ class GhostCursorOverlay(QWidget):
 
     def observe_dispatched(self, event: PointerEvent | Mapping) -> None:
         """Queue an already-dispatched pointer event from any worker thread."""
+        if isinstance(event, Mapping) and event.get("phase") == "clear":
+            self._incoming.emit(None)
+            return
         try:
             if isinstance(event, PointerEvent):
                 record = event
@@ -260,6 +267,12 @@ class GhostCursorOverlay(QWidget):
             )
             if local is None:
                 continue
+            if _PLATFORM == "mac":
+                # Both coordinate spaces use global points; match the exact
+                # origin instead of guessing from equal-size display centers.
+                if (geo.x(), geo.y()) == (monitor["left"], monitor["top"]):
+                    candidates.append((0.0, screen, local))
+                continue
             # Resolve equal-size displays by their relative position in the
             # full desktop. If the monitor ordering/scale still leaves a tie,
             # fail closed instead of painting over the wrong display.
@@ -284,10 +297,21 @@ class GhostCursorOverlay(QWidget):
         _, screen, local = candidates[0]
         return screen, local
 
+    def _clear(self) -> None:
+        self._frame_timer.stop()
+        self._position = None
+        self._screen = None
+        self._trail.clear()
+        self._ripple_started = 0.0
+        self.hide()
+
     def _apply_event(self, event) -> None:
+        if event is None:
+            self._clear()
+            return
         mapped = self._display_mapping(event.x, event.y)
         if mapped is None:
-            self.hide()
+            self._clear()
             message = ("Ghost cursor hidden: this desktop point could not be mapped "
                        "to one Qt display safely.")
             if message != self._last_mapping_error:
@@ -298,10 +322,11 @@ class GhostCursorOverlay(QWidget):
         self._last_mapping_error = ""
         screen, screen_local = mapped
         geo = screen.geometry()
-        handle = self.windowHandle()
-        if handle is not None:
-            handle.setScreen(screen)
-        self.setGeometry(geo)
+        if self._screen is not screen or self.geometry() != geo:
+            handle = self.windowHandle()
+            if handle is not None and handle.screen() is not screen:
+                handle.setScreen(screen)
+            self.setGeometry(geo)
         widget_origin = self.mapToGlobal(QPoint(0, 0))
         local = map_screen_local_to_widget_local(
             screen_local,
@@ -309,7 +334,7 @@ class GhostCursorOverlay(QWidget):
             (widget_origin.x(), widget_origin.y()),
         )
         if local is None:
-            self.hide()
+            self._clear()
             self.mapping_failed.emit("Ghost cursor hidden: the Qt overlay origin could not be mapped safely.")
             return
         # Validate the actual native widget transform before painting. This
@@ -319,7 +344,7 @@ class GhostCursorOverlay(QWidget):
         expected_x = geo.x() + screen_local[0]
         expected_y = geo.y() + screen_local[1]
         if (abs(global_x - expected_x) > 1.0 or abs(global_y - expected_y) > 1.0):
-            self.hide()
+            self._clear()
             self.mapping_failed.emit(
                 f"Ghost cursor hidden: Qt overlay transform differs by "
                 f"{global_x - expected_x:.0f},{global_y - expected_y:.0f} points."
@@ -352,10 +377,13 @@ class GhostCursorOverlay(QWidget):
         self._screen = screen
         self._move_started = now
         self._last_event = now
-        self._label = event.label
+        action = _ACTION_NAMES[event.phase]
+        # Never show typed contents or an editable control's value.
+        target = "" if event.phase == "type" else " ".join(event.label.split())
+        self._label = f"{action} · {target}" if target else action
         self._button = event.button
         self._phase = event.phase
-        if event.phase in {"click", "right_click", "double_click", "down", "up"}:
+        if event.phase in {"click", "right_click", "double_click", "down", "up", "scroll", "type"}:
             self._ripple_started = now
             self._ripple_point = QPointF(*local)
 
@@ -375,8 +403,7 @@ class GhostCursorOverlay(QWidget):
         )
         self._trail = [(x, y, t) for x, y, t in self._trail if now - t < 0.45]
         if now - self._last_event > _CURSOR_HOLD_SECONDS:
-            self._frame_timer.stop()
-            self.hide()
+            self._clear()
         else:
             self.update()
 
@@ -425,7 +452,11 @@ class GhostCursorOverlay(QWidget):
 
         if self._label:
             label = self._label[:48]
-            box = QRectF(point.x() + 20, point.y() + 2, 236, 26)
+            width = min(236, max(1, self.width() - 8))
+            x = point.x() + 20 if point.x() + 20 + width <= self.width() else point.x() - width - 12
+            y = min(max(0.0, point.y() + 2), max(0, self.height() - 26))
+            box = QRectF(max(0.0, x), y, width, 26)
+            label = p.fontMetrics().elidedText(label, Qt.TextElideMode.ElideRight, max(0, width - 17))
             p.setPen(QPen(QColor(255, 255, 255, 35), 1))
             p.setBrush(QColor(24, 27, 35, 220))
             p.drawRoundedRect(box, 8, 8)

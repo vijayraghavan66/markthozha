@@ -480,6 +480,7 @@ def _pointer_event(observer: Optional[PointerObserver], phase: str, action: str,
         ("dispatched", "right_click"): "right_click",
         ("dispatched", "drag"): "up",
         ("dispatched", "scroll"): "scroll",
+        ("dispatched", "type"): "type",
     }
     delivered_phase = phases.get((str(phase), action))
     # Approaches are plans; failed moves are refusals. The overlay only receives
@@ -576,7 +577,8 @@ def _move_to(point: Point, *, observer: Optional[PointerObserver] = None,
 # ---------------------------------------------------------------------------
 def click(target: Target, *, button: str = "left", clicks: int = 1,
           expect_process: str = "", hold: tuple = (),
-          observer: Optional[PointerObserver] = None) -> Act:
+          observer: Optional[PointerObserver] = None,
+          before_press: Optional[Callable[[], None]] = None) -> Act:
     """Click a control.
 
     `expect_process` is the executable the caller believes owns this control.
@@ -612,6 +614,10 @@ def click(target: Target, *, button: str = "left", clicks: int = 1,
                     f"the window at that point belongs to {actual}, not "
                     f"{expect_process}; something may be covering it")
 
+        if before_press is not None:
+            before_press()
+            if _mouse_position() != (point.x, point.y):
+                raise OffTarget("the pointer moved before the button press; nothing was pressed")
         held = _hold_keys(hold)
         try:
             pyautogui.click(button=button, clicks=max(1, clicks),
@@ -707,8 +713,7 @@ def accessibility_type_text(text: str, *, pid: int, target: Optional[Element] = 
         return _fail("type", detail)
     point = element.center if element is not None else (0, 0)
     if element is not None:
-        _pointer_event(observer, "landed", "hover", point[0], point[1],
-                       target=element.label, origin="element")
+        _pointer_event(observer, "dispatched", "type", point[0], point[1], origin="element")
     return Act(ok=True, action="type", target=(element.label if element else "focused text control"),
                origin="element", point=point, detail="text inserted through AXSelectedText")
 

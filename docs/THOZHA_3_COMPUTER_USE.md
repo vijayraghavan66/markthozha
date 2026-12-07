@@ -1,5 +1,9 @@
 # Thozha 3.0 Computer Use
 
+The [native desktop interface](THOZHA_3_NATIVE_DESKTOP.md) provides local typed
+operations. Explicit Calculator multiplication uses that local AX path first;
+it does not run Codex or send screenshots.
+
 ## Codex CLI path (no API key)
 
 The `computer_control` action `computer_use` uses the existing signed-in Codex
