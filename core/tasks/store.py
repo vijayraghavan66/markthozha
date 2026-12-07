@@ -16,6 +16,7 @@ import json
 import os
 import secrets
 import shutil
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -24,19 +25,165 @@ _MAX_EVENTS = 200
 _KEEP_FINISHED = 100
 
 
+def _set_private_mode(path: Path, *, directory: bool) -> None:
+    """Apply owner-only POSIX modes; Windows uses the owner's inherited ACL."""
+    if os.name == "nt":
+        return
+    os.chmod(path, 0o700 if directory else 0o600)
+
+
+def ensure_private_dir(path: Path | str) -> Path:
+    """Create or repair a private task-data directory, regardless of umask."""
+    path = Path(path)
+    if path.is_symlink():
+        raise OSError("private task directory must not be a symbolic link")
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if path.is_symlink() or not path.is_dir():
+        raise OSError("private task path is not an ordinary directory")
+    _set_private_mode(path, directory=True)
+    return path
+
+
+def set_private_file(path: Path | str) -> Path:
+    """Repair an existing ordinary file to owner-read/write mode."""
+    path = Path(path)
+    if path.is_symlink() or not path.is_file():
+        raise OSError("private task path must be an ordinary file")
+    _set_private_mode(path, directory=False)
+    return path
+
+
+def private_copy(source: Path | str, target: Path | str) -> Path:
+    """Copy a task input/artifact into private storage without inheriting mode."""
+    source, target = Path(source), Path(target)
+    ensure_private_dir(target.parent)
+    if source.is_symlink() or not source.is_file() or target.is_symlink():
+        raise OSError("task copy source and destination must be regular files")
+    # Exclusive staging avoids a readable destination window under umask 022.
+    fd, name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp",
+                                dir=str(target.parent))
+    temporary = Path(name)
+    try:
+        if os.name != "nt":
+            os.fchmod(fd, 0o600)
+        with source.open("rb") as src, os.fdopen(fd, "wb") as dst:
+            while chunk := src.read(128 * 1024):
+                dst.write(chunk)
+            dst.flush()
+            os.fsync(dst.fileno())
+        os.replace(temporary, target)
+        _set_private_mode(target, directory=False)
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        try:
+            temporary.unlink()
+        except OSError:
+            pass
+        raise
+    return target
+
+
+def secure_private_tree(root: Path | str, *, max_entries: int = 100_000) -> int:
+    """Repair existing task data without following symlinks.
+
+    Returns the number of entries visited. Capping the walk keeps startup work
+    bounded; the owner-only root still protects any entries beyond the cap.
+    """
+    root = ensure_private_dir(root)
+    if os.name == "nt":
+        return 0  # Windows access is governed by the user's inherited ACL.
+    visited = 0
+    for current, directories, files in os.walk(root, topdown=True, followlinks=False):
+        here = Path(current)
+        kept = []
+        for name in directories:
+            child = here / name
+            if child.is_symlink():
+                continue
+            _set_private_mode(child, directory=True)
+            kept.append(name)
+            visited += 1
+            if visited >= max(1, int(max_entries)):
+                directories[:] = []
+                return visited
+        directories[:] = kept
+        for name in files:
+            child = here / name
+            if child.is_symlink() or not child.is_file():
+                continue
+            _set_private_mode(child, directory=False)
+            visited += 1
+            if visited >= max(1, int(max_entries)):
+                return visited
+    return visited
+
+
+def write_private_text(path: Path | str, text: str, *, encoding: str = "utf-8") -> None:
+    """Atomically write private task data with restrictive mode before bytes."""
+    path = Path(path)
+    parent = ensure_private_dir(path.parent)
+    if path.is_symlink():
+        raise OSError("private task file must not be a symbolic link")
+    fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(parent))
+    tmp = Path(name)
+    try:
+        if os.name != "nt":
+            os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding=encoding) as stream:
+            stream.write(str(text))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, path)
+        _set_private_mode(path, directory=False)
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def append_private_text(path: Path | str, text: str, *, encoding: str = "utf-8") -> None:
+    """Append private task data without a default-umask readable window."""
+    path = Path(path)
+    parent = ensure_private_dir(path.parent)
+    if path.is_symlink():
+        raise OSError("private task file must not be a symbolic link")
+    fd = os.open(path, os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o600)
+    try:
+        if os.name != "nt":
+            os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "a", encoding=encoding) as stream:
+            stream.write(str(text))
+            stream.flush()
+            os.fsync(stream.fileno())
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
+
+
 def new_id() -> str:
     return f"t{time.strftime('%m%d')}{secrets.token_hex(3)}"
 
 
 def write_json(path: Path, data) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    path = Path(path)
+    payload = json.dumps(data, ensure_ascii=False, indent=1)
     # A virus scanner or an indexer can hold the target for a moment on Windows;
-    # one of those should cost a retry, not a lost checkpoint.
+    # retry an atomic rename, but never create a predictable/default-mode temp.
     for attempt in range(5):
         try:
-            os.replace(tmp, path)
+            write_private_text(path, payload)
             return
         except PermissionError:
             if attempt == 4:
@@ -53,8 +200,8 @@ def read_json(path: Path, default):
 
 class TaskStore:
     def __init__(self, root: Path):
-        self.root = Path(root)
-        self.root.mkdir(parents=True, exist_ok=True)
+        self.root = ensure_private_dir(Path(root))
+        secure_private_tree(self.root)
         self._lock = threading.RLock()
         self._tasks: dict[str, dict] = {}
         for path in self.root.glob("*.json"):

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import os
+import contextlib
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +13,8 @@ from unittest.mock import patch
 from memory.conversation_history import ConversationHistory, HistoryCapacityError
 from memory import conversation_history as history_module
 from memory import memory_manager
+from memory import config_manager
+from actions import background_monitor
 from actions.conversation_history import conversation_history as history_action
 
 
@@ -33,6 +37,20 @@ class ConversationHistoryTests(unittest.TestCase):
         with self.path.open("rb") as f:
             if os.name != "nt":
                 self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
+
+    @unittest.skipIf(os.name == "nt", "POSIX permission bits are not Windows ACLs")
+    def test_umask_022_keeps_history_directory_and_rewrite_owner_only(self):
+        old_umask = os.umask(0o022)
+        try:
+            self.path.parent.chmod(0o755)
+            self.history.append("private-history", "user", "a private question")
+            self.assertEqual(self.path.parent.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+            row = self.history.list()[0]
+            self.history.delete_message(row["id"])
+            self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+        finally:
+            os.umask(old_umask)
 
     def test_labeled_passwords_and_bearer_tokens_are_redacted(self):
         row = self.history.append(
@@ -134,6 +152,63 @@ class ReviewedMemoryTests(unittest.TestCase):
             memory_manager.edit_memory("x", "y", "system")
         self.assertGreaterEqual(memory_manager.clear_memory(), 1)
         self.assertEqual(memory_manager.all_entries_for_ui(), [])
+
+    @unittest.skipIf(os.name == "nt", "POSIX permission bits are not Windows ACLs")
+    def test_session_summary_and_pop_use_private_atomic_storage_without_logging_text(self):
+        sentinel = "PRIVATE_SESSION_SUMMARY_SENTINEL"
+        old_umask = os.umask(0o022)
+        try:
+            self.memory_path.parent.chmod(0o755)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                memory_manager.save_session_summary(sentinel, "English")
+            self.assertNotIn(sentinel, output.getvalue())
+            self.assertEqual(self.memory_path.parent.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(self.memory_path.stat().st_mode & 0o777, 0o600)
+
+            self.memory_path.parent.chmod(0o755)
+            self.memory_path.chmod(0o644)
+            entry = memory_manager.pop_last_session()
+            self.assertEqual(entry["summary"], sentinel)
+            self.assertEqual(self.memory_path.parent.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(self.memory_path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(memory_manager.load_memory().get("sessions"), [])
+        finally:
+            os.umask(old_umask)
+
+    @unittest.skipIf(os.name == "nt", "POSIX permission bits are not Windows ACLs")
+    def test_background_monitor_uses_private_memory_writer(self):
+        old_umask = os.umask(0o022)
+        try:
+            self.memory_path.parent.chmod(0o755)
+            background_monitor._save({"sample": {"topic": "public news"}})
+            self.assertEqual(self.memory_path.parent.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(self.memory_path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(memory_manager.load_memory()["monitors"]["sample"]["topic"],
+                             "public news")
+        finally:
+            os.umask(old_umask)
+
+    @unittest.skipIf(os.name == "nt", "POSIX permission bits are not Windows ACLs")
+    def test_config_directory_and_api_key_are_private_under_umask_022(self):
+        old_umask = os.umask(0o022)
+        config_dir = Path(self.temp.name) / "config"
+        config_file = config_dir / "api_keys.json"
+        try:
+            config_dir.mkdir(mode=0o755)
+            config_dir.chmod(0o755)
+            with patch.object(config_manager, "CONFIG_DIR", config_dir), \
+                    patch.object(config_manager, "CONFIG_FILE", config_file):
+                config_manager.save_api_keys("test-key-never-log-or-commit")
+                self.assertEqual(config_dir.stat().st_mode & 0o777, 0o700)
+                self.assertEqual(config_file.stat().st_mode & 0o777, 0o600)
+                config_dir.chmod(0o755)
+                config_file.chmod(0o644)
+                config_manager.load_api_keys()
+                self.assertEqual(config_dir.stat().st_mode & 0o777, 0o700)
+                self.assertEqual(config_file.stat().st_mode & 0o777, 0o600)
+        finally:
+            os.umask(old_umask)
 
     def test_memory_facts_redact_secret_labels_and_values(self):
         memory_manager.edit_memory("wifi_password", "super-secret-value", "notes")

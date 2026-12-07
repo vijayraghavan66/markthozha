@@ -18,9 +18,11 @@ PUBLIC ADDRESSES ONLY
     or otherwise non-public network. Redirects are followed by hand for exactly
     that reason: a public page that redirects inward is still inward.
 
-    It is a boundary, not a sandbox: a hostname that resolves differently the
-    second time it is looked up could still slip through. It closes the easy
-    and the accidental case, which is the one that happens.
+    Each request pins the resolved public IP into the socket connection. The
+    original hostname remains the pool host, so HTTP Host, TLS SNI and
+    certificate hostname validation still use the URL hostname. Redirects are
+    resolved and pinned independently. Requests that cannot use this pinned
+    transport fail closed.
 """
 from __future__ import annotations
 
@@ -49,12 +51,14 @@ class FetchError(RuntimeError):
     """The address was allowed, but nothing readable came back."""
 
 
-def check_url(url: str) -> str:
-    """The URL if it may be fetched; raises Refused with a reason otherwise."""
+def _resolve_public(url: str) -> tuple[str, str]:
+    """Return URL and a pinned globally routable IP or refuse the request."""
     url = str(url or "").strip()
     parts = urlparse(url)
     if parts.scheme not in ("http", "https"):
         raise Refused("only http and https addresses can be read")
+    if parts.username is not None or parts.password is not None:
+        raise Refused("addresses containing username or password are not allowed")
     host = parts.hostname
     if not host:
         raise Refused("the address has no host")
@@ -62,12 +66,144 @@ def check_url(url: str) -> str:
         infos = socket.getaddrinfo(host, parts.port or (443 if parts.scheme == "https" else 80))
     except socket.gaierror:
         raise Refused(f"'{host}' does not resolve") from None
+    public = []
     for info in infos:
         ip = ipaddress.ip_address(info[4][0].split("%")[0])
-        if (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
-                or ip.is_multicast or ip.is_unspecified):
+        if not ip.is_global:
             raise Refused(f"'{host}' points at a local or private network address")
-    return url
+        public.append(ip.compressed)
+    if not public:
+        raise Refused(f"'{host}' has no public address")
+    return url, public[0]
+
+
+def check_url(url: str) -> str:
+    """The URL if it may be fetched; raises Refused with a reason otherwise."""
+    return _resolve_public(url)[0]
+
+
+def _verify_pinned_peer(peer: str, pinned_ip: str) -> str:
+    """Validate the connected socket peer before TLS or HTTP can use it."""
+    try:
+        address = ipaddress.ip_address(str(peer).split("%")[0])
+        pinned = ipaddress.ip_address(str(pinned_ip).split("%")[0])
+    except ValueError:
+        raise Refused("the connected server address could not be verified") from None
+    if not address.is_global or address != pinned:
+        raise Refused("the connected server did not match its pinned public address")
+    return address.compressed
+
+
+def _pinned_session(ip: str):
+    """Make a requests session whose connection socket uses exactly `ip`.
+
+    urllib3 keeps the URL hostname on the connection object. Its HTTPS connect
+    path therefore still supplies that hostname as TLS SNI and certificate
+    target, while the overridden TCP socket connects to the validated IP.
+    Environment proxies are disabled because a proxy would bypass this pin.
+    """
+    import requests
+    from requests.adapters import HTTPAdapter
+    from urllib3.connection import HTTPConnection, HTTPSConnection
+    from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+    from urllib3.exceptions import NewConnectionError
+    from urllib3.util import connection
+
+    class PinnedSocket:
+        def _new_conn(self):
+            try:
+                sock = connection.create_connection(
+                    (self.pinned_ip, self.port), self.timeout,
+                    source_address=self.source_address,
+                    socket_options=self.socket_options,
+                )
+            except OSError as exc:
+                raise NewConnectionError(self, f"pinned connection failed: {exc}") from exc
+            try:
+                # Validate the actual TCP peer before HTTPSConnection performs
+                # TLS or http.client can write a request to the socket.
+                self._validated_peer = _verify_pinned_peer(
+                    sock.getpeername()[0], self.pinned_ip)
+            except Exception:
+                sock.close()
+                raise
+            return sock
+
+    class PinnedHTTPConnection(PinnedSocket, HTTPConnection):
+        def __init__(self, *args, pinned_ip, **kwargs):
+            self.pinned_ip = pinned_ip
+            super().__init__(*args, **kwargs)
+
+    class PinnedHTTPSConnection(PinnedSocket, HTTPSConnection):
+        def __init__(self, *args, pinned_ip, **kwargs):
+            self.pinned_ip = pinned_ip
+            super().__init__(*args, **kwargs)
+
+    class PinnedHTTPPool(HTTPConnectionPool):
+        ConnectionCls = PinnedHTTPConnection
+
+        def __init__(self, host, port=None, *, pinned_ip, **kwargs):
+            super().__init__(host, port=port, pinned_ip=pinned_ip, **kwargs)
+
+    class PinnedHTTPSPool(HTTPSConnectionPool):
+        ConnectionCls = PinnedHTTPSConnection
+
+        def __init__(self, host, port=None, *, pinned_ip, **kwargs):
+            super().__init__(host, port=port, pinned_ip=pinned_ip, **kwargs)
+
+    class PinnedAdapter(HTTPAdapter):
+        def __init__(self):
+            super().__init__(max_retries=0)
+
+        def _pool(self, request, verify=True, cert=None, proxies=None):
+            from urllib.parse import urlparse
+            from requests.utils import select_proxy
+
+            if select_proxy(request.url, proxies):
+                raise Refused("proxy transport is not allowed for pinned public fetches")
+            if verify is False:
+                raise Refused("TLS certificate verification cannot be disabled")
+            parts = urlparse(request.url)
+            if parts.scheme not in ("http", "https") or not parts.hostname:
+                raise Refused("only public http(s) addresses can be fetched")
+            if hasattr(self, "build_connection_pool_key_attributes"):
+                host_params, pool_kwargs = self.build_connection_pool_key_attributes(
+                    request, verify, cert)
+            else:  # requests 2.31 / 2.32 compatibility
+                host_params = {"host": parts.hostname, "port": parts.port,
+                               "scheme": parts.scheme}
+                pool_kwargs = {"cert_reqs": "CERT_REQUIRED"}
+                if isinstance(verify, str):
+                    pool_kwargs["ca_certs"] = verify
+                if cert:
+                    pool_kwargs["cert_file"] = cert[0] if isinstance(cert, tuple) else cert
+                    if isinstance(cert, tuple):
+                        pool_kwargs["key_file"] = cert[1]
+            pool_class = PinnedHTTPSPool if parts.scheme == "https" else PinnedHTTPPool
+            return pool_class(host_params["host"], port=host_params.get("port"),
+                              pinned_ip=ip, **pool_kwargs)
+
+        # requests >= 2.32 uses this hook; the legacy method covers earlier
+        # supported releases. Both return an origin-host pool with pinned TCP.
+        def get_connection_with_tls_context(self, request, verify, proxies=None, cert=None):
+            return self._pool(request, verify, cert, proxies)
+
+        def get_connection(self, url, proxies=None):
+            from requests import Request
+            request = Request("GET", url).prepare()
+            return self._pool(request, True, None, proxies)
+
+        def cert_verify(self, conn, url, verify, cert):
+            if verify is False:
+                raise Refused("TLS certificate verification cannot be disabled")
+            return super().cert_verify(conn, url, verify, cert)
+
+    session = requests.Session()
+    session.trust_env = False
+    adapter = PinnedAdapter()
+    session.mount("http://", adapter)
+    session.mount("https://", adapter)
+    return session
 
 
 def _text_from_html(raw: bytes, encoding: str | None) -> tuple[str, str]:
@@ -118,31 +254,43 @@ def _text_from_pdf(data: bytes) -> str:
 
 def fetch_document(url: str) -> dict:
     """{"url": final address, "title", "text"}. Raises Refused or FetchError."""
-    import requests
-
-    current = check_url(url)
+    current, pinned_ip = _resolve_public(url)
     resp = None
+    session = None
     try:
         for _ in range(_MAX_REDIRECTS + 1):
-            resp = requests.get(current, headers={"User-Agent": _UA, "Accept-Language": "*"},
-                                timeout=_TIMEOUT, allow_redirects=False, stream=True)
+            session = _pinned_session(pinned_ip)
+            resp = session.get(current, headers={"User-Agent": _UA, "Accept-Language": "*"},
+                               timeout=_TIMEOUT, allow_redirects=False, stream=True)
             if resp.is_redirect or resp.status_code in (301, 302, 303, 307, 308):
                 nxt = resp.headers.get("Location")
                 resp.close()
+                session.close()
+                session = None
                 if not nxt:
                     break
-                current = check_url(urljoin(current, nxt))
+                current, pinned_ip = _resolve_public(urljoin(current, nxt))
                 continue
             break
         else:
             raise FetchError("too many redirects")
     except (Refused, FetchError):
+        if resp is not None:
+            resp.close()
+        if session is not None:
+            session.close()
         raise
     except Exception as e:
+        if resp is not None:
+            resp.close()
+        if session is not None:
+            session.close()
         raise FetchError(f"could not load the page ({type(e).__name__})") from None
 
     if resp.status_code >= 400:
         resp.close()
+        if session is not None:
+            session.close()
         raise FetchError(f"the site answered {resp.status_code}")
 
     ctype = (resp.headers.get("Content-Type") or "").lower()
@@ -158,6 +306,8 @@ def fetch_document(url: str) -> dict:
         raise FetchError(f"the download broke off ({type(e).__name__})") from None
     finally:
         resp.close()
+        if session is not None:
+            session.close()
     data = b"".join(chunks)
 
     try:

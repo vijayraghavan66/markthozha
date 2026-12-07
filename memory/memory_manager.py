@@ -1,12 +1,13 @@
 import json
-import os
 import re
-import tempfile
 import unicodedata
 from datetime import datetime
 from threading import RLock
 from pathlib import Path
 import sys
+
+from memory.private_io import (ensure_private_dir, ensure_private_file,
+                               write_private_text)
 
 
 def get_base_dir() -> Path:
@@ -94,10 +95,12 @@ def _empty_memory() -> dict:
     }
 
 def load_memory() -> dict:
+    ensure_private_dir(MEMORY_PATH.parent)
     if not MEMORY_PATH.exists():
         return _empty_memory()
     with _lock:
         try:
+            ensure_private_file(MEMORY_PATH)
             data = json.loads(MEMORY_PATH.read_text(encoding="utf-8"))
             if isinstance(data, dict):
                 data = _sanitize_tree(data)
@@ -160,22 +163,8 @@ def save_memory(memory: dict) -> None:
         return
     memory = _sanitize_tree(memory)
     memory = _trim_to_limit(memory)
-    MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
     with _lock:
-        fd, tmp_name = tempfile.mkstemp(prefix=".memory-", suffix=".json",
-                                        dir=str(MEMORY_PATH.parent))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                stream.write(json.dumps(memory, indent=2, ensure_ascii=False))
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.chmod(tmp_name, 0o600)
-            os.replace(tmp_name, MEMORY_PATH)
-        finally:
-            try:
-                os.unlink(tmp_name)
-            except FileNotFoundError:
-                pass
+        write_private_text(MEMORY_PATH, json.dumps(memory, indent=2, ensure_ascii=False))
 
 
 def _truncate_value(val: str) -> str:
@@ -519,20 +508,7 @@ def export_memory_json(destination=None):
     if destination is None:
         return payload
     path = Path(destination)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=".memory-export-", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write(payload)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.chmod(tmp_name, 0o600)
-        os.replace(tmp_name, path)
-    finally:
-        try:
-            os.unlink(tmp_name)
-        except FileNotFoundError:
-            pass
+    write_private_text(path, payload, private_parent=False)
     return path
 
 
@@ -627,25 +603,21 @@ def save_session_summary(summary: str, language: str = "") -> None:
     summary = _truncate_value((summary or "").strip())[:280]
     if not summary:
         return
-    memory   = load_memory()
-    sessions = memory.get("sessions", [])
-    if not isinstance(sessions, list):
-        sessions = []
-    entry: dict = {
-        "date":    datetime.now().strftime("%Y-%m-%d"),
-        "summary": summary[:280],
-    }
-    if language:
-        entry["language"] = language
-    sessions.append(entry)
-    memory["sessions"] = sessions[-_SESSION_MAX:]
     with _lock:
-        MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
-        MEMORY_PATH.write_text(
-            json.dumps(memory, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
-    print(f"[Memory] 📝 Session saved ({entry['date']}): {summary[:60]}…")
+        memory = load_memory()
+        sessions = memory.get("sessions", [])
+        if not isinstance(sessions, list):
+            sessions = []
+        entry: dict = {
+            "date": datetime.now().strftime("%Y-%m-%d"),
+            "summary": summary[:280],
+        }
+        if language:
+            entry["language"] = language
+        sessions.append(entry)
+        memory["sessions"] = sessions[-_SESSION_MAX:]
+        save_memory(memory)
+    print(f"[Memory] 📝 Session saved ({entry['date']})")
 
 
 def pop_last_session() -> dict | None:
@@ -657,17 +629,16 @@ def pop_last_session() -> dict | None:
         if not MEMORY_PATH.exists():
             return None
         try:
+            ensure_private_dir(MEMORY_PATH.parent)
+            ensure_private_file(MEMORY_PATH)
             memory   = json.loads(MEMORY_PATH.read_text(encoding="utf-8"))
             sessions = memory.get("sessions", [])
             if not isinstance(sessions, list) or not sessions:
                 return None
             entry = sessions.pop()          # remove the last entry
             memory["sessions"] = sessions
-            MEMORY_PATH.write_text(
-                json.dumps(memory, indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
+            write_private_text(MEMORY_PATH, json.dumps(memory, indent=2, ensure_ascii=False))
             return entry
         except Exception as e:
-            print(f"[Memory] ⚠️ pop_last_session error: {e}")
+            print(f"[Memory] ⚠️ pop_last_session error: {type(e).__name__}")
             return None

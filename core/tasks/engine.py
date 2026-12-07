@@ -41,7 +41,8 @@ from pathlib import Path
 
 from core.tasks import agents as agent_profiles
 from core.tasks.brain import NoModel
-from core.tasks.store import TaskStore, new_id
+from core.tasks.store import (TaskStore, ensure_private_dir, new_id,
+                              private_copy, write_private_text)
 
 ACTIVE = ("queued", "scheduled", "running", "waiting_quota", "waiting_children",
           "waiting_dependency")
@@ -131,7 +132,9 @@ class TaskEngine:
                  tools_factory=None, ask_fn=None, clock=time.time, tick: float = 1.0,
                  log=print, context_fn=None, autostart: bool = True):
         self.store = TaskStore(Path(root))
-        self.reports_dir = Path(reports_dir)
+        self.reports_dir = ensure_private_dir(Path(reports_dir))
+        from core.tasks.store import secure_private_tree
+        secure_private_tree(self.reports_dir)
         self.agents_dirs = [Path(d) for d in agents_dirs]
         self.notify = notify or (lambda *_a: None)
         self.max_parallel = max(1, int(max_parallel))
@@ -587,7 +590,6 @@ class TaskEngine:
 
     def _collect_child_artifacts(self, parent_id: str, child_id: str) -> list[str]:
         """Copy completed child `files/` outputs into the parent's isolated workspace."""
-        import shutil
         base = self.store.root.resolve()
 
         def checked_directory(path: Path, *, create: bool = False) -> Path | None:
@@ -607,7 +609,8 @@ class TaskEngine:
                     if not create:
                         return None
                     try:
-                        cursor.mkdir()
+                        cursor.mkdir(mode=0o700)
+                        ensure_private_dir(cursor)
                         mode = cursor.lstat().st_mode
                     except OSError:
                         return None
@@ -652,7 +655,8 @@ class TaskEngine:
                     if cursor.is_symlink():
                         safe_parent = False
                         break
-                    cursor.mkdir(exist_ok=True)
+                    cursor.mkdir(exist_ok=True, mode=0o700)
+                    ensure_private_dir(cursor)
                     if cursor.is_symlink() or not cursor.is_dir():
                         safe_parent = False
                         break
@@ -663,9 +667,11 @@ class TaskEngine:
                     # already copied file keeps per-round status snapshots from
                     # rewriting megabytes of artifacts over and over.
                     total += size
+                    from core.tasks.store import set_private_file
+                    set_private_file(dest)
                     copied.append(str(dest.relative_to(parent_root)))
                     continue
-                shutil.copyfile(source, dest)
+                private_copy(source, dest)
                 total += size
                 copied.append(str(dest.relative_to(parent_root)))
             except (OSError, ValueError):
@@ -895,8 +901,15 @@ class TaskEngine:
                 # The same call twice means the result was not taken in. Running it
                 # again costs quota and, for anything that acts, does it twice.
                 if sig not in seen:
-                    self._event(tid, "tool", f"{call['name']} {self._arg_hint(call.get('args'))}")
-                    args = dict(call.get("args") or {})
+                    args = call.get("args") or {}
+                    # Event feeds are durable and user-visible. Never persist
+                    # model-supplied argument values (queries, paths, URLs, etc.).
+                    name = str(call.get("name") or "")
+                    known = {item.get("name") for item in decls if isinstance(item, dict)}
+                    safe_name = name if name in known else "unknown_tool"
+                    arg_count = len(args) if isinstance(args, dict) else 0
+                    self._event(tid, "tool", f"{safe_name} ({arg_count} parameters)")
+                    args = dict(args) if isinstance(args, dict) else {}
                     if call["name"] == "delegate_task":
                         args["_task_call_id"] = str(call.get("id") or "")
                     seen[sig] = tools.execute(call["name"], args)
@@ -918,14 +931,6 @@ class TaskEngine:
             self._account(tid, used_s, rounds)
             if self.store.get(tid).get("status") == "waiting_children":
                 return
-
-    @staticmethod
-    def _arg_hint(args) -> str:
-        args = args or {}
-        for key in ("query", "url", "action", "path", "file_path"):
-            if args.get(key):
-                return str(args[key])[:120]
-        return ""
 
     # ── bookkeeping ──────────────────────────────────────────────────────────
     def _account(self, tid: str, seconds: float, rounds: int) -> None:
@@ -1005,7 +1010,7 @@ class TaskEngine:
                 f"{max(0, int(retries))} correction attempt(s); nothing was delivered.")
 
     def _write_report(self, task: dict, result: str) -> Path:
-        self.reports_dir.mkdir(parents=True, exist_ok=True)
+        ensure_private_dir(self.reports_dir)
         now = self._clock()
         stamp = time.strftime("%Y-%m-%d", time.localtime(now))
         path = self.reports_dir / f"{stamp}-{_slug(task['title'])}-{task['id']}.md"
@@ -1022,7 +1027,7 @@ class TaskEngine:
                       *[f"- `{name}`" for name in artifacts], ""]
         if notes.exists():
             parts += ["", "---", "", "## Working notes", "", notes.read_text(encoding="utf-8").strip(), ""]
-        path.write_text("\n".join(parts), encoding="utf-8")
+        write_private_text(path, "\n".join(parts))
         return path
 
     def _workspace_artifacts(self, tid: str, limit: int = 100) -> list[str]:
@@ -1106,12 +1111,12 @@ class TaskEngine:
         self._wake.set()
 
     def _copy_inputs(self, tid: str, files) -> list[str]:
-        import shutil
         names = []
         dest = self.store.workdir(tid) / "inputs"
         seen: dict[str, int] = {}
         total = 0
         source_files = [files] if isinstance(files, (str, Path)) else list(files or [])
+        ensure_private_dir(dest)
         for f in source_files[:MAX_TASK_INPUT_FILES]:
             src = Path(str(f))
             try:
@@ -1135,8 +1140,6 @@ class TaskEngine:
                            for part in relative.parts)):
                 self._log(f"[Tasks] skipped unsafe task input path: {src.name[:80]}")
                 continue
-
-            dest.mkdir(parents=True, exist_ok=True)
             key = relative.as_posix()
             seen[key] = seen.get(key, 0) + 1
             if seen[key] > 1:
@@ -1144,8 +1147,8 @@ class TaskEngine:
                     f"{relative.stem}__{seen[key]}{relative.suffix}")
             target = dest / relative
             try:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(src, target)
+                ensure_private_dir(target.parent)
+                private_copy(src, target)
             except OSError as exc:
                 self._log(f"[Tasks] could not copy a task input ({type(exc).__name__})")
                 continue

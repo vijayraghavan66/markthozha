@@ -6,9 +6,7 @@ tool arguments, and system prompts are never accepted by this store.
 from __future__ import annotations
 
 import json
-import os
 import re
-import tempfile
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -16,6 +14,8 @@ from pathlib import Path
 from typing import Any
 
 from core.paths import memory_dir
+from memory.private_io import (append_private_text, ensure_private_dir,
+                               ensure_private_file, write_private_text)
 
 HISTORY_PATH = memory_dir() / "conversation_history.jsonl"
 MAX_TEXT_CHARS = 12_000
@@ -62,10 +62,12 @@ def _clean_text(text: str) -> str:
 
 
 def _read(path: Path) -> list[dict[str, Any]]:
+    ensure_private_dir(path.parent)
     if not path.exists():
         return []
     rows: list[dict[str, Any]] = []
     try:
+        ensure_private_file(path)
         with path.open("r", encoding="utf-8") as stream:
             for line in stream:
                 try:
@@ -94,6 +96,9 @@ class ConversationHistory:
 
     def __init__(self, path: Path | str | None = None):
         self.path = Path(path) if path is not None else HISTORY_PATH
+        ensure_private_dir(self.path.parent)
+        if self.path.exists():
+            ensure_private_file(self.path)
 
     def append(self, conversation_id: str, role: str, text: str,
                *, source: str = "live") -> dict[str, Any] | None:
@@ -114,7 +119,9 @@ class ConversationHistory:
         }
         encoded = json.dumps(row, ensure_ascii=False, separators=(",", ":"))
         with _lock:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
+            ensure_private_dir(self.path.parent)
+            if self.path.exists():
+                ensure_private_file(self.path)
             try:
                 size = self.path.stat().st_size
             except FileNotFoundError:
@@ -122,16 +129,7 @@ class ConversationHistory:
             if size + len(encoded.encode("utf-8")) + 1 > MAX_ARCHIVE_BYTES:
                 raise HistoryCapacityError(
                     "conversation history reached 100 MB; export or clear it to save more turns")
-            flags = os.O_APPEND | os.O_CREAT | os.O_WRONLY
-            fd = os.open(self.path, flags, 0o600)
-            try:
-                with os.fdopen(fd, "a", encoding="utf-8") as stream:
-                    stream.write(encoded + "\n")
-                    stream.flush()
-                    os.fsync(stream.fileno())
-            except Exception:
-                # fdopen owns fd after construction.
-                raise
+            append_private_text(self.path, encoded + "\n")
         return row
 
     def list(self, *, conversation_id: str = "", limit: int = 200,
@@ -229,20 +227,7 @@ class ConversationHistory:
     def export_to(self, destination: Path | str) -> Path:
         target = Path(destination)
         payload = self.export_json()
-        target.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(prefix=".history-export-", dir=str(target.parent))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                stream.write(payload)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.chmod(tmp_name, 0o600)
-            os.replace(tmp_name, target)
-        finally:
-            try:
-                os.unlink(tmp_name)
-            except FileNotFoundError:
-                pass
+        write_private_text(target, payload, private_parent=False)
         return target
 
     def import_json(self, payload: str | bytes, *, merge: bool = True) -> int:
@@ -299,23 +284,9 @@ class ConversationHistory:
             return True
 
     def _write_all(self, rows: list[dict[str, Any]]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(prefix=".history-", suffix=".jsonl",
-                                        dir=str(self.path.parent))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                for row in rows:
-                    stream.write(json.dumps(row, ensure_ascii=False,
-                                            separators=(",", ":")) + "\n")
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.chmod(tmp_name, 0o600)
-            os.replace(tmp_name, self.path)
-        finally:
-            try:
-                os.unlink(tmp_name)
-            except FileNotFoundError:
-                pass
+        payload = "".join(json.dumps(row, ensure_ascii=False,
+                                    separators=(",", ":")) + "\n" for row in rows)
+        write_private_text(self.path, payload)
 
 
 _default = ConversationHistory()

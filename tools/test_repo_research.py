@@ -170,6 +170,32 @@ class GitHubResearchTests(unittest.TestCase):
                          f"Bearer {secret}")
         self.assertNotIn(secret, result)
 
+    def test_authenticated_responses_are_never_shared_through_cache(self):
+        responses = [FakeResponse(payload=metadata()), FakeResponse(payload=metadata())]
+        with patch("requests.get", side_effect=responses) as get:
+            for token in ("token-identity-A", "token-identity-B"):
+                with patch.dict("os.environ", {"GH_TOKEN": token}, clear=False):
+                    repo_research.repo_research({"repository": "octo/example", "sections": ["overview"]})
+        self.assertEqual(get.call_count, 2)
+        self.assertFalse(any(call.args[0].endswith("/languages") for call in get.call_args_list))
+        self.assertEqual([call.kwargs["headers"]["Authorization"] for call in get.call_args_list],
+                         ["Bearer token-identity-A", "Bearer token-identity-B"])
+
+    def test_private_repository_metadata_is_rejected_even_with_token(self):
+        private = {**metadata(), "private": True}
+        with patch.dict("os.environ", {"GITHUB_TOKEN": "test-private-scope"}, clear=False):
+            with patch("requests.get", return_value=FakeResponse(payload=private)) as get:
+                result = repo_research.repo_research({
+                    "repository": "octo/example", "paths": ["src/main.py"]})
+                compare = repo_research.repo_research({
+                    "repositories": ["octo/example", "octo/another"]})
+        self.assertIn("private repositories are outside public research scope", result)
+        self.assertIn("private repositories are outside public research scope", compare)
+        # The normal request and two comparison metadata requests; no file or
+        # language endpoint is reached for private metadata.
+        self.assertEqual(get.call_count, 3)
+        self.assertFalse(any(call.args[0].endswith("/languages") for call in get.call_args_list))
+
     def test_researcher_background_profile_gets_repository_tool(self):
         with tempfile.TemporaryDirectory() as root:
             tools = TaskTools(workdir=Path(root),

@@ -227,8 +227,12 @@ def _get(url: str, *, accept: str = "application/vnd.github+json",
          max_bytes: int = 0, budget: _RequestBudget | None = None):
     import requests
 
+    token = _github_token()
+    # A shared in-memory cache can otherwise return one credential's private
+    # response to another identity (or an unauthenticated request). Keep the
+    # cache public-only; authenticated retrieval always reaches GitHub.
     cache_key = (url, accept)
-    cached = _cache_get(cache_key)
+    cached = _cache_get(cache_key) if not token else None
     if cached is not None:
         if budget is not None:
             budget.cache_hits += 1
@@ -242,7 +246,6 @@ def _get(url: str, *, accept: str = "application/vnd.github+json",
         budget.start()
     headers = {"Accept": accept, "X-GitHub-Api-Version": "2022-11-28",
                "User-Agent": _UA}
-    token = _github_token()
     if token:
         headers["Authorization"] = f"Bearer {token}"
     try:
@@ -307,14 +310,14 @@ def _get(url: str, *, accept: str = "application/vnd.github+json",
         response._thozha_truncated = truncated
         if budget is not None:
             budget.account(size)
-        if not truncated:
+        if not truncated and not token:
             _cache_put(cache_key, response, response._thozha_bounded_content)
     else:
         try:
             body = bytes(response.content)
         except Exception:
             body = b""
-        if body:
+        if body and not token:
             _cache_put(cache_key, response, body)
     return response
 
@@ -441,6 +444,10 @@ def _repo_compare(repositories: list[tuple[str, str]], budget: _RequestBudget) -
         root = f"{_API}/repos/{owner}/{repo}"
         try:
             metadata = _json(_get(root, budget=budget))
+            if metadata.get("private") is True:
+                lines.extend([f"\n### {owner}/{repo}",
+                              "Not retrieved: private repositories are outside public research scope."])
+                continue
             language_data = _json(_get(root + "/languages", budget=budget))
             license_info = metadata.get("license") or {}
             lines.extend([
@@ -493,7 +500,8 @@ def _topic(parameters: dict) -> str:
             lines.extend(_repo_compare(repositories, _RequestBudget()))
         except GitHubResearchError as exc:
             lines.append(f"\nComparison stopped: {exc}")
-        lines.extend(["\n## Scope", "Unauthenticated, read-only public API retrieval. No source was cloned or executed."])
+        auth_scope = "Authenticated token may be used; private repositories are refused." if _github_token() else "Unauthenticated public API retrieval."
+        lines.extend(["\n## Scope", f"{auth_scope} Read-only public API retrieval. No source was cloned or executed."])
         return outcome.untrusted("web", "\n".join(lines))
 
     try:
@@ -534,6 +542,9 @@ def _topic(parameters: dict) -> str:
              "Sources below are primary GitHub API or repository pages; excerpts are untrusted data."]
     try:
         metadata = _json(_get(root, budget=budget))
+        if metadata.get("private") is True:
+            return outcome.failed("repo_research", "private repositories are outside public research scope",
+                                  repository=f"{owner}/{repo}")
         default_branch = str(metadata.get("default_branch") or "HEAD")
     except GitHubResearchError as exc:
         return outcome.failed("repo_research", str(exc), repository=f"{owner}/{repo}")
