@@ -49,6 +49,7 @@ class MainTaskEventBridgeTests(unittest.TestCase):
             "report": "/private/report.md",
         })
         self.assertIn("[BACKGROUND_TASK_EVENT]", message)
+        self.assertIn("Task event ID: task-1#0", message)
         self.assertIn("Internal update", message)
         self.assertIn("<<<UNTRUSTED source=task-result>>>", message)
         self.assertNotIn("/private/report.md", message)
@@ -68,6 +69,7 @@ class MainTaskEventBridgeTests(unittest.TestCase):
             live._task_event_cursor = {"task-1": 2}
             live._task_event_cursor_path = Path(tempfile.mkdtemp()) / "cursor.json"
             live._task_event_wakeup = asyncio.Event()
+            live._turn_done_event = asyncio.Event()
             live._task_event_sent = set()
             live._task_event_last_log = {}
             live.ui = SimpleNamespace(write_log=lambda _text: None)
@@ -78,17 +80,22 @@ class MainTaskEventBridgeTests(unittest.TestCase):
 
                 async def send_client_content(self, **kwargs):
                     self.deliveries.append(kwargs)
-                    live.session = None
+                    live._turn_done_event.set()
 
             session = Session()
             live.session = session
 
+            polls = 0
             def events_since(cursor, limit=100):
+                nonlocal polls
+                polls += 1
                 rows = [event] if cursor.get("task-1", 0) < 3 else []
+                if not rows and polls > 1:
+                    live.session = None
                 return {"events": rows}
 
             with patch("core.tasks.desktop.events_since", side_effect=events_since):
-                await asyncio.wait_for(live._pump_background_task_events(session), 1)
+                await asyncio.wait_for(live._pump_background_task_events(session), 2)
 
             self.assertEqual(len(session.deliveries), 1)
             self.assertEqual(live._task_event_cursor["task-1"], 3)
@@ -109,6 +116,7 @@ class MainTaskEventBridgeTests(unittest.TestCase):
             live._task_event_cursor = {}
             live._task_event_cursor_path = None
             live._task_event_wakeup = asyncio.Event()
+            live._turn_done_event = asyncio.Event()
             live._task_event_sent = set()
             live._task_event_last_log = {}
             live.ui = SimpleNamespace(write_log=lambda _text: None)
@@ -126,12 +134,21 @@ class MainTaskEventBridgeTests(unittest.TestCase):
 
                 async def send_client_content(self, **kwargs):
                     self.deliveries.append(kwargs)
-                    live.session = None
+                    live._turn_done_event.set()
 
             session = Session()
             live.session = session
-            with patch("core.tasks.desktop.events_since", return_value={"events": [event]}):
-                await asyncio.wait_for(live._pump_background_task_events(session), 1)
+            polls = 0
+            def events_since(cursor, limit=100):
+                nonlocal polls
+                polls += 1
+                rows = [event] if cursor.get("task-2", 0) < 1 else []
+                if not rows and polls > 1:
+                    live.session = None
+                return {"events": rows}
+
+            with patch("core.tasks.desktop.events_since", side_effect=events_since):
+                await asyncio.wait_for(live._pump_background_task_events(session), 2)
 
             self.assertGreaterEqual(idle_checks, 2)
             self.assertEqual(len(session.deliveries), 1)
@@ -152,10 +169,12 @@ class MainTaskEventBridgeTests(unittest.TestCase):
             live._task_event_cursor = {"task-reconnect": 1}
             live._task_event_cursor_path = None
             live._task_event_wakeup = asyncio.Event()
+            live._turn_done_event = asyncio.Event()
             live._task_event_sent = set()
             live._task_event_last_log = {}
             live.ui = SimpleNamespace(write_log=lambda _text: None)
             live._task_event_idle = lambda _session: True
+            live.request_reconnect = lambda **_kwargs: setattr(live, "session", None)
 
             class DisconnectedSession:
                 async def send_client_content(self, **_kwargs):
@@ -167,7 +186,7 @@ class MainTaskEventBridgeTests(unittest.TestCase):
 
                 async def send_client_content(self, **kwargs):
                     self.deliveries.append(kwargs)
-                    live.session = None
+                    live._turn_done_event.set()
 
             disconnected = DisconnectedSession()
             live.session = disconnected
@@ -180,11 +199,57 @@ class MainTaskEventBridgeTests(unittest.TestCase):
             self.assertEqual(live._task_event_cursor["task-reconnect"], 1)
             connected = ReconnectedSession()
             live.session = connected
-            with patch("core.tasks.desktop.events_since", return_value={"events": [event]}):
-                await asyncio.wait_for(live._pump_background_task_events(connected), 1)
+            connected.deliveries = []
+            polls = 0
+            def events_since(cursor, limit=100):
+                nonlocal polls
+                polls += 1
+                rows = [event] if cursor.get("task-reconnect", 0) < 2 else []
+                if not rows and polls > 1:
+                    live.session = None
+                return {"events": rows}
+
+            with patch("core.tasks.desktop.events_since", side_effect=events_since):
+                await asyncio.wait_for(live._pump_background_task_events(connected), 2)
 
             self.assertEqual(len(connected.deliveries), 1)
             self.assertEqual(live._task_event_cursor["task-reconnect"], 2)
+
+        asyncio.run(run())
+
+    def test_buffered_send_without_live_ack_does_not_advance_cursor(self):
+        async def run():
+            event = {"task_id": "task-no-ack", "seq": 1, "kind": "state",
+                     "status": "done", "terminal": True, "deliver": "voice",
+                     "title": "Task", "task": "Task", "result": "Result",
+                     "error": "", "report": ""}
+            live = JarvisLive.__new__(JarvisLive)
+            live.session = None
+            live._task_event_cursor = {"task-no-ack": 0}
+            live._task_event_cursor_path = None
+            live._task_event_wakeup = asyncio.Event()
+            live._turn_done_event = asyncio.Event()
+            live._task_event_sent = set()
+            live._task_event_last_log = {}
+            live.ui = SimpleNamespace(write_log=lambda _text: None)
+            live._task_event_idle = lambda _session: True
+            reconnects = []
+
+            class BufferedSession:
+                async def send_client_content(self, **_kwargs):
+                    return None
+
+            session = BufferedSession()
+            live.session = session
+            live.request_reconnect = lambda **_kwargs: (reconnects.append(True),
+                                                        setattr(live, "session", None))
+            with patch("core.tasks.desktop.events_since", return_value={"events": [event]}), \
+                 patch("main._TASK_EVENT_ACK_TIMEOUT", 0.01):
+                await asyncio.wait_for(live._pump_background_task_events(session), 1)
+
+            self.assertEqual(live._task_event_cursor["task-no-ack"], 0)
+            self.assertEqual(reconnects, [True])
+            self.assertFalse(live._task_event_sent)
 
         asyncio.run(run())
 
