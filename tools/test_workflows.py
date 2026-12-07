@@ -53,6 +53,22 @@ class WorkflowStoreTests(unittest.TestCase):
         self.assertEqual(len(updated["versions"]), 2)
         self.assertIsNone(self.store.match("focus mode"))
 
+    def test_reviewed_workflow_survives_restart_and_any_revision_needs_new_review(self):
+        row = self.store.create_draft("Coding setup", "Start coding setup", steps()[:1])
+        self.store.review(row["id"], True)
+
+        restarted = WorkflowStore(self.path, clock=lambda: 1001.0)
+        self.assertEqual(restarted.match("start coding setup")["id"], row["id"])
+        result = restarted.run(row["id"], lambda *_: "status=done action=open_app app=Calculator")
+        self.assertTrue(result["verified"])
+
+        edited = restarted.update_draft(row["id"], name="Focus setup")
+        after_restart = WorkflowStore(self.path, clock=lambda: 1002.0)
+        self.assertEqual(edited["version"], 2)
+        self.assertIsNone(after_restart.match("start coding setup"))
+        with self.assertRaisesRegex(WorkflowError, "not been approved"):
+            after_restart.run(row["id"], lambda *_: "status=done")
+
     def test_run_executes_steps_sequentially_and_stops_on_first_failure(self):
         row = self.store.create_draft("Coding setup", "Start coding setup", steps())
         self.store.review(row["id"], True)

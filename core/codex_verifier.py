@@ -35,11 +35,22 @@ MAX_FILE_BYTES = 8 * 1024 * 1024
 MAX_LINE_BYTES = 128 * 1024
 MAX_OUTPUT_BYTES = 1_000_000
 MAX_TIMEOUT_SECONDS = 240
+MAX_TOOLCHAIN_FILES = 10_000
+MAX_TOOLCHAIN_BYTES = 96 * 1024 * 1024
+MAX_TOOLCHAIN_FILE_BYTES = 32 * 1024 * 1024
+MAX_BUILD_FILES = 2_000
+MAX_BUILD_BYTES = 32 * 1024 * 1024
 _LIMITS = "ulimit -t 45 -f 16384 -n 64 && "
 _TEST_SUFFIX = "PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 "
 _SKIP_DIRS = {".git", ".venv", "venv", "env", "node_modules", "__pycache__",
-              ".pytest_cache", ".mypy_cache", ".tox", "dist", "build", ".next"}
-_SECRET_NAMES = {".env", ".env.local", ".env.development", ".env.production"}
+              ".pytest_cache", ".mypy_cache", ".tox", "dist", "build", ".next",
+              ".thozha-build"}
+_SECRET_NAMES = {
+    ".env", ".env.local", ".env.development", ".env.production",
+    ".npmrc", ".pypirc", ".netrc", ".git-credentials",
+    "api_keys.json", "credentials.json", "token.json",
+}
+_SECRET_DIRS = {".ssh", ".aws", ".azure", ".gnupg"}
 _SECRET_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".jks", ".keystore"}
 
 
@@ -56,10 +67,14 @@ class Verification:
     elapsed_seconds: float
     summary: str
     files: int
+    artifact_dir: str = ""
+    artifacts: tuple[str, ...] = ()
 
 
 def _eligible(path: Path, relative: Path) -> bool:
     if any(part in _SKIP_DIRS for part in relative.parts):
+        return False
+    if any(part.lower() in _SECRET_DIRS for part in relative.parts):
         return False
     name = path.name.lower()
     if name in _SECRET_NAMES or path.suffix.lower() in _SECRET_SUFFIXES:
@@ -135,6 +150,287 @@ def _node_command(node_bin: str) -> str:
 def _tsc_command(tsc_bin: str, node_bin: str) -> str:
     return (_LIMITS + shlex.quote(node_bin) + " --max-old-space-size=1024 " + shlex.quote(tsc_bin)
             + " --noEmit --pretty false --project tsconfig.json")
+
+
+def _react_build_command(node_bin: str) -> str:
+    """One fixed entry point that runs Vite and TypeScript from the pinned tree."""
+    return (_LIMITS + shlex.quote(node_bin) + " --max-old-space-size=1024 "
+            + ".thozha-react-build.mjs")
+
+
+def _react_toolchain_source() -> Path:
+    return Path(__file__).resolve().parent / "toolchains" / "react-vite"
+
+
+def _react_toolchain_manifest(stage: Path) -> dict[str, str]:
+    """Hash the checked-in dependencies without following links."""
+    manifest: dict[str, str] = {}
+    root = stage / "node_modules"
+    total = 0
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink():
+            raise VerifierError("The pinned React toolchain contains a symbolic link.")
+        if not path.is_file():
+            continue
+        rel = path.relative_to(stage).as_posix()
+        size = path.stat().st_size
+        total += size
+        if (size > MAX_TOOLCHAIN_FILE_BYTES or total > MAX_TOOLCHAIN_BYTES
+                or len(manifest) >= MAX_TOOLCHAIN_FILES):
+            raise VerifierError("The pinned React toolchain exceeds its staging limits.")
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(128 * 1024), b""):
+                digest.update(chunk)
+        manifest[rel] = digest.hexdigest()
+    if not manifest:
+        raise VerifierError("The pinned React toolchain installed no files.")
+    return manifest
+
+
+def _react_toolchain_digest(stage: Path) -> str:
+    manifest = _react_toolchain_manifest(stage)
+    return _source_digest({key.removeprefix("node_modules/"): value
+                           for key, value in manifest.items()
+                           if key.startswith("node_modules/")})
+
+
+def _npm_environment(npm_bin: str) -> dict[str, str]:
+    """Small environment for offline installation of the trusted lockfile only."""
+    path_parts = [str(Path(npm_bin).resolve().parent), "/opt/homebrew/bin",
+                  "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+    return {"HOME": str(Path.home()), "PATH": os.pathsep.join(dict.fromkeys(path_parts)),
+            "NO_COLOR": "1", "npm_config_offline": "true",
+            "npm_config_ignore_scripts": "true", "npm_config_audit": "false",
+            "npm_config_fund": "false", "npm_config_registry": "https://registry.npmjs.org"}
+
+
+def _react_node_supported(value: str) -> bool:
+    match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", str(value or "").strip())
+    if not match:
+        return False
+    version = tuple(map(int, match.groups()))
+    return ((version[0] == 20 and version >= (20, 19, 0))
+            or (version[0] >= 22 and version >= (22, 12, 0)))
+
+
+def _install_react_toolchain(stage: Path) -> str:
+    """Provision the fixed lockfile offline; never inspect/install candidate deps."""
+    if sys.platform != "darwin":
+        raise VerifierError("The pinned React/Vite build toolchain is currently supported on macOS only.")
+    node = _node_binary()
+    try:
+        version = subprocess.run([node, "--version"], stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 text=True, timeout=5, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        raise VerifierError("Node.js could not be preflighted for the React build.") from None
+    if version.returncode != 0 or not _react_node_supported(version.stdout):
+        raise VerifierError("The React/Vite profile needs Node.js 20.19+ or 22.12+.")
+    npm = shutil.which("npm")
+    if not npm:
+        raise VerifierError("npm is unavailable; the pinned React toolchain was not installed.")
+
+    source = _react_toolchain_source()
+    if not (source / "package.json").is_file() or not (source / "package-lock.json").is_file():
+        raise VerifierError("The checked-in React toolchain manifest is incomplete.")
+    root = stage / ".thozha-toolchain"
+    root.mkdir(mode=0o700)
+    shutil.copyfile(source / "package.json", root / "package.json")
+    shutil.copyfile(source / "package-lock.json", root / "package-lock.json")
+    try:
+        result = subprocess.run(
+            [npm, "ci", "--offline", "--ignore-scripts", "--no-audit", "--no-fund",
+             "--registry=https://registry.npmjs.org"],
+            cwd=str(root), env=_npm_environment(npm), stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=180, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise VerifierError("Offline installation of the pinned React toolchain timed out.") from None
+    except OSError as exc:
+        raise VerifierError(f"npm could not start ({type(exc).__name__}).") from None
+    if result.returncode != 0:
+        # Do not surface npm configuration or cache output, which may contain
+        # local paths or registry metadata. Network use is disabled by --offline.
+        raise VerifierError("Pinned React packages are missing from the local npm cache; no network install was attempted.")
+
+    modules = root / "node_modules"
+    for path in list(modules.rglob("*")):
+        if path.is_symlink() and path.parent.name == ".bin":
+            continue
+        if path.is_symlink():
+            raise VerifierError("The pinned React toolchain contains an unexpected symbolic link.")
+    # The npm .bin shims are links. The fixed runner uses package entry points
+    # directly, so omit them before copying dependencies into the sandbox.
+    shutil.rmtree(modules / ".bin", ignore_errors=True)
+    _react_toolchain_manifest(stage / ".thozha-toolchain")
+    sandbox_modules = stage / "node_modules"
+    shutil.copytree(modules, sandbox_modules, symlinks=False)
+    return _react_toolchain_digest(stage)
+
+
+_REACT_VITE_CONFIG = """import react from '@vitejs/plugin-react';
+import { defineConfig } from 'vite';
+export default defineConfig({
+  root: process.cwd(),
+  plugins: [react()],
+  build: { outDir: 'dist', emptyOutDir: true, sourcemap: false },
+});
+"""
+
+_REACT_TSCONFIG = {
+    "compilerOptions": {
+        "target": "ES2022", "lib": ["ES2022", "DOM", "DOM.Iterable"],
+        "module": "ESNext", "moduleResolution": "Bundler", "jsx": "react-jsx",
+        "strict": True, "skipLibCheck": True, "noEmit": True,
+        "types": ["vite/client", "react", "react-dom"],
+    },
+    "include": ["src/**/*.ts", "src/**/*.tsx"],
+}
+
+_REACT_BUILD_RUNNER = r"""import { spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import path from 'node:path';
+
+const node = process.execPath;
+const root = process.cwd();
+const checks = [
+  [node, ['--max-old-space-size=1024', 'node_modules/vite/bin/vite.js', 'build',
+    '--config', '.thozha-vite.config.mjs', '--outDir', 'dist', '--emptyOutDir']],
+  [node, ['--max-old-space-size=1024', 'node_modules/typescript/bin/tsc',
+    '--noEmit', '--pretty', 'false', '--project', '.thozha-tsconfig.json']],
+];
+for (const [bin, args] of checks) {
+  const run = spawnSync(bin, args, { cwd: root, stdio: 'inherit', timeout: 120000,
+    env: { PATH: process.env.PATH || '', NODE_ENV: 'production', NO_COLOR: '1' } });
+  if (run.error || run.status !== 0) process.exit(run.status || 1);
+}
+const dist = path.join(root, 'dist');
+if (!existsSync(path.join(dist, 'index.html'))) process.exit(2);
+const stack = [dist];
+let bundle = false;
+while (stack.length) {
+  const dir = stack.pop();
+  for (const name of readdirSync(dir)) {
+    const full = path.join(dir, name);
+    const info = statSync(full);
+    if (info.isDirectory()) stack.push(full);
+    else if (name.endsWith('.js') && info.size > 0) bundle = true;
+  }
+}
+if (!bundle) process.exit(3);
+"""
+
+
+def _write_react_build_files(stage: Path) -> None:
+    reserved = (".thozha-react-build.mjs", ".thozha-vite.config.mjs",
+                ".thozha-tsconfig.json")
+    if any((stage / name).exists() for name in reserved):
+        raise VerifierError("The candidate uses a reserved verifier file name.")
+    (stage / ".thozha-react-build.mjs").write_text(_REACT_BUILD_RUNNER, encoding="utf-8")
+    (stage / ".thozha-vite.config.mjs").write_text(_REACT_VITE_CONFIG, encoding="utf-8")
+    (stage / ".thozha-tsconfig.json").write_text(json.dumps(_REACT_TSCONFIG), encoding="utf-8")
+
+
+def _react_build_outputs(stage: Path) -> dict[str, str]:
+    """Validate and hash the production bundle created inside the sandbox."""
+    root = stage / "dist"
+    if root.is_symlink() or not root.is_dir() or not (root / "index.html").is_file():
+        raise VerifierError("The React build did not produce a regular dist/index.html.")
+    manifest = {}
+    total = 0
+    has_js = False
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink():
+            raise VerifierError("The React build produced a symbolic link; output was rejected.")
+        if not path.is_file():
+            continue
+        rel = path.relative_to(root).as_posix()
+        size = path.stat().st_size
+        total += size
+        if size > MAX_FILE_BYTES or total > MAX_BUILD_BYTES or len(manifest) >= MAX_BUILD_FILES:
+            raise VerifierError("The React build output exceeds the artifact limits.")
+        if rel.endswith(".js") and size > 0:
+            has_js = True
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(128 * 1024), b""):
+                digest.update(chunk)
+        manifest[rel] = digest.hexdigest()
+    if "index.html" not in manifest or not has_js:
+        raise VerifierError("The React build is missing its HTML entry or JavaScript bundle.")
+    return manifest
+
+
+def _publish_react_build(stage: Path, source: Path, approved_root: Path,
+                         source_digest: str, output_manifest: dict[str, str]) -> tuple[str, tuple[str, ...]]:
+    """Copy verified build assets into a deterministic hidden child folder."""
+    try:
+        root = approved_root.resolve()
+        source = source.resolve()
+        source.relative_to(root)
+    except (OSError, ValueError):
+        raise VerifierError("The React build artifact destination is outside the approved root.") from None
+    build_root = source / ".thozha-build"
+    if build_root.is_symlink():
+        raise VerifierError("The React build artifact directory is a symbolic link.")
+    try:
+        build_root.mkdir(exist_ok=True, mode=0o700)
+        if build_root.is_symlink() or not build_root.is_dir():
+            raise VerifierError("The React build artifact directory is not a regular folder.")
+        for path in build_root.rglob("*"):
+            if path.is_symlink():
+                raise VerifierError("A symbolic link exists in the build artifact directory.")
+    except VerifierError:
+        raise
+    except OSError:
+        raise VerifierError("The React build artifact directory could not be prepared safely.") from None
+
+    output_digest = _source_digest(output_manifest)
+    name = f"{source_digest[:20]}-{output_digest[:12]}"
+    target = build_root / name
+    if target.exists():
+        existing = _tree_file_manifest(target)
+        if existing != output_manifest:
+            raise VerifierError("A different build already occupies the deterministic artifact path.")
+        return (target.relative_to(source).as_posix(),
+                tuple(f"{target.relative_to(source).as_posix()}/{rel}"
+                      for rel in sorted(output_manifest)[:40]))
+
+    temporary = Path(tempfile.mkdtemp(prefix=".staging-", dir=str(build_root)))
+    try:
+        built = stage / "dist"
+        for rel in output_manifest:
+            src = built / rel
+            dst = temporary / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
+        if _tree_file_manifest(temporary) != output_manifest:
+            raise VerifierError("The copied React build did not match the verified bundle.")
+        os.replace(temporary, target)
+    except VerifierError:
+        shutil.rmtree(temporary, ignore_errors=True)
+        raise
+    except OSError:
+        shutil.rmtree(temporary, ignore_errors=True)
+        raise VerifierError("The verified React build could not be delivered to the project.") from None
+    return (target.relative_to(source).as_posix(),
+            tuple(f"{target.relative_to(source).as_posix()}/{rel}"
+                  for rel in sorted(output_manifest)[:40]))
+
+
+def _tree_file_manifest(root: Path) -> dict[str, str]:
+    manifest = {}
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink():
+            raise VerifierError("A symbolic link was found in a build artifact tree.")
+        if path.is_file():
+            digest = hashlib.sha256()
+            with path.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(128 * 1024), b""):
+                    digest.update(chunk)
+            manifest[path.relative_to(root).as_posix()] = digest.hexdigest()
+    return manifest
 
 
 def _pytest_interpreter() -> str:
@@ -295,7 +591,7 @@ def _pump(proc: subprocess.Popen, *, timeout: int, cancel_event: threading.Event
                 code = None
             commands.append((command, code, status))
             if status == "in_progress" and progress:
-                progress("Independent verifier is running the candidate pytest suite…")
+                progress("Independent verifier is running the fixed candidate check…")
         return proc.returncode, False, json.dumps(commands, ensure_ascii=False)
     finally:
         if proc.poll() is None:
@@ -308,14 +604,16 @@ def verify_candidate(project_dir: Path, profile: str, *, approved: bool = False,
                      timeout_seconds: int = 180,
                      cancel_event: threading.Event | None = None,
                      progress: Callable[[str], None] | None = None) -> Verification:
-    """Run an approved no-install check in a Codex workspace-only sandbox.
+    """Run a fixed profile check in a Codex workspace-only sandbox.
 
     This accepts no caller-provided command. The candidate is copied to a new
     empty directory under ``approved_root``; Codex gets read/write access only
     to that staged tree and network is disabled. Success requires an actual
     JSONL command event for the fixed profile command, exit code zero, and
-    unchanged candidate source hashes. TypeScript only gets a compiler check;
-    it is not considered a tested React application.
+    unchanged candidate source hashes. The React profile installs only the
+    checked-in dependency lockfile offline with all package scripts disabled;
+    it runs a fixed Vite production build plus TypeScript check and preserves a
+    hash-verified build artifact directory. That profile is not browser-tested.
     """
     if not approved or approved_root is None:
         raise VerifierError("The candidate workspace has not been approved for verification.")
@@ -348,6 +646,7 @@ def verify_candidate(project_dir: Path, profile: str, *, approved: bool = False,
         stage = Path(temp).resolve()
         before, count, _size = _copy_candidate(source.resolve(), stage)
         profile = str(profile or "").strip().lower()
+        toolchain_digest = ""
         if profile == "python_pytest":
             if not any(name.endswith(".py") and
                        (Path(name).name.startswith("test_") or Path(name).name.endswith("_test.py"))
@@ -372,6 +671,22 @@ def verify_candidate(project_dir: Path, profile: str, *, approved: bool = False,
                 raise VerifierError("TypeScript verification needs tsconfig.json and .ts/.tsx source files.")
             expected = _tsc_command(_tsc_binary(), _node_binary())
             check_name = "TypeScript compiler check"
+        elif profile == "react_vite_build":
+            required = {"index.html", "src/main.tsx"}
+            if not required.issubset(before) or not any(
+                    name.startswith("src/") and name.endswith(".tsx") for name in before):
+                raise VerifierError(
+                    "The React profile needs index.html, src/main.tsx, and at least one TSX component.")
+            reserved = (".thozha-react-build.mjs", ".thozha-vite.config.mjs",
+                        ".thozha-tsconfig.json", ".thozha-toolchain")
+            if any(any(name == prefix or name.startswith(prefix + "/") for prefix in reserved)
+                   for name in before):
+                raise VerifierError("The candidate contains a reserved React verifier path.")
+            _install_react_toolchain(stage)
+            _write_react_build_files(stage)
+            toolchain_digest = _react_toolchain_digest(stage)
+            expected = _react_build_command(_node_binary())
+            check_name = "React/Vite production build and TypeScript check"
         else:
             raise VerifierError("This project profile has no executable verifier.")
         schema = stage / ".thozha-verifier-schema.json"
@@ -479,6 +794,27 @@ def verify_candidate(project_dir: Path, profile: str, *, approved: bool = False,
         if source_after != before:
             return Verification(False, expected, 0, _source_digest(before), elapsed,
                                 "The source candidate changed during verification; result rejected.", count)
+        if profile == "react_vite_build":
+            if _react_toolchain_digest(stage) != toolchain_digest:
+                return Verification(False, expected, 0, _source_digest(before), elapsed,
+                                    "The pinned React toolchain changed during verification; result rejected.",
+                                    count)
+            try:
+                output_manifest = _react_build_outputs(stage)
+                artifact_dir, artifacts = _publish_react_build(
+                    stage, source, root, _source_digest(before), output_manifest)
+            except VerifierError as exc:
+                return Verification(False, expected, 0, _source_digest(before), elapsed,
+                                    str(exc), count)
+            except Exception as exc:
+                return Verification(False, expected, 0, _source_digest(before), elapsed,
+                                    f"The build artifact could not be delivered ({type(exc).__name__}).",
+                                    count)
+            return Verification(
+                True, expected, 0, _source_digest(before), elapsed,
+                "The exact candidate passed the pinned offline Vite production build and TypeScript check "
+                "inside the network-disabled Codex workspace sandbox. The dist artifact was preserved. "
+                "Browser behavior was not verified.", count, artifact_dir, artifacts)
         return Verification(True, expected, 0, _source_digest(before), elapsed,
                             f"The exact staged candidate passed {check_name} in the Codex workspace-only sandbox.",
                             count)

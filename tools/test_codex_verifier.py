@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -76,6 +77,119 @@ class CodexVerifierTests(unittest.TestCase):
         self.assertIn("/opt/homebrew/bin/node --max-old-space-size=1024 /opt/homebrew/lib/node_modules/typescript/bin/tsc --noEmit --pretty false --project tsconfig.json", tsc)
         self.assertNotIn("npm install", node + tsc)
 
+    def test_react_profile_uses_only_pinned_offline_toolchain_commands(self):
+        command = verifier._react_build_command("/opt/homebrew/bin/node")
+        self.assertEqual(command, "ulimit -t 45 -f 16384 -n 64 && /opt/homebrew/bin/node --max-old-space-size=1024 .thozha-react-build.mjs")
+        self.assertNotIn("npm", command)
+        self.assertNotIn("package.json", command)
+        manifest = json.loads((verifier._react_toolchain_source() / "package.json").read_text())
+        lock = json.loads((verifier._react_toolchain_source() / "package-lock.json").read_text())
+        self.assertIsNone(manifest.get("scripts"))
+        self.assertEqual(manifest["dependencies"]["react"], "19.3.1")
+        self.assertEqual(manifest["dependencies"]["vite"], "8.3.8")
+        self.assertGreaterEqual(len(lock["packages"]), 50)
+        self.assertTrue(all(
+            entry.get("resolved", "").startswith("https://registry.npmjs.org/")
+            and entry.get("integrity")
+            for name, entry in lock["packages"].items() if name and entry.get("resolved")))
+
+    def test_react_node_engine_matches_vite_supported_range(self):
+        self.assertTrue(verifier._react_node_supported("v20.19.0"))
+        self.assertTrue(verifier._react_node_supported("v20.30.1"))
+        self.assertFalse(verifier._react_node_supported("v20.18.1"))
+        self.assertFalse(verifier._react_node_supported("v21.6.0"))
+        self.assertTrue(verifier._react_node_supported("v22.12.0"))
+        self.assertTrue(verifier._react_node_supported("v26.7.0"))
+
+    def test_react_build_passes_fixed_command_and_delivers_hash_stable_dist(self):
+        candidate = self.root / "react-app"
+        candidate.mkdir()
+        (candidate / "index.html").write_text(
+            '<div id="root"></div><script type="module" src="/src/main.tsx"></script>\n',
+            encoding="utf-8")
+        src = candidate / "src"
+        src.mkdir()
+        (src / "main.tsx").write_text('import React from "react";\n', encoding="utf-8")
+        (src / "App.tsx").write_text('export default function App() { return <h1>Ready</h1>; }\n',
+                                      encoding="utf-8")
+        package = {"name": "candidate", "scripts": {
+            "preinstall": "touch SHOULD_NOT_RUN", "build": "touch BUILD_SCRIPT_RAN"},
+            "dependencies": {"untrusted-package": "*"}}
+        (candidate / "package.json").write_text(json.dumps(package), encoding="utf-8")
+        expected = verifier._react_build_command("/opt/homebrew/bin/node")
+        events = self._events("/bin/bash -lc " + json.dumps(expected), 0)
+        captured = {}
+
+        def popen(argv, **kwargs):
+            captured.update(argv=argv, **kwargs)
+            stage = Path(argv[argv.index("-C") + 1])
+            assets = stage / "dist" / "assets"
+            assets.mkdir(parents=True)
+            (stage / "dist" / "index.html").write_text(
+                '<script type="module" src="/assets/app.js"></script>\n', encoding="utf-8")
+            (assets / "app.js").write_text("const ready = true;\n", encoding="utf-8")
+            return _Proc(events, argv)
+
+        with patch("core.codex_verifier.shutil.which", return_value="/opt/homebrew/bin/codex"), \
+             patch("core.codex_verifier.configured_model", return_value="gpt-6-luna"), \
+             patch("core.codex_verifier._node_binary", return_value="/opt/homebrew/bin/node"), \
+             patch("core.codex_verifier._install_react_toolchain", return_value="pinned-toolchain-hash"), \
+             patch("core.codex_verifier._react_toolchain_digest", return_value="pinned-toolchain-hash"), \
+             patch("core.codex_verifier.subprocess.Popen", side_effect=popen):
+            result = verifier.verify_candidate(candidate, "react_vite_build", approved=True,
+                                               approved_root=self.root)
+
+        self.assertTrue(result.passed, result.summary)
+        self.assertEqual(result.command, expected)
+        self.assertEqual(result.exit_code, 0)
+        self.assertEqual(result.source_sha256 and len(result.source_sha256), 64)
+        self.assertIn("Browser behavior was not verified", result.summary)
+        self.assertTrue(result.artifact_dir.startswith(".thozha-build/"))
+        self.assertIn(result.artifact_dir + "/index.html", result.artifacts)
+        self.assertTrue((candidate / result.artifact_dir / "assets" / "app.js").is_file())
+        self.assertFalse((candidate / "SHOULD_NOT_RUN").exists())
+        self.assertFalse((candidate / "BUILD_SCRIPT_RAN").exists())
+        self.assertIn("--sandbox", captured["argv"])
+        self.assertIn("permissions.workspace_only.network.enabled=false", captured["argv"])
+
+    def test_failed_react_build_does_not_publish_artifacts(self):
+        candidate = self.root / "react-failed"
+        candidate.mkdir()
+        (candidate / "index.html").write_text('<script type="module"></script>', encoding="utf-8")
+        (candidate / "src").mkdir()
+        (candidate / "src" / "main.tsx").write_text("export {};\n", encoding="utf-8")
+        expected = verifier._react_build_command("/opt/homebrew/bin/node")
+        events = self._events("/bin/bash -lc " + json.dumps(expected), 1, "failed")
+
+        def popen(argv, **_kwargs):
+            return _Proc(events, argv)
+
+        with patch("core.codex_verifier.shutil.which", return_value="/opt/homebrew/bin/codex"), \
+             patch("core.codex_verifier.configured_model", return_value="gpt-6-luna"), \
+             patch("core.codex_verifier._node_binary", return_value="/opt/homebrew/bin/node"), \
+             patch("core.codex_verifier._install_react_toolchain", return_value="pinned-toolchain-hash"), \
+             patch("core.codex_verifier._react_toolchain_digest", return_value="pinned-toolchain-hash"), \
+             patch("core.codex_verifier.subprocess.Popen", side_effect=popen):
+            result = verifier.verify_candidate(candidate, "react_vite_build", approved=True,
+                                               approved_root=self.root)
+
+        self.assertFalse(result.passed)
+        self.assertFalse(result.artifact_dir)
+        self.assertFalse((candidate / ".thozha-build").exists())
+
+    def test_react_artifact_destination_refuses_symlink(self):
+        from core.codex_verifier import _publish_react_build
+        candidate = self.root / "react-link"
+        candidate.mkdir()
+        external = self.root / "elsewhere"
+        external.mkdir()
+        (candidate / ".thozha-build").symlink_to(external, target_is_directory=True)
+        stage = self.root / "stage"
+        (stage / "dist").mkdir(parents=True)
+        with self.assertRaises(verifier.VerifierError):
+            _publish_react_build(stage, candidate, self.root, "a" * 64,
+                                 {"index.html": hashlib.sha256(b"ok").hexdigest()})
+
     def test_success_requires_actual_command_event_and_unchanged_source(self):
         events = self._events("/bin/bash -lc " + json.dumps(self.command), 0)
         captured = {}
@@ -127,10 +241,22 @@ class CodexVerifierTests(unittest.TestCase):
         from core.codex_verifier import _copy_candidate
         (self.candidate / ".env.local").write_text("SECRET=not-in-stage", encoding="utf-8")
         (self.candidate / "private.key").write_text("not-in-stage", encoding="utf-8")
+        (self.candidate / "config").mkdir()
+        (self.candidate / "config" / "api_keys.json").write_text(
+            '{"gemini_api_key":"not-in-stage"}', encoding="utf-8")
+        (self.candidate / ".npmrc").write_text("//registry.example/:_authToken=not-in-stage",
+                                                encoding="utf-8")
+        aws = self.candidate / ".aws"
+        aws.mkdir()
+        (aws / "credentials").write_text("[default]\naws_secret_access_key=not-in-stage",
+                                         encoding="utf-8")
         with tempfile.TemporaryDirectory(dir=self.root) as temp:
             manifest, count, _size = _copy_candidate(self.candidate, Path(temp))
             self.assertNotIn(".env.local", manifest)
             self.assertNotIn("private.key", manifest)
+            self.assertNotIn("config/api_keys.json", manifest)
+            self.assertNotIn(".npmrc", manifest)
+            self.assertNotIn(".aws/credentials", manifest)
             self.assertEqual(count, 2)
 
     def test_node_builtin_tests_are_independently_executed(self):

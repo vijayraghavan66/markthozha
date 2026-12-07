@@ -202,6 +202,63 @@ LIVE_MODELS = (
     "models/gemini-2.5-flash-native-audio-preview-12-2025",
 )
 
+# Function-call concurrency is a model capability, not an SDK capability. The
+# installed google-genai SDK knows how to encode NON_BLOCKING and scheduling,
+# but the currently selected 3.1 Live model does not implement asynchronous
+# function calling. Keep the allow-list tied to Google's Live API model matrix;
+# unknown/future models remain blocking until their support is verified.
+_ASYNC_LIVE_TOOL_MODELS = frozenset({
+    "models/gemini-3.8-live",
+    "models/gemini-4-live",
+    "models/gemini-2.5-flash-live-preview",
+})
+
+
+def live_supports_async_function_calls(model: str | None = None) -> bool:
+    """Whether a Live model supports NON_BLOCKING calls and response scheduling.
+
+    This intentionally returns ``False`` for `gemini-3.1-flash-live-preview`:
+    Google documents that model as synchronous-only. An SDK version exposing
+    the schema fields is not evidence that a particular server model accepts
+    or honors them.
+    """
+    resolved = str(model or _live_model()).strip().lower()
+    if not resolved:
+        return False
+    # Accept both canonical resource names and the bare names returned by some
+    # model-list endpoints, while requiring an exact model id.
+    bare = resolved.removeprefix("models/")
+    return f"models/{bare}" in _ASYNC_LIVE_TOOL_MODELS
+
+
+def prepare_live_function_declarations(declarations, model: str | None = None):
+    """Copy and capability-gate declarations for one concrete Live model.
+
+    Returns ``(declarations, nonblocking_names)``. The durable-task submitter
+    is opted into NON_BLOCKING only on a verified model; NON_BLOCKING metadata
+    authored for other tools is removed on synchronous-only models so the
+    server is never asked to honor unsupported semantics.
+    """
+    import copy
+
+    supports_async = live_supports_async_function_calls(model)
+    prepared = copy.deepcopy(list(declarations or ()))
+    nonblocking = set()
+    for declaration in prepared:
+        if not isinstance(declaration, dict):
+            continue
+        name = str(declaration.get("name") or "")
+        behavior = str(declaration.get("behavior") or "").upper()
+        if not supports_async and behavior == "NON_BLOCKING":
+            declaration.pop("behavior", None)
+            continue
+        if supports_async and name == "background_tasks":
+            declaration["behavior"] = "NON_BLOCKING"
+            nonblocking.add(name)
+        elif supports_async and behavior == "NON_BLOCKING":
+            nonblocking.add(name)
+    return prepared, nonblocking
+
 # The Live model to use for one-shot calls. main.py owns the real one; this is
 # only the fallback for when this module is imported without it (tests).
 _LIVE_FALLBACK = "models/gemini-3.1-flash-live-preview"

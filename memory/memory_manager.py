@@ -2,6 +2,7 @@ import json
 import os
 import re
 import tempfile
+import unicodedata
 from datetime import datetime
 from threading import RLock
 from pathlib import Path
@@ -381,24 +382,42 @@ def format_memory_for_prompt(memory: dict | None) -> str:
 
 # ── Recall ────────────────────────────────────────────────────────────────────
 
+def _tokens(text: str) -> list[str]:
+    """Unicode-aware word tokens for local, deterministic memory retrieval."""
+    normalized = unicodedata.normalize("NFKC", str(text or "")).casefold()
+    return [word for word in re.findall(r"\w+", normalized) if len(word) > 1]
+
+
 def _score(query_words: list[str], cat: str, key: str, value: str) -> int:
     """Cheap lexical relevance. No embeddings, no network, no model call - this
     runs in well under a millisecond, which is the entire point: recall must
     cost one model round trip, never two."""
-    hay_key = _pretty(key).lower()
-    hay_val = value.lower()
-    score   = 0
+    key_words = set(_tokens(_pretty(key)))
+    value_words = set(_tokens(value))
+    category_words = set(_tokens(cat))
+    score = 0
     for w in query_words:
         if not w:
             continue
-        if w == hay_key:
+        if w in key_words:
             score += 10
-        elif w in hay_key:
-            score += 6
-        if w in hay_val:
-            score += 3
-        if w in cat:
+        elif any(len(w) >= 4 and (token.startswith(w) or w.startswith(token))
+                 for token in key_words):
+            # A conservative prefix match handles common inflections while
+            # avoiding substring collisions such as "cat" matching "education".
+            score += 4
+        if w in value_words:
+            score += 4
+        if w in category_words:
             score += 1
+    indexed_words = _tokens(f"{key} {value}")
+    phrase_width = len(query_words)
+    phrase_found = bool(phrase_width) and any(
+        indexed_words[i:i + phrase_width] == query_words
+        for i in range(max(0, len(indexed_words) - phrase_width + 1))
+    )
+    if phrase_found:
+        score += 12
     return score
 
 
@@ -408,9 +427,9 @@ def search_memory(query: str, limit: int = 8) -> str:
     An empty query is treated as "show me everything you know", capped - the
     model asks that when the user says "what do you remember about me?"."""
     memory = load_memory()
-    words  = [w for w in re.split(r"[^\w]+", (query or "").lower()) if len(w) > 1]
+    words  = _tokens(query or "")
 
-    rows: list[tuple[int, str, str, str]] = []
+    rows: list[tuple[int, str, str, str, str]] = []
     for cat, items in memory.items():
         if not isinstance(items, dict):
             continue                     # skip 'sessions', which is a list
@@ -420,14 +439,16 @@ def search_memory(query: str, limit: int = 8) -> str:
                 continue
             s = _score(words, cat, key, val) if words else 1
             if s > 0:
-                rows.append((s, cat, key, val))
+                updated = (entry.get("updated", "") if isinstance(entry, dict) else "") or ""
+                rows.append((s, updated, cat, key, val))
 
     if not rows:
         return (f"Nothing stored about '{query}'." if query
                 else "I have not stored anything about this person yet.")
 
-    rows.sort(key=lambda r: (-r[0], r[2]))
-    lines = [f"{cat}/{_pretty(key)}: {val}" for _s, cat, key, val in rows[:max(1, limit)]]
+    rows.sort(key=lambda r: (-r[0], r[1], r[3]))
+    lines = [f"{cat}/{_pretty(key)}: {val}"
+             for _s, _updated, cat, key, val in rows[:max(1, limit)]]
     head  = (f"Stored facts matching '{query}':" if query
              else "Everything currently stored:")
     more  = (f"\n(+{len(rows) - len(lines)} more — search with a narrower keyword)"

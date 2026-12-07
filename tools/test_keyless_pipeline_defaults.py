@@ -22,6 +22,45 @@ class KeylessPipelineDefaultTests(unittest.TestCase):
             self.assertEqual(cfg.get_provider_mode(), cfg.PROVIDER_MODE_GEMINI)
             self.assertEqual(cfg.get_pipeline(), {})
 
+    def test_entering_key_selects_gemini_but_later_pipeline_choice_persists(self):
+        state = {"providers": {"mode": cfg.PROVIDER_MODE_PIPELINE}}
+
+        def write(data):
+            state.clear()
+            state.update(data)
+
+        with patch.object(cfg, "_read_for_write", side_effect=lambda: dict(state)), \
+                patch.object(cfg, "_write_config", side_effect=write), \
+                patch.object(cfg, "load_api_keys", side_effect=lambda: dict(state)):
+            cfg.save_api_keys("test-gemini-key-not-a-real-credential")
+            self.assertEqual(cfg.get_provider_mode(), cfg.PROVIDER_MODE_GEMINI)
+
+            # Choosing the local pipeline afterward is a durable explicit
+            # override; merely having a Gemini key must not flip it back.
+            cfg.save_provider_mode(cfg.PROVIDER_MODE_PIPELINE)
+            self.assertEqual(cfg.get_provider_mode(), cfg.PROVIDER_MODE_PIPELINE)
+
+    def test_entering_key_preserves_other_settings_and_provider_preferences(self):
+        state = {
+            "assistant_name": "JARVIS",
+            "providers": {"mode": cfg.PROVIDER_MODE_PIPELINE,
+                          "sidecar": "codex_cli"},
+            "local_only": True,
+        }
+
+        def write(data):
+            state.clear()
+            state.update(data)
+
+        with patch.object(cfg, "_read_for_write", side_effect=lambda: dict(state)), \
+                patch.object(cfg, "_write_config", side_effect=write):
+            cfg.save_api_keys("test-gemini-key-not-a-real-credential")
+
+        self.assertEqual(state["providers"]["mode"], cfg.PROVIDER_MODE_GEMINI)
+        self.assertEqual(state["providers"]["sidecar"], "codex_cli")
+        self.assertEqual(state["assistant_name"], "JARVIS")
+        self.assertNotIn("local_only", state)
+
     def test_explicit_engine_and_explicit_empty_slots_are_preserved(self):
         providers = {"mode": "gemini", "pipeline": {"llm": "", "stt": "", "tts": ""}}
         with patch.object(cfg, "get_providers", return_value=providers), \

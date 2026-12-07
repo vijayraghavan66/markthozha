@@ -1,11 +1,14 @@
 import json
 import os
 import platform
+import plistlib
+import shlex
 import shutil
 import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
+from xml.sax.saxutils import escape as _xml_escape
 
 _CNW: dict = (
     {"creationflags": subprocess.CREATE_NO_WINDOW}
@@ -160,8 +163,8 @@ def _schedule_windows(target_dt: datetime, task_name: str,
         '    <Enabled>true</Enabled>\n'
         '  </TimeTrigger></Triggers>\n'
         '  <Actions><Exec>\n'
-        f'    <Command>{python_exe}</Command>\n'
-        f'    <Arguments>"{script_path}"</Arguments>\n'
+        f'    <Command>{_xml_escape(str(python_exe))}</Command>\n'
+        f'    <Arguments>{_xml_escape(chr(34) + str(script_path) + chr(34))}</Arguments>\n'
         '  </Exec></Actions>\n'
         '  <Settings>\n'
         '    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\n'
@@ -206,33 +209,40 @@ def _schedule_mac(target_dt: datetime, task_name: str,
 
     label     = f"com.jarvis.reminder.{task_name}"
     plist_path = agents_dir / f"{label}.plist"
+    logs_dir = Path.home() / "Library" / "Logs" / "JarvisReminders"
+    logs_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        logs_dir.chmod(0o700)
+    except OSError:
+        pass
+    stdout_path = logs_dir / f"{task_name}.out.log"
+    stderr_path = logs_dir / f"{task_name}.err.log"
+    for log_path in (stdout_path, stderr_path):
+        fd = os.open(log_path, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
+        os.close(fd)
+        try:
+            log_path.chmod(0o600)
+        except OSError:
+            pass
 
-    plist_content = f"""<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
-  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>             <string>{label}</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>{sys.executable}</string>
-    <string>{script_path}</string>
-  </array>
-  <key>StartCalendarInterval</key>
-  <dict>
-    <key>Year</key>   <integer>{target_dt.year}</integer>
-    <key>Month</key>  <integer>{target_dt.month}</integer>
-    <key>Day</key>    <integer>{target_dt.day}</integer>
-    <key>Hour</key>   <integer>{target_dt.hour}</integer>
-    <key>Minute</key> <integer>{target_dt.minute}</integer>
-  </dict>
-  <key>RunAtLoad</key>         <false/>
-  <key>StandardOutPath</key>   <string>/dev/null</string>
-  <key>StandardErrorPath</key> <string>/dev/null</string>
-</dict>
-</plist>
-"""
-    plist_path.write_text(plist_content, encoding="utf-8")
+    # Serialize the property list instead of interpolating paths into XML.
+    # Home directories can contain XML metacharacters; a malformed plist
+    # silently turns a valid reminder into one that never fires.
+    plist_content = plistlib.dumps({
+        "Label": label,
+        "ProgramArguments": [sys.executable, str(script_path)],
+        "StartCalendarInterval": {
+            "Year": target_dt.year, "Month": target_dt.month,
+            "Day": target_dt.day, "Hour": target_dt.hour,
+            "Minute": target_dt.minute,
+        },
+        "RunAtLoad": False,
+        # Keep launchd diagnostics available for debugging; logs live under a
+        # private directory and contain no API credentials.
+        "StandardOutPath": str(stdout_path),
+        "StandardErrorPath": str(stderr_path),
+    }, fmt=plistlib.FMT_XML, sort_keys=False)
+    plist_path.write_bytes(plist_content)
     plist_path.chmod(0o644)
 
     result = subprocess.run(
@@ -271,7 +281,9 @@ def _schedule_linux(target_dt: datetime, task_name: str,
 
     if shutil.which("at"):
         at_time = target_dt.strftime("%H:%M %Y-%m-%d")
-        cmd_str = f"{sys.executable} {script_path}\n"
+        # `at` executes its input through a shell; quote both paths so spaces
+        # or shell metacharacters in a user's home directory stay literal.
+        cmd_str = f"{shlex.quote(sys.executable)} {shlex.quote(str(script_path))}\n"
         result  = subprocess.run(
             ["at", at_time],
             input=cmd_str, capture_output=True, text=True, encoding="utf-8", errors="replace",

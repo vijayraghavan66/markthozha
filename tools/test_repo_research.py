@@ -45,6 +45,9 @@ def metadata():
 
 
 class GitHubResearchTests(unittest.TestCase):
+    def setUp(self):
+        repo_research.clear_response_cache()
+
     def test_accepts_repository_slug_and_canonical_url(self):
         self.assertEqual(repo_research._repository("octo/example.git"), ("octo", "example"))
         self.assertEqual(repo_research._repository("https://github.com/octo/example"),
@@ -118,6 +121,54 @@ class GitHubResearchTests(unittest.TestCase):
             result = repo_research.repo_research({"repository": "octo/example"})
         self.assertIn("rate limit is exhausted", result)
         self.assertNotIn("<<<UNTRUSTED", result)
+
+    def test_primary_limit_reports_reset_and_does_not_retry(self):
+        import time
+        reset = int(time.time()) + 3600
+        response = FakeResponse(status=403, headers={
+            "X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(reset),
+            "X-RateLimit-Resource": "core",
+        })
+        with patch("requests.get", return_value=response) as get:
+            result = repo_research.repo_research({"repository": "octo/example"})
+        self.assertIn("primary core rate limit is exhausted", result)
+        self.assertIn("No further GitHub requests were sent", result)
+        self.assertIn("GH_TOKEN or GITHUB_TOKEN", result)
+        self.assertEqual(get.call_count, 1)
+        self.assertNotIn("<<<UNTRUSTED", result)
+
+    def test_secondary_limit_honors_retry_after_and_stops_remaining_calls(self):
+        replies = [FakeResponse(payload=metadata()), FakeResponse(
+            status=403, headers={"Retry-After": "23"})]
+        with patch("requests.get", side_effect=replies) as get:
+            result = repo_research.repo_research({
+                "repository": "octo/example",
+                "sections": ["overview", "languages", "readme", "release"],
+            })
+        self.assertIn("secondary or abuse rate limit", result)
+        self.assertIn("Wait at least 23 seconds", result)
+        self.assertIn("no automatic retry was made", result.casefold())
+        self.assertEqual(get.call_count, 2)
+
+    def test_successful_metadata_is_reused_from_bounded_short_lived_cache(self):
+        with patch("requests.get", return_value=FakeResponse(payload=metadata())) as get:
+            first = repo_research.repo_research({
+                "repository": "octo/example", "sections": ["overview"]})
+            second = repo_research.repo_research({
+                "repository": "octo/example", "sections": ["overview"]})
+        self.assertIn("octo/example", first)
+        self.assertIn("1 cache hits", second)
+        self.assertEqual(get.call_count, 1)
+
+    def test_optional_environment_token_is_sent_but_never_returned(self):
+        secret = "ghp_example_do_not_log"
+        with patch.dict("os.environ", {"GH_TOKEN": secret}, clear=False):
+            with patch("requests.get", return_value=FakeResponse(payload=metadata())) as get:
+                result = repo_research.repo_research({
+                    "repository": "octo/example", "sections": ["overview"]})
+        self.assertEqual(get.call_args.kwargs["headers"]["Authorization"],
+                         f"Bearer {secret}")
+        self.assertNotIn(secret, result)
 
     def test_researcher_background_profile_gets_repository_tool(self):
         with tempfile.TemporaryDirectory() as root:

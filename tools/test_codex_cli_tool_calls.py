@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from providers.llm_codex_cli import _parse_output, _response_schema
+from providers.llm_codex_cli import _compact_messages, _parse_output, _prompt, _response_schema
 
 
 class CodexCliToolCallTests(unittest.TestCase):
@@ -65,6 +65,38 @@ class CodexCliToolCallTests(unittest.TestCase):
         })
         _text, calls = _parse_output(raw, [{"name": "delegate_task"}])
         self.assertEqual(calls[0].args, args)
+
+    def test_prompt_compaction_shortens_only_old_tool_results(self):
+        messages = [
+            {"role": "tool", "tool_call_id": "old-call", "name": "web_search",
+             "content": "old result " * 2_000},
+            {"role": "tool", "tool_call_id": "recent-call", "name": "verify_project",
+             "content": "recent result " * 2_000},
+            {"role": "user", "content": "latest request stays complete"},
+        ]
+
+        compacted = _compact_messages(messages, max_chars=1, old_tool_chars=30,
+                                      keep_recent_tools=1)
+
+        self.assertEqual(compacted[0]["tool_call_id"], "old-call")
+        self.assertIn("shortened", compacted[0]["content"])
+        self.assertEqual(compacted[1]["content"], messages[1]["content"])
+        self.assertEqual(compacted[2]["content"], "latest request stays complete")
+        self.assertGreater(len(messages[0]["content"]), len(compacted[0]["content"]))
+
+    def test_codex_prompt_uses_compacted_transcript_without_mutating_input(self):
+        messages = [
+            {"role": "tool", "tool_call_id": f"call-{index}", "name": "search_web",
+             "content": "evidence " * 2_000}
+            for index in range(9)
+        ]
+        messages.append({"role": "user", "content": "summarize"})
+        original_length = len(messages[0]["content"])
+        prompt = _prompt(messages, [])
+
+        self.assertIn("earlier tool output shortened", prompt)
+        self.assertEqual(len(messages[0]["content"]), original_length)
+        self.assertIn('"tool_call_id":"call-1"', prompt)
 
 
 if __name__ == "__main__":

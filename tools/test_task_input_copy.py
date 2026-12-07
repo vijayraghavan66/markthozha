@@ -10,6 +10,35 @@ from core.tasks.engine import TaskEngine
 
 
 class TaskInputCopyTests(unittest.TestCase):
+    def test_delegated_project_artifacts_keep_relative_import_layout(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            engine = TaskEngine(root / "tasks", root / "reports", [], autostart=False)
+            parent = engine.start("Coordinate the project", deliver="silent")
+            candidate = engine.store.workdir(parent["id"]) / "delegates" / "coder-child"
+            sources = {
+                "src/segment.js": "export const segment = 42;\n",
+                "bin/segment.js": "import { segment } from '../src/segment.js';\n",
+                "tests/segment.test.js": "import { segment } from '../src/segment.js';\n",
+            }
+            source_paths = []
+            for relative, content in sources.items():
+                path = candidate / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+                source_paths.append(path)
+
+            copied = engine._copy_inputs("verifier-task", source_paths)
+            self.assertEqual(copied, [
+                "inputs/src/segment.js",
+                "inputs/bin/segment.js",
+                "inputs/tests/segment.test.js",
+            ])
+            inputs = engine.store.workdir("verifier-task") / "inputs"
+            for relative, content in sources.items():
+                self.assertEqual((inputs / relative).read_text(encoding="utf-8"), content)
+            self.assertFalse((inputs / "segment.js").exists())
+
     def test_duplicate_basenames_are_preserved_under_distinct_paths(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

@@ -103,6 +103,13 @@ def save_api_keys(gemini_api_key: str) -> None:
     data["gemini_api_key"] = gemini_api_key.strip()
     if data["gemini_api_key"]:
         data.pop("local_only", None)     # a key given is a choice to use Gemini again
+        # Entering a key is the explicit opt-in to Gemini Live. A subsequent
+        # choice of the local pipeline is persisted by save_providers() and
+        # remains authoritative across restarts.
+        providers = data.get("providers")
+        providers = dict(providers) if isinstance(providers, dict) else {}
+        providers["mode"] = PROVIDER_MODE_GEMINI
+        data["providers"] = providers
     _write_config(data)
 
 def load_api_keys() -> dict:

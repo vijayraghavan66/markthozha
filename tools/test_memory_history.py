@@ -68,6 +68,13 @@ class ConversationHistoryTests(unittest.TestCase):
         self.assertEqual(results[0]["conversation_id"], "a")
         self.assertEqual(results[0]["role"], "user")
 
+    def test_search_finds_different_wording_and_filters_broad_single_term_hits(self):
+        self.history.append("a", "user", "We discussed the project yesterday")
+        self.history.append("b", "user", "The launch plan is ready")
+        self.history.append("c", "assistant", "We decided to postpone the project launch")
+        results = self.history.search("what did we decide about the project launch")
+        self.assertEqual([row["conversation_id"] for row in results], ["c"])
+
     def test_archive_limit_preserves_existing_rows_and_refuses_new_turns(self):
         self.history.append("c1", "user", "first turn")
         with patch("memory.conversation_history.MAX_ARCHIVE_BYTES", self.path.stat().st_size + 2):
@@ -145,6 +152,18 @@ class ReviewedMemoryTests(unittest.TestCase):
         self.assertEqual(memory_manager.import_memory_json(payload), 1)
         self.assertEqual(memory_manager.load_memory()["notes"]["safe"]["value"], "keep")
         self.assertNotIn("api_keys", memory_manager.load_memory())
+
+    def test_memory_recall_uses_word_boundaries_and_ranks_key_matches(self):
+        memory_manager.edit_memory("education", "Studied computer science", "notes")
+        memory_manager.edit_memory("cat", "Has a cat named Miso", "relationships")
+        memory_manager.edit_memory("favorite_color", "blue", "preferences")
+
+        cat_result = memory_manager.search_memory("cat")
+        self.assertIn("relationships/cat: Has a cat named Miso", cat_result)
+        self.assertNotIn("notes/education", cat_result)
+
+        color_result = memory_manager.search_memory("favorite color")
+        self.assertIn("preferences/favorite color: blue", color_result.splitlines()[1])
 
 
 if __name__ == "__main__":
