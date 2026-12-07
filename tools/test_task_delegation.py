@@ -135,7 +135,7 @@ class TaskDelegationTests(unittest.TestCase):
             self.assertEqual(result, "started")
             self.assertEqual(received[0][-1], ["research-child"])
 
-    def test_verifier_role_runs_only_the_staged_candidate_and_reports_exit_evidence(self):
+    def test_verifier_runs_staged_candidate_tests_but_does_not_claim_behavior_verified(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             inputs = root / "inputs"
@@ -152,8 +152,11 @@ class TaskDelegationTests(unittest.TestCase):
                     patch("core.codex_verifier.verify_candidate",
                           return_value=verification) as run:
                 result = tool.execute("verify_project", {})
+            self.assertIn("status=unverified action=verify_project", result)
             self.assertIn("exit_code=0", result)
             self.assertIn("source_sha256", result)
+            self.assertIn("candidate-authored tests passed", result)
+            self.assertIn("test_origin=candidate", result)
             self.assertEqual(run.call_args.args[1], "python_pytest")
             self.assertEqual(run.call_args.kwargs["approved_root"], root)
             self.assertIs(run.call_args.kwargs["cancel_event"], cancellation)
@@ -465,12 +468,13 @@ class TaskDelegationTests(unittest.TestCase):
             self.assertIn("source_sha256=" + expected_hash, snapshot)
             self.assertIn("tests/answer.test.js", snapshot)
             self.assertIn("Researcher found the required Node.js behavior", snapshot)
-            self.assertIn("Independent verifier passed the candidate", snapshot)
+            self.assertIn("Candidate-authored tests passed", snapshot)
             self.assertIn("never claim this tool is missing or unavailable", system.lower())
             # Intentionally synthesize directly from persisted context. This
             # parent round makes no delegation_status call.
-            return {"text": "The research, implementation and independent test passed; "
-                            "the tested artifact is included.", "calls": []}
+            return {"text": "The research and implementation are complete. Candidate-authored tests passed, "
+                            "but requested behavior remains unverified without independent acceptance criteria.",
+                    "calls": []}
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -494,11 +498,12 @@ class TaskDelegationTests(unittest.TestCase):
             verifier_id = first.get(parent_id)["children"][2]
             first.store.save_turns(verifier_id, [{"role": "tool", "results": [{
                 "id": "verify-1", "name": "verify_project",
-                "result": ("status=done action=verify_project command='node --test' "
+                "result": ("status=unverified action=verify_project command='node --test' "
+                           "reason='candidate tests do not establish requested behavior' "
                            f"exit_code=0 source_sha256={expected_hash}"),
             }]}])
             first.store.update(verifier_id, status="done",
-                               result="Independent verifier passed the candidate.")
+                               result="Candidate-authored tests passed; requested behavior remains unverified.")
 
             # Recovery must preserve the three terminal children and synthesize
             # from the fresh persisted snapshot, even when the model skips a
@@ -509,7 +514,7 @@ class TaskDelegationTests(unittest.TestCase):
             recovered._run(parent_id)
             final = recovered.get(parent_id)
             self.assertEqual(final["status"], "done", final.get("error"))
-            self.assertIn("independent test passed", final["result"])
+            self.assertIn("requested behavior remains unverified", final["result"])
             self.assertEqual(len(model_calls), 1)
 
     def test_parent_checkpoints_child_call_then_yields_worker(self):
@@ -773,10 +778,11 @@ class TaskDelegationTests(unittest.TestCase):
             if "[YOUR ROLE: Independent verifier]" in system:
                 calls["verifier"] += 1
                 if calls["verifier"] == 1:
-                    return {"text": "Running the independent acceptance check.", "calls": [{
+                    return {"text": "Running the isolated candidate-test execution check.", "calls": [{
                         "id": "verify-answer", "name": "verify_project", "args": {},
                     }]}
-                return {"text": "Independent pytest verification passed with exit code zero.", "calls": []}
+                return {"text": "Candidate-authored pytest tests passed, but requested behavior remains "
+                                "unverified without separate acceptance criteria.", "calls": []}
 
             calls["parent"] += 1
             if calls["parent"] == 1:
@@ -809,7 +815,7 @@ class TaskDelegationTests(unittest.TestCase):
             status = next(r["result"] for turn in turns if turn.get("role") == "tool"
                           for r in turn.get("results", [])
                           if r.get("name") == "delegation_status"
-                          and "Independent pytest verification passed" in r.get("result", ""))
+                          and "Candidate-authored pytest tests passed" in r.get("result", ""))
             rows = json.loads(status)
             self.assertEqual([row["agent"] for row in rows], ["researcher", "coder", "verifier"])
             self.assertTrue(all(row["status"] == "done" for row in rows))
@@ -819,8 +825,9 @@ class TaskDelegationTests(unittest.TestCase):
                              for artifact in rows[1]["artifacts"]
                              if artifact.endswith("test_answer.py"))
             self.assertIn("assert 42 == 42", candidate.read_text(encoding="utf-8"))
-            return {"text": "The researcher found the requirement, the coder produced the candidate, "
-                            "and the independent verifier passed its test. The artifact is available.",
+            return {"text": "The researcher found the requirement and the coder produced the candidate. "
+                            "Its own pytest test passed, but the requested behavior remains unverified "
+                            "because no independent acceptance test was provided. The artifact is available.",
                     "calls": []}
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -853,7 +860,7 @@ class TaskDelegationTests(unittest.TestCase):
                         time.sleep(0.02)
                 final = engine.get(parent_id)
                 self.assertEqual(final["status"], "done", final.get("error"))
-                self.assertIn("independent verifier passed", final["result"])
+                self.assertIn("requested behavior remains unverified", final["result"])
                 self.assertEqual(len(final["children"]), 3)
                 self.assertEqual([engine.get(tid)["agent"] for tid in final["children"]],
                                  ["researcher", "coder", "verifier"])

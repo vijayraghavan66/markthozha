@@ -56,6 +56,10 @@ class CodexVerifierTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def _pytest_command(self, stage: Path) -> str:
+        return verifier._test_command(self.python_bin, stage / ".thozha-test-tmp",
+                                      stage / ".thozha-pytest.ini")
+
     def _events(self, command: str, exit_code: int, status: str = "completed",
                 aggregated_output: str = "") -> bytes:
         return (json.dumps({"type": "item.completed", "item": {
@@ -82,11 +86,16 @@ class CodexVerifierTests(unittest.TestCase):
         self.assertFalse(verifier._matches_test_command(self.command + "; touch x", self.command))
 
     def test_fixed_runtime_commands_include_limits_and_no_install_step(self):
+        pytest = self._pytest_command(self.root / "stage")
         node = verifier._node_command("/opt/homebrew/bin/node")
         tsc = verifier._tsc_command("/opt/homebrew/lib/node_modules/typescript/bin/tsc",
                                     "/opt/homebrew/bin/node")
         self.assertIn("ulimit -t 45 -f 16384 -n 64", node)
         self.assertIn("--max-old-space-size=1024 --test", node)
+        self.assertIn("PYTEST_DISABLE_PLUGIN_AUTOLOAD=1", pytest)
+        self.assertIn("-I -m pytest -c ", pytest)
+        self.assertIn("--noconftest", pytest)
+        self.assertIn("NODE_OPTIONS= NODE_PATH=", node)
         self.assertIn("/opt/homebrew/bin/node --max-old-space-size=1024 /opt/homebrew/lib/node_modules/typescript/bin/tsc --noEmit --pretty false --project tsconfig.json", tsc)
         self.assertNotIn("npm install", node + tsc)
 
@@ -253,8 +262,10 @@ class CodexVerifierTests(unittest.TestCase):
         def popen(argv, **kwargs):
             captured.update(argv=argv, **kwargs)
             stage = Path(argv[argv.index("-C") + 1])
-            expected["command"] = verifier._test_command(
-                self.python_bin, stage / ".thozha-test-tmp")
+            config = stage / ".thozha-pytest.ini"
+            captured["pytest_config_created"] = config.is_file() and config.read_bytes() == b""
+            captured["pytest_config_mode"] = config.stat().st_mode & 0o777
+            expected["command"] = self._pytest_command(stage)
             events = self._events("/bin/bash -lc " + json.dumps(expected["command"]), 0,
                                   aggregated_output="1 passed in 0.01s\n")
             return _Proc(events, argv)
@@ -273,8 +284,14 @@ class CodexVerifierTests(unittest.TestCase):
         self.assertIn("workspace-only", result.summary)
         self.assertEqual(result.tests_run, 1)
         self.assertEqual(result.tests_passed, 1)
+        self.assertEqual(result.test_origin, "candidate")
+        self.assertIn("does not independently establish", result.summary)
+        self.assertIn("--noconftest", result.command)
+        self.assertIn("-I -m pytest", result.command)
         self.assertIn("permissions.workspace_only.network.enabled=false", captured["argv"])
         self.assertEqual(Path(captured["cwd"]).parent, self.root.resolve())
+        self.assertTrue(captured["pytest_config_created"])
+        self.assertEqual(captured["pytest_config_mode"], 0o400)
         configs = [captured["argv"][index + 1]
                    for index, value in enumerate(captured["argv"][:-1]) if value == "--config"]
         filesystem = next(value for value in configs
@@ -290,8 +307,7 @@ class CodexVerifierTests(unittest.TestCase):
     def test_failed_exit_is_never_reported_as_verified(self):
         def popen(argv, **kwargs):
             stage = Path(argv[argv.index("-C") + 1])
-            expected = verifier._test_command(self.python_bin,
-                                              stage / ".thozha-test-tmp")
+            expected = self._pytest_command(stage)
             events = self._events("/bin/bash -lc " + json.dumps(expected), 1, "failed")
             return _Proc(events, argv)
 
@@ -309,7 +325,7 @@ class CodexVerifierTests(unittest.TestCase):
 
         def popen(argv, **_kwargs):
             stage = Path(argv[argv.index("-C") + 1])
-            expected = verifier._test_command(self.python_bin, stage / ".thozha-test-tmp")
+            expected = self._pytest_command(stage)
             primary = self._events("/bin/bash -lc " + json.dumps(expected), 0,
                                    aggregated_output="1 passed in 0.01s\n").decode()
             extra = json.dumps({"type": "item.completed", "item": {
@@ -332,7 +348,7 @@ class CodexVerifierTests(unittest.TestCase):
     def test_file_change_event_rejects_expected_successful_command(self):
         def popen(argv, **_kwargs):
             stage = Path(argv[argv.index("-C") + 1])
-            expected = verifier._test_command(self.python_bin, stage / ".thozha-test-tmp")
+            expected = self._pytest_command(stage)
             primary = self._events("/bin/bash -lc " + json.dumps(expected), 0,
                                    aggregated_output="1 passed in 0.01s\n").decode()
             change = json.dumps({"type": "item.completed", "item": {
@@ -354,7 +370,7 @@ class CodexVerifierTests(unittest.TestCase):
     def test_staged_candidate_is_hash_checked_after_command(self):
         def popen(argv, **_kwargs):
             stage = Path(argv[argv.index("-C") + 1])
-            expected = verifier._test_command(self.python_bin, stage / ".thozha-test-tmp")
+            expected = self._pytest_command(stage)
             (stage / "app.py").write_text("def answer(): return 0\n", encoding="utf-8")
             return _Proc(self._events("/bin/bash -lc " + json.dumps(expected), 0,
                                       aggregated_output="1 passed in 0.01s\n"), argv)
@@ -373,7 +389,7 @@ class CodexVerifierTests(unittest.TestCase):
     def test_pytest_zero_tests_cannot_be_marked_verified(self):
         def popen(argv, **_kwargs):
             stage = Path(argv[argv.index("-C") + 1])
-            expected = verifier._test_command(self.python_bin, stage / ".thozha-test-tmp")
+            expected = self._pytest_command(stage)
             return _Proc(self._events("/bin/bash -lc " + json.dumps(expected), 0,
                                       aggregated_output="no tests ran in 0.01s\n"), argv)
 
@@ -391,7 +407,7 @@ class CodexVerifierTests(unittest.TestCase):
     def test_pytest_missing_aggregated_output_cannot_be_marked_verified(self):
         def popen(argv, **_kwargs):
             stage = Path(argv[argv.index("-C") + 1])
-            expected = verifier._test_command(self.python_bin, stage / ".thozha-test-tmp")
+            expected = self._pytest_command(stage)
             return _Proc(self._events("/bin/bash -lc " + json.dumps(expected), 0), argv)
 
         with patch("core.codex_verifier.shutil.which", return_value="/opt/homebrew/bin/codex"), \

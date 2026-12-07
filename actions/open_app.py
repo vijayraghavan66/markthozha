@@ -118,7 +118,7 @@ def _desktop_search(app_name: str) -> bool:
             check()
             return True
     except Exception as exc:
-        print(f"[open_app] desktop search failed: {exc}")
+        print(f"[open_app] desktop search failed ({type(exc).__name__}); details redacted.")
         return False
 
 
@@ -145,7 +145,7 @@ def _launch_windows(app_name: str) -> bool:
             )
             return True
         except Exception as exc:
-            print(f"[open_app] Popen failed for {resolved!r}: {exc}")
+            print(f"[open_app] Popen failed ({type(exc).__name__}); details redacted.")
 
     # A scheme, not a path: "ms-settings:", "spotify:", "steam://run/...".
     # Checked before ":" appears anywhere else — a Windows path has one too,
@@ -160,7 +160,7 @@ def _launch_windows(app_name: str) -> bool:
             os.startfile(app_name)               # noqa: S606 — no shell involved
             return True
         except Exception as exc:
-            print(f"[open_app] startfile failed for {app_name!r}: {exc}")
+            print(f"[open_app] startfile failed ({type(exc).__name__}); details redacted.")
 
     listed = _from_catalog(app_name)
     if listed is not None:
@@ -325,9 +325,9 @@ def _launch_and_verify(player, spoken: str, launcher_name: str,
         _say(player, "Tell the user, in one short sentence in their own "
                      f"language: {trouble}")
     except Exception as exc:
-        print(f"[open_app] {type(exc).__name__}: {exc}")
+        print(f"[open_app] failed ({type(exc).__name__}); details redacted.")
         _say(player, "Tell the user, in one short sentence in their own "
-                     f"language: opening {spoken} failed - {exc}")
+                     "language: opening the requested app failed. Details are redacted.")
 
 
 # ─────────────────────────────────────────────────────────────────────────────

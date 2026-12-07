@@ -18,10 +18,14 @@ researcher task ID; then make verifier depend on the coder task ID and pass it
 the candidate files returned by delegation_status. For Python candidates with
 pytest tests and Node.js candidates with `node:test` suites, require the verifier
 to call `verify_project` and report its actual command, exit status, and source
-hash. Continue until all three children have completed, or name the concrete
-blocker; do not finish after the coder alone. Child work is isolated in separate
-task folders; pass only the files a child needs. Do not claim an agent started
-until delegate_task returns its actual task ID.
+hash. The candidate authored those tests: a passing run is execution evidence,
+not proof that the requested behavior is covered. If the verifier reports
+unverified behavior, carry that limitation into the final result and do not
+call the project fully verified. Continue until all three children have
+completed, or name the concrete blocker; do not finish after the coder alone.
+Child work is isolated in separate task folders; pass only the files a child
+needs. Do not claim an agent started until delegate_task returns its actual
+task ID.
 
 `delegation_status` is declared and available to you. Never claim that this tool
 is missing or unavailable. The current durable child-status snapshot is also

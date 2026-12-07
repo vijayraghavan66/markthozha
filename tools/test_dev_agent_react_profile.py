@@ -70,7 +70,7 @@ class DevAgentReactProfileTests(unittest.TestCase):
             browser_check.assert_called_once_with(project / artifact_dir, None)
             self.assertEqual(preview.call_args.args[0], project / artifact_dir)
 
-    def test_static_website_is_marked_verified_only_after_browser_smoke_pass(self):
+    def test_static_website_is_marked_smoke_passed_only_after_browser_smoke(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "projects"
             project = root / "site"
@@ -103,7 +103,7 @@ class DevAgentReactProfileTests(unittest.TestCase):
                 result = dev_agent._build_project_with_codex("Build a portfolio", "site", 60)
 
             browser_check.assert_called_once_with(project, None)
-            self.assertIn("verified", statuses)
+            self.assertIn("browser_smoke_passed", statuses)
             self.assertIn("Headless browser smoke acceptance passed", result)
             self.assertIn("mobile.png", result)
             self.assertTrue(any(row.get("verification", {}).get("browser_acceptance", {}).get("passed")

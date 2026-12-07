@@ -499,11 +499,12 @@ def _build_project_with_codex(description: str, project_name: str, timeout: int,
                       "typescript_check" if typescript_files and has_tsconfig else "")
     preview_url = ""
     if verify_profile:
-        check_label = {"python_pytest": "Python pytest", "node_test": "Node.js built-in tests",
+        check_label = {"python_pytest": "candidate-authored Python pytest tests",
+                       "node_test": "candidate-authored Node.js tests",
                        "typescript_check": "TypeScript no-emit compiler",
                        "react_vite_build": "React/Vite production build and TypeScript check"}[verify_profile]
-        _update("verifying", summary=f"Project files were written; independent {check_label} verification is running.")
-        _log(player, f"Starting the independent {check_label} verifier in a fresh restricted workspace…")
+        _update("verifying", summary=f"Project files were written; {check_label} are running in an isolated workspace.")
+        _log(player, f"Starting {check_label} in a fresh restricted workspace…")
         try:
             from core.codex_verifier import verify_candidate
             verification = verify_candidate(
@@ -522,6 +523,9 @@ def _build_project_with_codex(description: str, project_name: str, timeout: int,
                 "files": verification.files,
                 "artifact_dir": verification.artifact_dir,
                 "artifacts": list(verification.artifacts),
+                "tests_run": verification.tests_run,
+                "tests_passed": verification.tests_passed,
+                "test_origin": verification.test_origin,
             }
         except Exception as exc:
             detail = {"status": "cancelled" if _JOB_CANCEL_EVENT.is_set() else "unavailable",
@@ -532,11 +536,21 @@ def _build_project_with_codex(description: str, project_name: str, timeout: int,
             return created_note + " Independent verification was cancelled; this project remains unverified."
         if detail["status"] == "passed":
             final_status = ("built" if verify_profile == "react_vite_build" else
-                            "compiled" if verify_profile == "typescript_check" else "verified")
-            _update(final_status, summary=f"Independent {check_label} passed in Codex's network-disabled workspace sandbox.")
-            _log(player, f"Independent {check_label} passed in {detail['elapsed_seconds']:.1f}s; source hash stayed unchanged.")
+                            "compiled" if verify_profile == "typescript_check" else "tested")
+            if verify_profile in ("python_pytest", "node_test"):
+                verification_summary = (f"Candidate-authored {check_label} passed ({verification.tests_passed}/"
+                                        f"{verification.tests_run}); requested behavior remains unverified without "
+                                        "a separate acceptance specification.")
+            else:
+                verification_summary = f"{check_label} passed in Codex's network-disabled workspace sandbox."
+            _update(final_status, summary=verification_summary)
+            _log(player, f"{check_label.capitalize()} passed in {detail['elapsed_seconds']:.1f}s; source hash stayed unchanged.")
             if verify_profile == "typescript_check":
                 claim = " TypeScript type-check passed; no application build or runtime test was performed."
+            elif verify_profile in ("python_pytest", "node_test"):
+                claim = (f" Candidate-authored tests passed ({verification.tests_passed}/{verification.tests_run}) "
+                         "in the restricted workspace. This confirms those tests ran, but does not independently "
+                         "verify the requested behavior.")
             elif verify_profile == "react_vite_build":
                 artifact_dir = str(detail.get("artifact_dir") or "")
                 site_dir = project_dir / artifact_dir if artifact_dir else Path()
@@ -590,7 +604,7 @@ def _build_project_with_codex(description: str, project_name: str, timeout: int,
             return (created_note + " Browser acceptance was cancelled; the static preview is available but unverified." +
                     preview_note)
         if browser["passed"]:
-            _update("verified", verification={"browser_acceptance": browser},
+            _update("browser_smoke_passed", verification={"browser_acceptance": browser},
                     summary="Static browser smoke acceptance passed; full accessibility and external APIs were not tested.")
             shots = ", ".join(browser.get("screenshots", []))
             evidence = f" Browser screenshots: {shots}." if shots else ""
@@ -1542,7 +1556,8 @@ def _run_job(job, name: str, who: str, speak=None, player=None) -> str:
                   or "static syntax checks found issues" in result
                   or "still fail their test" in result):
                 status = "finished with problems"
-            elif acceptance_status in ("verified", "built", "compiled", "preview ready", "unverified"):
+            elif acceptance_status in ("verified", "tested", "browser_smoke_passed", "built",
+                                       "compiled", "preview ready", "unverified"):
                 status = acceptance_status
         except Exception as e:
             try:

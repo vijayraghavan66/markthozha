@@ -21,6 +21,15 @@ class ProjectProfileTests(unittest.TestCase):
         self.assertIn("android", profile["languages"])
         self.assertIn("Do not advertise", profile["limits"])
 
+    def test_python_and_node_candidate_tests_are_not_presented_as_behavior_verified(self):
+        for profile_id in ("python_source", "node_test"):
+            profile = next(row for row in PROFILES if row["id"] == profile_id)
+            self.assertEqual(profile["state"], "candidate_tests_only")
+            self.assertIn("independent behavior acceptance", " ".join(profile["not_verified"]))
+            self.assertIn("does not establish", profile["limits"])
+        self.assertIn("Checks performed:", describe_profiles())
+        self.assertNotIn("Verified here:", describe_profiles())
+
     def test_react_profile_is_built_with_optional_headless_browser_smoke(self):
         profile = next(row for row in PROFILES if row["id"] == "react_vite_build")
         self.assertEqual(profile["state"], "sandbox_build_with_browser_smoke_when_available")

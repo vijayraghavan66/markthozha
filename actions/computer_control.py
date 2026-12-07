@@ -387,7 +387,7 @@ def _focus_window(title: str) -> str:
             time.sleep(0.3)
             return f"Focused window: {title}"
         except Exception as e:
-            return f"focus_window (Windows) failed: {e}"
+            return f"focus_window (Windows) failed ({type(e).__name__}); details redacted"
 
     if os_name == "mac":
         script = (
@@ -402,7 +402,7 @@ def _focus_window(title: str) -> str:
             time.sleep(0.3)
             return f"Focused window: {title}"
         except Exception as e:
-            return f"focus_window (macOS) failed: {e}"
+            return f"focus_window (macOS) failed ({type(e).__name__}); details redacted"
 
     if os_name == "linux":
         try:
@@ -425,7 +425,7 @@ def _focus_window(title: str) -> str:
         except FileNotFoundError:
             return "focus_window (Linux) requires wmctrl or xdotool"
         except Exception as e:
-            return f"focus_window (Linux) failed: {e}"
+            return f"focus_window (Linux) failed ({type(e).__name__}); details redacted"
 
     return f"focus_window: unknown OS '{os_name}'"
 
@@ -597,7 +597,7 @@ def _screen_find(description: str) -> tuple[int, int] | None:
             return int(match.group(1)), int(match.group(2))
 
     except Exception as e:
-        print(f"[ComputerControl] ⚠️ screen_find failed: {e}")
+        print(f"[ComputerControl] ⚠️ screen_find failed ({type(e).__name__}); details redacted.")
 
     return None
 
@@ -908,8 +908,8 @@ def _computer_control_dispatch(
         return f"Unknown action: '{action}'"
 
     except Exception as e:
-        print(f"[ComputerControl] ❌ {action}: {e}")
-        return f"computer_control '{action}' failed: {e}"
+        print(f"[ComputerControl] ❌ {action} failed ({type(e).__name__}); details redacted.")
+        return outcome.failed("computer_control", f"{type(e).__name__}; error details redacted")
 
 
 def computer_control(parameters: dict, response=None, player=None,
@@ -934,7 +934,7 @@ def computer_control(parameters: dict, response=None, player=None,
                 check()
                 return result
     except Exception as exc:
-        return outcome.failed("computer_control", str(exc)[:240])
+        return outcome.failed("computer_control", f"{type(exc).__name__}; error details redacted")
 
 
 # ── Tool declaration (auto-discovered by core/action_loader.py) ──────────────

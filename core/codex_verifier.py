@@ -1,10 +1,11 @@
-"""Independent Codex CLI verification of a staged Python project.
+"""Isolated Codex CLI test execution for a staged Python project.
 
 The verifier runs in a separate Codex CLI turn from project generation. The
 candidate is copied into a new, bounded workspace; Codex's own workspace-only
-command sandbox is configured with networking disabled. We accept success only
-when the JSONL stream records the exact pytest command with exit status zero,
-and the staged source hash is unchanged after the run.
+command sandbox is configured with networking disabled. A passing result proves
+that the candidate-authored tests ran successfully against the staged source;
+it does not prove that those tests cover the user's requested behavior. That
+distinction is preserved in the result and UI status.
 """
 from __future__ import annotations
 
@@ -72,6 +73,7 @@ class Verification:
     artifacts: tuple[str, ...] = ()
     tests_run: int = 0
     tests_passed: int = 0
+    test_origin: str = "none"
 
 
 def _eligible(path: Path, relative: Path) -> bool:
@@ -148,13 +150,18 @@ def _scratch_environment(scratch: Path | None) -> str:
     return f"TMPDIR={path} TMP={path} TEMP={path} "
 
 
-def _test_command(python_bin: str, scratch: Path | None = None) -> str:
-    return (_LIMITS + _scratch_environment(scratch) + _TEST_SUFFIX + shlex.quote(python_bin)
-            + " -m pytest -q -p no:cacheprovider")
+def _test_command(python_bin: str, scratch: Path | None = None,
+                  config: Path | None = None) -> str:
+    config_arg = f"-c {shlex.quote(str(config.resolve()))} --noconftest " if config else ""
+    env = "PYTEST_ADDOPTS= PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 "
+    return (_LIMITS + _scratch_environment(scratch) + env + _TEST_SUFFIX
+            + shlex.quote(python_bin) + " -I -m pytest " + config_arg
+            + "-q -p no:cacheprovider")
 
 
 def _node_command(node_bin: str, scratch: Path | None = None) -> str:
-    return (_LIMITS + _scratch_environment(scratch) + shlex.quote(node_bin)
+    return (_LIMITS + _scratch_environment(scratch) + "NODE_OPTIONS= NODE_PATH= "
+            + shlex.quote(node_bin)
             + " --max-old-space-size=1024 --test --test-reporter=tap")
 
 
@@ -722,7 +729,9 @@ def verify_candidate(project_dir: Path, profile: str, *, approved: bool = False,
     empty directory under ``approved_root``; Codex gets read/write access only
     to that staged tree and network is disabled. Success requires an actual
     JSONL command event for the fixed profile command, exit code zero, and
-    unchanged candidate source hashes. The React profile installs only the
+    unchanged candidate source hashes. Python and Node success means their
+    candidate-authored tests passed; the test suite is not an independent
+    acceptance specification. The React profile installs only the
     checked-in dependency lockfile offline with all package scripts disabled;
     it runs a fixed Vite production build plus TypeScript check and preserves a
     hash-verified build artifact directory. That profile is not browser-tested.
@@ -764,11 +773,17 @@ def verify_candidate(project_dir: Path, profile: str, *, approved: bool = False,
         scratch.mkdir(mode=0o700)
         react_trusted_digest = ""
         if profile == "python_pytest":
+            pytest_config = stage / ".thozha-pytest.ini"
+            if pytest_config.name in before:
+                raise VerifierError("The candidate contains a reserved verifier config path.")
             if not any(name.endswith(".py") and
                        (Path(name).name.startswith("test_") or Path(name).name.endswith("_test.py"))
                        for name in before):
                 raise VerifierError("The Python candidate has no test files; verification is incomplete.")
-            expected = _test_command(_pytest_interpreter(), scratch)
+            pytest_config.write_text("", encoding="utf-8")
+            if os.name != "nt":
+                pytest_config.chmod(0o400)
+            expected = _test_command(_pytest_interpreter(), scratch, pytest_config)
             check_name = "pytest"
         elif profile == "node_test":
             node_tests = any(
@@ -933,6 +948,13 @@ def verify_candidate(project_dir: Path, profile: str, *, approved: bool = False,
                     False, expected, 0, _source_digest(before), elapsed,
                     f"The completed {check_name} command reported no passing tests; result rejected.",
                     count, tests_run=tests_run, tests_passed=tests_passed)
+        if profile == "python_pytest":
+            trusted_config = stage / ".thozha-pytest.ini"
+            if not trusted_config.is_file() or trusted_config.read_bytes() != b"":
+                return Verification(False, expected, 0, _source_digest(before), elapsed,
+                                    "The trusted pytest configuration changed during verification; result rejected.",
+                                    count, tests_run=tests_run, tests_passed=tests_passed,
+                                    test_origin="candidate")
         after = _hash_manifest(stage, set(before))
         if after != before:
             return Verification(False, expected, 0, _source_digest(before), elapsed,
@@ -962,11 +984,13 @@ def verify_candidate(project_dir: Path, profile: str, *, approved: bool = False,
                 "The exact candidate passed the pinned offline Vite production build and TypeScript check "
                 "inside the network-disabled Codex workspace sandbox. The dist artifact was preserved. "
                 "Browser behavior was not verified.", count, artifact_dir, artifacts)
-        summary = f"The exact staged candidate passed {check_name} in the Codex workspace-only sandbox."
+        summary = f"Candidate-authored {check_name} passed in the Codex workspace-only sandbox."
         if profile in ("python_pytest", "node_test"):
-            summary += f" Observed {tests_run} tests, {tests_passed} passed in command output."
+            summary += (f" Observed {tests_run} tests, {tests_passed} passed. This does not independently "
+                        "establish that the tests cover the user's requested behavior.")
         return Verification(True, expected, 0, _source_digest(before), elapsed,
-                            summary, count, tests_run=tests_run, tests_passed=tests_passed)
+                            summary, count, tests_run=tests_run, tests_passed=tests_passed,
+                            test_origin="candidate" if profile in ("python_pytest", "node_test") else "none")
 
 
 def verify_python_candidate(project_dir: Path, **kwargs) -> Verification:

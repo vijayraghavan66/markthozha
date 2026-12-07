@@ -2,9 +2,13 @@
 from __future__ import annotations
 
 import unittest
+import contextlib
+import io
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from main import JarvisLive, _tool_log_summary, _tool_result_log_summary
+from actions import computer_control, open_app
 
 
 class SensitiveLoggingTests(unittest.TestCase):
@@ -44,6 +48,32 @@ class SensitiveLoggingTests(unittest.TestCase):
         self.assertNotIn(secret, logs[0])
         self.assertNotIn(secret, speech[0])
         self.assertIn("details redacted", logs[0])
+
+    def test_computer_control_action_error_details_are_redacted(self):
+        secret = "PRIVATE_COMPUTER_EXCEPTION_SENTINEL"
+        output = io.StringIO()
+        with patch.object(computer_control, "_screenshot", side_effect=RuntimeError(secret)), \
+                contextlib.redirect_stdout(output):
+            result = computer_control._computer_control_dispatch({"action": "screenshot"})
+        self.assertNotIn(secret, output.getvalue())
+        self.assertNotIn(secret, result)
+        self.assertIn("error details redacted", result)
+
+    def test_open_app_exception_details_are_redacted(self):
+        secret = "PRIVATE_LAUNCH_EXCEPTION_SENTINEL"
+        output = io.StringIO()
+        spoken = []
+        player = SimpleNamespace(request_say=spoken.append, write_log=lambda *_: None)
+
+        def fail_launch(_name):
+            raise RuntimeError(secret)
+
+        with patch.object(open_app, "_SYSTEM", "test"), \
+                patch.object(open_app, "_LAUNCHERS", {"test": fail_launch}), \
+                contextlib.redirect_stdout(output):
+            open_app._launch_and_verify(player, "secret app label", "secret app label", set())
+        self.assertNotIn(secret, output.getvalue())
+        self.assertNotIn(secret, " ".join(spoken))
 
 
 if __name__ == "__main__":

@@ -41,20 +41,20 @@ PROFILES = (
     {
         "id": "python_source",
         "label": "Python + pytest",
-        "state": "sandbox_verifiable_on_macOS",
+        "state": "candidate_tests_only",
         "languages": ("python",),
         "verified_steps": ("write files", "independent pytest command in a fresh Codex workspace-only sandbox", "zero exit status recorded from the CLI command event", "source hash unchanged after verification"),
-        "not_verified": ("dependency installation", "network access", "hard memory cap", "non-macOS sandbox execution"),
-        "limits": "Requires test files and pytest in an already-installed runtime. The independent verifier copies the candidate to a fresh workspace and runs it using Codex's workspace-only sandbox with network disabled, CPU/file-size/open-file/wall-time/output/file-count limits. There is no hard memory cap. Dependencies are never installed. Missing sandbox, tests, or toolchain leaves the project unverified.",
+        "not_verified": ("whether candidate-authored tests cover the request", "independent behavior acceptance", "dependency installation", "network access", "hard memory cap", "non-macOS sandbox execution"),
+        "limits": "Requires candidate test files and pytest in an already-installed runtime. A clean run proves only that the candidate-authored tests passed; it does not establish that they test the requested behavior. The verifier disables candidate conftest/config/plugins, stages the exact source read-only, and uses Codex's workspace-only sandbox with network disabled and resource limits. Missing sandbox, tests, or toolchain leaves the project untested.",
     },
     {
         "id": "node_test",
         "label": "Node.js built-in tests",
-        "state": "sandbox_verifiable_on_macOS",
+        "state": "candidate_tests_only",
         "languages": ("javascript", "node"),
         "verified_steps": ("write files", "independent node --test command in a fresh Codex workspace-only sandbox", "zero exit status recorded from the CLI command event", "source hash unchanged after verification"),
-        "not_verified": ("npm dependency installation", "network access", "hard memory cap", "React/framework builds"),
-        "limits": "Requires Node.js and built-in node:test files already present in the source tree. No npm install is run. Uses workspace-only Codex sandbox, network disabled, CPU/file-size/open-file/wall-time/output/file-count caps and a Node heap cap; no OS hard memory cap.",
+        "not_verified": ("whether candidate-authored tests cover the request", "independent behavior acceptance", "npm dependency installation", "network access", "hard memory cap", "React/framework builds"),
+        "limits": "Requires Node.js and built-in node:test files already present in the source tree. A clean run proves only that candidate-authored tests passed; it does not establish that they test the requested behavior. No npm install is run. Uses workspace-only Codex sandbox with network disabled, resource limits, and a Node heap cap.",
     },
     {
         "id": "typescript_check",
@@ -81,7 +81,7 @@ def describe_profiles() -> str:
     lines = ["Current project-generation profile coverage:"]
     for profile in PROFILES:
         lines.append(f"- {profile['id']} ({profile['label']}) — {profile['state']}.")
-        lines.append("  Verified here: " + ", ".join(profile["verified_steps"]) + ".")
+        lines.append("  Checks performed: " + ", ".join(profile["verified_steps"]) + ".")
         lines.append("  Not verified: " + ", ".join(profile["not_verified"]) + ".")
         lines.append("  Limits: " + profile["limits"])
     return "\n".join(lines)

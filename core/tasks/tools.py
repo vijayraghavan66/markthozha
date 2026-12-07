@@ -110,10 +110,11 @@ _DECLS = {
     },
     "verify_project": {
         "name": "verify_project",
-        "description": ("Independently run an existing Python pytest suite from the files supplied under inputs/. "
-                        "or a Node.js built-in test suite; it can also run a no-emit TypeScript compiler check. "
-                        "Uses a fixed command in a fresh Codex workspace-only sandbox with network disabled; "
-                        "no dependencies are installed. Reports actual exit status and source hash. "
+        "description": ("Run candidate-authored Python pytest or Node.js built-in tests from inputs/ in a "
+                        "separate Codex workspace-only sandbox with network disabled; it can also run a "
+                        "no-emit TypeScript compiler check. This proves only that the supplied tests or "
+                        "compiler check ran, not that candidate tests cover the user's requested behavior. "
+                        "No dependencies are installed. Reports actual exit status and source hash. "
                         "Use only after the coder child has finished and copied its candidate files."),
         "parameters": {"type": "OBJECT", "properties": {}, "required": []},
     },
@@ -292,9 +293,22 @@ class TaskTools:
                     "elapsed_seconds": round(verified.elapsed_seconds, 2),
                     "files": verified.files,
                     "summary": verified.summary,
+                    "tests_run": getattr(verified, "tests_run", 0),
+                    "tests_passed": getattr(verified, "tests_passed", 0),
+                    "test_origin": getattr(verified, "test_origin", "candidate"),
                 }
                 if not verified.passed:
                     return outcome.failed(name, verified.summary, **details)
+                if profile in ("python_pytest", "node_test"):
+                    return outcome.unverified(
+                        name,
+                        "candidate-authored tests passed, but no independent acceptance specification "
+                        "established that they cover the requested behavior",
+                        **details)
+                if profile == "typescript_check":
+                    return outcome.unverified(
+                        name, "the TypeScript compiler check passed, but application behavior was not tested",
+                        **details)
                 return outcome.done(name, **details)
             from core.action_loader import _call_handler
             if name == "file_processor":
