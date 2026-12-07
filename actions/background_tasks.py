@@ -15,6 +15,8 @@ from datetime import datetime, timedelta
 def _when(at: str) -> float:
     """'YYYY-MM-DD HH:MM', or 'HH:MM' meaning the next time the clock reads it."""
     text = str(at or "").strip()
+    if not text or text.casefold() in {"now", "immediately", "asap", "right away"}:
+        return 0.0
     now = datetime.now()
     for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M"):
         try:
