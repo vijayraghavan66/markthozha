@@ -107,6 +107,38 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(result.status, nd.Status.CANCELLED)
         self.assertEqual(result.dispatched, 0)
 
+    def test_switch_activates_exact_running_bundle_and_verifies_pid(self):
+        path = "/System/Applications/TextEdit.app"
+        app = SimpleNamespace(processIdentifier=lambda: 12, isTerminated=lambda: False,
+                              bundleURL=lambda: SimpleNamespace(path=lambda: path))
+        appkit = SimpleNamespace(NSWorkspace=object(), NSRunningApplication=SimpleNamespace(
+            runningApplicationsWithBundleIdentifier_=lambda _bid: [app]))
+        with patch.dict(sys.modules, AppKit=appkit), patch.object(screenview, "is_own_pid", return_value=False), \
+                patch.object(screenview, "foreground_pid", side_effect=[99, 12]), \
+                patch.object(nd.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as launch:
+            sent = []
+            detail = nd._app_action(nd.AppRequest("switch", "com.apple.TextEdit"),
+                                    lambda: 2, sent.append, lambda _: None)
+        launch.assert_called_once_with(["/usr/bin/open", "-a", path], capture_output=True, timeout=2, check=False)
+        self.assertEqual(sent, ["switch"])
+        self.assertIn("verified", detail)
+
+    def test_only_the_registered_own_passive_window_is_excluded_from_hit_testing(self):
+        import os
+        pid = os.getpid()
+        bounds = dict(X=0, Y=0, Width=80, Height=80)
+        def row(owner, wid, layer):
+            return dict(kCGWindowOwnerPID=owner, kCGWindowNumber=wid,
+                        kCGWindowLayer=layer, kCGWindowBounds=bounds)
+        rows = [row(pid, 10, 2), row(pid + 1, 10, 2), row(pid, 11, 0)]
+        quartz = SimpleNamespace(kCGWindowListOptionOnScreenOnly=1,
+                                kCGWindowListExcludeDesktopElements=2, kCGNullWindowID=0,
+                                CGWindowListCopyWindowInfo=lambda *_: rows)
+        with patch.dict(sys.modules, Quartz=quartz), patch.object(screenview, "_OS", "mac"), \
+                patch.object(screenview, "_passive_mac_window_ids", {10}):
+            self.assertEqual(screenview.window_pid_at(20, 20), pid + 1)
+            self.assertEqual(screenview.mac_window_id_at(20, 20), 11)
+
     def test_retina_edge_and_negative_origin(self):
         shot = nd.Screenshot((-300, -100, 300, 100), (600, 150), "", b"")
         self.assertEqual(shot.scales, (2, 1.5))

@@ -66,6 +66,25 @@ class MacAccessibilityActionTests(unittest.TestCase):
         self.assertIn("changed or is ambiguous", detail)
         perform.assert_not_called()
 
+    def test_editor_without_axenabled_requires_focused_writable_selection(self):
+        attrs = {"AXRole": "AXTextArea", "AXFocused": True, "AXPosition": "pos", "AXSize": "size"}
+        native = SimpleNamespace(
+            kAXValueCGPointType=1, kAXValueCGSizeType=2,
+            AXValueGetValue=lambda _v, kind, _out: (True, SimpleNamespace(x=10, y=20)
+                         if kind == 1 else SimpleNamespace(width=200, height=100)),
+            AXUIElementIsAttributeSettable=lambda *_: (0, True),
+        )
+        cases = [({}, (0, True), True), ({"AXEnabled": False}, (0, True), False),
+                 ({}, (0, False), False), ({}, (-1, True), False),
+                 ({"AXFocused": False}, (0, True), False),
+                 ({"AXSubrole": "AXSecureTextField"}, (0, True), False)]
+        for overrides, settable, expected in cases:
+            with self.subTest(overrides=overrides, settable=settable), \
+                    patch.object(screenview, "_ax_attr", side_effect=lambda _a, _n, name: (attrs | overrides).get(name)), \
+                    patch.object(native, "AXUIElementIsAttributeSettable", return_value=settable):
+                element, _ = screenview._element_from_ax(native, self.node, 0, 0)
+                self.assertEqual(element.interactable, expected)
+
     def test_focused_text_inserts_only_through_selected_text_attribute(self):
         text_control = Element(0, "edit", "Document text", "existing", 10, 20, 200, 100,
                               focused=True)

@@ -167,6 +167,10 @@ class GhostCursorOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        # Qt tool windows normally disappear when another macOS app is active.
+        # The ghost is specifically meant to be seen over that foreground app.
+        if platform.system() == "Darwin":
+            self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow, True)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
         flags = (Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
@@ -191,6 +195,7 @@ class GhostCursorOverlay(QWidget):
         self._ripple_point = QPointF()
         self._trail: list[tuple[float, float, float]] = []
         self._last_mapping_error = ""
+        self._passive_window_id = None
 
         self._incoming.connect(self._apply_event, Qt.ConnectionType.QueuedConnection)
         self._frame_timer = QTimer(self)
@@ -297,6 +302,24 @@ class GhostCursorOverlay(QWidget):
         _, screen, local = candidates[0]
         return screen, local
 
+    def _register_passive_window(self) -> None:
+        if platform.system() != "Darwin" or QGuiApplication.platformName() != "cocoa":
+            return
+        from core import screenview
+        try:
+            import objc
+            from ctypes import c_void_p
+            view = objc.objc_object(c_void_p=c_void_p(int(self.winId())))
+            window = view.window()
+            if window is None or not window.ignoresMouseEvents():
+                return
+            window_id = int(window.windowNumber())
+            if window_id > 0:
+                self._passive_window_id = window_id
+                screenview._passive_mac_window_ids.add(window_id)
+        except Exception:
+            pass  # Keep the self-click guard if the bridge is unavailable.
+
     def _clear(self) -> None:
         self._frame_timer.stop()
         self._position = None
@@ -304,6 +327,10 @@ class GhostCursorOverlay(QWidget):
         self._trail.clear()
         self._ripple_started = 0.0
         self.hide()
+        if self._passive_window_id is not None:
+            from core import screenview
+            screenview._passive_mac_window_ids.discard(self._passive_window_id)
+            self._passive_window_id = None
 
     def _apply_event(self, event) -> None:
         if event is None:
@@ -389,6 +416,7 @@ class GhostCursorOverlay(QWidget):
 
         if not self.isVisible():
             self.show()
+            self._register_passive_window()
         if not self._frame_timer.isActive():
             self._frame_timer.start()
         self.update()
@@ -466,5 +494,5 @@ class GhostCursorOverlay(QWidget):
         p.end()
 
     def closeEvent(self, event) -> None:
-        self._frame_timer.stop()
+        self._clear()
         super().closeEvent(event)

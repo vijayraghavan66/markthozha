@@ -1444,7 +1444,7 @@ def capture_mac_window(pid: int, window_id: int):
 
     rect = exact_rect()
     options = (Quartz.kCGWindowImageBoundsIgnoreFraming
-               | Quartz.kCGWindowImageNominalResolution)
+               | Quartz.kCGWindowImageBestResolution)
     cgimage = Quartz.CGWindowListCreateImage(
         Quartz.CGRectNull, Quartz.kCGWindowListOptionIncludingWindow,
         int(window_id), options)
@@ -1528,8 +1528,17 @@ def _element_from_ax(AS: Any, node: Any, eid: int, depth: int
     if value == name or protected:
         value = ""
 
-    enabled = bool(_ax_attr(AS, node, "AXEnabled"))
+    enabled_flag = _ax_attr(AS, node, "AXEnabled")
+    enabled = bool(enabled_flag)
     focused = bool(_ax_attr(AS, node, "AXFocused"))
+    # NSTextView (including TextEdit) can omit AXEnabled altogether.
+    # Only a focused, non-secure editor with a writable selection qualifies.
+    if enabled_flag is None and role == ROLE_EDIT and focused and not protected:
+        try:
+            error, settable = AS.AXUIElementIsAttributeSettable(node, "AXSelectedText", None)
+            enabled = error == 0 and bool(settable)
+        except Exception:
+            pass
     # A checkbox's or radio button's AXValue is its state: 1 on, 0 off.
     checked = None
     if role in (ROLE_CHECKBOX, ROLE_RADIO) and isinstance(value_raw, (int, float)) \
@@ -2282,6 +2291,15 @@ def is_own_pid(pid: int) -> bool:
 # on all three platforms, because the answer is what stops a screen agent
 # clicking or typing into the assistant's own interface.
 # ---------------------------------------------------------------------------
+# Only the verified native click-through cursor registers its own window ID.
+_passive_mac_window_ids: set[int] = set()
+
+
+def _is_passive_mac_window(row) -> bool:
+    return (row.get("kCGWindowOwnerPID") == os.getpid()
+            and row.get("kCGWindowNumber") in _passive_mac_window_ids)
+
+
 def _quartz_windows(normal_layer_only: bool = True) -> list[tuple[int, tuple]]:
     """macOS on-screen windows, front to back, as (owner pid, rect in points).
 
@@ -2295,6 +2313,8 @@ def _quartz_windows(normal_layer_only: bool = True) -> list[tuple[int, tuple]]:
     for entry in Quartz.CGWindowListCopyWindowInfo(options,
                                                    Quartz.kCGNullWindowID) or []:
         try:
+            if _is_passive_mac_window(entry):
+                continue
             if normal_layer_only and int(entry.get("kCGWindowLayer", 0)) != 0:
                 continue
             if float(entry.get("kCGWindowAlpha", 1.0)) <= 0.01:
@@ -2410,7 +2430,8 @@ def mac_window_id_at(x: int, y: int) -> int:
         Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements,
         Quartz.kCGNullWindowID) or []
     for row in rows:
-        if row.get("kCGWindowLayer", 0) or float(row.get("kCGWindowAlpha", 1.0)) <= 0.01:
+        if (_is_passive_mac_window(row) or row.get("kCGWindowLayer", 0)
+                or float(row.get("kCGWindowAlpha", 1.0)) <= 0.01):
             continue
         bounds = row.get("kCGWindowBounds") or {}
         left, top, width, height = (bounds.get(k, 0) for k in ("X", "Y", "Width", "Height"))

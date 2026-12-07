@@ -234,16 +234,28 @@ def _app_action(req, check, sent, pause):
         if len(instances) != 1:
             raise ValueError("The requested application is not running.")
         app = instances[0]
-        check()
         if req.operation == "quit":
             # Normal termination only. Never force or answer a save dialog.
-            accepted = app.terminate()
+            check()
+            if not app.terminate():
+                raise ValueError("macOS refused the requested application action.")
             predicate = lambda: bool(app.isTerminated())
         else:
-            accepted = app.activateWithOptions_(0)
-            predicate = lambda: screenview.foreground_pid() == int(app.processIdentifier())
-        if not accepted:
-            raise ValueError("macOS refused the requested application action.")
+            pid = int(app.processIdentifier())
+            predicate = lambda: screenview.foreground_pid() == pid
+            if predicate():
+                return f"Application {req.bundle_id} already has focus."
+            # Launch Services can activate an existing app while the HUD is
+            # in the background. NSRunningApplication activation is cooperative
+            # on modern macOS and can refuse in that situation.
+            url = app.bundleURL()
+            path = str(url.path() or "") if url is not None else ""
+            if not path.startswith("/") or not path.endswith(".app") or app.isTerminated():
+                raise ValueError("The running application's bundle could not be resolved.")
+            result = subprocess.run(["/usr/bin/open", "-a", path], capture_output=True,
+                                    timeout=check(), check=False)
+            if result.returncode:
+                raise ValueError("macOS refused to activate the requested app.")
     else:
         raise ValueError("Unsupported application operation.")
     sent(req.operation)

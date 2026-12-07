@@ -47,7 +47,26 @@ On macOS 27.2, Apple M5 / 16 GB, using the project's Python interpreter:
 - Live interruption after first AX dispatch produced one click and one overlay clear event, returned `cancelled` in **42 ms**; a fresh request restored the test expression. The clear event is not a visual recording of cleanup.
 - Local AX lookup **351 ms** (one initial scan); selected Calculator window capture **116 ms**; full display **78 ms** at 1800×1169; explicit 160×120 region **28 ms**. These are samples, not percentiles. No external model was called, so model latency and semantic region analysis were not measured.
 - The active Retina display reported **1800 × 1169 desktop points**, **3600 × 2338 backing pixels**, and Cocoa scale **2.0**. The screen capture backend enumerated the same point bounds. This is a read-only geometry probe, not a live hit test or proof that every capture returns backing-pixel resolution.
-- Automated coverage includes mixed-scale/negative-origin pixels, stale target, human-input checkpoints, exact before/after scroll geometry, verified exact-window focus, and offscreen selection and Escape. Physical multi-display/Retina, TextEdit entry, webpage scroll, disposable-window switching, physical visual click, OS lock-screen transition, and visible overlay acceptance are not claimed. Generic browser actions, keyboard fallback and semantic replanning remain legacy paths.
+- Automated coverage includes mixed-scale/negative-origin pixels, stale target, mocked HID changes and locked-console state, exact before/after scroll geometry, verified exact-window focus, and offscreen selection and Escape. Generic browser actions, keyboard fallback and semantic replanning remain legacy paths.
+
+#### Live HUD pass on the Mac
+
+Ran the feature checkout's real `JarvisUI` and `MainWindow` under Cocoa, with local-only temporary settings and no voice session, model calls, or screenshot uploads. A local driver submitted typed requests on a worker and delivered real pointer events through the HUD. The browser used an isolated Chrome profile and a local HTML fixture; TextEdit used disposable documents. This was a source HUD run, not a packaged app run.
+
+| Scenario | Independently observed result |
+| --- | --- |
+| TextEdit typing | `AXSelectedText` inserted the exact sentence in one dispatch (173 ms); direct AX readback matched, with unchanged physical pointer position and HID counters. |
+| Window and app switching | AX confirmed focus moved to the requested TextEdit document (13 ms); foreground PID confirmed Calculator opened (99 ms) and switched back to TextEdit (82 ms). |
+| Region selection | The HUD shortcut opened the selector; a Qt-driven drag produced a 170 × 120 local preview. Escape closed a second selector. The keyboard and drag events were driven in the real HUD, not by hand. |
+| Visual click and Retina mapping | A real 850 × 660 point Chrome window captured at 1700 × 1320 pixels. The screenshot-derived control center yielded one trusted browser click at CSS `(215, 117)`, one point from `(216, 118)` on each axis. The fresh window screenshot verified the toggled state (377 ms). |
+| HeyClicky movement and click | The real HUD painted seven distinct cursor positions and a click ripple while the native click-through window was listed on screen by WindowServer. The one trusted click reached foreground Chrome through the overlay. |
+| Browser scrolling | One trusted native wheel event moved the fixture by exactly 120 CSS pixels. Scroll feedback was painted and the after-frame matched (271 ms). |
+| Interruption and overlay cleanup | Escape delivered through the live HUD stopped Calculator after one AX dispatch. The overlay hid and its frame timer stopped; progress reported `cancelled`. This proves the HUD cancellation route, not a manually generated HID event. |
+| Lock safety | The live assistant input lock refused a new request before dispatch. A separate regression checks reported macOS console-lock state; the live OS lock screen was not triggered because remote recovery was not confirmed. |
+
+Acceptance fixes: macOS tool windows now keep the passive cursor visible when another app has focus. Only the ghost's verified, native mouse-transparent window ID is excluded from hit testing; ordinary HUD windows still block self-clicks. Selected-window capture requests backing resolution, with coordinate mapping based on the dimensions actually returned. TextEdit's missing `AXEnabled` is accepted only for a focused, unprotected editor with a writable text selection. App switching uses Launch Services for the resolved running bundle and still checks the exact foreground PID.
+
+Only one physical display was available. Physical mixed-DPI displays, packaged distribution, a manual HID interruption, and a real macOS lock transition remain unverified.
 
 ### Coordinated physical acceptance
 
