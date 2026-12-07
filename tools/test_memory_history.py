@@ -195,6 +195,108 @@ class ReviewedMemoryTests(unittest.TestCase):
         finally:
             os.umask(old_umask)
 
+    def _assert_monitor_change_is_serialized_with_clear(self, operation):
+        entered = threading.Event()
+        release = threading.Event()
+        clear_started = threading.Event()
+        clear_done = threading.Event()
+        original = memory_manager.mutate_memory
+
+        def gated(mutator):
+            def apply(memory):
+                entered.set()
+                if not release.wait(2):
+                    raise TimeoutError("test did not release monitor mutation")
+                return mutator(memory)
+            return original(apply)
+
+        def clear():
+            clear_started.set()
+            memory_manager.clear_memory()
+            clear_done.set()
+
+        result = []
+        with patch.object(memory_manager, "mutate_memory", side_effect=gated), \
+                patch.object(background_monitor, "_load",
+                             side_effect=AssertionError("monitor mutation used a stale snapshot")):
+            worker = threading.Thread(target=lambda: result.append(operation()))
+            worker.start()
+            self.assertTrue(entered.wait(1))
+            clearer = threading.Thread(target=clear)
+            clearer.start()
+            self.assertTrue(clear_started.wait(1))
+            release.set()
+            worker.join(2)
+            clearer.join(2)
+        self.assertFalse(worker.is_alive())
+        self.assertFalse(clearer.is_alive())
+        self.assertTrue(clear_done.is_set())
+        self.assertEqual(background_monitor._load(), {})
+        self.assertEqual(len(result), 1)
+
+    def test_monitor_add_mutation_serializes_with_clear_without_stale_snapshot(self):
+        background_monitor._save({"old": {"topic": "old topic"}})
+        self._assert_monitor_change_is_serialized_with_clear(
+            lambda: background_monitor.add_monitor("new topic"))
+
+    def test_monitor_remove_mutation_serializes_with_clear_without_stale_snapshot(self):
+        background_monitor._save({"old": {"topic": "old topic"}})
+        self._assert_monitor_change_is_serialized_with_clear(
+            lambda: background_monitor.remove_monitor("old topic"))
+
+    def test_check_all_drops_results_if_memory_was_cleared_during_fetch(self):
+        background_monitor._save({"old": {
+            "topic": "release notes", "added": "2026-12-08",
+            "last_check": "", "last_hash": "", "_generation": "old-generation",
+        }})
+        fetch_started = threading.Event()
+        release_fetch = threading.Event()
+        alerts = []
+
+        def fetch(_topic, max_results=5):
+            fetch_started.set()
+            if not release_fetch.wait(2):
+                raise TimeoutError("test did not release topic fetch")
+            return [{"title": "A new headline", "snippet": "Details", "source": "Fixture"}]
+
+        with patch("actions.web_search._ddg_news", side_effect=fetch):
+            worker = threading.Thread(target=lambda: alerts.extend(background_monitor.check_all()))
+            worker.start()
+            self.assertTrue(fetch_started.wait(1))
+            memory_manager.clear_memory()
+            release_fetch.set()
+            worker.join(2)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(background_monitor._load(), {})
+        self.assertEqual(alerts, [])
+
+    def test_monitor_topic_headline_and_error_text_are_not_logged(self):
+        topic = "PRIVATE_MONITOR_TOPIC_SENTINEL"
+        headline = "PRIVATE_MONITOR_HEADLINE_SENTINEL"
+        error = "PRIVATE_MONITOR_ERROR_SENTINEL"
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            background_monitor.add_monitor(topic)
+            with patch("actions.web_search._ddg_news",
+                       return_value=[{"title": headline, "snippet": "private snippet"}]):
+                alerts = background_monitor.check_all()
+        self.assertTrue(alerts)
+        self.assertNotIn(topic, output.getvalue())
+        self.assertNotIn(headline, output.getvalue())
+        self.assertNotIn("private snippet", output.getvalue())
+
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), patch(
+                "actions.web_search._ddg_news", side_effect=RuntimeError(error)):
+            background_monitor._save({"error_topic": {
+                "topic": topic, "added": "2026-12-08", "last_check": "", "last_hash": "",
+                "_generation": "error-generation",
+            }})
+            background_monitor.check_all()
+        self.assertNotIn(topic, output.getvalue())
+        self.assertNotIn(error, output.getvalue())
+        self.assertIn("details redacted", output.getvalue())
+
     @unittest.skipIf(os.name == "nt", "POSIX permission bits are not Windows ACLs")
     def test_config_directory_and_api_key_are_private_under_umask_022(self):
         old_umask = os.umask(0o022)

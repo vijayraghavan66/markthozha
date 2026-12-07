@@ -201,16 +201,33 @@ def _recursive_update(target: dict, updates: dict) -> bool:
     return changed
 
 
+def mutate_memory(mutator):
+    """Apply a read-modify-write callback under the shared memory lock.
+
+    The callback must be fast and local. Perform network or model work before
+    calling it, then validate the current record inside the callback before
+    applying any result based on an earlier snapshot.
+    """
+    if not callable(mutator):
+        raise TypeError("memory mutator must be callable")
+    with _lock:
+        memory = load_memory()
+        before = json.dumps(memory, ensure_ascii=False, sort_keys=True)
+        result = mutator(memory)
+        after = json.dumps(memory, ensure_ascii=False, sort_keys=True)
+        if after != before:
+            save_memory(memory)
+        return result
+
+
 def update_memory(memory_update: dict) -> dict:
     if not isinstance(memory_update, dict) or not memory_update:
         return load_memory()
-    # Hold one process lock across read, mutate, and atomic write. Locking only
-    # save_memory allowed a concurrent clear/forget to be overwritten by this
-    # stale snapshot after its edit completed.
-    with _lock:
-        memory = load_memory()
+    changed = False
+
+    def apply(memory):
+        nonlocal changed
         updates = dict(memory_update)
-        changed = False
         # Monitored topics are a replaceable collection (deleting a topic must
         # remove it), unlike ordinary fact categories which merge by key.
         monitors = updates.get("monitors")
@@ -221,10 +238,12 @@ def update_memory(memory_update: dict) -> dict:
                 changed = True
         if updates and _recursive_update(memory, updates):
             changed = True
-        if changed:
-            save_memory(memory)
-            print(f"[Memory] 💾 Saved: {list(memory_update.keys())}")
         return memory
+
+    result = mutate_memory(apply)
+    if changed:
+        print(f"[Memory] 💾 Saved: {list(memory_update.keys())}")
+    return result
 
 def _entry_value(entry) -> str:
     """Accept both the {'value': ..., 'updated': ...} shape and a bare string,
