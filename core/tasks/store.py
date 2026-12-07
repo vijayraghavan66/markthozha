@@ -98,6 +98,18 @@ class TaskStore:
     def update(self, tid: str, **fields) -> dict | None:
         return self.mutate(tid, lambda t: t.update(fields))
 
+    def take_notes(self, tid: str) -> list[str]:
+        """Atomically drain user follow-ups so concurrent notes cannot be lost."""
+        with self._lock:
+            task = self._tasks.get(tid)
+            if task is None:
+                return []
+            notes = [str(note) for note in (task.get("notes_in") or []) if str(note)]
+            if notes:
+                task["notes_in"] = []
+                write_json(self._path(tid), task)
+            return notes
+
     def all(self) -> list[dict]:
         with self._lock:
             return sorted((json.loads(json.dumps(t)) for t in self._tasks.values()),

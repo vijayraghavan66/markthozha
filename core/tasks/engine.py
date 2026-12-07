@@ -774,12 +774,14 @@ class TaskEngine:
                 self._finish(tid, "cancelled")
                 return
 
+            # Drain notes under TaskStore's lock. Reading `notes_in` and then
+            # clearing it in a second write could erase a follow-up that
+            # arrived between those operations.
+            notes = self.store.take_notes(tid)
             fresh = self.store.get(tid)
-            if fresh["notes_in"]:
-                notes = list(fresh["notes_in"])
+            if notes:
                 turns.append({"role": "user", "text": "[UPDATE FROM THE USER, while you work]\n"
                                                       + "\n".join(f"- {n}" for n in notes)})
-                self.store.mutate(tid, lambda x: x.update(notes_in=[]))
 
             coder_task = fresh.get("agent") == "coder"
             coder_files = self._coder_output_files(tid) if coder_task else []
