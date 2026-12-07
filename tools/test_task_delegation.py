@@ -67,6 +67,32 @@ def _engine(root: Path, ask_fn=None):
 
 
 class TaskDelegationTests(unittest.TestCase):
+    def test_secret_like_tool_argument_is_absent_from_task_json_and_event_feed(self):
+        secret = "PRIVATE_QUERY_SENTINEL_DO_NOT_PERSIST"
+        calls = 0
+
+        def ask_fn(_system, _turns, _decls):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return {"text": "Saving the artifact.", "calls": [{
+                    "id": "private-arg", "name": "write_file",
+                    "args": {"path": "output.txt", "content": secret},
+                }]}
+            return {"text": "Saved the requested artifact.", "calls": []}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            engine = _engine(Path(tmp), ask_fn)
+            task = engine.start("Save a short artifact", agent="coder", deliver="silent")
+            engine._flags[task["id"]] = {"cancel": False, "finish": False, "halt": False}
+            engine._run(task["id"])
+            persisted = engine.store._path(task["id"]).read_text(encoding="utf-8")
+            feed = json.dumps(engine.events_since({}).get("events", []), ensure_ascii=False)
+            self.assertNotIn(secret, persisted)
+            self.assertNotIn(secret, feed)
+            self.assertIn("write_file (2 parameters)", persisted)
+            self.assertIn("write_file (2 parameters)", feed)
+
     def test_general_and_verifier_roles_require_node_project_verification(self):
         general = Path("agents/general.md").read_text(encoding="utf-8")
         verifier = Path("agents/verifier.md").read_text(encoding="utf-8")

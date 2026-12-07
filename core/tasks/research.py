@@ -55,6 +55,7 @@ from urllib.parse import urldefrag
 from core import outcome
 from core.tasks.brain import NoModel
 from core.tasks.engine import QUOTA_WAIT, trim_turns
+from core.tasks.store import append_private_text, ensure_private_dir, write_private_text
 
 MAX_SUBQ = 8
 MAX_GAPS = 3
@@ -165,7 +166,8 @@ class ResearchRunner:
         self.tools, self.profile = tools, profile
         self.store = engine.store
         self.wd = self.store.workdir(tid)
-        (self.wd / "pages").mkdir(parents=True, exist_ok=True)
+        ensure_private_dir(self.wd)
+        ensure_private_dir(self.wd / "pages")
         tools.on_page = self._on_page
         task = self.store.get(tid)
         self.used_s = float(task["used"]["seconds"])
@@ -286,7 +288,7 @@ class ResearchRunner:
         """A page was read in full: keep its text, and give the address it was
         asked for and the address it ended at (after redirects) one number."""
         name = hashlib.sha1(_url_key(doc["url"]).encode("utf-8")).hexdigest()[:16] + ".txt"
-        (self.wd / "pages" / name).write_text(doc["text"], encoding="utf-8")
+        write_private_text(self.wd / "pages" / name, doc["text"])
         data = self._sources()
         keys = {_url_key(requested), _url_key(doc["url"])}
         known = [data[k] for k in keys if k in data]
@@ -328,7 +330,7 @@ class ResearchRunner:
             # Recorded from a page never opened: open it now, so the quote is
             # checked against the page rather than taken on trust.
             self._auto_tried.add(_url_key(url))
-            self.e._event(self.tid, "tool", f"fetch_page {url[:120]} (to check a quote)")
+            self.e._event(self.tid, "tool", "fetch_page (1 parameter; quote verification)")
             self.tools.execute("fetch_page", {"url": url})
             page = self._page_text(url)
         src = self._source(url, title=args.get("source_title") or "")
@@ -341,8 +343,8 @@ class ResearchRunner:
             support = quote_support(quote, page)
         rec = {"n": src["n"], "subq": sid, "claim": claim, "quote": quote, "support": support,
                "stance": str(args.get("stance") or "supports")[:12], "date": str(args.get("date") or "")[:40]}
-        with (self.wd / "findings.jsonl").open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        append_private_text(self.wd / "findings.jsonl",
+                            json.dumps(rec, ensure_ascii=False) + "\n")
         self.e._event(self.tid, "finding", f"[{src['n']}] {claim}")
         reply = outcome.done("record_finding", source=src["n"], quote_check=support)
         if support == "unread":

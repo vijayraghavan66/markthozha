@@ -6,6 +6,8 @@ import threading
 import time
 from pathlib import Path
 
+from memory.private_io import ensure_private_dir, ensure_private_file, write_private_text
+
 def get_base_dir() -> Path:
     if getattr(sys, "frozen", False):
         return Path(sys.executable).parent
@@ -16,7 +18,9 @@ CONFIG_DIR  = BASE_DIR / "config"
 CONFIG_FILE = CONFIG_DIR / "api_keys.json"
 
 def ensure_config_dir() -> None:
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    ensure_private_dir(CONFIG_DIR)
+    if CONFIG_FILE.exists():
+        ensure_private_file(CONFIG_FILE)
 
 def config_exists() -> bool:
     return CONFIG_FILE.exists()
@@ -48,19 +52,9 @@ def _locked(fn):
 
 def _write_config(data: dict) -> None:
     ensure_config_dir()
-    tmp = CONFIG_FILE.with_name(CONFIG_FILE.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=4), encoding="utf-8")
-    # This file may hold hosted-provider credentials. Keep both the temporary
-    # replacement and the final file private to this macOS/Linux user (and to
-    # the owner on Windows), regardless of the process umask or an old temp
-    # file's mode.
-    try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        pass
     for attempt in range(20):
         try:
-            os.replace(tmp, CONFIG_FILE)
+            write_private_text(CONFIG_FILE, json.dumps(data, indent=4))
             return
         except PermissionError:
             # Windows: an antivirus scan or a reader can hold the file for a
@@ -113,6 +107,7 @@ def save_api_keys(gemini_api_key: str) -> None:
     _write_config(data)
 
 def load_api_keys() -> dict:
+    ensure_config_dir()
     if not CONFIG_FILE.exists():
         return {}
     for attempt in range(3):

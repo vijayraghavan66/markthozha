@@ -26,6 +26,8 @@ import time
 from pathlib import Path
 
 from core import outcome
+from core.tasks.store import (append_private_text, ensure_private_dir,
+                              secure_private_tree, write_private_text)
 
 _WEB = {"web_search", "search_web", "fetch_page", "repo_research"}
 KNOWN = ("search_web", "web_search", "fetch_page", "repo_research", "notes", "write_file", "file_processor",
@@ -142,7 +144,8 @@ class TaskTools:
     def __init__(self, workdir: Path, wanted, log=print, *, delegate_roles=(),
                  delegate_fn=None, delegation_status_fn=None, cancel_event=None):
         self.workdir = Path(workdir)
-        self.workdir.mkdir(parents=True, exist_ok=True)
+        ensure_private_dir(self.workdir)
+        secure_private_tree(self.workdir)
         self._log = log
         names = [n for n in dict.fromkeys(wanted) if n in KNOWN]
         self.delegate_roles = tuple(r for r in dict.fromkeys(delegate_roles)
@@ -349,8 +352,7 @@ class TaskTools:
             text = " ".join(str(args.get("text") or "").split())
             if not text:
                 return outcome.failed("notes", "add needs the text of the note")
-            with path.open("a", encoding="utf-8") as fh:
-                fh.write(f"- [{time.strftime('%H:%M')}] {text}\n")
+            append_private_text(path, f"- [{time.strftime('%H:%M')}] {text}\n")
             with path.open(encoding="utf-8") as fh:
                 count = sum(1 for _ in fh)
             return outcome.done("notes", added=True, total_notes=count)
@@ -363,6 +365,5 @@ class TaskTools:
         if len(content.encode("utf-8")) > _MAX_WRITE:
             return outcome.failed("write_file", "that is larger than 2 MB")
         target = _inside(self.workdir / "files", str(args.get("path") or "").strip() or "output.txt")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
+        write_private_text(target, content)
         return outcome.done("write_file", saved=str(target), bytes=target.stat().st_size)
