@@ -61,6 +61,22 @@ def engine():
     return _engine
 
 
+def events_since(cursor: dict | None = None, limit: int = 100) -> dict:
+    """Read replayable lifecycle/progress events for a live conversation.
+
+    Keep the returned per-task ``cursor`` with the active conversation and pass
+    it back on the next poll. The event rows include the persisted task status,
+    final result/error and report path when available. This makes reconnection
+    safe without calling a Gemini session from a task worker thread.
+    """
+    return ensure().events_since(cursor, limit=limit)
+
+
+def event_cursor() -> dict:
+    """Capture a new-session baseline; persist this cursor across reconnects."""
+    return ensure().event_cursor()
+
+
 def _call(method: str, *args) -> None:
     fn = getattr(_player, method, None)
     if callable(fn):
@@ -68,6 +84,18 @@ def _call(method: str, *args) -> None:
             fn(*args)
         except Exception as e:
             print(f"[Tasks] {method} failed: {e}")
+
+
+def _queue_live_event(event: str, task: dict) -> bool:
+    """Queue a durable event for Gemini, if the owning app has a bridge."""
+    callback = getattr(_player, "task_event", None)
+    if not callable(callback):
+        return False
+    try:
+        return bool(callback(event, task))
+    except Exception as exc:
+        print(f"[Tasks] task event bridge failed ({type(exc).__name__})")
+        return False
 
 
 def _notify(event: str, task: dict | None, text: str) -> None:
@@ -89,6 +117,8 @@ def _notify(event: str, task: dict | None, text: str) -> None:
             body += f"\n\n— Full report: {report}"
         _call("show_content", "BACKGROUND TASK", body[:4000])
         if deliver == "voice":
+            if _queue_live_event(event, task):
+                return
             from core import outcome
             _call("request_say",
                   "[BACKGROUND TASK FINISHED] A task the user gave you earlier is done: "
@@ -100,6 +130,8 @@ def _notify(event: str, task: dict | None, text: str) -> None:
     elif event == "failed":
         _call("write_log", f"ERR: Background task failed — {title}: {(task.get('error') or '')[:160]}")
         if deliver != "silent":
+            if _queue_live_event(event, task):
+                return
             _call("request_say",
                   f"[BACKGROUND TASK FAILED] The background task '{title[:120]}' could not finish: "
                   f"{(task.get('error') or 'unknown reason')[:200]}. Tell the user in one short "

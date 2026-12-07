@@ -106,7 +106,7 @@ class ProvidersOverlay(_HudOverlay):
         from memory.config_manager import (get_coding_provider, get_pipeline,
                                            get_provider_config,
                                            get_provider_mode, get_sidecar_first,
-                                           get_sidecar_provider)
+                                           get_sidecar_provider, is_configured)
         from providers import registry
 
         self._registry = registry
@@ -172,6 +172,7 @@ class ProvidersOverlay(_HudOverlay):
         # decision on the panel that changes everything below it, and both
         # answers deserve to be readable at the same time.
         self._mode = get_provider_mode()
+        self._mode_touched = False
         cards = QHBoxLayout(); cards.setSpacing(10)
         self._card_gemini = self._mode_card(
             "☁  GEMINI LIVE",
@@ -188,6 +189,28 @@ class ProvidersOverlay(_HudOverlay):
         cards.addWidget(self._card_gemini)
         cards.addWidget(self._card_local)
         outer.addLayout(cards)
+
+        # Existing users who started in keyless mode still need a discoverable
+        # place to add Gemini credentials. Keep the field blank so a saved key
+        # is never revealed back into the UI; only show whether one is present.
+        key_heading = QLabel("GEMINI LIVE KEY  ·  " +
+                             ("KEY CONFIGURED — leave blank to keep it"
+                              if is_configured() else "add a key to enable Gemini Live"))
+        key_heading.setWordWrap(True)
+        key_heading.setFont(hud_font(7, QFont.Weight.Bold))
+        key_heading.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        outer.addWidget(key_heading)
+        self._gemini_key_input = QLineEdit()
+        self._gemini_key_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self._gemini_key_input.setPlaceholderText("Paste Gemini API key — saved locally")
+        self._gemini_key_input.setFont(hud_font(8))
+        self._gemini_key_input.setFixedHeight(30)
+        self._gemini_key_input.setStyleSheet(f"""
+            QLineEdit {{ background: {C.DARK}; color: {C.TEXT};
+                border: 1px solid {C.BORDER}; border-radius: 4px; padding: 4px 8px; }}
+            QLineEdit:focus {{ border-color: {C.PRI}; }}
+        """)
+        outer.addWidget(self._gemini_key_input)
 
         # ── Body ────────────────────────────────────────────────────────────
         self._scroll = QScrollArea()
@@ -392,6 +415,7 @@ class ProvidersOverlay(_HudOverlay):
             self._refresh_cards()
             return
         self._mode = value
+        self._mode_touched = True
         self._remember_edits()
         self._refresh_cards()
         QTimer.singleShot(0, self._rebuild_body)
@@ -1132,7 +1156,16 @@ class ProvidersOverlay(_HudOverlay):
         threading.Thread(target=work, daemon=True).start()
 
     def _apply(self) -> None:
-        from memory.config_manager import save_providers
+        from memory.config_manager import save_api_keys, save_providers
+
+        entered_key = self._gemini_key_input.text().strip()
+        if entered_key:
+            save_api_keys(entered_key)
+            # A newly entered key opts into Gemini automatically. If the user
+            # explicitly picked their own pipeline in this panel, honor that
+            # choice instead; save_providers below persists the selected mode.
+            if not self._mode_touched:
+                self._mode = "gemini"
 
         # ONE write, not five. See save_providers for what the five cost.
         creds = {sid: self._values(sid) for sid in list(self._edits)}
@@ -1167,7 +1200,7 @@ class ProvidersOverlay(_HudOverlay):
         # "before" has to be taken when the panel opened — the form saves as
         # it is edited, so reading it here would compare the new settings with
         # themselves.
-        if self._engine_fingerprint() != self._opened_engine:
+        if entered_key or self._engine_fingerprint() != self._opened_engine:
             self.changed.emit()
 
     @staticmethod

@@ -276,6 +276,97 @@ class TaskEngine:
     def list(self, limit: int = 20) -> list[dict]:
         return list(reversed(self.store.all()))[:limit]
 
+    def event_cursor(self) -> dict:
+        """Capture a baseline cursor, so a new chat sees future task activity only."""
+        baseline = {}
+        for task in self.store.all():
+            tid = str(task.get("id") or "")
+            events = task.get("events") or []
+            if tid:
+                baseline[tid] = max(
+                    int(task.get("event_seq") or 0),
+                    max((int(event.get("seq") or index)
+                         for index, event in enumerate(events, start=1)), default=0),
+                )
+        return baseline
+
+    def events_since(self, cursor: dict | None = None, limit: int = 100) -> dict:
+        """Return durable task events after per-task sequence cursors.
+
+        A per-task cursor keeps this feed replayable across reconnects without
+        requiring a process-local queue. Each row carries the current persisted
+        task outcome, so consumers can deliver a completed result after a
+        reconnect even when the completion notification itself was missed.
+        """
+        seen = cursor if isinstance(cursor, dict) else {}
+        try:
+            cap = max(1, min(500, int(limit)))
+        except (TypeError, ValueError):
+            cap = 100
+        rows = []
+        next_cursor = {str(k): max(0, int(v)) for k, v in seen.items()
+                       if str(k) and str(v).lstrip("-").isdigit()}
+        for task in self.store.all():
+            tid = str(task.get("id") or "")
+            events = task.get("events") or []
+            last_seen = next_cursor.get(tid, 0)
+            if not tid:
+                continue
+            if events:
+                sequenced = [(int(event.get("seq") or index), event)
+                             for index, event in enumerate(events, start=1)]
+                first_seq = sequenced[0][0]
+                terminal = task.get("status") in ("done", "failed", "cancelled")
+                final_seq = max((seq for seq, _event in sequenced), default=0)
+                if last_seen and first_seq and last_seen < first_seq - 1:
+                    rows.append({
+                        "task_id": tid,
+                        "parent_task_id": task.get("parent_task_id") or "",
+                        "agent": task.get("agent") or "",
+                        "title": task.get("title") or "",
+                        "status": task.get("status") or "",
+                        "deliver": task.get("deliver") or "voice",
+                        "task": "", "terminal": False,
+                        "kind": "history_gap",
+                        "text": f"{first_seq - last_seen - 1} older task events were pruned",
+                        "seq": first_seq - 1,
+                        "time": float(events[0].get("t") or task.get("created") or 0) - 0.001,
+                        "result": "", "error": "", "report": "",
+                    })
+                    last_seen = first_seq - 1
+                for seq, event in sequenced:
+                    if seq > last_seen:
+                        rows.append({
+                            "task_id": tid,
+                            "parent_task_id": task.get("parent_task_id") or "",
+                            "agent": task.get("agent") or "",
+                            "title": task.get("title") or "",
+                            "status": event.get("status") or task.get("status") or "",
+                            "deliver": task.get("deliver") or "voice",
+                            "task": ((task.get("task") or "")[:1200]
+                                     if terminal and seq == final_seq else ""),
+                            "terminal": bool(terminal and seq == final_seq),
+                            "kind": event.get("kind") or "state",
+                            "text": event.get("text") or "",
+                            "time": event.get("t", 0),
+                            "seq": seq,
+                            "result": (task.get("result") or "") if terminal and seq == final_seq else "",
+                            "error": (task.get("error") or "") if terminal and seq == final_seq else "",
+                            "report": (task.get("report") or "") if terminal and seq == final_seq else "",
+                            "children": list(task.get("children") or []),
+                        })
+        # Preserve sequence order within each task even if the wall clock moves
+        # backwards. The feed has per-task cursors; cross-task ordering is only
+        # a deterministic presentation choice.
+        task_created = {str(t.get("id")): float(t.get("created") or 0)
+                        for t in self.store.all()}
+        rows.sort(key=lambda row: (task_created.get(row["task_id"], 0),
+                                   row["task_id"], row["seq"]))
+        delivered = rows[:cap]
+        for row in delivered:
+            next_cursor[row["task_id"]] = max(next_cursor.get(row["task_id"], 0), row["seq"])
+        return {"events": delivered, "cursor": next_cursor}
+
     def cancel(self, tid: str, finish: bool = False) -> bool:
         t = self.store.get(tid)
         if not t or t["status"] not in ACTIVE:
@@ -664,8 +755,22 @@ class TaskEngine:
         self.store.mutate(tid, lambda x: x.update(used={"rounds": rounds, "seconds": round(seconds, 1)}))
 
     def _event(self, tid: str, kind: str, text: str) -> None:
-        entry = {"t": self._clock(), "kind": kind, "text": " ".join(str(text or "").split())[:300]}
-        self.store.mutate(tid, lambda x: x.setdefault("events", []).append(entry))
+        def append(task):
+            events = task.setdefault("events", [])
+            # Older task files had no sequence number. Assign their stable
+            # order once before appending the first sequenced event.
+            for index, event in enumerate(events, start=1):
+                if not isinstance(event.get("seq"), int):
+                    event["seq"] = index
+            seq = max(int(task.get("event_seq") or 0),
+                      max((int(e.get("seq") or 0) for e in events), default=0)) + 1
+            task["event_seq"] = seq
+            events.append({
+                "seq": seq, "t": self._clock(), "kind": kind,
+                "text": " ".join(str(text or "").split())[:300],
+                "status": task.get("status") or "",
+            })
+        self.store.mutate(tid, append)
 
     def _notify(self, event: str, tid: str, text: str) -> None:
         try:

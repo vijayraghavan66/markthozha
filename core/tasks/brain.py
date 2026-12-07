@@ -146,6 +146,17 @@ def _ask_provider(model: str, system: str, turns: list, decls) -> dict:
                       for i, c in enumerate(calls or [])]}
 
 
+def _task_rungs(coding_provider: str, provider_rungs: list[str],
+                gemini_rungs: list[str], prefix: str) -> list[str]:
+    """Prefer GPT/Codex for durable execution tasks; retain configured fallbacks."""
+    providers = list(dict.fromkeys(str(r) for r in provider_rungs if r))
+    coding_provider = str(coding_provider or "").strip()
+    if coding_provider:
+        preferred = f"{prefix}{coding_provider}"
+        providers = [preferred] + [r for r in providers if r != preferred]
+    return list(dict.fromkeys(providers + [str(r) for r in gemini_rungs if r]))
+
+
 def ask(system: str, turns: list, decls: list | None) -> dict:
     """One model turn: {"text": str, "calls": [...]}. Raises NoModel."""
     from core import gemini
@@ -158,7 +169,19 @@ def ask(system: str, turns: list, decls: list | None) -> dict:
                   if m != gemini.LIVE and not m.startswith(gemini.PROVIDER_PREFIX)]
         rungs = gemini.usable_rungs(ladder)
     provider = list(gemini._provider_rungs(gemini.SMART))
-    rungs = (provider + rungs) if (provider and gemini._provider_first()) else (rungs + provider)
+    try:
+        # Conversation remains on Gemini Live. Durable workers use the coding
+        # provider first (Codex CLI by default) for implementation, research,
+        # computer-use planning and verification, then fall back to available
+        # Gemini text rungs if that execution provider is unavailable.
+        from memory.config_manager import get_coding_provider
+        coding_provider = get_coding_provider()
+    except Exception:
+        coding_provider = ""
+    if coding_provider:
+        rungs = _task_rungs(coding_provider, provider, rungs, gemini.PROVIDER_PREFIX)
+    else:
+        rungs = (provider + rungs) if (provider and gemini._provider_first()) else (rungs + provider)
     if not rungs:
         raise NoModel("no Gemini key and no provider configured", transient=False)
 

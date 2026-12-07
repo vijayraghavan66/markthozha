@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import math
+import json
+import time
 
 
 def contains_assistant_output(response) -> bool:
@@ -50,3 +52,49 @@ def goaway_wait_seconds(message, *, default: float = 20.0,
     if not math.isfinite(seconds):
         seconds = float(default)
     return max(0.0, min(float(maximum), seconds))
+
+
+class ToolCallDeduper:
+    """Reject replayed Live function calls without suppressing normal repeats.
+
+    Gemini call ids are retained for the lifetime of the app process (bounded
+    to the newest 512). For malformed/legacy calls without an id, an identical
+    name-and-arguments signature is suppressed only for a short retry window.
+    """
+
+    def __init__(self, *, signature_ttl: float = 3.0, max_ids: int = 512,
+                 clock=time.monotonic):
+        self.signature_ttl = max(0.0, float(signature_ttl))
+        self.max_ids = max(1, int(max_ids))
+        self._clock = clock
+        self._ids: dict[str, None] = {}
+        self._signatures: dict[str, float] = {}
+
+    def claim(self, call) -> bool:
+        """Return True once for a call; False when it is a recent replay."""
+        call_id = str(getattr(call, "id", None) or "").strip()
+        if call_id:
+            if call_id in self._ids:
+                return False
+            self._ids[call_id] = None
+            while len(self._ids) > self.max_ids:
+                self._ids.pop(next(iter(self._ids)))
+            return True
+
+        name = str(getattr(call, "name", None) or "")
+        args = getattr(call, "args", None) or {}
+        try:
+            signature = json.dumps([name, args], sort_keys=True,
+                                  ensure_ascii=False, separators=(",", ":"))
+        except (TypeError, ValueError):
+            signature = repr((name, args))
+        now = self._clock()
+        expired = [key for key, stamp in self._signatures.items()
+                   if now - stamp > self.signature_ttl]
+        for key in expired:
+            self._signatures.pop(key, None)
+        previous = self._signatures.get(signature)
+        if previous is not None and now - previous <= self.signature_ttl:
+            return False
+        self._signatures[signature] = now
+        return True

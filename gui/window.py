@@ -3470,7 +3470,10 @@ class MainWindow(QMainWindow):
         from memory.config_manager import update_config
         fields = {"os_system": os_name, "local_only": not key}
         if key:
-            fields["gemini_api_key"] = key
+            # Saving a key is an explicit Gemini Live opt-in. The settings
+            # helper also preserves the rest of the config atomically.
+            from memory.config_manager import save_api_keys
+            save_api_keys(key)
         update_config(**fields)
         try:
             from core import gemini as _gemini
