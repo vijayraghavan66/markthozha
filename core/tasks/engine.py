@@ -712,6 +712,36 @@ class TaskEngine:
         children = [self.store.get(cid) for cid in parent.get("children") or []]
         if not children or not all(not c or c.get("status") in terminal for c in children):
             return
+        # A general coordinator must not finish a successful coding branch
+        # without an independent verifier just because its model omitted the
+        # final delegate_task call. Queue the verifier from the completed
+        # coder's copied artifacts before waking the parent to synthesize.
+        # The verifier remains a real durable child and uses the same declared
+        # dependency, workspace-copy, and task HUD paths as model-delegated work.
+        profile = self.agents().get(parent.get("agent"))
+        if (parent.get("agent") == "general" and profile
+                and "verifier" in profile.delegate_roles
+                and not any(c and c.get("agent") == "verifier" for c in children)):
+            coder = next((c for c in children
+                          if c and c.get("agent") == "coder" and c.get("status") == "done"), None)
+            if coder:
+                copied = self._collect_child_artifacts(parent_id, coder["id"])
+                if copied and len(children) < MAX_DELEGATES_PER_TASK:
+                    parent_root = self.store.workdir(parent_id)
+                    files = [str(parent_root / rel) for rel in copied]
+                    objective = (
+                        "Independently verify the coder's completed candidate. Inspect only the "
+                        "copied files, call verify_project for an available pytest or node:test "
+                        "suite, and report the exact command, exit code, and source hash. "
+                        "If no executable suite exists, report that limitation rather than "
+                        "claiming a verified build."
+                    )
+                    self._delegate_task(
+                        parent_id, "verifier", objective, files,
+                        request_id=f"auto-verifier-{coder['id']}",
+                        depends_on=[coder["id"]],
+                    )
+                    return
         self.store.update(parent_id, status="queued", not_before=0.0)
         self._event(parent_id, "state", "delegated work finished; resuming")
         self._notify("children_done", parent_id, "all delegated tasks are terminal")

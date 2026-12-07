@@ -44,7 +44,7 @@ Write code artifacts only.
 """,
     "verifier.md": """---
 name: verifier
-title: Verifier
+title: Independent verifier
 tools: notes, file_processor
 minutes: 2
 rounds: 8
@@ -65,6 +65,14 @@ def _engine(root: Path, ask_fn=None):
 
 
 class TaskDelegationTests(unittest.TestCase):
+    def test_general_and_verifier_roles_require_node_project_verification(self):
+        general = Path("agents/general.md").read_text(encoding="utf-8")
+        verifier = Path("agents/verifier.md").read_text(encoding="utf-8")
+        self.assertIn("Node.js candidates with `node:test` suites", general)
+        self.assertIn("do not finish after the coder alone", general)
+        self.assertIn("package-free `node:test` suite", verifier)
+        self.assertIn("call `verify_project`", verifier)
+
     def test_profile_parses_bounded_delegate_roles(self):
         profile = parse(_PROFILES["general.md"])
         self.assertEqual(profile.delegate_roles, ["researcher", "coder", "verifier"])
@@ -155,6 +163,45 @@ class TaskDelegationTests(unittest.TestCase):
             engine.store.update(children[1], status="failed", error="review error")
             engine._resume_parent(parent["id"])
             self.assertEqual(engine.get(parent["id"])["status"], "queued")
+
+    def test_general_parent_auto_delegates_verifier_after_coder_artifacts_finish(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            engine = _engine(Path(tmp))
+            parent = engine.start("Research and implement a Node.js notes CLI", deliver="silent")
+            engine.store.update(parent["id"], status="running")
+            researcher_msg = engine._delegate_task(
+                parent["id"], "researcher", "Write concise requirements", [], "research"
+            )
+            researcher_id = engine.get(parent["id"])["children"][0]
+            engine.store.update(researcher_id, status="done", result="Use node:test.")
+            engine._release_dependents()
+
+            coder_msg = engine._delegate_task(
+                parent["id"], "coder", "Implement the requirements", [], "coder",
+                depends_on=[researcher_id],
+            )
+            coder_id = engine.get(parent["id"])["children"][1]
+            self.assertIn(coder_id, coder_msg)
+            self.assertEqual(engine.get(coder_id)["depends_on"], [researcher_id])
+            files = engine.store.workdir(coder_id) / "files"
+            (files / "test").mkdir(parents=True)
+            (files / "test" / "notes.test.js").write_text(
+                "import test from 'node:test'; test('works', () => {});\n",
+                encoding="utf-8",
+            )
+            engine.store.update(coder_id, status="done", result="Candidate written.")
+
+            engine._resume_parent(parent["id"])
+            updated = engine.get(parent["id"])
+            self.assertEqual(updated["status"], "waiting_children")
+            self.assertEqual(len(updated["children"]), 3)
+            verifier_id = updated["children"][2]
+            verifier = engine.get(verifier_id)
+            self.assertEqual(verifier["agent"], "verifier")
+            self.assertEqual(verifier["depends_on"], [coder_id])
+            self.assertEqual(verifier["status"], "queued")
+            staged = engine.store.workdir(verifier_id) / "inputs" / "notes.test.js"
+            self.assertTrue(staged.is_file())
 
     def test_specialist_dependencies_hold_coder_until_research_finishes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -285,6 +332,8 @@ class TaskDelegationTests(unittest.TestCase):
 
         def ask_fn(system, turns, decls):
             nonlocal parent_calls, child_calls
+            if "[YOUR ROLE: Independent verifier]" in system:
+                return {"text": "The staged source review is complete.", "calls": []}
             if "[YOUR ROLE: Coder]" in system:
                 child_calls += 1
                 if child_calls == 1:
@@ -335,8 +384,10 @@ class TaskDelegationTests(unittest.TestCase):
                 final = engine.get(parent_id)
                 self.assertEqual(final["status"], "done", final.get("error"))
                 self.assertIn("reviewed its stored output", final["result"])
-                self.assertEqual(len(final["children"]), 1)
+                self.assertEqual(len(final["children"]), 2)
                 self.assertEqual(engine.get(final["children"][0])["status"], "done")
+                self.assertEqual(engine.get(final["children"][1])["agent"], "verifier")
+                self.assertEqual(engine.get(final["children"][1])["status"], "done")
                 self.assertGreaterEqual(child_calls, 2)
                 self.assertGreaterEqual(parent_calls, 3)
             finally:
