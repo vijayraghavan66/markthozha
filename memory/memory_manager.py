@@ -209,7 +209,19 @@ def update_memory(memory_update: dict) -> dict:
     # stale snapshot after its edit completed.
     with _lock:
         memory = load_memory()
-        if _recursive_update(memory, memory_update):
+        updates = dict(memory_update)
+        changed = False
+        # Monitored topics are a replaceable collection (deleting a topic must
+        # remove it), unlike ordinary fact categories which merge by key.
+        monitors = updates.get("monitors")
+        if isinstance(monitors, dict):
+            updates.pop("monitors")
+            if memory.get("monitors") != monitors:
+                memory["monitors"] = monitors
+                changed = True
+        if updates and _recursive_update(memory, updates):
+            changed = True
+        if changed:
             save_memory(memory)
             print(f"[Memory] 💾 Saved: {list(memory_update.keys())}")
         return memory

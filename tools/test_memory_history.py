@@ -187,6 +187,11 @@ class ReviewedMemoryTests(unittest.TestCase):
             self.assertEqual(self.memory_path.stat().st_mode & 0o777, 0o600)
             self.assertEqual(memory_manager.load_memory()["monitors"]["sample"]["topic"],
                              "public news")
+            memory_manager.update_memory({"notes": {"keep": "an unrelated fact"}})
+            background_monitor._save({})
+            memory = memory_manager.load_memory()
+            self.assertEqual(memory["monitors"], {})
+            self.assertEqual(memory["notes"]["keep"]["value"], "an unrelated fact")
         finally:
             os.umask(old_umask)
 

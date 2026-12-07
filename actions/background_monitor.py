@@ -42,10 +42,8 @@ def _load() -> dict:
     return data if isinstance(data, dict) else {}
 
 def _save(monitors: dict) -> None:
-    from memory.memory_manager import load_memory, save_memory
-    memory = load_memory()
-    memory["monitors"] = monitors
-    save_memory(memory)
+    from memory.memory_manager import update_memory
+    update_memory({"monitors": monitors})
 
 
 # ── Public API ─────────────────────────────────────────────────────────────────
