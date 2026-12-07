@@ -352,6 +352,13 @@ class TaskEngine:
                     return (f"Delegated task already exists: {existing['id']} "
                             f"[{existing['status']}] {existing['agent']}.")
             children = list(parent.get("children") or [])
+            if role == "verifier":
+                existing_verifier = next((self.store.get(child_id) for child_id in children
+                                          if (self.store.get(child_id) or {}).get("agent") == "verifier"),
+                                         None)
+                if existing_verifier:
+                    return (f"Verifier child already assigned: {existing_verifier['id']} "
+                            f"[{existing_verifier['status']}]; use delegation_status to inspect it.")
             if len(children) >= MAX_DELEGATES_PER_TASK:
                 raise ValueError(f"at most {MAX_DELEGATES_PER_TASK} specialists may be assigned")
             if any(dep_id not in children for dep_id in dependency_ids):

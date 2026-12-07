@@ -200,6 +200,12 @@ class TaskDelegationTests(unittest.TestCase):
             self.assertEqual(verifier["agent"], "verifier")
             self.assertEqual(verifier["depends_on"], [coder_id])
             self.assertEqual(verifier["status"], "queued")
+            repeated = engine._delegate_task(
+                parent["id"], "verifier", "Independently check the candidate again", [],
+                "manual-verifier", depends_on=[coder_id],
+            )
+            self.assertIn(verifier_id, repeated)
+            self.assertEqual(len(engine.get(parent["id"])["children"]), 3)
             staged = engine.store.workdir(verifier_id) / "inputs" / "notes.test.js"
             self.assertTrue(staged.is_file())
 
