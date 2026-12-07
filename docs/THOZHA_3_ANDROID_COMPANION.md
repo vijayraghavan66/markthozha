@@ -73,9 +73,15 @@ The engine-side adapter is implemented in `core/tasks/companion.py`. It adds
 device-scoped list/get/cancel, request-size and profile checks, a durable
 SQLite idempotency index, crash recovery from task metadata, and a small public
 task projection that omits filesystem paths and internal pairing metadata.
-Five focused tests cover duplicate and concurrent submissions, restart
-recovery, ownership, cancellation, bounds, and redaction. These checks use
-temporary directories and do not call a model or open a network listener.
+Progress events retain the task engine's durable sequence numbers. Device task
+lists omit full results and include only a small recent-progress window; the
+detail route returns the bounded result/event projection. Full device revocation
+cancels that device's active assistant/research tasks. Revoking only the
+development scope cancels remote builds while leaving assistant tasks active.
+Focused tests cover duplicate and concurrent submissions, restart recovery,
+ownership, cancellation/revocation, stable event cursors, bounded list payloads,
+and redaction. These checks use temporary directories and do not call a model
+or open a network listener.
 
 The pairing authority is implemented in `core/companion/pairing.py`. It
 creates a P-256 host key protected by `core.secretstore`, signs the Android

@@ -94,9 +94,15 @@ class CompanionTaskAdapter:
     @staticmethod
     def _validate(device_id: str, idempotency_key: str, objective: str,
                   agent: str) -> tuple[str, str, str, str]:
-        device = str(device_id or "").strip().lower()
-        key = str(idempotency_key or "").strip()
-        text = str(objective or "").strip()
+        if not isinstance(device_id, str) or not isinstance(idempotency_key, str):
+            raise CompanionTaskError("the paired device identity and request key must be text")
+        if not isinstance(objective, str):
+            raise CompanionTaskError("the request objective must be text")
+        if agent is not None and not isinstance(agent, str):
+            raise CompanionTaskError("the companion task profile must be text")
+        device = device_id.strip().lower()
+        key = idempotency_key.strip()
+        text = objective.strip()
         profile = str(agent or "general").strip().lower()
         if not _DEVICE_ID.fullmatch(device):
             raise CompanionTaskError("the paired device identity is invalid")
@@ -135,36 +141,65 @@ class CompanionTaskAdapter:
         return hashlib.sha256(material).hexdigest()[:32]
 
     @staticmethod
-    def _public_task(task: dict | None, *, idempotent_replay: bool | None = None) -> dict | None:
-        """Project only companion-safe fields; never return storage paths/metadata."""
+    def _public_task(task: dict | None, *, idempotent_replay: bool | None = None,
+                     include_result: bool = True, event_limit: int = 50) -> dict | None:
+        """Project companion-safe fields with stable event cursors and bounds."""
         if not task:
             return None
         events = []
-        for seq, event in enumerate(task.get("events") or [], 1):
+        raw_events = task.get("events") or []
+        if not isinstance(raw_events, list):
+            raw_events = []
+        try:
+            last_sequence = max(0, int(task.get("event_seq") or 0))
+        except (TypeError, ValueError):
+            last_sequence = 0
+        persisted_sequences = [event.get("seq") for event in raw_events
+                               if isinstance(event, dict)
+                               and isinstance(event.get("seq"), int)
+                               and not isinstance(event.get("seq"), bool)
+                               and event.get("seq") > 0]
+        if persisted_sequences:
+            last_sequence = max(last_sequence, max(persisted_sequences))
+        first_fallback_sequence = max(0, last_sequence - len(raw_events))
+        for offset, event in enumerate(raw_events):
             if not isinstance(event, dict) or event.get("kind") != "progress":
                 continue
             try:
                 timestamp = datetime.fromtimestamp(float(event.get("t") or 0), timezone.utc).isoformat()
             except (TypeError, ValueError, OSError, OverflowError):
                 timestamp = ""
-            text = str(event.get("text") or "")[:500]
+            text = str(event.get("text") or "")[:300]
+            seq = event.get("seq")
+            if isinstance(seq, bool) or not isinstance(seq, int) or seq <= 0:
+                seq = first_fallback_sequence + offset + 1
             events.append({"seq": seq, "event_type": "progress", "created_at": timestamp,
                            "message": text, "payload": {"step": text}})
-        events = events[-50:]
+        try:
+            event_limit = max(0, min(50, int(event_limit)))
+        except (TypeError, ValueError):
+            event_limit = 50
+        events = events[-event_limit:] if event_limit else []
         try:
             created = datetime.fromtimestamp(float(task.get("created") or 0), timezone.utc).isoformat()
         except (TypeError, ValueError, OSError, OverflowError):
             created = ""
         current = events[-1]["message"] if events else ""
+        result = str(task.get("result") or "")
+        summary = result.strip().splitlines()[0][:240] if result.strip() else current
+        if not last_sequence:
+            last_sequence = max((event["seq"] for event in events), default=0)
         projected = {
             "id": CompanionTaskAdapter._external_task_id(task),
             "state": str(task.get("status") or "unknown"),
             "title": str(task.get("title") or "")[:70],
             "current_step": current,
+            "summary": summary,
             "created_at": created,
-            "result": str(task.get("result") or "")[:8000],
+            "result": result[:8000] if include_result else "",
             "report_available": bool(task.get("report")),
             "events": events,
+            "latest_event_seq": last_sequence,
         }
         if idempotent_replay is not None:
             projected["idempotent_replay"] = bool(idempotent_replay)
@@ -328,9 +363,9 @@ class CompanionTaskAdapter:
         if state not in ("active", "completed", "all"):
             raise CompanionTaskError("task state must be active, completed, or all")
         try:
-            limit = max(1, min(100, int(limit)))
+            limit = max(1, min(50, int(limit)))
         except (TypeError, ValueError):
-            limit = 100
+            limit = 50
         rows = []
         for task in reversed(self.engine.store.all()):
             metadata = task.get("companion_request")
@@ -341,7 +376,31 @@ class CompanionTaskAdapter:
                 continue
             if state == "completed" and not finished:
                 continue
-            rows.append(self._public_task(task))
+            # Polling a device list should remain small even when completed
+            # research reports are long. Fetch one full task detail at a time.
+            rows.append(self._public_task(task, include_result=False, event_limit=5))
             if len(rows) >= limit:
                 break
         return rows
+
+    def revoke_device_tasks(self, device_id: str) -> dict[str, int]:
+        """Cancel active assistant/research tasks owned by a revoked device."""
+        device = str(device_id or "").strip().lower()
+        if not _DEVICE_ID.fullmatch(device):
+            raise CompanionTaskError("the paired device identity is invalid")
+        active = {"queued", "scheduled", "running", "waiting_quota", "waiting_children",
+                  "waiting_dependency"}
+        cancelled = requested = 0
+        for task in self.engine.store.all():
+            metadata = task.get("companion_request")
+            if (not isinstance(metadata, dict) or metadata.get("device_id") != device
+                    or task.get("status") not in active):
+                continue
+            if not self.engine.cancel(str(task.get("id") or ""), finish=False):
+                continue
+            current = self.engine.get(str(task.get("id") or "")) or {}
+            if current.get("status") == "cancelled":
+                cancelled += 1
+            else:
+                requested += 1
+        return {"cancelled": cancelled, "cancellation_requested": requested}

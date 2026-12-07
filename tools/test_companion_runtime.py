@@ -50,9 +50,10 @@ class CompanionRuntimeTests(unittest.TestCase):
     def test_enabled_runtime_is_loopback_only_owner_manageable_and_closes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            engine = self._engine(root)
             runtime = start_companion_runtime(
                 enabled=True, data_root=root, host="127.0.0.1", port=0,
-                task_engine=self._engine(root), secret_store=_SecretStore(),
+                task_engine=engine, secret_store=_SecretStore(),
             )
             self.assertEqual(runtime.server.address[0], "127.0.0.1")
             invitation = runtime.create_invitation()
@@ -78,12 +79,23 @@ class CompanionRuntimeTests(unittest.TestCase):
             self.assertEqual(devices[0]["scopes"], ["assistant"])
             self.assertNotIn("token_sha256", devices[0])
             self.assertNotIn("public_key", devices[0])
+            runtime.task_adapter.submit(
+                pending["device_id"], "runtime-assistant-0001", "Research a public topic")
             self.assertTrue(runtime.grant_development(pending["device_id"]))
             self.assertIn("development", runtime.devices()[0]["scopes"])
             self.assertTrue(runtime.revoke_development(pending["device_id"]))
             self.assertNotIn("development", runtime.devices()[0]["scopes"])
+            # Removing only the development scope must not cancel independent
+            # assistant/research work owned by the same still-paired device.
+            self.assertEqual(runtime.task_adapter.get(
+                pending["device_id"], "runtime-assistant-0001")["state"], "queued")
             self.assertTrue(runtime.revoke_device(pending["device_id"]))
             self.assertTrue(runtime.devices()[0]["revoked"])
+            self.assertEqual(runtime.task_adapter.get(
+                pending["device_id"], "runtime-assistant-0001")["state"], "cancelled")
+            engine._dispatch()
+            self.assertEqual(runtime.task_adapter.get(
+                pending["device_id"], "runtime-assistant-0001")["state"], "cancelled")
 
             host, port = runtime.server.address
             runtime.close()

@@ -41,13 +41,22 @@ class CompanionRuntime:
     def revoke_device(self, device_id: str) -> bool:
         revoked = self.authority.revoke(device_id)
         if revoked:
-            self.development_adapter.revoke_device_jobs(device_id)
+            # A device-wide revoke removes every authority path. Cancel both
+            # assistant/research tasks and explicitly granted development jobs.
+            # Keep the existing development-job cancellation even if the task
+            # engine reports a separate failure; do not silently claim a clean
+            # revoke if either worker pool could not be signalled.
+            try:
+                self.task_adapter.revoke_device_tasks(device_id)
+            finally:
+                self.development_adapter.revoke_device_jobs(device_id)
         return revoked
 
     def grant_development(self, device_id: str) -> bool:
         return self.authority.grant_scope(device_id, "development")
 
     def revoke_development(self, device_id: str) -> bool:
+        """Revoke only the elevated scope; assistant/research tasks remain valid."""
         revoked = self.authority.revoke_scope(device_id, "development")
         if revoked:
             self.development_adapter.revoke_device_jobs(device_id)
