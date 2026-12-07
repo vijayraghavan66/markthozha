@@ -848,11 +848,20 @@ class CloudState:
     # what the cloud learnt that the desk has not
     def add_memory_delta(self, op: str, category: str, key: str, value: str = "",
                          data: dict | None = None) -> None:
+        try:
+            from memory.memory_manager import memory_clear_token
+            clear_token = memory_clear_token()
+        except Exception:
+            clear_token = ""
+
         def fn(doc):
             doc["seq"] += 1
-            doc["items"] = (doc["items"] + [{
+            item = {
                 "seq": doc["seq"], "op": op, "category": category, "key": key, "value": value,
-                "data": data or {}, "updated": datetime.now().strftime("%Y-%m-%d")}])[-500:]
+                "data": data or {}, "updated": datetime.now().strftime("%Y-%m-%d")}
+            if clear_token:
+                item["clear_token"] = clear_token
+            doc["items"] = (doc["items"] + [item])[-500:]
         self._deltas.update(fn)
 
     def memory_deltas_after(self, seq: int) -> tuple:
@@ -2516,6 +2525,7 @@ class Runtime:
     def apply_sync(self, body: dict) -> dict:
         from core import gemini
         from memory.config_manager import _patch_config, get_plugin_config, save_plugin_config
+        from memory.memory_manager import memory_clear_token
 
         s = body.get("settings") or {}
         patch = {k: str(s[k]).strip() for k in ("assistant_name", "user_name", "gemini_api_key")
@@ -2563,44 +2573,85 @@ class Runtime:
         briefing = (self.merge_briefing(s["briefing"]) if isinstance(s.get("briefing"), dict)
                     else normalise_briefing(self.state.brief.read()))
         return {"ok": True, "telegram": tg_out, "memory_seq": self.state.memory_deltas_after(0)[1],
+                "memory_clear_token": memory_clear_token(),
                 "briefing": briefing, "hello": self.hello()}
 
     def _merge_memory(self, desk: dict, acked: int) -> None:
-        """The desk's memory is the base; what the cloud learnt since the desk last
-        acknowledged is laid on top, and the cloud's own watch list is kept."""
-        from memory.memory_manager import load_memory, save_memory
-        merged = dict(desk)
-        cloud_mon = load_memory().get("monitors") or {}
-        # Which topics exist is the desk's list — so a topic removed there stays
-        # removed. How far each topic has been checked is whichever side got
-        # further, so neither announces a headline the other already did.
-        monitors = {}
-        for slug, entry in (desk.get("monitors") or {}).items():
-            entry, mine = dict(entry), cloud_mon.get(slug)
-            if isinstance(mine, dict) and str(mine.get("last_check") or "") > str(entry.get("last_check") or ""):
-                entry["last_check"], entry["last_hash"] = mine.get("last_check", ""), mine.get("last_hash", "")
-            monitors[slug] = entry
-        for d in self.state.memory_deltas_after(acked)[0]:
-            if d["category"] == "monitors":
-                # Changes made from the phone that the desk has not applied yet.
-                if d["op"] == "monitor_add":
-                    monitors.setdefault(d["key"], cloud_mon.get(d["key"]) or {
-                        "topic": d["value"], "added": d["updated"], "last_check": "", "last_hash": ""})
-                elif d["op"] == "monitor_remove":
-                    monitors.pop(d["key"], None)
-                elif d["op"] == "monitor_state" and d["key"] in monitors:
-                    state = d.get("data") or {}
-                    if str(state.get("last_check") or "") >= str(monitors[d["key"]].get("last_check") or ""):
-                        monitors[d["key"]].update(last_check=state.get("last_check", ""),
-                                                  last_hash=state.get("last_hash", ""))
-                continue
-            cat = merged.setdefault(d["category"], {})
-            if d["op"] == "set":
-                cat[d["key"]] = {"value": d["value"], "updated": d["updated"]}
+        """Merge a snapshot only if it has observed the current owner-clear token.
+
+        Older clients do not send this token, so their whole-memory snapshots
+        are ignored after a local clear. Explicit sequenced deltas created after
+        the clear remain supported and are applied to the current local state.
+        """
+        from memory.memory_manager import memory_clear_token, mutate_memory
+        deltas = self.state.memory_deltas_after(acked)[0]
+        allowed_snapshot_fields = set(_CATEGORIES) | {
+            "sessions", "monitors", "_thozha_clear_generation",
+        }
+        snapshot = ({key: value for key, value in desk.items()
+                     if key in allowed_snapshot_fields}
+                    if isinstance(desk, dict) else {})
+        for category in _CATEGORIES:
+            if not isinstance(snapshot.get(category), dict):
+                snapshot[category] = {}
+        if not isinstance(snapshot.get("sessions"), list):
+            snapshot["sessions"] = []
+        if not isinstance(snapshot.get("monitors"), dict):
+            snapshot["monitors"] = {}
+        if not isinstance(snapshot.get("_thozha_clear_generation"), str):
+            snapshot["_thozha_clear_generation"] = ""
+
+        def apply(memory):
+            current_token = memory_clear_token(memory)
+            snapshot_token = snapshot["_thozha_clear_generation"][:128]
+            snapshot_allowed = not current_token or snapshot_token == current_token
+            if snapshot_allowed:
+                merged = json.loads(json.dumps(snapshot))
             else:
-                cat.pop(d["key"], None)
-        merged["monitors"] = monitors
-        save_memory(merged)
+                # Fail closed: legacy/stale snapshots must not resurrect erased
+                # facts. Keep only explicit post-clear deltas below.
+                merged = json.loads(json.dumps(memory))
+            cloud_mon = memory.get("monitors")
+            cloud_mon = cloud_mon if isinstance(cloud_mon, dict) else {}
+            # A pre-clear delta lacks the current token and is stale as well.
+            current_deltas = [d for d in deltas
+                              if not current_token or d.get("clear_token") == current_token]
+            monitors = {}
+            for slug, entry in (merged.get("monitors") or {}).items():
+                entry = dict(entry) if isinstance(entry, dict) else {}
+                mine = cloud_mon.get(slug)
+                if isinstance(mine, dict) and str(mine.get("last_check") or "") > str(entry.get("last_check") or ""):
+                    entry["last_check"], entry["last_hash"] = mine.get("last_check", ""), mine.get("last_hash", "")
+                monitors[slug] = entry
+            for d in current_deltas:
+                if d["category"] == "monitors":
+                    if d["op"] == "monitor_add":
+                        monitors.setdefault(d["key"], cloud_mon.get(d["key"]) or {
+                            "topic": d["value"], "added": d["updated"], "last_check": "", "last_hash": ""})
+                    elif d["op"] == "monitor_remove":
+                        monitors.pop(d["key"], None)
+                    elif d["op"] == "monitor_state" and d["key"] in monitors:
+                        state = d.get("data") or {}
+                        if str(state.get("last_check") or "") >= str(monitors[d["key"]].get("last_check") or ""):
+                            monitors[d["key"]].update(last_check=state.get("last_check", ""),
+                                                      last_hash=state.get("last_hash", ""))
+                    continue
+                category = str(d.get("category") or "")
+                if category not in _CATEGORIES:
+                    continue
+                cat = merged.get(category)
+                if not isinstance(cat, dict):
+                    cat = {}
+                    merged[category] = cat
+                if d["op"] == "set":
+                    cat[d["key"]] = {"value": d["value"], "updated": d["updated"]}
+                else:
+                    cat.pop(d["key"], None)
+            merged["monitors"] = monitors
+            memory.clear()
+            memory.update(merged)
+
+        mutate_memory(apply)
 
     def _restart_telegram(self) -> None:
         self.telegram.stop(wait=40)

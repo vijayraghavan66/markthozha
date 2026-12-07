@@ -385,7 +385,10 @@ class ReviewedMemoryTests(unittest.TestCase):
         self.assertFalse(updater.is_alive())
         self.assertFalse(clearer.is_alive())
         self.assertTrue(clear_done.is_set())
-        self.assertEqual(memory_manager.load_memory(), memory_manager._empty_memory())
+        cleared = memory_manager.load_memory()
+        self.assertTrue(memory_manager.memory_clear_token(cleared))
+        self.assertTrue(all(not cleared.get(category) for category in (
+            "identity", "preferences", "projects", "relationships", "wishes", "notes", "monitors")))
 
 
 if __name__ == "__main__":

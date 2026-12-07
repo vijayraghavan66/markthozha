@@ -1,5 +1,6 @@
 import json
 import re
+import secrets
 import unicodedata
 from datetime import datetime
 from threading import RLock
@@ -108,6 +109,7 @@ def load_memory() -> dict:
                 for key in base:
                     if key not in data:
                         data[key] = {}
+                data.setdefault("_thozha_clear_generation", "")
                 return data
             return _empty_memory()
         except Exception as e:
@@ -228,6 +230,8 @@ def update_memory(memory_update: dict) -> dict:
     def apply(memory):
         nonlocal changed
         updates = dict(memory_update)
+        # This is sync metadata owned by the host, never a model/user fact.
+        updates.pop("_thozha_clear_generation", None)
         # Monitored topics are a replaceable collection (deleting a topic must
         # remove it), unlike ordinary fact categories which merge by key.
         monitors = updates.get("monitors")
@@ -599,7 +603,10 @@ def import_memory_json(payload, *, merge: bool = True) -> int:
         })
 
     with _lock:
-        current = load_memory() if merge else _empty_memory()
+        existing = load_memory()
+        current = existing if merge else _empty_memory()
+        if not merge:
+            current["_thozha_clear_generation"] = memory_clear_token(existing)
         added = 0
         for category, items in validated.items():
             current.setdefault(category, {})
@@ -626,8 +633,18 @@ def clear_memory() -> int:
         memory = load_memory()
         count = sum(len(v) for k, v in memory.items() if isinstance(v, dict))
         count += len(memory.get("sessions", [])) if isinstance(memory.get("sessions"), list) else 0
-        save_memory(_empty_memory())
+        empty = _empty_memory()
+        empty["_thozha_clear_generation"] = secrets.token_urlsafe(18)
+        save_memory(empty)
         return count
+
+
+def memory_clear_token(memory: dict | None = None) -> str:
+    """Opaque owner-clear generation used to reject stale remote snapshots."""
+    if memory is None:
+        memory = load_memory()
+    value = memory.get("_thozha_clear_generation", "") if isinstance(memory, dict) else ""
+    return value if isinstance(value, str) else ""
 
 
 # ── Session memory ─────────────────────────────────────────────────────────────
