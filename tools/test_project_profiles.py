@@ -8,10 +8,12 @@ from core.project_profiles import PROFILES, describe_profiles
 
 
 class ProjectProfileTests(unittest.TestCase):
-    def test_static_web_is_previewable_but_interactions_are_unverified(self):
+    def test_static_web_profile_reports_browser_smoke_coverage_and_limits(self):
         profile = next(row for row in PROFILES if row["id"] == "static_web")
-        self.assertEqual(profile["state"], "previewable")
-        self.assertIn("automated browser interactions", profile["not_verified"])
+        self.assertEqual(profile["state"], "browser_smoke_supported")
+        self.assertIn("headless Chromium smoke checks", " ".join(profile["verified_steps"]))
+        self.assertIn("full WCAG audit", " ".join(profile["not_verified"]))
+        self.assertIn("no OS-level network sandbox", profile["limits"])
 
     def test_android_and_full_stack_are_not_advertised_as_verified_builds(self):
         profile = next(row for row in PROFILES if row["id"] == "generic_source_draft")
@@ -19,12 +21,13 @@ class ProjectProfileTests(unittest.TestCase):
         self.assertIn("android", profile["languages"])
         self.assertIn("Do not advertise", profile["limits"])
 
-    def test_react_profile_is_built_but_not_browser_verified(self):
+    def test_react_profile_is_built_with_optional_headless_browser_smoke(self):
         profile = next(row for row in PROFILES if row["id"] == "react_vite_build")
-        self.assertEqual(profile["state"], "sandbox_build_on_macos")
+        self.assertEqual(profile["state"], "sandbox_build_with_browser_smoke_when_available")
         self.assertIn("offline npm ci", " ".join(profile["verified_steps"]))
-        self.assertIn("browser runtime behavior", profile["not_verified"])
-        self.assertIn("marked built, not browser-verified", profile["limits"])
+        self.assertIn("optional headless Chromium", " ".join(profile["verified_steps"]))
+        self.assertIn("full WCAG audit", " ".join(profile["not_verified"]))
+        self.assertIn("marked built", profile["limits"])
 
     def test_dev_agent_profiles_mode_returns_the_same_status_matrix(self):
         self.assertEqual(dev_agent({"mode": "profiles"}), describe_profiles())

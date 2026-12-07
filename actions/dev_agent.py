@@ -389,6 +389,32 @@ def _start_static_preview(project_dir: Path, player=None) -> str:
     return info.url
 
 
+def _verify_browser_artifact(site_dir: Path, player=None) -> dict:
+    """Run independent, bounded browser smoke checks against a static export."""
+    try:
+        from core.browser_acceptance import verify_static_site
+        result = verify_static_site(
+            site_dir, timeout_seconds=45,
+            cancel_event=_JOB_CANCEL_EVENT,
+        )
+        detail = {
+            "status": result.status,
+            "passed": result.passed,
+            "summary": result.summary,
+            "report_path": result.report_path,
+            "screenshots": list(result.screenshots),
+            "checks": result.checks,
+        }
+        _log(player, ("Browser smoke acceptance passed in an isolated headless context."
+                      if result.passed else f"Browser smoke acceptance {result.status}: {result.summary}"))
+        return detail
+    except Exception as exc:
+        detail = {"status": "unavailable", "passed": False,
+                  "summary": f"Browser acceptance could not run ({type(exc).__name__})."}
+        _log(player, detail["summary"])
+        return detail
+
+
 def _preferred_preview_dir(project_dir: Path) -> Path:
     """Prefer the latest verified build artifact when a project has one."""
     project_dir = Path(project_dir)
@@ -513,11 +539,20 @@ def _build_project_with_codex(description: str, project_name: str, timeout: int,
                 claim = " TypeScript type-check passed; no application build or runtime test was performed."
             elif verify_profile == "react_vite_build":
                 artifact_dir = str(detail.get("artifact_dir") or "")
-                preview_url = (_start_static_preview(project_dir / artifact_dir, player)
-                               if artifact_dir else "")
+                site_dir = project_dir / artifact_dir if artifact_dir else Path()
+                browser = (_verify_browser_artifact(site_dir, player)
+                           if artifact_dir and (site_dir / "index.html").is_file() else
+                           {"status": "unavailable", "passed": False,
+                            "summary": "The verified build artifact has no index.html."})
+                detail["browser_acceptance"] = browser
+                _update(verification=detail)
+                preview_url = (_start_static_preview(site_dir, player)
+                               if artifact_dir and browser["status"] != "cancelled" else "")
                 claim = (f" The pinned offline React/Vite production build and TypeScript check passed "
                          f"in {detail['elapsed_seconds']:.1f}s in the network-disabled Codex sandbox. "
-                         "The built output is available locally; browser behavior remains unverified.")
+                         + ("Headless browser smoke acceptance also passed; "
+                            if browser["passed"] else
+                            f"Browser behavior remains unverified ({browser['summary']}). "))
             else:
                 preview_url = _start_static_preview(project_dir, player)
                 claim = (f" Independent {check_label} passed in {detail['elapsed_seconds']:.1f}s "
@@ -548,9 +583,25 @@ def _build_project_with_codex(description: str, project_name: str, timeout: int,
         _update("unverified", summary="TypeScript source was written; a tsconfig.json is required for a no-emit compiler check.")
         return created_note + " TypeScript source remains unverified; React builds are not supported without controlled dependencies."
     if preview_url:
-        _update("preview ready", summary="Static preview is running; browser interaction acceptance is still pending.")
-        return (created_note + " Static preview is running; browser behavior has not been independently verified." +
-                preview_note)
+        browser = _verify_browser_artifact(project_dir, player)
+        if browser["status"] == "cancelled":
+            _update("cancelled", verification={"browser_acceptance": browser},
+                    summary="Browser acceptance was cancelled; preview is available but unverified.")
+            return (created_note + " Browser acceptance was cancelled; the static preview is available but unverified." +
+                    preview_note)
+        if browser["passed"]:
+            _update("verified", verification={"browser_acceptance": browser},
+                    summary="Static browser smoke acceptance passed; full accessibility and external APIs were not tested.")
+            shots = ", ".join(browser.get("screenshots", []))
+            evidence = f" Browser screenshots: {shots}." if shots else ""
+            report = f" Browser report: {browser['report_path']}." if browser.get("report_path") else ""
+            return (created_note + " Static preview is running. Headless browser smoke acceptance passed "
+                    "for page loading, same-origin links, safe button/form behavior, basic labels, and mobile overflow." +
+                    report + evidence + preview_note)
+        _update("preview ready", verification={"browser_acceptance": browser},
+                summary="Static preview is running; browser acceptance did not pass or was unavailable.")
+        return (created_note + " Static preview is running; browser behavior remains unverified: " +
+                browser["summary"] + preview_note)
     _update("unverified", summary="Source files were written; no executable acceptance profile applies.")
     return created_note + " No executable acceptance profile applies, so the project remains unverified."
 

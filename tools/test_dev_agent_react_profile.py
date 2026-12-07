@@ -56,6 +56,9 @@ class DevAgentReactProfileTests(unittest.TestCase):
                  patch("memory.config_manager.get_provider_config", return_value={"model": "gpt-6-luna"}), \
                  patch("core.codex_workspace.build_project", side_effect=build), \
                  patch("core.codex_verifier.verify_candidate", side_effect=verify), \
+                 patch.object(dev_agent, "_verify_browser_artifact", return_value={
+                     "status": "unavailable", "passed": False,
+                     "summary": "Playwright is not installed; browser behavior remains unverified."}) as browser_check, \
                  patch.object(dev_agent, "_start_static_preview", return_value="http://127.0.0.1:1234/") as preview:
                 result = dev_agent._build_project_with_codex("Build a React portfolio", "portfolio", 60)
 
@@ -64,7 +67,47 @@ class DevAgentReactProfileTests(unittest.TestCase):
             self.assertIn("built", statuses)
             self.assertIn("browser behavior remains unverified", result)
             self.assertIn(f"Build artifacts: {artifact_dir}", result)
+            browser_check.assert_called_once_with(project / artifact_dir, None)
             self.assertEqual(preview.call_args.args[0], project / artifact_dir)
+
+    def test_static_website_is_marked_verified_only_after_browser_smoke_pass(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "projects"
+            project = root / "site"
+
+            def build(candidate, *_args, **_kwargs):
+                candidate.mkdir(parents=True, exist_ok=True)
+                (candidate / "index.html").write_text("<h1>Portfolio</h1>", encoding="utf-8")
+                return WorkspaceResult(files=("index.html",), elapsed_seconds=0.1)
+
+            statuses = []
+            updates = []
+            browser_result = {
+                "status": "passed", "passed": True,
+                "summary": "Browser smoke acceptance passed.",
+                "report_path": str(root / ".thozha-browser-acceptance/site/report.json"),
+                "screenshots": [str(root / ".thozha-browser-acceptance/site/mobile.png")],
+            }
+
+            def update(status=None, **kwargs):
+                updates.append(kwargs)
+                if status:
+                    statuses.append(status)
+
+            with patch.object(dev_agent, "PROJECTS_DIR", root), \
+                 patch.object(dev_agent, "_coding_provider", return_value="codex_cli@gpt"), \
+                 patch.object(dev_agent, "_update", side_effect=update), \
+                 patch("core.codex_workspace.build_project", side_effect=build), \
+                 patch.object(dev_agent, "_start_static_preview", return_value="http://127.0.0.1:4321/"), \
+                 patch.object(dev_agent, "_verify_browser_artifact", return_value=browser_result) as browser_check:
+                result = dev_agent._build_project_with_codex("Build a portfolio", "site", 60)
+
+            browser_check.assert_called_once_with(project, None)
+            self.assertIn("verified", statuses)
+            self.assertIn("Headless browser smoke acceptance passed", result)
+            self.assertIn("mobile.png", result)
+            self.assertTrue(any(row.get("verification", {}).get("browser_acceptance", {}).get("passed")
+                                for row in updates))
 
     def test_preview_selection_prefers_latest_verified_build(self):
         with tempfile.TemporaryDirectory() as temp:

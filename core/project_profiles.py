@@ -6,31 +6,37 @@ PROFILES = (
     {
         "id": "react_vite_build",
         "label": "React + TypeScript production build",
-        "state": "sandbox_build_on_macos",
+        "state": "sandbox_build_with_browser_smoke_when_available",
         "languages": ("react", "typescript", "tsx", "html", "css", "javascript"),
         "verified_steps": (
             "write files", "offline npm ci from the checked-in 56-package lockfile with lifecycle scripts disabled",
             "fixed Vite production build and TypeScript no-emit check in a fresh network-disabled Codex sandbox",
             "zero exit status recorded from the exact verifier command", "candidate source hash unchanged",
-            "built dist copied to a project-local artifact directory with a verified output hash"),
+            "built dist copied to a project-local artifact directory with a verified output hash",
+            "optional headless Chromium smoke acceptance when Playwright and its browser are available"),
         "not_verified": (
-            "browser runtime behavior", "responsive screenshots", "external APIs",
+            "full WCAG audit and cross-browser compatibility", "external API behavior and persistence",
             "packages outside the pinned React/Vite toolchain", "hard memory cap"),
         "limits": (
             "Requires Node.js 20.19+ or 22.12+, the exact pinned packages already present in the local npm cache, "
             "index.html, src/main.tsx and TSX source. The verifier never reads candidate package scripts or "
             "dependencies, never runs candidate install scripts, and never accesses the network. Vite and "
             "TypeScript run from a fixed trusted command in the Codex workspace-only sandbox. A successful "
-            "build is marked built, not browser-verified."),
+            "build is marked built. If the installed Playwright browser starts, a separate headless smoke "
+            "pass checks local links, basic interactions, form handlers, labels, and two viewport widths; "
+            "external network requests are intercepted. It does not replace full accessibility or browser QA."),
     },
     {
         "id": "static_web",
         "label": "Static website",
-        "state": "previewable",
+        "state": "browser_smoke_supported",
         "languages": ("html", "css", "javascript"),
-        "verified_steps": ("write files", "HTML/JSON syntax checks", "loopback static preview"),
-        "not_verified": ("automated browser interactions", "responsive screenshots", "external APIs"),
-        "limits": "No package installation, server-side execution, or publishing.",
+        "verified_steps": ("write files", "HTML/JSON syntax checks", "loopback static preview",
+                           "headless Chromium smoke checks when Playwright and its browser are available"),
+        "not_verified": ("full WCAG audit", "cross-browser compatibility", "external APIs and persistence"),
+        "limits": ("No package installation, server-side execution, or publishing. Browser checks use a fresh "
+                   "headless context and read-only loopback server; external HTTP/WebSocket requests are "
+                   "intercepted, but no OS-level network sandbox is applied."),
     },
     {
         "id": "python_source",
