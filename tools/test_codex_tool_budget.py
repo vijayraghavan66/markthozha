@@ -65,6 +65,14 @@ class CodexToolBudgetTests(unittest.TestCase):
         self.assertIn("Text-only describes your conversation modality", prompt)
         self.assertIn("Do not claim you cannot use a Mark function", prompt)
         self.assertIn("computer_control", prompt)
+        self.assertIn("localhost preview URLs", prompt)
+
+    def test_router_keeps_gemini_conversational_and_uses_specialized_codex_tools(self):
+        prompt = Path("core/prompt.txt").read_text(encoding="utf-8")
+        self.assertIn("Gemini Live remains the fast", prompt)
+        self.assertIn("action='computer_use'", prompt)
+        self.assertIn("call dev_agent", prompt)
+        self.assertIn("researcher, coder and verifier", prompt)
 
 
 if __name__ == "__main__":
