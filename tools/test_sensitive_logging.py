@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import unittest
+from types import SimpleNamespace
 
-from main import _tool_log_summary, _tool_result_log_summary
+from main import JarvisLive, _tool_log_summary, _tool_result_log_summary
 
 
 class SensitiveLoggingTests(unittest.TestCase):
@@ -30,6 +31,19 @@ class SensitiveLoggingTests(unittest.TestCase):
             "background_tasks", 'status=done action=background_tasks result="private task text"')
         self.assertIn("status=done", summary)
         self.assertNotIn("private task text", summary)
+
+    def test_error_log_and_reply_do_not_repeat_exception_content(self):
+        secret = "private-token-like-error-detail"
+        live = JarvisLive.__new__(JarvisLive)
+        logs = []
+        speech = []
+        live.ui = SimpleNamespace(write_log=logs.append)
+        live.speak = speech.append
+        live.speak_error("fetch_page", RuntimeError(secret))
+        self.assertEqual(len(logs), 1)
+        self.assertNotIn(secret, logs[0])
+        self.assertNotIn(secret, speech[0])
+        self.assertIn("details redacted", logs[0])
 
 
 if __name__ == "__main__":
