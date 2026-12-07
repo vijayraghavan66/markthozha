@@ -106,5 +106,9 @@ def _notify(event: str, task: dict | None, text: str) -> None:
                   f"sentence, in their language. Do not call any tool for this.")
     elif event == "waiting":
         _call("write_log", f"SYS: Background task waiting for a model (quota) — {title}")
+    elif event == "waiting_children":
+        _call("write_log", f"SYS: Specialist work assigned for — {title}")
+    elif event == "children_done":
+        _call("write_log", f"SYS: Specialist work finished; resuming — {title}")
     elif event == "cancelled":
         _call("write_log", f"SYS: Background task cancelled — {title}")

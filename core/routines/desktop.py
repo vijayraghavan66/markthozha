@@ -38,10 +38,13 @@ def routines_path() -> Path:
 
 
 def seed_defaults(engine, brief_enabled: bool) -> None:
-    """Create the built-in routines once, from the settings the app had."""
+    """Create defaults and keep the opening briefing aligned with its switch."""
+    briefing = engine.find_builtin("briefing")
+    if briefing is not None and bool(briefing.get("enabled")) != bool(brief_enabled):
+        engine.update(briefing["id"], enabled=bool(brief_enabled))
     if engine.seeded:
         return
-    if engine.find_builtin("briefing") is None:
+    if briefing is None:
         engine.add(name="Opening briefing", kind="builtin", builtin="briefing",
                    trigger={"type": "startup"}, system=True, enabled=bool(brief_enabled),
                    options={"news": True, "news_topic": "top world news today", "extra": ""})

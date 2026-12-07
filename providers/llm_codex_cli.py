@@ -304,7 +304,8 @@ PROVIDER = {
     "id": "codex_cli",
     "kind": "llm",
     "label": "Codex CLI",
-    "hint": "uses your existing signed-in Codex CLI; no API key stored",
+    "hint": ("uses your signed-in Codex CLI; no API key stored. Prompts and "
+             "transcripts are sent to the Codex service through your account"),
     "requires": (),
     "install": "Install and sign in with Codex CLI",
     "needs": (

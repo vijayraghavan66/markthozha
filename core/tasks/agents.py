@@ -46,6 +46,7 @@ class AgentProfile:
     instructions: str = ""
     file: str = ""
     mode: str = ""
+    delegate_roles: list[str] = field(default_factory=list)
 
 
 # Used only when agents/ is missing or holds nothing valid, so a broken install
@@ -95,7 +96,9 @@ def parse(text: str, file: str = "") -> AgentProfile:
     return AgentProfile(name=name, title=meta.get("title") or name.title(),
                         description=meta.get("description", ""), tools=tools,
                         minutes=_int("minutes", 10, 1, 720), rounds=_int("rounds", 40, 1, 1000),
-                        instructions=body, file=file, mode="" if mode == "agent" else mode)
+                        instructions=body, file=file, mode="" if mode == "agent" else mode,
+                        delegate_roles=[r.lower() for r in re.split(
+                            r"[,\s]+", meta.get("delegate_roles", "")) if r.strip()])
 
 
 def load(dirs, log=print) -> dict[str, AgentProfile]:

@@ -163,6 +163,7 @@ class PipelineEngine:
         # on, so push-to-talk keeps behaving exactly as it does today.
         self.auto_turn = False
         self._on_turn_end = None          # set by main.py: what to do on a flush
+        self.fast_workflow_handler = None # exact-match owner-reviewed native actions
         self._vad_floor = _VAD_ABSOLUTE_MIN
         self._vad_speech_ms = 0.0
         self._vad_quiet_ms = 0.0
@@ -258,6 +259,33 @@ class PipelineEngine:
         self._mic_bytes += len(data)
         if self.auto_turn:
             await self._watch_for_turn_end(data)
+
+    async def _fast_workflow_reply(self, text: str) -> str | None:
+        handler = self.fast_workflow_handler
+        if not callable(handler):
+            return None
+        try:
+            return await handler(text)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self._log(f"SYS: reviewed workflow could not run ({type(exc).__name__}).")
+            return None
+
+    async def handle_fast_workflow_text(self, text: str) -> bool:
+        """Run an exact reviewed trigger before asking the language model."""
+        text = str(text or "").strip()
+        if not text:
+            return False
+        reply = await self._fast_workflow_reply(text)
+        if reply is None:
+            return False
+        self._history.extend(({"role": "user", "content": text},
+                              {"role": "assistant", "content": reply}))
+        await self._emit(Msg.said(reply))
+        await self._speak(reply)
+        await self._emit(Msg.turn_end())
+        return True
 
     async def _watch_for_turn_end(self, frame: bytes) -> None:
         """Decide from the audio whether the user has finished speaking."""
@@ -773,6 +801,15 @@ class PipelineEngine:
             return ""
         self._timing["stt"] = time.monotonic() - t0
         if text:
+            reply = await self._fast_workflow_reply(text)
+            if reply is not None:
+                self._history.extend(({"role": "user", "content": text},
+                                      {"role": "assistant", "content": reply}))
+                await self._emit(Msg.heard(text))
+                await self._emit(Msg.said(reply))
+                await self._speak(reply)
+                await self._emit(Msg.turn_end())
+                return text
             # THIS is what the user said, and the only thing that should reach
             # the activity log as "You:". Emitted here rather than in
             # `send_client_content`, which is also how the app injects system

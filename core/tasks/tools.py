@@ -27,9 +27,9 @@ from pathlib import Path
 
 from core import outcome
 
-_WEB = {"web_search", "search_web", "fetch_page"}
-KNOWN = ("search_web", "web_search", "fetch_page", "notes", "write_file", "file_processor",
-         "recall_memory")
+_WEB = {"web_search", "search_web", "fetch_page", "repo_research"}
+KNOWN = ("search_web", "web_search", "fetch_page", "repo_research", "notes", "write_file", "file_processor",
+         "recall_memory", "delegate_task", "delegation_status")
 _MAX_WRITE = 2_000_000
 
 _DECLS = {
@@ -81,24 +81,66 @@ _DECLS = {
         "description": "Look up a stored fact about the user. Empty query lists all.",
         "parameters": {"type": "OBJECT", "properties": {"query": {"type": "STRING"}}},
     },
+    "delegate_task": {
+        "name": "delegate_task",
+        "description": ("Assign one independent, bounded subtask to a named specialist. The child "
+                        "runs as a separate durable task with its own role, progress and result. "
+                        "Only roles listed in the available role enum may be selected. Use this "
+                        "for complex work that benefits from an independent contribution, not "
+                        "simple questions. Child tasks cannot delegate again."),
+        "parameters": {"type": "OBJECT", "properties": {
+            "agent": {"type": "STRING"},
+            "task": {"type": "STRING", "description": "A focused, self-contained subtask"},
+            "files": {"type": "ARRAY", "items": {"type": "STRING"},
+                      "description": "Optional relative input paths from this task's workspace"}},
+            "required": ["agent", "task"]},
+    },
+    "delegation_status": {
+        "name": "delegation_status",
+        "description": ("Read actual status, recent events, result and copied artifacts for the "
+                        "child tasks you delegated. Pass task_ids returned by delegate_task; "
+                        "omit task_ids to inspect all children."),
+        "parameters": {"type": "OBJECT", "properties": {
+            "task_ids": {"type": "ARRAY", "items": {"type": "STRING"}}}},
+    },
 }
 
 
 def _inside(root: Path, rel: str) -> Path:
     root = root.resolve()
     given = Path(str(rel or ""))
-    target = (given if given.is_absolute() else root / given).resolve()
+    lexical = given if given.is_absolute() else root / given
+    try:
+        relative = lexical.absolute().relative_to(root)
+        cursor = root
+        for part in relative.parts:
+            cursor = cursor / part
+            if cursor.is_symlink():
+                raise PermissionError("symbolic links are not allowed in task inputs")
+    except ValueError:
+        # The resolved containment check below gives the consistent escape error.
+        pass
+    target = lexical.resolve()
     if target != root and root not in target.parents:
         raise PermissionError("that path is outside this task's folder")
     return target
 
 
 class TaskTools:
-    def __init__(self, workdir: Path, wanted, log=print):
+    def __init__(self, workdir: Path, wanted, log=print, *, delegate_roles=(),
+                 delegate_fn=None, delegation_status_fn=None):
         self.workdir = Path(workdir)
         self.workdir.mkdir(parents=True, exist_ok=True)
         self._log = log
         names = [n for n in dict.fromkeys(wanted) if n in KNOWN]
+        self.delegate_roles = tuple(r for r in dict.fromkeys(delegate_roles)
+                                    if isinstance(r, str) and r)
+        self._delegate = delegate_fn
+        self._delegation_status = delegation_status_fn
+        if not self._delegate:
+            names = [n for n in names if n != "delegate_task"]
+        if not self._delegation_status:
+            names = [n for n in names if n != "delegation_status"]
         dropped = [n for n in wanted if n not in KNOWN]
         if dropped:
             log(f"[Tasks] not available to background agents: {', '.join(dropped)}")
@@ -127,7 +169,15 @@ class TaskTools:
         out = []
         for name in self.names:
             if name in _DECLS:
-                out.append(dict(_DECLS[name]))
+                decl = dict(_DECLS[name])
+                if name == "delegate_task":
+                    if not self.delegate_roles:
+                        continue
+                    decl["parameters"] = dict(decl["parameters"])
+                    decl["parameters"]["properties"] = dict(decl["parameters"]["properties"])
+                    decl["parameters"]["properties"]["agent"] = {
+                        "type": "STRING", "enum": list(self.delegate_roles)}
+                out.append(decl)
                 continue
             try:
                 tool = self._action(name)
@@ -161,6 +211,36 @@ class TaskTools:
             if name == "recall_memory":
                 from memory.memory_manager import search_memory
                 return search_memory(str(args.get("query") or ""), limit=8)
+            if name == "delegate_task":
+                if not self._delegate:
+                    return outcome.failed(name, "delegation is unavailable for this task")
+                role = str(args.get("agent") or "").strip().lower()
+                if role not in self.delegate_roles:
+                    return outcome.failed(name, "that specialist role is not enabled for this task")
+                subtask = " ".join(str(args.get("task") or "").split())
+                if not subtask:
+                    return outcome.failed(name, "task must describe a focused subtask")
+                paths = args.get("files") or []
+                if not isinstance(paths, list) or len(paths) > 3:
+                    return outcome.failed(name, "files must contain at most three relative paths")
+                copied = []
+                for rel in paths:
+                    try:
+                        path = _inside(self.workdir, str(rel))
+                    except PermissionError:
+                        return outcome.failed(name, "an input path is outside this task's folder")
+                    if not path.is_file() or path.is_symlink():
+                        return outcome.failed(name, f"input is not a regular file: {rel}")
+                    copied.append(str(path))
+                return str(self._delegate(role, subtask, copied,
+                                          str(args.get("_task_call_id") or "")))
+            if name == "delegation_status":
+                if not self._delegation_status:
+                    return outcome.failed(name, "delegation status is unavailable for this task")
+                ids = args.get("task_ids") or []
+                if not isinstance(ids, list) or len(ids) > 8:
+                    return outcome.failed(name, "task_ids must contain at most eight child IDs")
+                return str(self._delegation_status([str(i) for i in ids]))
             from core.action_loader import _call_handler
             if name == "file_processor":
                 if str(args.get("action") or "").lower() in ("run", "test"):

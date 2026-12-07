@@ -124,6 +124,7 @@ def _media_url(source: str) -> QUrl:
 class MainWindow(QMainWindow):
     _log_sig        = pyqtSignal(str)
     _state_sig      = pyqtSignal(str)
+    _mic_availability_sig = pyqtSignal(bool, str)
     _content_sig    = pyqtSignal(str, str)   # (title, text) — thread-safe content display
     _codejob_sig    = pyqtSignal(object)     # dev_agent job state — live coding panel
     _reconfig_sig   = pyqtSignal()           # trigger setup overlay from any thread
@@ -185,6 +186,8 @@ class MainWindow(QMainWindow):
         self.ptt_hold          = None   # callable: (held: bool) -> None — windowed chord
         self.wake_get_state    = None   # callable: () -> dict {enabled, awake, ready}
         self._muted            = False
+        self._mic_available   = True
+        self._mic_unavailable_note = ""
         self._current_file: str | None = None
         self._remote_overlay: RemoteKeyOverlay | None = None
         self._customize_overlay: CustomizeOverlay | None = None
@@ -441,6 +444,7 @@ class MainWindow(QMainWindow):
         self._log_sig.connect(self._log.append_log)
         self._pointer_sig.connect(self._show_pointer_event)
         self._state_sig.connect(self._apply_state)
+        self._mic_availability_sig.connect(self._set_mic_available)
         self._content_sig.connect(self._show_content)
         self._codejob_sig.connect(self._show_code_job)
         self._reconfig_sig.connect(self._show_setup)
@@ -1369,9 +1373,23 @@ class MainWindow(QMainWindow):
     def _refresh_identity_rows(self) -> None:
         """Engine and voice, read from config — on start and whenever they change."""
         try:
-            from memory.config_manager import get_provider_mode, get_voice
+            from memory.config_manager import (get_pipeline, get_provider_config,
+                                              get_provider_mode, get_voice)
             mode = str(get_provider_mode() or "gemini")
-            engine = "GEMINI LIVE" if mode == "gemini" else f"LOCAL {mode.upper()}"
+            if mode == "gemini":
+                engine = "GEMINI LIVE"
+            else:
+                llm_id = str(get_pipeline().get("llm") or "").strip()
+                provider_id = llm_id.split("@", 1)[0]
+                if provider_id == "codex_cli":
+                    from providers.llm_codex_cli import configured_model
+                    model = (str(get_provider_config(llm_id).get("model") or "").strip()
+                             or configured_model())
+                    engine = "CODEX CLI" + (f" · {model}" if model else "")
+                else:
+                    from providers import registry
+                    provider = registry.get_declaration(provider_id) or {}
+                    engine = f"PIPELINE · {provider.get('label') or provider_id.upper()}"
             voice = str(get_voice() or "--").upper()
         except Exception:
             engine, voice = "GEMINI LIVE", "--"
@@ -1384,7 +1402,10 @@ class MainWindow(QMainWindow):
     def _refresh_status_strip(self) -> None:
         if not hasattr(self, "_status_strip"):
             return
-        mic = ("MIC · MUTED", "MUTED_C") if self._muted else ("MIC · LIVE", "GREEN")
+        if not self._mic_available:
+            mic = ("MIC · UNAVAILABLE", "MUTED_C")
+        else:
+            mic = ("MIC · MUTED", "MUTED_C") if self._muted else ("MIC · LIVE", "GREEN")
         self._status_strip.set_items([
             (f"ENGINE · {getattr(self, '_engine_label', 'GEMINI LIVE')}", "GREEN"),
             mic,
@@ -1734,6 +1755,8 @@ class MainWindow(QMainWindow):
         _btn("⚙  CUSTOMISE ASSISTANT", self._open_customize)
         _btn("🎧  AUDIO DEVICES", self._open_audio_devices)
         _btn("🧠  MEMORY", self._open_memory_panel)
+        _btn("▤  CONVERSATION HISTORY", self._open_history)
+        _btn("⌘  REVIEWED WORKFLOWS", self._open_workflows)
         _btn("🧩  PLUGINS", self._open_plugin_manager)
         _btn("⚙  PLUGIN SETTINGS", self._open_plugin_settings)
         _btn("🔒  UNLOCK PIN", self._set_unlock_pin)
@@ -3203,6 +3226,22 @@ class MainWindow(QMainWindow):
         self._centre_overlay(ov)
         self._memory_overlay = ov
 
+    def _open_history(self):
+        from gui.history_panel import HistoryPanel
+        panel = HistoryPanel(parent=self.centralWidget())
+        self._centre_overlay(panel)
+        panel.finished.connect(panel.deleteLater)
+        panel.show()
+        self._history_panel = panel
+
+    def _open_workflows(self):
+        from gui.workflow_panel import WorkflowPanel
+        panel = WorkflowPanel(parent=self.centralWidget())
+        self._centre_overlay(panel)
+        panel.finished.connect(panel.deleteLater)
+        panel.show()
+        self._workflow_panel = panel
+
     # ── Irreversible-action confirmation ─────────────────────────────────────
 
     def _show_confirm_banner(self, title: str, detail: str):
@@ -3278,6 +3317,9 @@ class MainWindow(QMainWindow):
             self.on_interrupt()
 
     def _toggle_mute(self):
+        if not self._mic_available:
+            self._log.append_log("ERR: Microphone access is unavailable. Check System Settings.")
+            return
         # A deliberate press settles the question: whatever the video did, or is
         # about to do, the user has now said what they want.
         self._video_auto_muted = False
@@ -3298,11 +3340,20 @@ class MainWindow(QMainWindow):
             self._log.append_log("SYS: Microphone active." + (f" {note}" if note else ""))
 
     def _style_mute_btn(self):
-        if self._muted:
+        if not self._mic_available:
+            self._mute_btn.set_look("mic_off", "MIC UNAVAILABLE", "MUTED_C")
+            if self._mic_unavailable_note:
+                self._mute_btn.setToolTip(self._mic_unavailable_note)
+        elif self._muted:
             self._mute_btn.set_look("mic_off", "MIC MUTED", "MUTED_C")
         else:
             self._mute_btn.set_look("mic", "MIC ACTIVE", "GREEN")
         self._refresh_status_strip()
+
+    def _set_mic_available(self, available: bool, note: str = "") -> None:
+        self._mic_available = bool(available)
+        self._mic_unavailable_note = str(note or "")
+        self._style_mute_btn()
 
     def _send(self):
         txt = self._input.text().strip()

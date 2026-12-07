@@ -19,9 +19,9 @@ class _CLI:
 
 
 class CodexCLIComputerUseTests(unittest.TestCase):
-    def _frame(self):
+    def _frame(self, image_data="iVBORw0KGgo="):
         return ScreenFrame(
-            "data:image/png;base64,iVBORw0KGgo=", 640, 360,
+            "data:image/png;base64," + image_data, 640, 360,
             {"left": 0, "top": 0, "width": 640, "height": 360}, 1.0,
         )
 
@@ -73,6 +73,8 @@ class CodexCLIComputerUseTests(unittest.TestCase):
                  *, timeout, cancel_event):
             self.assertTrue(Path(image_path).is_file())
             self.assertTrue(Path(schema_path).is_file())
+            self.assertIn("use a screenshot-coordinate `click` action", _prompt)
+            self.assertIn("verify the result from a fresh screenshot", _prompt)
             calls.append(Path(image_path).read_bytes())
             if len(calls) == 1:
                 return {"done": False, "message": "Click the visible button.", "action": {
@@ -81,9 +83,10 @@ class CodexCLIComputerUseTests(unittest.TestCase):
                 }}
             return {"done": True, "message": "The requested screen changed.", "action": None}
 
+        frames = iter((self._frame(), self._frame("iVBORw0KGgoA")))
         runner = CodexCLIComputerUse(
             cli=_CLI(), invoke_fn=plan,
-            capture_fn=lambda _monitor=None: self._frame(),
+            capture_fn=lambda _monitor=None: next(frames),
             dispatch_fn=lambda action, frame, **kwargs: dispatches.append((action, kwargs)) or "click dispatched",
         )
         result = runner.run("Click the visible button.")
@@ -92,6 +95,45 @@ class CodexCLIComputerUseTests(unittest.TestCase):
         self.assertEqual(len(dispatches), 1)
         self.assertEqual(dispatches[0][0]["type"], "click")
         self.assertEqual(dispatches[0][1]["label"], "Codex CLI computer use")
+
+    def test_stops_before_dispatching_the_same_click_twice(self):
+        dispatches = []
+        calls = []
+
+        def plan(*_args, **_kwargs):
+            calls.append(True)
+            return {"done": False, "message": "Click the 7 key.", "action": {
+                "type": "click", "x": 120, "y": 180, "button": "left",
+            }}
+
+        frames = iter((self._frame(), self._frame("iVBORw0KGgoA")))
+        runner = CodexCLIComputerUse(
+            cli=_CLI(), invoke_fn=plan, capture_fn=lambda *_a: next(frames),
+            dispatch_fn=lambda action, *_a, **_k: dispatches.append(action) or "click dispatched",
+        )
+        with self.assertRaisesRegex(Exception, "same screen click twice"):
+            runner.run("Click 7, then clear the display")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(dispatches), 1)
+
+    def test_stops_when_a_fresh_capture_shows_no_visible_progress(self):
+        calls = []
+        dispatches = []
+
+        def plan(*_args, **_kwargs):
+            calls.append(True)
+            return {"done": False, "message": "Click the next visible control.", "action": {
+                "type": "click", "x": 120, "y": 180, "button": "left",
+            }}
+
+        runner = CodexCLIComputerUse(
+            cli=_CLI(), invoke_fn=plan, capture_fn=lambda *_a: self._frame(),
+            dispatch_fn=lambda action, *_a, **_k: dispatches.append(action) or "click dispatched",
+        )
+        with self.assertRaisesRegex(Exception, "did not visibly change"):
+            runner.run("Click the next visible control")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(dispatches), 1)
 
     def test_cancellation_stops_before_capture_or_cli(self):
         cancel = threading.Event()
@@ -136,6 +178,25 @@ class CodexCLIComputerUseTests(unittest.TestCase):
         mocked.assert_called_once()
         self.assertTrue(capture["cancelled"])
         self.assertEqual(original_calls, ["interrupt"])
+
+    def test_named_target_app_is_brought_forward_before_screenshot_loop(self):
+        from actions.computer_control import computer_control
+        player = type("Player", (), {})()
+        calls = []
+        player.run_tool = lambda name, params: calls.append((name, params)) or \
+            "status=done action=open_app app=Calculator verified=true"
+
+        def run(goal, *, player, cancel_event):
+            calls.append(("computer_use", {"goal": goal}))
+            return "Codex computer use finished."
+
+        with patch("core.codex_computer_use.run_codex_cli_computer_use", side_effect=run):
+            result = computer_control({
+                "action": "computer_use", "target_app": "Calculator",
+                "text": "Click the 7 key and clear the display"}, player=player)
+        self.assertEqual(result, "Codex computer use finished.")
+        self.assertEqual([name for name, _ in calls], ["open_app", "computer_use"])
+        self.assertEqual(calls[0][1], {"app_name": "Calculator"})
 
 
 if __name__ == "__main__":

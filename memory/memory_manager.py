@@ -1,7 +1,9 @@
 import json
+import os
 import re
+import tempfile
 from datetime import datetime
-from threading import Lock
+from threading import RLock
 from pathlib import Path
 import sys
 
@@ -14,8 +16,44 @@ def get_base_dir() -> Path:
 
 BASE_DIR         = get_base_dir()
 MEMORY_PATH      = BASE_DIR / "memory" / "long_term.json"
-_lock            = Lock()
+_lock            = RLock()
 MAX_VALUE_LENGTH = 380
+_SECRET_PATTERNS = (
+    re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b"),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]{8,}={0,2}"),
+    re.compile(
+        r"(?i)\b(password|passwd|passcode|secret|api[ _-]?key|access[ _-]?token|"
+        r"refresh[ _-]?token|auth[ _-]?token|token|otp|verification[ _-]?code|"
+        r"one[ -]?time[ -]?(?:password|code))\b\s*(?:=|:|\bis\b)\s*"
+        r"(?:\"[^\"]*\"|'[^']*'|[^\s,;]+)"
+    ),
+)
+_SECRET_KEY = re.compile(
+    r"(?i)(?:^|[ _-])(password|passwd|passcode|secret|api[ _-]?key|"
+    r"access[ _-]?token|refresh[ _-]?token|auth[ _-]?token|token|otp|"
+    r"verification[ _-]?code|one[ -]?time[ -]?(?:password|code))(?:$|[ _-])"
+)
+
+
+def _sanitize_tree(value, field: str = ""):
+    if _SECRET_KEY.search(str(field or "")) and isinstance(value, str):
+        return "[credential redacted]"
+    if isinstance(value, str):
+        for pattern in _SECRET_PATTERNS:
+            value = pattern.sub("[credential redacted]", value)
+        return value
+    if isinstance(value, dict):
+        if "value" in value and _SECRET_KEY.search(str(field or "")):
+            clean = dict(value)
+            clean["value"] = "[credential redacted]"
+            return _sanitize_tree(clean)
+        return {key: _sanitize_tree(item, str(key)) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_sanitize_tree(item, field) for item in value]
+    return value
 
 # ── Why there are two very different numbers here ────────────────────────────
 #
@@ -61,6 +99,7 @@ def load_memory() -> dict:
         try:
             data = json.loads(MEMORY_PATH.read_text(encoding="utf-8"))
             if isinstance(data, dict):
+                data = _sanitize_tree(data)
                 base = _empty_memory()
                 for key in base:
                     if key not in data:
@@ -118,17 +157,31 @@ def _trim_to_limit(memory: dict) -> dict:
 def save_memory(memory: dict) -> None:
     if not isinstance(memory, dict):
         return
+    memory = _sanitize_tree(memory)
     memory = _trim_to_limit(memory)
     MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
     with _lock:
-        MEMORY_PATH.write_text(
-            json.dumps(memory, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        fd, tmp_name = tempfile.mkstemp(prefix=".memory-", suffix=".json",
+                                        dir=str(MEMORY_PATH.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                stream.write(json.dumps(memory, indent=2, ensure_ascii=False))
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.chmod(tmp_name, 0o600)
+            os.replace(tmp_name, MEMORY_PATH)
+        finally:
+            try:
+                os.unlink(tmp_name)
+            except FileNotFoundError:
+                pass
 
 
 def _truncate_value(val: str) -> str:
-    if isinstance(val, str) and len(val) > MAX_VALUE_LENGTH:
+    if not isinstance(val, str):
+        return str(val)
+    val = _sanitize_tree(val)
+    if len(val) > MAX_VALUE_LENGTH:
         return val[:MAX_VALUE_LENGTH].rstrip() + "…"
     return val
 
@@ -147,7 +200,9 @@ def _recursive_update(target: dict, updates: dict) -> bool:
             if _recursive_update(target[key], value):
                 changed = True
         else:
-            new_val  = _truncate_value(str(value["value"] if isinstance(value, dict) else value))
+            raw_val = str(value["value"] if isinstance(value, dict) else value)
+            new_val = ("[credential redacted]" if _SECRET_KEY.search(str(key))
+                       else _truncate_value(raw_val))
             entry    = {"value": new_val, "updated": datetime.now().strftime("%Y-%m-%d")}
             existing = target.get(key, {})
             if not isinstance(existing, dict) or existing.get("value") != new_val:
@@ -423,6 +478,124 @@ def forget(key: str, category: str = "notes") -> str:
 forget_memory = forget
 
 
+def edit_memory(key: str, value: str, category: str = "notes") -> str:
+    """Owner-facing edit API; uses the same bounded, dated update path as remember."""
+    valid = {"identity", "preferences", "projects", "relationships", "wishes", "notes"}
+    key = str(key or "").strip()[:120]
+    value = str(value or "").strip()
+    if category not in valid:
+        raise ValueError("unknown memory category")
+    if not key or not value:
+        raise ValueError("memory key and value are required")
+    update_memory({category: {key: {"value": value}}})
+    return f"Updated memory: {category}/{key}"
+
+
+def export_memory_json(destination=None):
+    """Export the local memory store as schema-versioned JSON or a private file."""
+    payload = json.dumps({"schema": 1, "memory": load_memory()},
+                         ensure_ascii=False, indent=2)
+    if destination is None:
+        return payload
+    path = Path(destination)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".memory-export-", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(tmp_name, 0o600)
+        os.replace(tmp_name, path)
+    finally:
+        try:
+            os.unlink(tmp_name)
+        except FileNotFoundError:
+            pass
+    return path
+
+
+def import_memory_json(payload, *, merge: bool = True) -> int:
+    """Validate and import a memory export. No paths or arbitrary keys are read."""
+    raw = payload.encode("utf-8") if isinstance(payload, str) else bytes(payload)
+    if len(raw) > 2 * 1024 * 1024:
+        raise ValueError("memory import exceeds the 2 MiB limit")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("memory import is not valid UTF-8 JSON") from exc
+    if not isinstance(data, dict) or data.get("schema") != 1 or not isinstance(data.get("memory"), dict):
+        raise ValueError("memory import must use schema 1 with a memory object")
+
+    allowed = {"identity", "preferences", "projects", "relationships", "wishes", "notes"}
+    incoming = data["memory"]
+    validated = _empty_memory()
+    for category, items in incoming.items():
+        if category not in allowed:
+            continue
+        if not isinstance(items, dict):
+            raise ValueError(f"memory category '{category}' must be an object")
+        for key, entry in items.items():
+            key = str(key).strip()[:120]
+            if not key or not isinstance(entry, (str, dict)):
+                continue
+            value = entry.get("value", "") if isinstance(entry, dict) else entry
+            if not isinstance(value, str) or not value.strip():
+                continue
+            validated[category][key] = {
+                "value": _sanitize_tree(value.strip(), key) if _SECRET_KEY.search(key)
+                         else _truncate_value(value.strip()),
+                "updated": str(entry.get("updated", ""))[:10] if isinstance(entry, dict) else "",
+            }
+
+    imported_sessions = []
+    sessions = incoming.get("sessions", [])
+    if sessions is not None and not isinstance(sessions, list):
+        raise ValueError("memory session summaries must be a list")
+    for item in (sessions or [])[-_SESSION_MAX:]:
+        if not isinstance(item, dict) or not isinstance(item.get("summary"), str):
+            continue
+        summary = _truncate_value(item["summary"].strip())[:280]
+        if not summary:
+            continue
+        imported_sessions.append({
+            "date": str(item.get("date", ""))[:10],
+            "summary": summary,
+            **({"language": str(item["language"])[:40]}
+               if item.get("language") else {}),
+        })
+
+    with _lock:
+        current = load_memory() if merge else _empty_memory()
+        added = 0
+        for category, items in validated.items():
+            current.setdefault(category, {})
+            for key, entry in items.items():
+                if key not in current[category] or current[category][key] != entry:
+                    current[category][key] = entry
+                    added += 1
+        if imported_sessions:
+            previous = current.get("sessions", []) if merge else []
+            if not isinstance(previous, list):
+                previous = []
+            for item in imported_sessions:
+                if item not in previous:
+                    previous.append(item)
+                    added += 1
+            current["sessions"] = previous[-_SESSION_MAX:]
+        save_memory(current)
+    return added
+
+
+def clear_memory() -> int:
+    """Clear saved facts and session summaries, retaining the same empty schema."""
+    memory = load_memory()
+    count = sum(len(v) for k, v in memory.items() if isinstance(v, dict))
+    count += len(memory.get("sessions", [])) if isinstance(memory.get("sessions"), list) else 0
+    save_memory(_empty_memory())
+    return count
+
+
 # ── Session memory ─────────────────────────────────────────────────────────────
 
 _SESSION_MAX = 3   # safety cap — in practice 0-1 entries after pop
@@ -430,7 +603,7 @@ _SESSION_MAX = 3   # safety cap — in practice 0-1 entries after pop
 
 def save_session_summary(summary: str, language: str = "") -> None:
     """Append a 1-2 sentence session summary to long_term.json['sessions']."""
-    summary = (summary or "").strip()
+    summary = _truncate_value((summary or "").strip())[:280]
     if not summary:
         return
     memory   = load_memory()

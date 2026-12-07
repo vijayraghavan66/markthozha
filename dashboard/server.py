@@ -738,6 +738,7 @@ class DashboardServer:
         # Set by serve() when the port could not be taken, so the UI can say
         # why the QR code leads nowhere instead of showing it regardless.
         self._bind_error: str = ""
+        self._ready_event = threading.Event()
         self._login_html                  = _read("login.html")
         self._app_html                    = _read("app.html")
         self.app                          = self._build_app()
@@ -753,7 +754,7 @@ class DashboardServer:
 
     @staticmethod
     def _ssl_enabled() -> bool:
-        """Is HTTPS switched on? Off unless the user asked for it.
+        """Is HTTPS switched on? Off until the owner opens Remote Control.
 
         WHY THE DEFAULT IS PLAIN HTTP, AFTER A RELEASE THAT MADE TLS MANDATORY
             The certificate has to be self-signed — there is no certificate
@@ -774,9 +775,9 @@ class DashboardServer:
             travel the local network in clear — which is what this dashboard
             did for every release before this one.
 
-            Turn it on with "dashboard_https": true in config/api_keys.json if
-            the network is one where that matters; the certificate is generated
-            automatically and you will have to accept it once per device.
+            Remote Control turns this on before starting the listener; the
+            certificate is generated automatically and each phone may need to
+            trust it once.
         """
         try:
             import json as _json
@@ -1227,6 +1228,8 @@ class DashboardServer:
         if not _DEPS_OK:
             print("[Dashboard] fastapi/uvicorn not installed — dashboard disabled.")
             print("[Dashboard] Run:  pip install fastapi 'uvicorn[standard]' cryptography")
+            self._bind_error = "fastapi/uvicorn are not installed"
+            self._ready_event.set()
             return
 
         # Startup only CHECKS — see report_network_access for why it never
@@ -1249,6 +1252,18 @@ class DashboardServer:
         use_ssl  = self._ssl_enabled()
         ssl_key  = BASE_DIR / "config" / "certs" / "jarvis.key"
         ssl_cert = BASE_DIR / "config" / "certs" / "jarvis.crt"
+
+        try:
+            import json as _json
+            with open(BASE_DIR / "config" / "api_keys.json", "r", encoding="utf-8") as f:
+                https_requested = bool(_json.load(f).get("dashboard_https"))
+        except Exception:
+            https_requested = False
+        if https_requested and not use_ssl:
+            self._bind_error = "HTTPS was requested, but the local certificate is unavailable"
+            print(f"[Dashboard] {self._bind_error}; refusing a plaintext listener.")
+            self._ready_event.set()
+            return
 
         # TLS IS WANTED, BUT NOT AT THE COST OF NOT STARTING.
         #
@@ -1304,9 +1319,35 @@ class DashboardServer:
                 f"restart, or the phone dashboard will stay unreachable "
                 f"({exc.__class__.__name__})")
             print(f"[Dashboard] {self._bind_error}")
+            self._ready_event.set()
             return
         _probe.close()
 
         print(f"[Dashboard] {self.get_url()}")
         print("[Dashboard] Press 'Remote Control' in JARVIS UI to get the QR code.")
-        await uvicorn.Server(cfg).serve()
+        server = uvicorn.Server(cfg)
+        serving = asyncio.create_task(server.serve())
+        try:
+            deadline = time.monotonic() + 10.0
+            while not server.started and not serving.done() and time.monotonic() < deadline:
+                await asyncio.sleep(0.05)
+            if server.started:
+                self._ready_event.set()
+            else:
+                self._bind_error = self._bind_error or "the dashboard server did not finish startup"
+                server.should_exit = True
+                if not serving.done():
+                    serving.cancel()
+                self._ready_event.set()
+            await serving
+        except Exception as exc:
+            self._bind_error = self._bind_error or f"dashboard startup failed ({type(exc).__name__})"
+            self._ready_event.set()
+            raise
+        finally:
+            self._ready_event.set()
+
+    def wait_ready(self, timeout: float = 10.0) -> bool:
+        """Thread-safe startup wait used by the owner-facing Setup action."""
+        ready = self._ready_event.wait(max(0.0, min(float(timeout), 20.0)))
+        return bool(ready and not self._bind_error)

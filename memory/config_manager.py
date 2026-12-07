@@ -343,7 +343,9 @@ def _save_flag(key: str, value) -> None:
 
 
 def get_brief_enabled() -> bool:
-    return load_api_keys().get("morning_brief_enabled", True)
+    # A new install should answer when the owner speaks instead of starting
+    # with an unsolicited spoken briefing. An explicit saved preference wins.
+    return load_api_keys().get("morning_brief_enabled", False)
 
 
 @_locked
@@ -517,8 +519,18 @@ def get_providers() -> dict:
 
 
 def get_provider_mode() -> str:
-    """Which engine holds the conversation. Defaults to Gemini Live."""
-    mode = str(get_providers().get("mode", "") or "").strip().lower()
+    """Which engine holds the conversation.
+
+    A keyless first-run setup chooses the Codex + local speech pipeline. An
+    existing explicit provider choice always wins; Gemini Live remains the
+    default when a Gemini key is configured.
+    """
+    providers = get_providers()
+    mode = str(providers.get("mode", "") or "").strip().lower()
+    if not mode and "mode" not in providers:
+        config = load_api_keys()
+        if config.get("local_only") and not str(config.get("gemini_api_key") or "").strip():
+            return PROVIDER_MODE_PIPELINE
     return mode if mode in (PROVIDER_MODE_GEMINI, PROVIDER_MODE_PIPELINE) \
         else PROVIDER_MODE_GEMINI
 
@@ -531,8 +543,22 @@ def get_provider_config(provider_id: str) -> dict:
 
 
 def get_pipeline() -> dict:
-    """Which provider fills each slot of the pipeline engine."""
-    val = get_providers().get("pipeline")
+    """Which provider fills each slot of the pipeline engine.
+
+    If the owner chose keyless setup and has not customized the slots, use
+    authenticated Codex CLI for language, local Whisper for speech, and the
+    computer's built-in voice for output. Explicit saved slots, including
+    blanks, are preserved.
+    """
+    providers = get_providers()
+    if "pipeline" not in providers:
+        config = load_api_keys()
+        if (providers.get("mode") == PROVIDER_MODE_PIPELINE
+                or (config.get("local_only")
+                    and not str(config.get("gemini_api_key") or "").strip())):
+            return {"llm": "codex_cli", "stt": "whisper@local",
+                    "tts": "system_tts@system"}
+    val = providers.get("pipeline")
     return dict(val) if isinstance(val, dict) else {}
 
 

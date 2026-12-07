@@ -43,8 +43,11 @@ from core.tasks import agents as agent_profiles
 from core.tasks.brain import NoModel
 from core.tasks.store import TaskStore, new_id
 
-ACTIVE = ("queued", "scheduled", "running", "waiting_quota")
+ACTIVE = ("queued", "scheduled", "running", "waiting_quota", "waiting_children")
 MAX_ATTEMPTS = 3
+MAX_DELEGATES_PER_TASK = 3
+MAX_TASK_INPUT_FILES = 100
+MAX_TASK_INPUT_BYTES = 100_000_000
 QUOTA_WAIT = 300                 # seconds a task sleeps when no model answered
 _RESULT_CAP = 40_000
 _CONTEXT_CHARS = 160_000         # past this, old tool results are shortened
@@ -155,7 +158,17 @@ class TaskEngine:
 
     def _default_tools(self, task: dict, profile):
         from core.tasks.tools import TaskTools
-        return TaskTools(self.store.workdir(task["id"]), profile.tools, log=self._log)
+        child = int(task.get("delegation_depth") or 0) > 0
+        wanted = list(profile.tools)
+        if child:
+            wanted = [n for n in wanted if n not in ("delegate_task", "delegation_status")]
+        return TaskTools(
+            self.store.workdir(task["id"]), wanted, log=self._log,
+            delegate_roles=() if child else profile.delegate_roles,
+            delegate_fn=None if child else lambda role, objective, files, call_id:
+                self._delegate_task(task["id"], role, objective, files, call_id),
+            delegation_status_fn=None if child else lambda ids:
+                self._delegation_status(task["id"], ids))
 
     # ── lifecycle ────────────────────────────────────────────────────────────
     def start_scheduler(self) -> None:
@@ -187,6 +200,17 @@ class TaskEngine:
                 continue
             self.store.mutate(t["id"], lambda x, a=attempts: x.update(status="queued", attempts=a))
             self._event(t["id"], "state", "resuming after an interruption")
+        self._reconcile_waiting_parents()
+
+    def _reconcile_waiting_parents(self) -> None:
+        terminal = {"done", "failed", "cancelled"}
+        for parent in self.store.all():
+            if parent.get("status") != "waiting_children":
+                continue
+            children = [self.store.get(cid) for cid in parent.get("children") or []]
+            if not children or all(not c or c.get("status") in terminal for c in children):
+                self.store.update(parent["id"], status="queued")
+                self._event(parent["id"], "state", "delegated work finished; resuming")
 
     # ── the public surface ───────────────────────────────────────────────────
     def start(self, task: str, agent: str = "general", minutes=None, rounds=None,
@@ -235,17 +259,33 @@ class TaskEngine:
         t = self.store.get(tid)
         if not t or t["status"] not in ACTIVE:
             return False
+        children = [self.store.get(cid) for cid in t.get("children") or []]
+        children = [c for c in children if c and c.get("status") in ACTIVE]
         with self._lock:
             flags = self._flags.get(tid)
             if flags is not None:                   # running now
                 flags["finish" if finish else "cancel"] = True
-                return True
+                result = True
+            else:
+                result = False
+        if flags is not None:
+            for child in children:
+                self.cancel(child["id"], finish=finish)
+            return result
+        if finish and children:
+            self.store.update(tid, wrap_up=True, status="waiting_children")
+            for child in children:
+                self.cancel(child["id"], finish=True)
+            return True
         if finish and (self.store.load_turns(tid) or (t.get("research") or {}).get("plan")):
             # It has work to write up but is not running: let it run one last,
             # tool-less round as soon as a worker and a model are free.
             self.store.update(tid, wrap_up=True, status="queued", not_before=0.0, quota_until=0.0)
             self._wake.set()
             return True
+        if children:
+            for child in children:
+                self.cancel(child["id"])
         self._finish(tid, "cancelled")
         return True
 
@@ -257,6 +297,122 @@ class TaskEngine:
         self.store.mutate(tid, lambda x: x["notes_in"].append(note))
         self._event(tid, "note", note)
         return True
+
+    def _delegate_task(self, parent_id: str, role: str, objective: str,
+                       files: list[str], request_id: str) -> str:
+        """Start one bounded child task, with an idempotent model-call key."""
+        parent = self.store.get(parent_id)
+        if not parent or parent.get("status") not in ("running", "waiting_children"):
+            raise ValueError("the parent task is not running")
+        if int(parent.get("delegation_depth") or 0) > 0:
+            raise ValueError("delegated child tasks cannot delegate again")
+        profile = self.agents().get(parent.get("agent"))
+        role = str(role or "").strip().lower()
+        if not profile or role not in profile.delegate_roles:
+            raise ValueError("that specialist role is not enabled for this task")
+        objective = " ".join(str(objective or "").split())
+        if not objective:
+            raise ValueError("a focused subtask is required")
+        request_id = " ".join(str(request_id or "").split())[:100]
+        with self._lock:
+            parent = self.store.get(parent_id)
+            if not parent or parent.get("status") not in ("running", "waiting_children"):
+                raise ValueError("the parent task is not running")
+            calls = dict(parent.get("delegation_calls") or {})
+            if request_id and request_id in calls:
+                existing = self.store.get(calls[request_id])
+                if existing:
+                    if existing.get("status") in ACTIVE:
+                        self.store.update(parent_id, status="waiting_children")
+                    return (f"Delegated task already exists: {existing['id']} "
+                            f"[{existing['status']}] {existing['agent']}.")
+            children = list(parent.get("children") or [])
+            if len(children) >= MAX_DELEGATES_PER_TASK:
+                raise ValueError(f"at most {MAX_DELEGATES_PER_TASK} specialists may be assigned")
+            for child_id in children:
+                existing = self.store.get(child_id)
+                if (existing and existing.get("agent") == role
+                        and existing.get("task") == objective):
+                    if existing.get("status") in ACTIVE:
+                        self.store.update(parent_id, status="waiting_children")
+                    if request_id:
+                        calls[request_id] = child_id
+                        self.store.update(parent_id, delegation_calls=calls)
+                    return (f"Reusing existing {role} child task {child_id} "
+                            f"[{existing['status']}]; no duplicate was started.")
+            prof = self.agents()[role]
+            minutes = min(int(prof.minutes), int(parent["budget"]["minutes"]), 5)
+            rounds = min(int(prof.rounds), int(parent["budget"]["rounds"]), 80)
+            child = self.start(
+                objective, agent=role, files=files, title=objective,
+                minutes=minutes, rounds=rounds,
+                origin="agent", deliver="silent",
+                extra={"parent_task_id": parent_id, "delegation_depth": 1})
+            children.append(child["id"])
+            if request_id:
+                calls[request_id] = child["id"]
+            self.store.update(parent_id, children=children, delegation_calls=calls,
+                              status="waiting_children")
+            self._event(parent_id, "delegation",
+                        f"assigned {role} child task {child['id']}: {objective[:180]}")
+            self._event(child["id"], "delegated", f"assigned by parent task {parent_id}")
+            self._notify("waiting_children", parent_id,
+                         f"delegated to {role}; waiting for {len(children)} specialist task(s)")
+            self._wake.set()
+            return f"Started {role} child task {child['id']}; its progress and result are stored separately."
+
+    def _delegation_status(self, parent_id: str, requested: list[str]) -> str:
+        parent = self.store.get(parent_id)
+        if not parent:
+            return "Delegation parent task no longer exists."
+        allowed = list(parent.get("children") or [])
+        ids = requested or allowed
+        if any(tid not in allowed for tid in ids):
+            return "A requested task ID was not delegated by this parent."
+        rows = []
+        for tid in ids:
+            child = self.store.get(tid)
+            if not child:
+                rows.append({"task_id": tid, "status": "missing"})
+                continue
+            artifacts = self._collect_child_artifacts(parent_id, tid) if child.get("status") in (
+                "done", "failed", "cancelled") else []
+            rows.append({
+                "task_id": tid, "agent": child.get("agent"), "title": child.get("title"),
+                "status": child.get("status"),
+                "events": [e for e in child.get("events") or [] if e.get("kind") in
+                           ("progress", "tool", "state", "delegated")][-8:],
+                "result": (child.get("result") or "")[:8000],
+                "error": (child.get("error") or "")[:500], "artifacts": artifacts,
+            })
+        return json.dumps(rows, ensure_ascii=False)
+
+    def _collect_child_artifacts(self, parent_id: str, child_id: str) -> list[str]:
+        """Copy completed child `files/` outputs into the parent's isolated workspace."""
+        import shutil
+        child_root = (self.store.workdir(child_id) / "files").resolve()
+        parent_root = self.store.workdir(parent_id).resolve()
+        raw_child_root = self.store.workdir(child_id) / "files"
+        if raw_child_root.is_symlink() or not raw_child_root.is_dir():
+            return []
+        dest_root = parent_root / "delegates" / child_id
+        copied, total = [], 0
+        for source in sorted(child_root.rglob("*")):
+            if source.is_symlink() or not source.is_file():
+                continue
+            try:
+                rel = source.relative_to(child_root)
+                size = source.stat().st_size
+                if size > 2_000_000 or total + size > 10_000_000:
+                    continue
+                dest = dest_root / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, dest)
+                total += size
+                copied.append(str(dest.relative_to(parent_root)))
+            except (OSError, ValueError):
+                continue
+        return copied
 
     # ── scheduling ───────────────────────────────────────────────────────────
     def _loop(self) -> None:
@@ -418,7 +574,10 @@ class TaskEngine:
                 # again costs quota and, for anything that acts, does it twice.
                 if sig not in seen:
                     self._event(tid, "tool", f"{call['name']} {self._arg_hint(call.get('args'))}")
-                    seen[sig] = tools.execute(call["name"], call.get("args") or {})
+                    args = dict(call.get("args") or {})
+                    if call["name"] == "delegate_task":
+                        args["_task_call_id"] = str(call.get("id") or "")
+                    seen[sig] = tools.execute(call["name"], args)
                 results.append({"id": call["id"], "name": call["name"], "result": seen[sig]})
             if len(results) < len(calls):
                 # Stopped mid-round: drop the unanswered model turn rather than
@@ -431,6 +590,8 @@ class TaskEngine:
             used_s += self._clock() - round_began
             self.store.save_turns(tid, turns)
             self._account(tid, used_s, rounds)
+            if self.store.get(tid).get("status") == "waiting_children":
+                return
 
     @staticmethod
     def _arg_hint(args) -> str:
@@ -485,17 +646,56 @@ class TaskEngine:
         self.store.mutate(tid, lambda x: x.update(status=status, finished=now, wrap_up=False, **fields))
         self._event(tid, "state", status + (f": {fields['error']}" if fields.get("error") else ""))
         self._notify(status, tid, fields.get("result") or fields.get("error") or "")
+        task = self.store.get(tid) or {}
+        parent_id = task.get("parent_task_id")
+        if parent_id and status in ("done", "failed", "cancelled"):
+            self._resume_parent(parent_id)
+
+    def _resume_parent(self, parent_id: str) -> None:
+        parent = self.store.get(parent_id)
+        if not parent or parent.get("status") != "waiting_children":
+            return
+        terminal = {"done", "failed", "cancelled"}
+        children = [self.store.get(cid) for cid in parent.get("children") or []]
+        if not children or not all(not c or c.get("status") in terminal for c in children):
+            return
+        self.store.update(parent_id, status="queued", not_before=0.0)
+        self._event(parent_id, "state", "delegated work finished; resuming")
+        self._notify("children_done", parent_id, "all delegated tasks are terminal")
+        self._wake.set()
 
     def _copy_inputs(self, tid: str, files) -> list[str]:
         import shutil
         names = []
         dest = self.store.workdir(tid) / "inputs"
-        for f in files or []:
+        seen: dict[str, int] = {}
+        total = 0
+        source_files = [files] if isinstance(files, (str, Path)) else list(files or [])
+        for f in source_files[:MAX_TASK_INPUT_FILES]:
             src = Path(str(f))
-            if not src.is_file() or src.stat().st_size > 50_000_000:
+            try:
+                if src.is_symlink() or not src.is_file():
+                    continue
+                size = src.stat().st_size
+            except OSError:
+                continue
+            if size > 50_000_000 or total + size > MAX_TASK_INPUT_BYTES:
+                self._log(f"[Tasks] skipped task input outside the {MAX_TASK_INPUT_BYTES // 1_000_000} MB total limit")
                 continue
             dest.mkdir(parents=True, exist_ok=True)
-            target = dest / src.name
-            shutil.copyfile(src, target)
-            names.append(f"inputs/{src.name}")
+            basename = src.name or "input"
+            seen[basename] = seen.get(basename, 0) + 1
+            if seen[basename] == 1:
+                stored_name = basename
+            else:
+                original = Path(basename)
+                stored_name = f"{original.stem}__{seen[basename]}{original.suffix}"
+            target = dest / stored_name
+            try:
+                shutil.copyfile(src, target)
+            except OSError as exc:
+                self._log(f"[Tasks] could not copy a task input ({type(exc).__name__})")
+                continue
+            total += size
+            names.append(f"inputs/{stored_name}")
         return names

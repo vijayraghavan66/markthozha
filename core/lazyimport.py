@@ -50,6 +50,8 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import platform
+import sys
 from typing import Any, Callable, Optional
 
 
@@ -124,7 +126,23 @@ class LazyModule:
     def _resolve(self) -> Any:
         module = object.__getattribute__(self, "_module")
         if module is None:
-            module = importlib.import_module(object.__getattribute__(self, "_name"))
+            name = object.__getattribute__(self, "_name")
+            # PyScreeze imports OpenCV opportunistically when PyAutoGUI loads,
+            # even though Mark uses its Pillow screenshot path. On macOS, cv2
+            # and PyAV bundle different FFmpeg libavdevice builds that register
+            # duplicate AVFoundation Objective-C classes. Suppress only this
+            # optional probe during PyAutoGUI's import; an explicit later
+            # `import cv2` for camera use is still permitted.
+            if (name == "pyautogui" and platform.system() == "Darwin"
+                    and "cv2" not in sys.modules):
+                sys.modules["cv2"] = None
+                try:
+                    module = importlib.import_module(name)
+                finally:
+                    if sys.modules.get("cv2") is None:
+                        sys.modules.pop("cv2", None)
+            else:
+                module = importlib.import_module(name)
             object.__setattr__(self, "_module", module)
         configure = object.__getattribute__(self, "_configure")
         if configure is not None:

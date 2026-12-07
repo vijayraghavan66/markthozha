@@ -489,8 +489,27 @@ def _place(x: int, y: int, duration: float = MOVE_S, *,
         pyautogui.moveTo(x + (1 if x > 0 else -1), y, duration=0)
     pyautogui.moveTo(x, y, duration=0)
     try:
-        at_x, at_y = pyautogui.position()
-    except Exception:
+        # Quartz posts mouse events asynchronously. Give the OS a short window
+        # to settle before treating a stale intermediate position as a scaling
+        # error. A person moving the cursor still wins: if it does not land near
+        # our target within this bound, refuse the click.
+        deadline = time.monotonic() + 0.06
+        while True:
+            at_x, at_y = pyautogui.position()
+            if (abs(int(at_x) - int(x)) <= LANDING_SLACK_PX
+                    and abs(int(at_y) - int(y)) <= LANDING_SLACK_PX):
+                break
+            if time.monotonic() >= deadline:
+                raise OffTarget(
+                    f"the cursor was sent to {x},{y} but landed at {at_x},{at_y}; "
+                    "the screen's scaling or a locked cursor is in the way, so "
+                    "nothing was pressed")
+            time.sleep(0.005)
+    except Exception as exc:
+        if isinstance(exc, OffTarget):
+            _pointer_event(observer, "failed", action, x, y,
+                           target=target, origin=origin)
+            raise
         return                       # the platform will not say; nothing to check
     if abs(int(at_x) - int(x)) > LANDING_SLACK_PX or abs(int(at_y) - int(y)) > LANDING_SLACK_PX:
         _pointer_event(observer, "failed", action, x, y,

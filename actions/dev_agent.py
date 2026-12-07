@@ -1431,6 +1431,9 @@ def dev_agent(
     description  = p.get("description", "").strip()
     mode         = str(p.get("mode") or "").strip().lower()
     folder       = str(p.get("folder") or "").strip()
+    if mode == "profiles":
+        from core.project_profiles import describe_profiles
+        return describe_profiles()
     if mode == "status":
         result = _status_report()
         try:
@@ -1487,8 +1490,13 @@ def dev_agent(
 # ── Tool declaration (auto-discovered by core/action_loader.py) ──────────────
 TOOL = {
     "name": "dev_agent",
+    "tier": "core",
+    "brief": ("Build a new project in JarvisProjects, improve an uploaded or named workspace, "
+              "or inspect/cancel a coding job. Generated source is statically checked and "
+              "never executed by this profile."),
     "description": (
         "The coding agent, running on the user's chosen coding model. "
+        "mode='profiles' lists actual build and verification coverage. "
         "mode='improve' changes an EXISTING project folder — the uploaded one or "
         "a path they name: fixes bugs, adds features, refactors. When a folder is "
         "uploaded, ANY request to add, create or change something is improve. "
@@ -1508,7 +1516,7 @@ TOOL = {
             },
             "mode": {
                 "type": "STRING",
-                "description": "'improve' changes a folder; 'build' creates a new project; 'preview' or 'stop_preview' manages a safe static preview; 'status' reports progress; 'cancel' stops an active Codex build"
+                "description": "'profiles' lists actual verification coverage; 'improve' changes a folder; 'build' creates a project source draft; 'preview' or 'stop_preview' manages a safe static preview; 'status' reports progress; 'cancel' stops an active Codex build"
             },
             "folder": {
                 "type": "STRING",

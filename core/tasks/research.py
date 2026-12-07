@@ -526,7 +526,10 @@ Investigate ONE question from the plan.
                     sig = name + json.dumps(args, sort_keys=True, ensure_ascii=False)
                     if sig not in seen:
                         self.e._event(self.tid, "tool", f"{name} {self.e._arg_hint(args)}")
-                        seen[sig] = self.tools.execute(name, args)
+                        run_args = dict(args)
+                        if name == "delegate_task":
+                            run_args["_task_call_id"] = str(call.get("id") or "")
+                        seen[sig] = self.tools.execute(name, run_args)
                     res = seen[sig]
                 results.append({"id": call["id"], "name": name, "result": res})
             if len(results) < len(calls):
@@ -537,6 +540,8 @@ Investigate ONE question from the plan.
             self.store.save_turns(self.tid, turns, key)
             self._mark(sid, rounds=int(self._subq(sid).get("rounds") or 0) + 1)
             self._spend(self.e._clock() - round_began, 1)
+            if self._task().get("status") == "waiting_children":
+                raise _Stop()
             if closed:
                 return
 

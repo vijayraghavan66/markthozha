@@ -140,9 +140,15 @@ class SetupOverlay(QWidget):
         init_btn.clicked.connect(self._submit)
         layout.addWidget(init_btn)
 
-        # Gemini is not required. Somebody running a model on their own machine,
-        # or out of free quota, has to be able to start without a key.
-        local_btn = QPushButton("NO KEY — USE A LOCAL MODEL")
+        # A keyless setup is supported by the configured provider pipeline.
+        # Keep the wording truthful: a signed-in Codex CLI account can provide
+        # the language model without an API key, while local speech stays here.
+        local_btn = QPushButton("NO GEMINI KEY — CHOOSE ANOTHER ENGINE")
+        local_btn.setToolTip(
+            "Continue without a Gemini API key. The default uses local Whisper "
+            "speech recognition and your signed-in Codex CLI for answers; the "
+            "spoken transcript is sent to the Codex service through your account."
+        )
         local_btn.setFont(hud_font(9, QFont.Weight.Bold))
         local_btn.setFixedHeight(30)
         local_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -1211,9 +1217,8 @@ class MemoryOverlay(_HudOverlay):
 
         rows = all_entries_for_ui()
 
-        cap = QLabel(f"{len(rows)} stored facts — newest first. "
-                     f"Nothing here is sent anywhere; it lives in "
-                     f"memory/long_term.json on this machine.")
+        cap = QLabel(f"{len(rows)} stored facts — newest first. Saved on this device; "
+                     f"selected facts may be included in requests to your active model.")
         cap.setWordWrap(True)
         cap.setFont(hud_font(7))
         cap.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
@@ -1251,6 +1256,15 @@ class MemoryOverlay(_HudOverlay):
                 meta.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
                 line.addWidget(meta)
 
+                edit = QPushButton("EDIT")
+                edit.setFixedSize(38, 20)
+                edit.setFont(hud_font(6, QFont.Weight.Bold))
+                edit.setCursor(Qt.CursorShape.PointingHandCursor)
+                edit.setToolTip("Edit this saved fact")
+                edit.clicked.connect(lambda _=False, c=r["category"], k=r["key"], v=r["value"]:
+                                      self._edit(c, k, v))
+                line.addWidget(edit)
+
                 rm = QPushButton("✕")
                 rm.setFixedSize(20, 20)
                 rm.setFont(hud_font(8, QFont.Weight.Bold))
@@ -1272,6 +1286,18 @@ class MemoryOverlay(_HudOverlay):
             ilay.addStretch()
             scroll.setWidget(inner)
             self._lay.addWidget(scroll)
+
+        controls = QHBoxLayout()
+        for label, handler in (("EXPORT", self._export_memory),
+                               ("IMPORT", self._import_memory),
+                               ("CLEAR", self._clear_memory)):
+            button = QPushButton(label)
+            button.setFixedHeight(28)
+            button.setFont(hud_font(7, QFont.Weight.Bold))
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(handler)
+            controls.addWidget(button)
+        self._lay.addLayout(controls)
 
         close = QPushButton("CLOSE")
         close.setFixedHeight(30)
@@ -1298,6 +1324,61 @@ class MemoryOverlay(_HudOverlay):
         # The rebuild destroys the very ✕ button that emitted this signal, and
         # Qt is entitled to touch the sender after a slot returns; tearing it
         # down mid-emission is how a widget ends up half-alive on screen.
+        QTimer.singleShot(0, self._rebuild)
+
+    def _edit(self, category: str, key: str, value: str):
+        from PyQt6.QtWidgets import QInputDialog, QMessageBox
+        from memory.memory_manager import edit_memory
+        updated, accepted = QInputDialog.getText(self, "Edit saved fact", f"{category} / {key}",
+                                                 text=value)
+        if not accepted:
+            return
+        if not updated.strip():
+            QMessageBox.warning(self, "Fact not updated", "A saved fact cannot be empty.")
+            return
+        edit_memory(key, updated, category)
+        QTimer.singleShot(0, self._rebuild)
+
+    def _export_memory(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Export memory", "thozha-memory.json", "JSON (*.json)")
+        if not path:
+            return
+        from memory.memory_manager import export_memory_json
+        try:
+            export_memory_json(path)
+        except Exception as exc:
+            from PyQt6.QtWidgets import QMessageBox
+            QMessageBox.warning(self, "Memory export failed", f"Memory could not be exported ({type(exc).__name__}).")
+
+    def _import_memory(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Import memory", "", "JSON (*.json)")
+        if not path:
+            return
+        from PyQt6.QtWidgets import QMessageBox
+        answer = QMessageBox.question(
+            self, "Import memory", "Merge imported facts with the current memory?\n\n"
+            "Choose No to replace current facts.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Yes)
+        if answer == QMessageBox.StandardButton.Cancel:
+            return
+        from memory.memory_manager import import_memory_json
+        try:
+            import_memory_json(Path(path).read_bytes(), merge=answer == QMessageBox.StandardButton.Yes)
+            QTimer.singleShot(0, self._rebuild)
+        except Exception as exc:
+            QMessageBox.warning(self, "Memory import failed", f"Memory could not be imported ({type(exc).__name__}).")
+
+    def _clear_memory(self):
+        from PyQt6.QtWidgets import QMessageBox
+        answer = QMessageBox.question(
+            self, "Clear memory", "Permanently clear all saved facts and session summaries?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        from memory.memory_manager import clear_memory
+        clear_memory()
         QTimer.singleShot(0, self._rebuild)
 
 

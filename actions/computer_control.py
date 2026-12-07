@@ -636,6 +636,15 @@ def computer_control(
         if action == "computer_use":
             from core.codex_computer_use import run_codex_cli_computer_use
             goal = params.get("text") or params.get("description") or ""
+            target_app = str(params.get("target_app") or params.get("app_name") or "").strip()
+            if target_app:
+                dispatch = getattr(player, "run_tool", None) if player is not None else None
+                if not callable(dispatch):
+                    return outcome.failed("computer_use", "the app dispatcher is unavailable",
+                                          app=target_app)
+                opened = dispatch("open_app", {"app_name": target_app})
+                if outcome.is_problem(opened):
+                    return opened
             with _user_interrupt_event(player) as cancel_event:
                 return run_codex_cli_computer_use(
                     str(goal), player=player, cancel_event=cancel_event)
@@ -753,13 +762,19 @@ def computer_control(
 # ── Tool declaration (auto-discovered by core/action_loader.py) ──────────────
 TOOL = {
     "name": "computer_control",
+    "tier": "core",
+    "brief": ("Control the desktop. For an explicitly requested screenshot-driven visual task, "
+              "use action='computer_use' with the full task; the signed-in Codex CLI plans from "
+              "screenshots and Mark dispatches bounded actions through screenact."),
     "description": (
         "Direct computer control: type, click, hotkeys, scroll, move mouse, "
             "screenshots, find elements on screen, and CLOSE an application. "
-            "For an explicitly requested Codex CLI screenshot-driven visual session, call "
+        "For an explicitly requested Codex CLI screenshot-driven visual session, call "
             "action='computer_use' with the complete task in 'text'. It uses the "
         "existing signed-in Codex CLI (no API key); screenshots are sent to the Codex "
-        "service. Mark dispatches returned actions through its single native screenact "
+        "service. Set target_app when the task names an application so Mark brings it "
+        "forward before the first screenshot. Mark dispatches returned actions through "
+        "its single native screenact "
         "dispatcher. For OpenAI Responses Computer Use via a "
             "separate API key, use action='openai_computer_use'. "
         "Use action='close_app' with 'app_name' whenever the user asks to "
@@ -786,6 +801,12 @@ TOOL = {
         "properties": {
             "action": {
                 "type": "STRING",
+                "enum": ["type", "smart_type", "click", "left_click", "double_click",
+                         "right_click", "hotkey", "press", "move", "drag", "scroll",
+                         "copy", "paste", "screenshot", "wait", "clear_field",
+                         "focus_window", "close_app", "close_application", "quit_app",
+                         "screen_find", "screen_click", "random_data", "user_data",
+                         "computer_use", "openai_computer_use"],
                 "description": "type | smart_type | click | double_click | right_click | hotkey | press | scroll | move | copy | paste | screenshot | wait | clear_field | focus_window | close_app | screen_find | screen_click | random_data | user_data | computer_use (Codex CLI, no API key) | openai_computer_use (Responses API key required)"
             },
             "app_name": {
@@ -794,6 +815,14 @@ TOOL = {
                     "For close_app: the application to close, named as the "
                     "user said it. Any application running on the machine "
                     "works - there is no fixed list. Never leave this empty."
+                )
+            },
+            "target_app": {
+                "type": "STRING",
+                "description": (
+                    "For computer_use only: optional exact application to bring forward "
+                    "before the screenshot loop, e.g. Calculator. The tool opens/focuses "
+                    "it through Mark's verified app action before capturing the screen."
                 )
             },
             "confirmed": {

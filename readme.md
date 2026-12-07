@@ -8,6 +8,10 @@ Mark-derived source is licensed CC BY-NC 4.0. See
 license records, and [`docs/THOZHA_3_BASELINE.md`](docs/THOZHA_3_BASELINE.md)
 for the current integration status.
 
+For the branch-local macOS setup and no-Gemini Codex voice fallback, see
+[`docs/THOZHA_3_SETUP.md`](docs/THOZHA_3_SETUP.md) and
+[`docs/THOZHA_3_FEATURE_MATRIX.md`](docs/THOZHA_3_FEATURE_MATRIX.md).
+
 The upstream Mark LVIII installation notes are preserved below.
 
 # ⚙️ MARK LVIII (58)

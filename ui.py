@@ -12,6 +12,7 @@ import math
 import os
 import platform
 import random
+import signal
 import subprocess
 import sys
 import threading
@@ -24,6 +25,7 @@ import psutil
 os.environ.setdefault("QT_LOGGING_RULES", "qt.multimedia.*=false")
 
 from PyQt6.QtWidgets import QApplication
+from PyQt6.QtCore import QTimer
 
 from gui import hud as _gui_hud
 from gui import metrics as _gui_metrics
@@ -101,10 +103,28 @@ class JarvisUI:
     def __init__(self, face_path: str, size=None):
         _apply_ui_scale()
         self._app = QApplication.instance() or QApplication(sys.argv)
+        self._previous_sigint = signal.getsignal(signal.SIGINT)
+        self._app.aboutToQuit.connect(self._restore_sigint_handler)
+        signal.signal(signal.SIGINT, self._handle_sigint)
         self._app.setStyle("Fusion")
         self._win = MainWindow(face_path)
         self.root = _RootShim(self._app)
         self._win.show()
+
+    def _handle_sigint(self, _signum, _frame):
+        """Ask Qt to exit instead of raising KeyboardInterrupt inside a slot.
+
+        Raising KeyboardInterrupt from CPython's Qt timer callback aborts the
+        macOS process during Qt unwinding. `quit()` is thread-safe and lets
+        main.py run its ordinary session and task cleanup.
+        """
+        QTimer.singleShot(0, self._app.quit)
+
+    def _restore_sigint_handler(self):
+        try:
+            signal.signal(signal.SIGINT, self._previous_sigint)
+        except (ValueError, OSError):
+            pass
 
     @property
     def muted(self) -> bool:
@@ -254,6 +274,10 @@ class JarvisUI:
 
     def set_state(self, state: str):
         self._win._state_sig.emit(state)
+
+    def set_mic_available(self, available: bool, note: str = "") -> None:
+        """Report OS microphone permission on the Qt thread."""
+        self._win._mic_availability_sig.emit(bool(available), str(note or ""))
 
     def write_log(self, text: str):
         self._win._log_sig.emit(text)

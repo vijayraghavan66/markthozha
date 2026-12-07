@@ -85,7 +85,12 @@ class WhisperSTT:
         self.language = (cfg.get("language") or "").strip()
         self.base_url = (cfg.get("base_url") or "").strip()
         self.api_key = (cfg.get("api_key") or "").strip()
-        self.download_root = (cfg.get("download_root") or "").strip() or None
+        self.download_root = (cfg.get("download_root") or "").strip()
+        if not self.download_root:
+            # Keep model weights with this install's private runtime data
+            # instead of writing them into a global home-directory cache.
+            from core.paths import memory_dir
+            self.download_root = str(memory_dir() / "whisper_models")
         self._model = None
         self._load_lock = asyncio.Lock()
         # Set by each recognition: the language Whisper heard, as a code like

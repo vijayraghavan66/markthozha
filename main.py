@@ -41,6 +41,7 @@ import time
 import json
 import sys
 import traceback
+import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -55,6 +56,7 @@ from memory.memory_manager import (
     save_session_summary, pop_last_session,
     search_memory, set_trim_notifier,
 )
+from memory.conversation_history import append_turn as _append_history_turn
 
 # The file-backed tools (open_app, web_search, browser_control, …) are no longer
 # imported or declared here — they self-describe via a TOOL dict in their own
@@ -269,7 +271,19 @@ def _describe_tools(declarations) -> str:
     return "\n".join(lines)
 
 
-def _describe_limits(has_vision: bool, has_mic: bool) -> str:
+def _has_computer_use(declarations) -> bool:
+    """Whether the current tool set includes Codex CLI screenshot control."""
+    for decl in declarations or ():
+        if not isinstance(decl, dict) or decl.get("name") != "computer_control":
+            continue
+        params = decl.get("parameters") or {}
+        action = ((params.get("properties") or {}).get("action") or {})
+        return "computer_use" in (action.get("enum") or ())
+    return False
+
+
+def _describe_limits(has_vision: bool, has_mic: bool,
+                    has_computer_use: bool = False) -> str:
     """The other half of self-knowledge: what is out of reach, and why.
 
     Derived from how the program is actually built, not from a list of refusals.
@@ -304,6 +318,16 @@ def _describe_limits(has_vision: bool, has_mic: bool) -> str:
             "- Your sight is not continuous. You see nothing until you call a "
             "vision tool, and then only that single frame at that moment — you "
             "cannot watch, monitor or notice something changing on screen.")
+    elif has_computer_use:
+        out.append(
+            "- You cannot inspect screen pixels directly in this conversation. "
+            "You can call computer_control with action='computer_use' for an "
+            "authorized visual task: the signed-in Codex CLI receives a fresh "
+            "screenshot and Mark dispatches its bounded action through the "
+            "native screen controller. When the user names an application, pass "
+            "it as target_app so Mark brings it forward before screenshot capture. "
+            "Screenshots and the task go to the "
+            "Codex service. Verify the visible result before claiming success.")
     else:
         out.append("- You have no sight at all in this build.")
     if has_mic:
@@ -591,6 +615,9 @@ class JarvisLive:
         # reconnect: a dropped connection is not news about Wayland.
         self._platform_notes_shown = False
         self.ui             = ui
+        # Stable across socket reconnects, fresh for each app process. The
+        # archive contains only completed text transcripts, never audio.
+        self._history_conversation_id = uuid.uuid4().hex
         self._asst_name     = "JARVI    S"   # updated each session from config
         self.session              = None
         self.audio_in_queue       = None
@@ -1240,7 +1267,20 @@ class JarvisLive:
         raise _ReconnectSignal(keep_context=keep)
 
     def _make_remote_key(self):
-        """Called from Qt main thread when user presses Remote Control."""
+        """Start the optional encrypted dashboard only when its button is used."""
+        if self._dashboard is None:
+            if self._loop is None:
+                self.ui.write_log("SYS: Remote Control is unavailable before the assistant starts.")
+                return None
+            try:
+                ready = asyncio.run_coroutine_threadsafe(
+                    self._start_dashboard(), self._loop).result(timeout=15)
+            except Exception as exc:
+                self.ui.write_log(f"ERR: Remote Control could not start ({type(exc).__name__}).")
+                return None
+            if not ready:
+                self.ui.write_log("ERR: Remote Control did not bind. Check the dashboard status in the log.")
+                return None
         if self._dashboard is None:
             self.ui.write_log(
                 "SYS: Dashboard unavailable. "
@@ -1264,6 +1304,37 @@ class JarvisLive:
         return (url, key, f"{url}/auto-login?key={key}", manual,
                 getattr(self._dashboard, "_bind_error", "") or "")
 
+    async def _start_dashboard(self) -> bool:
+        """Bind the phone dashboard only after the owner explicitly asks for it."""
+        if self._dashboard is not None:
+            return not bool(getattr(self._dashboard, "_bind_error", ""))
+        try:
+            from memory.config_manager import update_config
+            # Remote Control is explicit opt-in and always starts under TLS.
+            # Never let an old dashboard_https=false setting expose commands
+            # over plaintext on the local network.
+            update_config(dashboard_https=True)
+            from dashboard.server import DashboardServer
+            server = DashboardServer()
+            server.set_connect_callback(self._on_phone_connected)
+            self._dashboard = server
+            self._keep_task(asyncio.create_task(server.serve()))
+            ready = await asyncio.to_thread(server.wait_ready, 12.0)
+            if not ready:
+                self._dashboard = None
+                self.ui.write_log(
+                    f"ERR: Remote Control could not start — "
+                    f"{getattr(server, '_bind_error', '') or 'dashboard unavailable'}."
+                )
+                return False
+            self._keep_task(asyncio.create_task(self._process_dashboard_commands()))
+            self.ui.write_log("SYS: Encrypted Remote Control is ready; pairing keys remain one-time.")
+            return True
+        except Exception as exc:
+            self._dashboard = None
+            print(f"[Dashboard] Disabled: {type(exc).__name__}: {exc}")
+            return False
+
     def _on_text_command(self, text: str):
         if not self._loop or not self.session:
             return
@@ -1273,13 +1344,32 @@ class JarvisLive:
         if self._wake_enabled and not self._awake:
             self.ui.write_log("SYS: I'm asleep — say 'Hey Jarvis' or tap WAKE NOW first.")
             return
-        asyncio.run_coroutine_threadsafe(
-            self.session.send_client_content(
+        async def send_text():
+            await asyncio.to_thread(self._append_history, "user", text)
+            if self._engine is not None:
+                try:
+                    if await self._engine.handle_fast_workflow_text(text):
+                        return
+                except Exception as exc:
+                    self.ui.write_log(f"SYS: Workflow fast path unavailable ({type(exc).__name__}).")
+            await self.session.send_client_content(
                 turns={"role": "user", "parts": [{"text": text}]},
                 turn_complete=True
-            ),
-            self._loop
-        )
+            )
+
+        asyncio.run_coroutine_threadsafe(send_text(), self._loop)
+
+    def _append_history(self, role: str, text: str) -> None:
+        try:
+            _append_history_turn(self._history_conversation_id, role, text)
+        except Exception as exc:
+            from memory.conversation_history import HistoryCapacityError
+            if isinstance(exc, HistoryCapacityError):
+                self.ui.write_log(
+                    "WARN: Conversation history is full. Export or clear it in Setup → "
+                    "Conversation History to save new turns.")
+            else:
+                print(f"[History] Could not save {role} turn: {type(exc).__name__}")
 
     def _tail_active(self) -> bool:
         """True while the speakers may still be finishing our last sentence."""
@@ -1497,13 +1587,20 @@ class JarvisLive:
 
         _names = {(d.get("name") if isinstance(d, dict) else getattr(d, "name", ""))
                   for d in _all_decls}
+        _computer_use = _has_computer_use(_all_decls)
+        try:
+            from core.platform_support import detect as _detect_platform
+            _can_capture_mic = _detect_platform().can_capture_microphone
+        except Exception:
+            _can_capture_mic = True
         sys_prompt = _render_prompt(sys_prompt, {
             "assistant_name": self._asst_name,
             "platform": f"{_platform.system()} {_platform.release()}".strip(),
             "capabilities": _describe_tools(_all_decls),
             "limits": _describe_limits(
                 has_vision="screen_process" in _names,
-                has_mic=True,
+                has_mic=_can_capture_mic,
+                has_computer_use=_computer_use,
             ),
         })
 
@@ -1833,6 +1930,22 @@ class JarvisLive:
 
     async def _listen_audio(self):
         print("[JARVIS] 🎤 Mic started")
+        if _platform.system() == "Darwin":
+            mic_permission = self._microphone_permission()
+            if mic_permission is False:
+                note = (
+                    "macOS Microphone permission is denied for the Python process "
+                    "running this Thozha checkout. Enable Python 3.12 in System "
+                    "Settings > Privacy & Security > Microphone, then restart Thozha."
+                )
+                self.ui.set_mic_available(False, note)
+                self.ui.write_log(f"ERR: {note}")
+                return
+            if mic_permission is True:
+                self.ui.set_mic_available(True)
+            else:
+                self.ui.write_log(
+                    "SYS: Microphone permission is unknown; check System Settings before relying on voice.")
         loop = asyncio.get_event_loop()
 
         def callback(indata, frames, time_info, status):
@@ -2109,6 +2222,7 @@ class JarvisLive:
                                 self._last_out_logged = ""   # new exchange
                                 self.ui.write_log(f"You: {full_in}")
                                 self._session_log.append(f"User: {full_in}")
+                                await asyncio.to_thread(self._append_history, "user", full_in)
                                 if self._dashboard:
                                     asyncio.create_task(self._dashboard.broadcast({
                                         "type": "log", "speaker": "user",
@@ -2128,6 +2242,7 @@ class JarvisLive:
                                 self._last_out_logged = full_out
                                 self.ui.write_log(f"{self._asst_name}: {full_out}")
                                 self._session_log.append(f"{self._asst_name}: {full_out}")
+                                await asyncio.to_thread(self._append_history, "assistant", full_out)
                                 if self._dashboard:
                                     asyncio.create_task(self._dashboard.broadcast({
                                         "type": "log", "speaker": "jarvis",
@@ -2662,6 +2777,17 @@ class JarvisLive:
         except Exception:
             return "gemini"
 
+    @staticmethod
+    def _microphone_permission() -> bool | None:
+        """Read macOS microphone TCC state without prompting the owner."""
+        if _platform.system() != "Darwin":
+            return True
+        try:
+            from core.platform_support import macos_permissions
+            return macos_permissions().get("microphone")
+        except Exception:
+            return None
+
     def _resolve_engine_caps(self):
         """What the chosen engine can do — or None for Gemini Live.
 
@@ -2751,6 +2877,10 @@ class JarvisLive:
             pid = str(pipe.get(slot) or "").strip()
             if not pid:
                 return None
+            if slot == "stt" and self._microphone_permission() is False:
+                self.ui.write_log(
+                    "SYS: Local speech recognition was not loaded because macOS denied microphone access.")
+                return None
             # `log` so a provider can say what it is doing — downloading a
             # voice, loading a model — in the activity log rather than only on a
             # console the user may not be watching.
@@ -2760,6 +2890,7 @@ class JarvisLive:
 
         engine = PipelineEngine(part("llm"), part("stt"), part("tts"),
                                 config=config, log=self.ui.write_log)
+        engine.fast_workflow_handler = self._run_reviewed_workflow
         # Without push-to-talk nothing else knows when a sentence ended, so the
         # engine finds it in the audio. With push-to-talk the key release is the
         # signal and the detector stays out of the way.
@@ -2770,6 +2901,35 @@ class JarvisLive:
         finally:
             self._engine = None
             await engine.close()
+
+    async def _run_reviewed_workflow(self, text: str) -> str | None:
+        """Run an exact approved workflow before the text model is called."""
+        from core.paths import memory_dir
+        from core.workflows import WorkflowStore
+
+        store = WorkflowStore(memory_dir() / "workflows.json")
+        row = store.match(text)
+        if row is None:
+            return None
+        self.ui.write_log(f"SYS: Running reviewed workflow — {row['name']}.")
+        dispatcher = getattr(self.ui, "run_tool", None)
+        if not callable(dispatcher):
+            return f"I couldn't run {row['name']}: the desktop action dispatcher is unavailable."
+        try:
+            result = await asyncio.to_thread(store.run, row["id"], dispatcher)
+        except Exception as exc:
+            self.ui.write_log(f"ERR: Workflow {row['name']} stopped ({type(exc).__name__}).")
+            return f"I couldn't finish workflow {row['name']}; the activity log has the error."
+        self.ui.show_content("WORKFLOW RESULT", json.dumps(result, ensure_ascii=False, indent=2)[:4000])
+        if result["verified"]:
+            self.ui.write_log(f"SYS: Workflow verified — {row['name']}.")
+            return f"{row['name']} is done. Each step reported as verified."
+        if result["dispatched"]:
+            self.ui.write_log(f"SYS: Workflow dispatched; result unverified — {row['name']}.")
+            return (f"I sent the steps for {row['name']}. I can't verify the full result yet; "
+                    "check the activity log.")
+        self.ui.write_log(f"ERR: Workflow stopped after a failed step — {row['name']}.")
+        return f"{row['name']} stopped after a step failed. Check the activity log."
 
     async def run(self):
         self._loop = asyncio.get_event_loop()
@@ -2795,18 +2955,6 @@ class JarvisLive:
         # for host-API enumeration on the Qt thread.
         audio_devices.prefetch()
 
-        # Start dashboard (optional — needs: pip install fastapi "uvicorn[standard]" cryptography)
-        try:
-            from dashboard.server import DashboardServer
-            self._dashboard = DashboardServer()
-            self._dashboard.set_connect_callback(self._on_phone_connected)
-            self._keep_task(asyncio.create_task(self._dashboard.serve()))
-            # Runs for the whole lifetime, not just inside an active session
-            self._keep_task(asyncio.create_task(self._process_dashboard_commands()))
-        except Exception as e:
-            print(f"[Dashboard] Disabled: {e}")
-            self._dashboard = None
-
         while True:
             try:
                 self._ensure_executor()
@@ -2816,9 +2964,22 @@ class JarvisLive:
                 # off a quota limit is skipped; the name is published back to
                 # LIVE_MODEL so plugins follow whatever is actually in use.
                 global LIVE_MODEL
-                LIVE_MODEL = _gemini.live_model()
-                live_model = LIVE_MODEL
-                print(f"[JARVIS] Live model: {live_model}")
+                live_model = _gemini.live_model()
+                if self._engine_mode() == "pipeline":
+                    from memory.config_manager import get_pipeline, get_provider_config
+                    from providers import registry
+                    llm_id = str(get_pipeline().get("llm") or "").strip()
+                    provider = registry.get_declaration(llm_id) or {}
+                    provider_name = str(provider.get("label") or llm_id or "language model")
+                    model = str(get_provider_config(llm_id).get("model") or "").strip()
+                    if llm_id.split("@", 1)[0] == "codex_cli" and not model:
+                        from providers.llm_codex_cli import configured_model
+                        model = configured_model()
+                    label = f"{provider_name} ({model})" if model else provider_name
+                    print(f"[JARVIS] Conversation engine: {label}")
+                else:
+                    LIVE_MODEL = live_model
+                    print(f"[JARVIS] Live model: {live_model}")
 
                 _resumed_with = self._resume_handle is not None
 

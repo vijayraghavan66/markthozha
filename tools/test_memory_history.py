@@ -1,0 +1,151 @@
+"""Local persistence, redaction, export/import, and owner deletion tests."""
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from memory.conversation_history import ConversationHistory, HistoryCapacityError
+from memory import conversation_history as history_module
+from memory import memory_manager
+from actions.conversation_history import conversation_history as history_action
+
+
+class ConversationHistoryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.path = Path(self.temp.name) / "history.jsonl"
+        self.history = ConversationHistory(self.path)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_persists_only_text_and_redacts_common_credentials(self):
+        user = self.history.append("c1", "user", "Here is a key AIza123456789012345678901234567890 and my question")
+        reply = self.history.append("c1", "assistant", "I can help with that.")
+        self.assertEqual([r["role"] for r in self.history.list()], ["user", "assistant"])
+        self.assertIn("[credential redacted]", user["text"])
+        self.assertNotIn("AIza", user["text"])
+        self.assertEqual(reply["conversation_id"], "c1")
+        with self.path.open("rb") as f:
+            if os.name != "nt":
+                self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
+
+    def test_labeled_passwords_and_bearer_tokens_are_redacted(self):
+        row = self.history.append(
+            "c1", "user", "Remember password: hunter2 and Authorization: Bearer abcdefghijklmnop")
+        self.assertNotIn("hunter2", row["text"])
+        self.assertNotIn("abcdefghijklmnop", row["text"])
+        self.assertGreaterEqual(row["text"].count("[credential redacted]"), 2)
+
+    def test_filters_invalid_roles_and_bounds_listing(self):
+        with self.assertRaises(ValueError):
+            self.history.append("c1", "system", "hidden prompt")
+        for i in range(5):
+            self.history.append("c1", "user", str(i))
+        self.assertEqual([r["text"] for r in self.history.list(limit=2)], ["3", "4"])
+        self.assertEqual(self.history.list(limit=10000)[0]["text"], "0")
+
+    def test_delete_message_conversation_and_clear(self):
+        a = self.history.append("a", "user", "a1")
+        self.history.append("a", "assistant", "a2")
+        self.history.append("b", "user", "b1")
+        self.assertTrue(self.history.delete_message(a["id"]))
+        self.assertEqual(self.history.delete_conversation("a"), 1)
+        self.assertEqual([r["text"] for r in self.history.list()], ["b1"])
+        self.assertEqual(self.history.clear(), 1)
+        self.assertEqual(self.history.list(), [])
+
+    def test_search_returns_only_matching_transcript_text(self):
+        self.history.append("a", "user", "We discussed a Python workspace")
+        self.history.append("a", "assistant", "I will keep project files separate")
+        self.history.append("b", "user", "I like Tamil responses")
+        results = self.history.search(" PYTHON ")
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["conversation_id"], "a")
+        self.assertEqual(results[0]["role"], "user")
+
+    def test_archive_limit_preserves_existing_rows_and_refuses_new_turns(self):
+        self.history.append("c1", "user", "first turn")
+        with patch("memory.conversation_history.MAX_ARCHIVE_BYTES", self.path.stat().st_size + 2):
+            with self.assertRaises(HistoryCapacityError):
+                self.history.append("c1", "assistant", "second turn")
+        self.assertEqual([row["text"] for row in self.history.list()], ["first turn"])
+
+    def test_model_history_tool_is_explicit_read_only_and_wraps_old_text(self):
+        original = history_module._default
+        history_module._default = self.history
+        try:
+            self.history.append("c1", "user", "We chose a blue project theme")
+            result = history_action({"operation": "search", "query": "blue project"})
+            self.assertIn("<<<UNTRUSTED source=conversation-history>>>", result)
+            self.assertIn("blue project theme", result)
+            empty = history_action({"operation": "search", "query": "missing phrase"})
+            self.assertIn("matches=0", empty)
+        finally:
+            history_module._default = original
+
+    def test_export_import_is_validated_and_idempotent(self):
+        self.history.append("c1", "user", "question")
+        exported_data = json.loads(self.history.export_json())
+        exported_data["messages"].append(dict(exported_data["messages"][0]))
+        exported = json.dumps(exported_data)
+        other = ConversationHistory(Path(self.temp.name) / "other.jsonl")
+        self.assertEqual(other.import_json(exported), 1)
+        self.assertEqual(other.import_json(exported), 0)
+        self.assertEqual(other.list()[0]["text"], "question")
+        with self.assertRaises(ValueError):
+            other.import_json('{"schema":1,"messages":[{"role":"system"}]}')
+
+
+class ReviewedMemoryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.memory_path = Path(self.temp.name) / "long_term.json"
+        self.patch = patch.object(memory_manager, "MEMORY_PATH", self.memory_path)
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+        self.temp.cleanup()
+
+    def test_edit_export_import_merge_and_clear(self):
+        memory_manager.edit_memory("favorite_color", "blue", "preferences")
+        memory_manager.save_session_summary("Discussed a personal project.", "English")
+        encoded = memory_manager.export_memory_json()
+        data = json.loads(encoded)
+        self.assertEqual(data["memory"]["preferences"]["favorite_color"]["value"], "blue")
+
+        memory_manager.edit_memory("city", "Chennai", "identity")
+        self.assertEqual(memory_manager.import_memory_json(encoded, merge=False), 2)
+        self.assertEqual(memory_manager.search_memory("blue").count("preferences/favorite color: blue"), 1)
+        self.assertEqual(memory_manager.load_memory()["sessions"][0]["summary"], "Discussed a personal project.")
+        with self.assertRaises(ValueError):
+            memory_manager.edit_memory("x", "y", "system")
+        self.assertGreaterEqual(memory_manager.clear_memory(), 1)
+        self.assertEqual(memory_manager.all_entries_for_ui(), [])
+
+    def test_memory_facts_redact_secret_labels_and_values(self):
+        memory_manager.edit_memory("wifi_password", "super-secret-value", "notes")
+        value = memory_manager.load_memory()["notes"]["wifi_password"]["value"]
+        self.assertEqual(value, "[credential redacted]")
+        memory_manager.update_memory({"notes": {"login": {"value": "api_key=sk-1234567890abcdef"}}})
+        value = memory_manager.load_memory()["notes"]["login"]["value"]
+        self.assertIn("[credential redacted]", value)
+        self.assertNotIn("sk-1234567890abcdef", value)
+
+    def test_import_ignores_unrecognized_categories(self):
+        payload = json.dumps({"schema": 1, "memory": {
+            "notes": {"safe": "keep"},
+            "api_keys": {"secret": "do not import"},
+        }})
+        self.assertEqual(memory_manager.import_memory_json(payload), 1)
+        self.assertEqual(memory_manager.load_memory()["notes"]["safe"]["value"], "keep")
+        self.assertNotIn("api_keys", memory_manager.load_memory())
+
+
+if __name__ == "__main__":
+    unittest.main()

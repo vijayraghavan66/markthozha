@@ -18,6 +18,10 @@ google-genai>=2.8.0,<3
 # directly, and a package you import is a package you depend on — relying on
 # somebody else's transitive dependency works right up until they drop it.
 httpx>=0.27,<1
+# Codex CLI is text-only, so the keyless conversation fallback needs local
+# speech recognition. The small base model downloads on first voice use; it
+# runs on CPU with int8 and does not require Ollama or a hosted speech key.
+faster-whisper>=1.0,<2
 
 # ── Web search & browser control ──────────────────────────────────────────────
 requests>=2.31,<3
@@ -42,6 +46,7 @@ pyautogui
 pyperclip
 pyobjc-framework-Quartz>=10,<14; sys_platform == "darwin"
 pyobjc-framework-ApplicationServices>=10,<14; sys_platform == "darwin"
+pyobjc-framework-AVFoundation>=10,<14; sys_platform == "darwin"
 
 # ── Vision & media ────────────────────────────────────────────────────────────
 pillow>=10,<13
@@ -115,22 +120,17 @@ pynvml                       # system_monitor + the HUD's GPU meter (NVIDIA)
 # uses httpx, which is already above. The system's own voices (SAPI on Windows,
 # `say` on macOS, espeak-ng on Linux) need no Python package at all.
 #
-# Two things are downloads, and both install with one click from that panel:
+# A neural voice engine is optional and installs through that panel:
 #
-#   pip install faster-whisper   # hearing: Whisper on YOUR CPU. No GPU, no
-#                                #   ffmpeg — the microphone's samples go
-#                                #   straight in. ~50 languages, detected per
-#                                #   sentence rather than configured.
 #   pip install piper-tts        # speaking: a neural voice on this machine, in
 #                                #   about 50 languages. Voices are ~60 MB each
 #                                #   and fetched on demand; the assistant uses
 #                                #   the one matching whatever language it just
 #                                #   heard you speak.
 #
-# Left out of the install for the same reason as everything else in this
-# section: together they are several hundred megabytes, and a fresh clone that
-# only ever uses Gemini should not pay for them. Deleting providers/ removes
-# the whole feature and the app runs exactly as it did before it existed.
+# Whisper's software package is installed for the keyless Codex voice fallback;
+# its base speech model downloads on first use. Deleting providers/ removes the
+# pipeline feature and the app runs exactly as it did before it existed.
 
 # ── Optional: local wake word ("Hey Jarvis") ──────────────────────────────────
 # Deliberately NOT installed by default — it's opt-in. Enable it (and download

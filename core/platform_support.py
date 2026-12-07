@@ -54,6 +54,7 @@ class Support:
     os_name: str
     can_control_input: bool = True      # type, click, hotkeys
     can_capture_screen: bool = True     # screenshots, vision
+    can_capture_microphone: bool = True # speech input
     can_focus_windows: bool = True      # raise another app's window
     notes: list[str] = field(default_factory=list)
 
@@ -73,6 +74,7 @@ def macos_permissions() -> dict[str, bool | None]:
     result: dict[str, bool | None] = {
         "accessibility": None,
         "screen_recording": None,
+        "microphone": None,
     }
     if platform.system() != "Darwin":
         return result
@@ -90,6 +92,24 @@ def macos_permissions() -> dict[str, bool | None]:
         check = getattr(Quartz, "CGPreflightScreenCaptureAccess", None)
         if callable(check):
             result["screen_recording"] = bool(check())
+    except Exception:
+        pass
+
+    try:
+        import AVFoundation as AV
+        check = getattr(AV.AVCaptureDevice, "authorizationStatusForMediaType_", None)
+        media = getattr(AV, "AVMediaTypeAudio", "soun")
+        if callable(check):
+            status = check(media)
+            authorized = getattr(AV, "AVAuthorizationStatusAuthorized", 3)
+            denied = getattr(AV, "AVAuthorizationStatusDenied", 2)
+            restricted = getattr(AV, "AVAuthorizationStatusRestricted", 1)
+            if status == authorized:
+                result["microphone"] = True
+            elif status in (denied, restricted):
+                result["microphone"] = False
+            else:
+                result["microphone"] = None
     except Exception:
         pass
     return result
@@ -150,6 +170,19 @@ def detect() -> Support:
                 "macOS Screen Recording permission could not be checked "
                 "because the native preflight API is unavailable; capture "
                 "permission is unknown."
+            )
+        if permissions["microphone"] is False:
+            support.can_capture_microphone = False
+            support.notes.append(
+                "macOS Microphone permission is denied or restricted for the "
+                "Python process running this source checkout. "
+                "Enable it in System Settings > Privacy & Security > Microphone, "
+                "then restart the app."
+            )
+        elif permissions["microphone"] is None:
+            support.notes.append(
+                "macOS Microphone permission could not be checked or has not been "
+                "decided. Check System Settings > Privacy & Security > Microphone."
             )
         return support
 
@@ -214,6 +247,10 @@ def describe_for_model(support: Support) -> list[str]:
         lines.append(
             "- You CANNOT see the screen in this session, for the same reason. "
             "Say so rather than describing anything.")
+    if not support.can_capture_microphone:
+        lines.append(
+            "- You CANNOT hear microphone speech in this session because macOS "
+            "has denied microphone access. Text input and typed requests still work.")
     if not support.can_focus_windows and support.can_control_input:
         lines.append(
             "- You cannot bring an already-running application to the front "

@@ -4,8 +4,8 @@
 
 - Upstream: `FatihMakes/Mark-LVIII`.
 - Baseline was read from the user's working Mark LVIII installation.
-- Clean upstream commit: `87ae1c6c50acbbee19020fe646b0f04512a70635`; it matched
-  `origin/main` at inspection on 2026-12-06.
+- Clean upstream commit: `87ae1c6c50acbbee19020fe646b0f04512a70635`; it still
+  matches `FatihMakes/Mark-LVIII` `main` on 2026-12-07.
 - License: CC BY-NC 4.0. This branch is personal and non-commercial.
 - Core path: `main.py` owns the asyncio Gemini Live session; `core/action_loader.py`
   registers native actions; `core/plugin_loader.py` manages plugins;
@@ -16,8 +16,10 @@
   secure config writes, YouTube routing and long-URL crash fixes, research
   fallback reporting, and the calm appearance option. These are local changes,
   not upstream Mark behavior.
-- Codex CLI fallback is non-streaming and text-only; Gemini Live remains the
-  real-time audio engine. No Ollama provider is selected in the user's Mark config.
+- The Codex CLI fallback is non-streaming and text-only. For a keyless first
+  run, the branch now uses a local Whisper + system-voice audio pipeline with
+  signed-in Codex CLI for language turns; a saved Gemini key keeps Gemini Live
+  as the default. No Ollama provider is selected.
 - The Codex CLI provider now has a non-inference sign-in probe; it discards raw
   CLI output so account details are not sent to the provider panel or logs.
 - The `computer_control` tool now has an optional `computer_use` path driven by
@@ -33,9 +35,10 @@
   present. The core fallback router returned a genuine text reply with the
   Gemini key path temporarily stubbed empty, and direct provider inference
   returned a valid Mark function-call object without executing it.
-- On a clean Thozha 3.0 config, Codex CLI is the default one-shot sidecar and
-  coding provider; Gemini Live remains the foreground voice engine. A saved
-  blank or different provider overrides that default. Ollama is not selected.
+- On a clean Thozha 3.0 config, Codex CLI is the one-shot sidecar and coding
+  provider. With a Gemini key Gemini Live remains foreground; on explicit
+  keyless setup, Codex CLI + local Whisper + system TTS provide a slower voice
+  fallback. Saved provider choices override defaults. Ollama is not selected.
 - `computer_control` now exposes `computer_use` through the signed-in Codex CLI,
   with screenshot input and strict JSON actions routed through Mark's existing
   `screenact` dispatcher. A real Codex CLI synthetic-image loop planned one
@@ -49,22 +52,23 @@
   execute model-generated code on the host.
 - Pointer actions from Mark's `computer_control` flow through `core/screenact`
   and emit a passive cursor overlay event only after a real movement or input
-  dispatch. The overlay does not synthesize input. A live native click remains
-  unverified; the browser-based disposable fixture was blocked by the local
-  file-URL security policy, and no native test click was sent.
-- Local checks currently pass: 7 mocked/unit safety tests, pointer-coordinate
-  mapping checks, Python compilation, and the macOS app-bundle plist check.
+  dispatch. A four-pixel native cursor move was delivered and restored in the
+  branch interpreter; the screenshot-driven click was not physically accepted.
+- The branch source app was launched on this Mac without a Gemini key. A real
+  Codex CLI answer was voiced by macOS TTS and Calculator was opened and
+  inspected. Spoken-user microphone acceptance is still pending.
   One real Codex CLI build smoke created a single Python file inside a temporary
   workspace and static syntax parsing passed; generated code was not executed.
 
 ## Existing Thozha status
 
 The existing Thozha repository remains untouched. Its inspected `main` is
-`12282858c9fb5930dffccff855cec16dad1e49e6`. The requested Windows checkpoint
-`317afdefaf084b3828cd62c9073754b43d0ff458` exists remotely but must be fetched
-and reviewed before any component is reused. OpenJarvis includes a durable
-supervisor and Codex SDK engine; Android and Jarvis Link have incomplete
-integration boundaries that need acceptance before being advertised.
+`12282858c9fb5930d0ffccff855cec16dad1e49e6`. On 2026-12-07, current refs for
+`codex/production-integration`, `codex/revenue-mode`, `codex/windows-revenue-integration`,
+the newer `codex/web-*` branches, and `sahaa/autonomous-workspace` were
+enumerated and reviewed from a separate temporary checkout. No Thozha source
+was copied because root ownership/license boundaries remain unclear; the
+Android and Jarvis Link components also still need physical acceptance.
 
 ## Architecture rule
 
@@ -138,8 +142,9 @@ app-server/SDK integration remains a later milestone.
 
 - Mark's live voice model can hit per-project Gemini limits; Codex CLI does not
   take over the live audio stream.
-- The current Codex CLI adapter is one-shot, non-streaming, text-only, and has
-  no vision; longer development tasks need a supported persistent lifecycle.
+- The Codex CLI adapter is one-shot, non-streaming, and text-only. A separate
+  screenshot planner uses `codex exec --image` for native computer use; its
+  native click loop still needs acceptance after the Mac is unlocked.
 - The Codex workspace builder was verified to create one Python source file in
   a disposable workspace and the source passed a syntax parse. Dependency
   installation, executing generated programs, persistent previews, and the
@@ -167,6 +172,7 @@ app-server/SDK integration remains a later milestone.
   on assistant output or tool calls. An inbound transcript/keepalive no longer
   cancels the timeout while Mark is waiting for its answer; focused classification
   checks pass, but the live Gemini voice retry still needs app-restart acceptance.
-- Existing Atticus repositories do not provide the requested ghost cursor.
+- Current Atticus repositories are MIT and were reviewed for product and
+  license patterns; no source was copied. The ghost cursor remains Mark-native.
 - Native OS permissions are required; never bypass TCC, Accessibility, Screen
   Recording, UAC, MDM or application security prompts.
