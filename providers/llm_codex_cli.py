@@ -115,6 +115,39 @@ def _function_schema(tool: dict) -> dict:
     }
 
 
+def _response_schema() -> dict:
+    """Structured output schema for a tool-capable text turn.
+
+    Keep function arguments as a JSON object. Requiring them as an escaped
+    JSON string caused valid nested arrays and multiline task descriptions to
+    fail parsing during real child delegation.
+    """
+    return {
+        "type": "object",
+        "properties": {
+            "content": {"type": "string"},
+            "tool_calls": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string"},
+                        "arguments": {
+                            "type": "object",
+                            "properties": {},
+                            "additionalProperties": True,
+                        },
+                    },
+                    "required": ["name", "arguments"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        "required": ["content", "tool_calls"],
+        "additionalProperties": False,
+    }
+
+
 def _prompt(messages: list[dict], tools: list[dict] | None) -> str:
     transcript = []
     for msg in messages or []:
@@ -183,7 +216,7 @@ def _parse_output(raw: str, tools: list[dict] | None) -> tuple[str, list[Functio
         name = str(call.get("name") or "").strip()
         if name not in allowed:
             raise RuntimeError(f"Codex CLI named an unavailable Mark function: {name[:80]}")
-        raw_args = call.get("arguments_json") or "{}"
+        raw_args = call.get("arguments", call.get("arguments_json", {}))
         try:
             args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
         except Exception:
@@ -252,26 +285,7 @@ class CodexCLI:
                  temperature: float | None = None) -> tuple[str, list[FunctionCall]]:
         del temperature  # Codex CLI controls generation through its selected model.
         seconds = max(10, min(300, int(timeout or self.timeout)))
-        schema = {
-            "type": "object",
-            "properties": {
-                "content": {"type": "string"},
-                "tool_calls": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "name": {"type": "string"},
-                            "arguments_json": {"type": "string"},
-                        },
-                        "required": ["name", "arguments_json"],
-                        "additionalProperties": False,
-                    },
-                },
-            },
-            "required": ["content", "tool_calls"],
-            "additionalProperties": False,
-        }
+        schema = _response_schema()
         prompt = _prompt(messages, tools)
         with tempfile.TemporaryDirectory(prefix="mark-codex-") as tmp:
             root = Path(tmp)
