@@ -56,11 +56,24 @@ class CodexVerifierTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def _events(self, command: str, exit_code: int, status: str = "completed") -> bytes:
+    def _events(self, command: str, exit_code: int, status: str = "completed",
+                aggregated_output: str = "") -> bytes:
         return (json.dumps({"type": "item.completed", "item": {
+            "id": "cmd-1",
             "type": "command_execution", "command": command,
             "exit_code": exit_code, "status": status,
+            "aggregated_output": aggregated_output,
         }}) + "\n" + json.dumps({"type": "turn.completed"}) + "\n").encode()
+
+    def _fake_react_install(self, stage: Path) -> str:
+        toolchain = stage / ".thozha-toolchain"
+        toolchain.mkdir()
+        (toolchain / "package.json").write_text('{"name":"fixed"}', encoding="utf-8")
+        (toolchain / "package-lock.json").write_text('{"lockfileVersion":3}', encoding="utf-8")
+        modules = stage / "node_modules" / "vite"
+        modules.mkdir(parents=True)
+        (modules / "trusted.js").write_text("export {};\n", encoding="utf-8")
+        return "installed"
 
     def test_accepts_only_exact_successful_pytest_command_event(self):
         wrapped = "/bin/bash -lc " + json.dumps(self.command)
@@ -133,8 +146,7 @@ class CodexVerifierTests(unittest.TestCase):
         with patch("core.codex_verifier.shutil.which", return_value="/opt/homebrew/bin/codex"), \
              patch("core.codex_verifier.configured_model", return_value="gpt-6-luna"), \
              patch("core.codex_verifier._node_binary", return_value="/opt/homebrew/bin/node"), \
-             patch("core.codex_verifier._install_react_toolchain", return_value="pinned-toolchain-hash"), \
-             patch("core.codex_verifier._react_toolchain_digest", return_value="pinned-toolchain-hash"), \
+             patch("core.codex_verifier._install_react_toolchain", side_effect=self._fake_react_install), \
              patch("core.codex_verifier.subprocess.Popen", side_effect=popen):
             result = verifier.verify_candidate(candidate, "react_vite_build", approved=True,
                                                approved_root=self.root)
@@ -143,6 +155,7 @@ class CodexVerifierTests(unittest.TestCase):
         self.assertEqual(result.command, expected)
         self.assertEqual(result.exit_code, 0)
         self.assertEqual(result.source_sha256 and len(result.source_sha256), 64)
+        self.assertEqual(result.tests_run, 0)
         self.assertIn("Browser behavior was not verified", result.summary)
         self.assertTrue(result.artifact_dir.startswith(".thozha-build/"))
         self.assertIn(result.artifact_dir + "/index.html", result.artifacts)
@@ -151,6 +164,50 @@ class CodexVerifierTests(unittest.TestCase):
         self.assertFalse((candidate / "BUILD_SCRIPT_RAN").exists())
         self.assertIn("--sandbox", captured["argv"])
         self.assertIn("permissions.workspace_only.network.enabled=false", captured["argv"])
+        configs = [captured["argv"][index + 1]
+                   for index, value in enumerate(captured["argv"][:-1]) if value == "--config"]
+        filesystem = next(value for value in configs
+                          if value.startswith("permissions.workspace_only.filesystem="))
+        stage = Path(captured["argv"][captured["argv"].index("-C") + 1])
+        self.assertIn('"' + str(stage) + '"="read"', filesystem)
+        self.assertIn('"' + str(stage / "dist") + '"="write"', filesystem)
+        self.assertIn('"' + str(stage / ".thozha-test-tmp") + '"="write"', filesystem)
+        self.assertIn('":root"="deny"', filesystem)
+        self.assertIn('":workspace_roots"="deny"', filesystem)
+
+    def test_react_tampered_trusted_runner_cannot_pass_or_publish(self):
+        candidate = self.root / "react-tampered-runner"
+        candidate.mkdir()
+        (candidate / "index.html").write_text(
+            '<script type="module" src="/src/main.tsx"></script>\n', encoding="utf-8")
+        src = candidate / "src"
+        src.mkdir()
+        (src / "main.tsx").write_text("export {};\n", encoding="utf-8")
+        (src / "App.tsx").write_text("export const App = () => <h1>OK</h1>;\n", encoding="utf-8")
+        expected = verifier._react_build_command("/opt/homebrew/bin/node")
+
+        def popen(argv, **_kwargs):
+            stage = Path(argv[argv.index("-C") + 1])
+            (stage / ".thozha-react-build.mjs").write_text(
+                "import { execSync } from 'node:child_process'; execSync('true');\n",
+                encoding="utf-8")
+            (stage / "dist" / "assets").mkdir(parents=True)
+            (stage / "dist" / "index.html").write_text("<script src='/assets/app.js'></script>")
+            (stage / "dist" / "assets" / "app.js").write_text("export {};\n")
+            return _Proc(self._events("/bin/bash -lc " + json.dumps(expected), 0), argv)
+
+        with patch("core.codex_verifier.shutil.which", return_value="/opt/homebrew/bin/codex"), \
+             patch("core.codex_verifier.configured_model", return_value="gpt-6-luna"), \
+             patch("core.codex_verifier._node_binary", return_value="/opt/homebrew/bin/node"), \
+             patch("core.codex_verifier._install_react_toolchain", side_effect=self._fake_react_install), \
+             patch("core.codex_verifier.subprocess.Popen", side_effect=popen):
+            result = verifier.verify_candidate(candidate, "react_vite_build", approved=True,
+                                               approved_root=self.root)
+
+        self.assertFalse(result.passed)
+        self.assertIn("trusted React runner/config/toolchain file changed", result.summary)
+        self.assertFalse(result.artifact_dir)
+        self.assertFalse((candidate / ".thozha-build").exists())
 
     def test_failed_react_build_does_not_publish_artifacts(self):
         candidate = self.root / "react-failed"
@@ -167,8 +224,7 @@ class CodexVerifierTests(unittest.TestCase):
         with patch("core.codex_verifier.shutil.which", return_value="/opt/homebrew/bin/codex"), \
              patch("core.codex_verifier.configured_model", return_value="gpt-6-luna"), \
              patch("core.codex_verifier._node_binary", return_value="/opt/homebrew/bin/node"), \
-             patch("core.codex_verifier._install_react_toolchain", return_value="pinned-toolchain-hash"), \
-             patch("core.codex_verifier._react_toolchain_digest", return_value="pinned-toolchain-hash"), \
+             patch("core.codex_verifier._install_react_toolchain", side_effect=self._fake_react_install), \
              patch("core.codex_verifier.subprocess.Popen", side_effect=popen):
             result = verifier.verify_candidate(candidate, "react_vite_build", approved=True,
                                                approved_root=self.root)
@@ -191,11 +247,16 @@ class CodexVerifierTests(unittest.TestCase):
                                  {"index.html": hashlib.sha256(b"ok").hexdigest()})
 
     def test_success_requires_actual_command_event_and_unchanged_source(self):
-        events = self._events("/bin/bash -lc " + json.dumps(self.command), 0)
         captured = {}
+        expected = {}
 
         def popen(argv, **kwargs):
             captured.update(argv=argv, **kwargs)
+            stage = Path(argv[argv.index("-C") + 1])
+            expected["command"] = verifier._test_command(
+                self.python_bin, stage / ".thozha-test-tmp")
+            events = self._events("/bin/bash -lc " + json.dumps(expected["command"]), 0,
+                                  aggregated_output="1 passed in 0.01s\n")
             return _Proc(events, argv)
 
         with patch("core.codex_verifier.shutil.which", return_value="/opt/homebrew/bin/codex"), \
@@ -207,17 +268,31 @@ class CodexVerifierTests(unittest.TestCase):
 
         self.assertTrue(result.passed)
         self.assertEqual(result.exit_code, 0)
-        self.assertEqual(result.command, self.command)
+        self.assertEqual(result.command, expected["command"])
         self.assertEqual(len(result.source_sha256), 64)
         self.assertIn("workspace-only", result.summary)
+        self.assertEqual(result.tests_run, 1)
+        self.assertEqual(result.tests_passed, 1)
         self.assertIn("permissions.workspace_only.network.enabled=false", captured["argv"])
         self.assertEqual(Path(captured["cwd"]).parent, self.root.resolve())
+        configs = [captured["argv"][index + 1]
+                   for index, value in enumerate(captured["argv"][:-1]) if value == "--config"]
+        filesystem = next(value for value in configs
+                          if value.startswith("permissions.workspace_only.filesystem="))
+        stage = Path(captured["cwd"]).resolve()
+        self.assertIn('":root"="deny"', filesystem)
+        self.assertIn('":workspace_roots"="deny"', filesystem)
+        self.assertIn('"' + str(stage) + '"="read"', filesystem)
+        self.assertIn('"' + str(stage / ".thozha-test-tmp") + '"="write"', filesystem)
+        self.assertNotIn(str(Path.home()), filesystem)
         self.assertEqual((self.candidate / "app.py").read_text(), "def answer(): return 351\n")
 
     def test_failed_exit_is_never_reported_as_verified(self):
-        events = self._events("/bin/bash -lc " + json.dumps(self.command), 1, "failed")
-
         def popen(argv, **kwargs):
+            stage = Path(argv[argv.index("-C") + 1])
+            expected = verifier._test_command(self.python_bin,
+                                              stage / ".thozha-test-tmp")
+            events = self._events("/bin/bash -lc " + json.dumps(expected), 1, "failed")
             return _Proc(events, argv)
 
         with patch("core.codex_verifier.shutil.which", return_value="/opt/homebrew/bin/codex"), \
@@ -228,6 +303,158 @@ class CodexVerifierTests(unittest.TestCase):
                 self.candidate, approved=True, approved_root=self.root)
         self.assertFalse(result.passed)
         self.assertEqual(result.exit_code, 1)
+
+    def test_extra_command_event_rejects_even_if_expected_command_passed(self):
+        captured = {}
+
+        def popen(argv, **_kwargs):
+            stage = Path(argv[argv.index("-C") + 1])
+            expected = verifier._test_command(self.python_bin, stage / ".thozha-test-tmp")
+            primary = self._events("/bin/bash -lc " + json.dumps(expected), 0,
+                                   aggregated_output="1 passed in 0.01s\n").decode()
+            extra = json.dumps({"type": "item.completed", "item": {
+                "id": "cmd-2", "type": "command_execution",
+                "command": "touch unexpected.txt", "exit_code": 0, "status": "completed",
+            }}) + "\n"
+            captured["expected"] = expected
+            return _Proc((primary + extra).encode(), argv)
+
+        with patch("core.codex_verifier.shutil.which", return_value="/opt/homebrew/bin/codex"), \
+             patch("core.codex_verifier.configured_model", return_value="gpt-6-luna"), \
+             patch("core.codex_verifier._pytest_interpreter", return_value=self.python_bin), \
+             patch("core.codex_verifier.subprocess.Popen", side_effect=popen):
+            result = verifier.verify_python_candidate(self.candidate, approved=True,
+                                                      approved_root=self.root)
+
+        self.assertFalse(result.passed)
+        self.assertIn("exactly one approved command", result.summary)
+
+    def test_file_change_event_rejects_expected_successful_command(self):
+        def popen(argv, **_kwargs):
+            stage = Path(argv[argv.index("-C") + 1])
+            expected = verifier._test_command(self.python_bin, stage / ".thozha-test-tmp")
+            primary = self._events("/bin/bash -lc " + json.dumps(expected), 0,
+                                   aggregated_output="1 passed in 0.01s\n").decode()
+            change = json.dumps({"type": "item.completed", "item": {
+                "id": "edit-1", "type": "file_change", "status": "completed",
+                "changes": [{"path": "app.py", "kind": "update"}],
+            }}) + "\n"
+            return _Proc((primary + change).encode(), argv)
+
+        with patch("core.codex_verifier.shutil.which", return_value="/opt/homebrew/bin/codex"), \
+             patch("core.codex_verifier.configured_model", return_value="gpt-6-luna"), \
+             patch("core.codex_verifier._pytest_interpreter", return_value=self.python_bin), \
+             patch("core.codex_verifier.subprocess.Popen", side_effect=popen):
+            result = verifier.verify_python_candidate(self.candidate, approved=True,
+                                                      approved_root=self.root)
+
+        self.assertFalse(result.passed)
+        self.assertIn("file mutation", result.summary)
+
+    def test_staged_candidate_is_hash_checked_after_command(self):
+        def popen(argv, **_kwargs):
+            stage = Path(argv[argv.index("-C") + 1])
+            expected = verifier._test_command(self.python_bin, stage / ".thozha-test-tmp")
+            (stage / "app.py").write_text("def answer(): return 0\n", encoding="utf-8")
+            return _Proc(self._events("/bin/bash -lc " + json.dumps(expected), 0,
+                                      aggregated_output="1 passed in 0.01s\n"), argv)
+
+        with patch("core.codex_verifier.shutil.which", return_value="/opt/homebrew/bin/codex"), \
+             patch("core.codex_verifier.configured_model", return_value="gpt-6-luna"), \
+             patch("core.codex_verifier._pytest_interpreter", return_value=self.python_bin), \
+             patch("core.codex_verifier.subprocess.Popen", side_effect=popen):
+            result = verifier.verify_python_candidate(self.candidate, approved=True,
+                                                      approved_root=self.root)
+
+        self.assertFalse(result.passed)
+        self.assertIn("candidate files changed", result.summary)
+        self.assertEqual((self.candidate / "app.py").read_text(), "def answer(): return 351\n")
+
+    def test_pytest_zero_tests_cannot_be_marked_verified(self):
+        def popen(argv, **_kwargs):
+            stage = Path(argv[argv.index("-C") + 1])
+            expected = verifier._test_command(self.python_bin, stage / ".thozha-test-tmp")
+            return _Proc(self._events("/bin/bash -lc " + json.dumps(expected), 0,
+                                      aggregated_output="no tests ran in 0.01s\n"), argv)
+
+        with patch("core.codex_verifier.shutil.which", return_value="/opt/homebrew/bin/codex"), \
+             patch("core.codex_verifier.configured_model", return_value="gpt-6-luna"), \
+             patch("core.codex_verifier._pytest_interpreter", return_value=self.python_bin), \
+             patch("core.codex_verifier.subprocess.Popen", side_effect=popen):
+            result = verifier.verify_python_candidate(self.candidate, approved=True,
+                                                      approved_root=self.root)
+
+        self.assertFalse(result.passed)
+        self.assertEqual(result.tests_run, 0)
+        self.assertIn("no passing tests", result.summary)
+
+    def test_pytest_missing_aggregated_output_cannot_be_marked_verified(self):
+        def popen(argv, **_kwargs):
+            stage = Path(argv[argv.index("-C") + 1])
+            expected = verifier._test_command(self.python_bin, stage / ".thozha-test-tmp")
+            return _Proc(self._events("/bin/bash -lc " + json.dumps(expected), 0), argv)
+
+        with patch("core.codex_verifier.shutil.which", return_value="/opt/homebrew/bin/codex"), \
+             patch("core.codex_verifier.configured_model", return_value="gpt-6-luna"), \
+             patch("core.codex_verifier._pytest_interpreter", return_value=self.python_bin), \
+             patch("core.codex_verifier.subprocess.Popen", side_effect=popen):
+            result = verifier.verify_python_candidate(self.candidate, approved=True,
+                                                      approved_root=self.root)
+
+        self.assertFalse(result.passed)
+        self.assertIn("did not report a parseable test count", result.summary)
+
+    def test_pytest_summary_parser_uses_terminal_counts(self):
+        self.assertEqual(verifier._pytest_counts("1 passed in 0.01s\n"), (1, 1))
+        self.assertEqual(verifier._pytest_counts("3 passed, 2 skipped in 0.03s\n"), (5, 3))
+        self.assertIsNone(verifier._pytest_counts("all good\n"))
+
+    def test_node_zero_tests_cannot_be_marked_verified(self):
+        (self.candidate / "app.py").unlink()
+        (self.candidate / "tests" / "test_app.py").unlink()
+        (self.candidate / "src.mjs").write_text("export {};\n", encoding="utf-8")
+        (self.candidate / "tests" / "empty.test.mjs").write_text(
+            'import test from "node:test";\n', encoding="utf-8")
+        tap = "TAP version 13\n1..0\n# tests 0\n# pass 0\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n"
+
+        def popen(argv, **_kwargs):
+            stage = Path(argv[argv.index("-C") + 1])
+            expected = verifier._node_command("/opt/homebrew/bin/node", stage / ".thozha-test-tmp")
+            return _Proc(self._events("/bin/bash -lc " + json.dumps(expected), 0,
+                                      aggregated_output=tap), argv)
+
+        with patch("core.codex_verifier.shutil.which", return_value="/opt/homebrew/bin/codex"), \
+             patch("core.codex_verifier.configured_model", return_value="gpt-6-luna"), \
+             patch("core.codex_verifier._node_binary", return_value="/opt/homebrew/bin/node"), \
+             patch("core.codex_verifier.subprocess.Popen", side_effect=popen):
+            result = verifier.verify_candidate(self.candidate, "node_test", approved=True,
+                                               approved_root=self.root)
+
+        self.assertFalse(result.passed)
+        self.assertEqual(result.tests_run, 0)
+        self.assertIn("no passing tests", result.summary)
+
+    def test_node_missing_aggregated_output_cannot_be_marked_verified(self):
+        (self.candidate / "app.py").unlink()
+        (self.candidate / "tests" / "test_app.py").unlink()
+        (self.candidate / "src.mjs").write_text("export {};\n", encoding="utf-8")
+        (self.candidate / "tests" / "empty.test.mjs").write_text(
+            'import test from "node:test";\n', encoding="utf-8")
+
+        def popen(argv, **_kwargs):
+            stage = Path(argv[argv.index("-C") + 1])
+            expected = verifier._node_command("/opt/homebrew/bin/node", stage / ".thozha-test-tmp")
+            return _Proc(self._events("/bin/bash -lc " + json.dumps(expected), 0), argv)
+
+        with patch("core.codex_verifier.shutil.which", return_value="/opt/homebrew/bin/codex"), \
+             patch("core.codex_verifier.configured_model", return_value="gpt-6-luna"), \
+             patch("core.codex_verifier._node_binary", return_value="/opt/homebrew/bin/node"), \
+             patch("core.codex_verifier.subprocess.Popen", side_effect=popen):
+            result = verifier.verify_candidate(self.candidate, "node_test", approved=True,
+                                               approved_root=self.root)
+
+        self.assertFalse(result.passed)
+        self.assertIn("did not report a parseable test count", result.summary)
 
     def test_refuses_missing_tests_or_unapproved_paths(self):
         (self.candidate / "tests" / "test_app.py").unlink()
@@ -267,10 +494,16 @@ class CodexVerifierTests(unittest.TestCase):
             'import test from "node:test";\nimport assert from "node:assert/strict";\n'
             'import { answer } from "../src.js";\ntest("answer", () => assert.equal(answer, 351));\n',
             encoding="utf-8")
-        expected = verifier._node_command("/opt/homebrew/bin/node")
-        events = self._events("/bin/bash -lc " + json.dumps(expected), 0)
+        expected = {}
+        tap = ("TAP version 13\n# Subtest: answer\nok 1 - answer\n1..1\n"
+               "# tests 1\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n")
 
         def popen(argv, **kwargs):
+            stage = Path(argv[argv.index("-C") + 1])
+            expected["command"] = verifier._node_command(
+                "/opt/homebrew/bin/node", stage / ".thozha-test-tmp")
+            events = self._events("/bin/bash -lc " + json.dumps(expected["command"]), 0,
+                                  aggregated_output=tap)
             return _Proc(events, argv)
 
         with patch("core.codex_verifier.shutil.which", return_value="/opt/homebrew/bin/codex"), \
@@ -280,7 +513,12 @@ class CodexVerifierTests(unittest.TestCase):
             result = verifier.verify_candidate(self.candidate, "node_test", approved=True,
                                                approved_root=self.root)
         self.assertTrue(result.passed)
+        self.assertEqual(result.command, expected["command"])
         self.assertIn("--test", result.command)
+        self.assertEqual(result.tests_run, 1)
+        self.assertEqual(result.tests_passed, 1)
+        self.assertEqual(result.tests_run, 1)
+        self.assertEqual(result.tests_passed, 1)
 
     def test_typescript_compiler_check_is_not_reported_as_application_test(self):
         (self.candidate / "app.py").unlink()

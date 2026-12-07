@@ -29,6 +29,18 @@ class CodexCliEnvironmentTests(unittest.TestCase):
                     self.assertNotIn("GEMINI_API_KEY", env)
                     self.assertNotIn("OPENAI_API_KEY", env)
                     self.assertNotIn("AWS_SECRET_ACCESS_KEY", env)
+                    self.assertIn("--sandbox", args)
+                    self.assertEqual(args[args.index("--sandbox") + 1], "read-only")
+                    configs = [args[index + 1] for index, value in enumerate(args[:-1])
+                               if value == "--config"]
+                    filesystem = next(value for value in configs
+                                      if value.startswith("permissions.workspace_only.filesystem="))
+                    self.assertIn('":root"="deny"', filesystem)
+                    self.assertIn('":minimal"="read"', filesystem)
+                    self.assertIn('":workspace_roots"="deny"', filesystem)
+                    self.assertIn('"' + str(Path(kwargs["cwd"]).resolve()) + '"="read"', filesystem)
+                    self.assertNotIn(codex_home, filesystem)
+                    self.assertIn("permissions.workspace_only.network.enabled=false", configs)
                     output_path = Path(args[args.index("--output-last-message") + 1])
                     output_path.write_text(json.dumps({"content": "READY", "tool_calls": []}))
                     return CompletedProcess(args, 0, stdout="", stderr="")
