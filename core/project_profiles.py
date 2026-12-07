@@ -4,6 +4,26 @@ from __future__ import annotations
 
 PROFILES = (
     {
+        "id": "react_vite_build",
+        "label": "React + TypeScript production build",
+        "state": "sandbox_build_on_macos",
+        "languages": ("react", "typescript", "tsx", "html", "css", "javascript"),
+        "verified_steps": (
+            "write files", "offline npm ci from the checked-in 56-package lockfile with lifecycle scripts disabled",
+            "fixed Vite production build and TypeScript no-emit check in a fresh network-disabled Codex sandbox",
+            "zero exit status recorded from the exact verifier command", "candidate source hash unchanged",
+            "built dist copied to a project-local artifact directory with a verified output hash"),
+        "not_verified": (
+            "browser runtime behavior", "responsive screenshots", "external APIs",
+            "packages outside the pinned React/Vite toolchain", "hard memory cap"),
+        "limits": (
+            "Requires Node.js 20.19+ or 22.12+, the exact pinned packages already present in the local npm cache, "
+            "index.html, src/main.tsx and TSX source. The verifier never reads candidate package scripts or "
+            "dependencies, never runs candidate install scripts, and never accesses the network. Vite and "
+            "TypeScript run from a fixed trusted command in the Codex workspace-only sandbox. A successful "
+            "build is marked built, not browser-verified."),
+    },
+    {
         "id": "static_web",
         "label": "Static website",
         "state": "previewable",

@@ -70,6 +70,7 @@ class TaskDelegationTests(unittest.TestCase):
     def test_general_and_verifier_roles_require_node_project_verification(self):
         general = Path("agents/general.md").read_text(encoding="utf-8")
         verifier = Path("agents/verifier.md").read_text(encoding="utf-8")
+        coder = Path("agents/coder.md").read_text(encoding="utf-8")
         self.assertIn("Node.js candidates with `node:test` suites", general)
         self.assertIn("do not finish after the coder alone", general)
         self.assertIn("delegation_status` is declared and available", general)
@@ -78,6 +79,8 @@ class TaskDelegationTests(unittest.TestCase):
         self.assertIn("included in your task context every round", general)
         self.assertIn("package-free `node:test` suite", verifier)
         self.assertIn("call `verify_project`", verifier)
+        self.assertIn("incomplete until at least one non-empty file", coder)
+        self.assertIn("under files/ with write_file", coder)
 
     def test_profile_parses_bounded_delegate_roles(self):
         profile = parse(_PROFILES["general.md"])
@@ -253,8 +256,22 @@ class TaskDelegationTests(unittest.TestCase):
         import threading
 
         barrier = threading.Barrier(2)
-        def ask_fn(_system, _turns, _decls):
-            barrier.wait(timeout=3)
+        coder_rounds = 0
+        guard = threading.Lock()
+        def ask_fn(system, _turns, _decls):
+            nonlocal coder_rounds
+            if "[YOUR ROLE: Coder]" in system:
+                with guard:
+                    coder_rounds += 1
+                    first = coder_rounds == 1
+                if first:
+                    barrier.wait(timeout=3)
+                    return {"text": "Saving the test artifact.", "calls": [{
+                        "id": "write-concurrent", "name": "write_file",
+                        "args": {"path": "src/concurrent.py", "content": "VALUE = 1\n"},
+                    }]}
+            else:
+                barrier.wait(timeout=3)
             return {"text": "Completed the bounded subtask.", "calls": []}
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -521,6 +538,128 @@ class TaskDelegationTests(unittest.TestCase):
             self.assertEqual(rounds, 2)
             self.assertIn("usage example", final["result"])
             self.assertEqual(final["notes_in"], [])
+
+    def test_coder_text_only_completion_gets_one_write_file_retry(self):
+        parent_id = ""
+        calls = 0
+
+        def ask_fn(_system, turns, declarations):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return {"text": "I completed the implementation.", "calls": []}
+            task = engine.get(parent_id)
+            self.assertEqual(task["coder_artifact_retry_count"], 1)
+            if calls == 2:
+                self.assertTrue(task["coder_artifact_retry_pending"])
+                self.assertEqual([item["name"] for item in declarations], ["write_file"])
+                self.assertTrue(any("[CODER OUTPUT CHECK]" in turn.get("text", "")
+                                    for turn in turns))
+                return {"text": "Saving the requested module now.", "calls": [{
+                    "id": "write-module", "name": "write_file",
+                    "args": {"path": "src/module.py", "content": "VALUE = 42\n"},
+                }]}
+            self.assertTrue((engine.store.workdir(parent_id) / "files" /
+                             "src" / "module.py").is_file())
+            self.assertTrue(declarations)
+            return {"text": "The module was saved to src/module.py.", "calls": []}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            engine = _engine(root, ask_fn)
+            task = engine.start("Create a module", agent="coder", deliver="silent")
+            parent_id = task["id"]
+            engine._flags[parent_id] = {"cancel": False, "finish": False, "halt": False}
+            engine._run(parent_id)
+            final = engine.get(parent_id)
+            self.assertEqual(final["status"], "done", final.get("error"))
+            self.assertEqual(final["coder_artifact_retry_count"], 1)
+            self.assertFalse(final["coder_artifact_retry_pending"])
+            self.assertEqual(calls, 3)
+            self.assertIn("files/src/module.py", Path(final["report"]).read_text(encoding="utf-8"))
+
+    def test_interrupted_coder_recovery_is_resumed_after_restart(self):
+        task_id = ""
+        first_calls = 0
+        engine = None
+
+        class HaltBeforeDispatch(dict):
+            call_reads = 0
+
+            def get(self, key, default=None):
+                if key == "calls":
+                    self.call_reads += 1
+                    if self.call_reads == 2:
+                        engine._flags[task_id]["halt"] = True
+                return super().get(key, default)
+
+        def first_ask(_system, _turns, _declarations):
+            nonlocal first_calls
+            first_calls += 1
+            if first_calls == 1:
+                return {"text": "I finished the code.", "calls": []}
+            return HaltBeforeDispatch({"text": "Writing the missing file.", "calls": [{
+                "id": "write-after-restart", "name": "write_file",
+                "args": {"path": "src/recovered.py", "content": "VALUE = 1\n"},
+            }]})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            engine = _engine(root, first_ask)
+            task = engine.start("Create a file", agent="coder", deliver="silent")
+            task_id = task["id"]
+            engine._flags[task_id] = {"cancel": False, "finish": False, "halt": False}
+            engine._run(task_id)
+            interrupted = engine.get(task_id)
+            self.assertEqual(interrupted["status"], "running")
+            self.assertEqual(interrupted["coder_artifact_retry_count"], 1)
+            self.assertTrue(interrupted["coder_artifact_retry_pending"])
+            self.assertFalse((engine.store.workdir(task_id) / "files").exists())
+
+            def resumed_ask(_system, _turns, declarations):
+                if not (engine.store.workdir(task_id) / "files" / "src" / "recovered.py").exists():
+                    self.assertEqual([item["name"] for item in declarations], ["write_file"])
+                    self.assertTrue(restarted.get(task_id)["coder_artifact_retry_pending"])
+                    return {"text": "Saving the file.", "calls": [{
+                        "id": "write-recovered", "name": "write_file",
+                        "args": {"path": "src/recovered.py", "content": "VALUE = 1\n"},
+                    }]}
+                return {"text": "The file was saved.", "calls": []}
+
+            restarted = _engine(root, resumed_ask)
+            self.assertEqual(restarted.get(task_id)["status"], "queued")
+            restarted._flags[task_id] = {"cancel": False, "finish": False, "halt": False}
+            restarted._run(task_id)
+            final = restarted.get(task_id)
+            self.assertEqual(final["status"], "done", final.get("error"))
+            self.assertEqual(final["coder_artifact_retry_count"], 1)
+            self.assertFalse(final["coder_artifact_retry_pending"])
+            self.assertTrue((restarted.store.workdir(task_id) / "files" /
+                             "src" / "recovered.py").is_file())
+
+    def test_coder_fails_after_one_retry_if_no_artifact_is_saved(self):
+        calls = 0
+
+        def ask_fn(_system, _turns, declarations):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                self.assertEqual([item["name"] for item in declarations], ["write_file"])
+            return {"text": "The task is complete.", "calls": []}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            engine = _engine(root, ask_fn)
+            task = engine.start("Create a file", agent="coder", deliver="silent")
+            engine._flags[task["id"]] = {"cancel": False, "finish": False, "halt": False}
+            engine._run(task["id"])
+            final = engine.get(task["id"])
+            self.assertEqual(final["status"], "failed")
+            self.assertEqual(calls, 2)
+            self.assertEqual(final["coder_artifact_retry_count"], 1)
+            self.assertFalse(final["coder_artifact_retry_pending"])
+            self.assertIn("no non-empty regular files", final["error"])
+            self.assertFalse((engine.store.workdir(task["id"]) / "files").exists())
 
     def test_scheduler_runs_child_then_resumes_parent_for_synthesis(self):
         parent_calls = 0

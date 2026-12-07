@@ -389,6 +389,31 @@ def _start_static_preview(project_dir: Path, player=None) -> str:
     return info.url
 
 
+def _preferred_preview_dir(project_dir: Path) -> Path:
+    """Prefer the latest verified build artifact when a project has one."""
+    project_dir = Path(project_dir)
+    builds = project_dir / ".thozha-build"
+    if builds.is_symlink() or not builds.is_dir():
+        return project_dir
+    candidates = []
+    try:
+        for path in builds.iterdir():
+            if path.is_symlink() or not path.is_dir():
+                continue
+            index = path / "index.html"
+            if index.is_symlink() or not index.is_file():
+                continue
+            candidates.append(path)
+    except OSError:
+        return project_dir
+    if not candidates:
+        return project_dir
+    try:
+        return max(candidates, key=lambda path: path.stat().st_mtime)
+    except OSError:
+        return project_dir
+
+
 def _build_project_with_codex(description: str, project_name: str, timeout: int,
                               player=None) -> str:
     """Build a new project directly in an approved, empty Codex workspace."""
@@ -427,10 +452,9 @@ def _build_project_with_codex(description: str, project_name: str, timeout: int,
             }
             _JOB["summary"] = f"Created {len(result.files)} project files."
     _log(player, f"Codex created {len(result.files)} files in {result.elapsed_seconds:.0f}s.")
-    preview_url = _start_static_preview(project_dir, player)
-    preview_note = f" Static preview: {preview_url}." if preview_url else ""
     created_note = (f"Created '{name}' with {len(result.files)} files in the restricted Codex "
-                    f"workspace. Saved to: {project_dir}. Dependencies were not installed.")
+                    f"workspace. Saved to: {project_dir}. Candidate dependencies and package scripts "
+                    "were not run on the host.")
 
     # Executable projects receive a separate verifier turn over a staged copy.
     # Only fixed profile commands run inside Codex's workspace-only sandbox,
@@ -441,12 +465,17 @@ def _build_project_with_codex(description: str, project_name: str, timeout: int,
                             or Path(rel).parts[0].lower() in ("test", "tests"))]
     typescript_files = [rel for rel in result.files if rel.lower().endswith((".ts", ".tsx"))]
     has_tsconfig = "tsconfig.json" in result.files
+    is_react_vite = ("index.html" in result.files and "src/main.tsx" in result.files
+                     and any(rel.lower().endswith(".tsx") for rel in result.files))
     verify_profile = ("python_pytest" if python_files else
+                      "react_vite_build" if is_react_vite else
                       "node_test" if node_test_files else
                       "typescript_check" if typescript_files and has_tsconfig else "")
+    preview_url = ""
     if verify_profile:
         check_label = {"python_pytest": "Python pytest", "node_test": "Node.js built-in tests",
-                       "typescript_check": "TypeScript no-emit compiler"}[verify_profile]
+                       "typescript_check": "TypeScript no-emit compiler",
+                       "react_vite_build": "React/Vite production build and TypeScript check"}[verify_profile]
         _update("verifying", summary=f"Project files were written; independent {check_label} verification is running.")
         _log(player, f"Starting the independent {check_label} verifier in a fresh restricted workspace…")
         try:
@@ -465,6 +494,8 @@ def _build_project_with_codex(description: str, project_name: str, timeout: int,
                 "elapsed_seconds": round(verification.elapsed_seconds, 2),
                 "summary": verification.summary,
                 "files": verification.files,
+                "artifact_dir": verification.artifact_dir,
+                "artifacts": list(verification.artifacts),
             }
         except Exception as exc:
             detail = {"status": "cancelled" if _JOB_CANCEL_EVENT.is_set() else "unavailable",
@@ -474,19 +505,38 @@ def _build_project_with_codex(description: str, project_name: str, timeout: int,
             _update("cancelled", summary="Independent verification was cancelled; the generated project remains unverified.")
             return created_note + " Independent verification was cancelled; this project remains unverified."
         if detail["status"] == "passed":
-            final_status = "compiled" if verify_profile == "typescript_check" else "verified"
+            final_status = ("built" if verify_profile == "react_vite_build" else
+                            "compiled" if verify_profile == "typescript_check" else "verified")
             _update(final_status, summary=f"Independent {check_label} passed in Codex's network-disabled workspace sandbox.")
             _log(player, f"Independent {check_label} passed in {detail['elapsed_seconds']:.1f}s; source hash stayed unchanged.")
-            claim = (" TypeScript type-check passed; no application build or runtime test was performed."
-                     if verify_profile == "typescript_check" else
-                     f" Independent {check_label} passed in {detail['elapsed_seconds']:.1f}s "
-                     "in Codex's network-disabled workspace sandbox.")
-            return (created_note + claim + f" Source SHA-256: {detail['source_sha256']}." + preview_note)
+            if verify_profile == "typescript_check":
+                claim = " TypeScript type-check passed; no application build or runtime test was performed."
+            elif verify_profile == "react_vite_build":
+                artifact_dir = str(detail.get("artifact_dir") or "")
+                preview_url = (_start_static_preview(project_dir / artifact_dir, player)
+                               if artifact_dir else "")
+                claim = (f" The pinned offline React/Vite production build and TypeScript check passed "
+                         f"in {detail['elapsed_seconds']:.1f}s in the network-disabled Codex sandbox. "
+                         "The built output is available locally; browser behavior remains unverified.")
+            else:
+                preview_url = _start_static_preview(project_dir, player)
+                claim = (f" Independent {check_label} passed in {detail['elapsed_seconds']:.1f}s "
+                         "in Codex's network-disabled workspace sandbox.")
+            preview_note = f" Static preview: {preview_url}." if preview_url else ""
+            artifact_note = (f" Build artifacts: {detail['artifact_dir']}."
+                             if detail.get("artifact_dir") else "")
+            return (created_note + claim + artifact_note
+                    + f" Source SHA-256: {detail['source_sha256']}." + preview_note)
         _update("unverified", summary="Files were created, but independent executable verification did not pass.")
         _log(player, f"Independent verification did not pass: {detail['summary']}")
+        if verify_profile != "react_vite_build":
+            preview_url = _start_static_preview(project_dir, player)
+        preview_note = f" Static preview: {preview_url}." if preview_url else ""
         return (created_note + f" Independent verification did not pass: {detail['summary']} "
                 "This project is not marked verified." + preview_note)
 
+    preview_url = _start_static_preview(project_dir, player)
+    preview_note = f" Static preview: {preview_url}." if preview_url else ""
     if python_files:
         _update("unverified", summary="Python source was written; pytest tests are required for independent verification.")
         return (created_note + " Python source remains unverified because no pytest test files were included." +
@@ -1441,7 +1491,7 @@ def _run_job(job, name: str, who: str, speak=None, player=None) -> str:
                   or "static syntax checks found issues" in result
                   or "still fail their test" in result):
                 status = "finished with problems"
-            elif acceptance_status in ("verified", "compiled", "preview ready", "unverified"):
+            elif acceptance_status in ("verified", "built", "compiled", "preview ready", "unverified"):
                 status = acceptance_status
         except Exception as e:
             try:
@@ -1542,7 +1592,7 @@ def dev_agent(
                 return ("Static preview stopped." if stopped
                         else "There is no active preview for that project.")
             from core.preview_server import start_static_preview
-            info = start_static_preview(target, approved_root=PROJECTS_DIR)
+            info = start_static_preview(_preferred_preview_dir(target), approved_root=PROJECTS_DIR)
             return f"Static preview is running at {info.url}."
         except Exception as e:
             return f"Static preview unavailable: {type(e).__name__}."

@@ -59,6 +59,26 @@ class StaticPreviewTests(unittest.TestCase):
         with self.assertRaises(PreviewRefused):
             start_static_preview(empty, approved_root=self.root)
 
+    def test_serves_nested_build_output_and_project_stop_releases_it(self):
+        build = self.project / ".thozha-build" / "verified-output"
+        build.mkdir(parents=True)
+        (build / "index.html").write_text("<title>Built app</title>", encoding="utf-8")
+        info = start_static_preview(build, approved_root=self.root)
+        self.assertIn("Built app", urllib.request.urlopen(info.url, timeout=2).read().decode())
+        # The user controls preview lifetime at the project level, including a
+        # nested build directory selected automatically by the React profile.
+        self.assertTrue(stop_static_preview(self.project))
+        self.assertFalse(stop_static_preview(build))
+
+    def test_refuses_nested_symlink_components(self):
+        outside = Path(self.temp.name) / "outside"
+        outside.mkdir()
+        (outside / "index.html").write_text("outside", encoding="utf-8")
+        link = self.project / ".thozha-build"
+        link.symlink_to(outside, target_is_directory=True)
+        with self.assertRaises(PreviewRefused):
+            start_static_preview(link / "dist", approved_root=self.root)
+
     def test_stop_releases_the_loopback_port(self):
         info = start_static_preview(self.project, approved_root=self.root)
         self.assertTrue(stop_static_preview(self.project))

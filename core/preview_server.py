@@ -50,12 +50,20 @@ def _safe_root(project_dir: Path, approved_root: Path) -> Path:
         raise PreviewRefused("The preview directory cannot be a symbolic link.")
     try:
         root = Path(approved_root).expanduser().resolve()
-        if raw.parent.resolve() != root:
-            raise PreviewRefused("The preview directory must be a direct child of the approved project root.")
         resolved = raw.resolve()
+        relative = resolved.relative_to(root)
+        if not relative.parts or any(part in ("", ".", "..") for part in relative.parts):
+            raise PreviewRefused("The preview directory must be inside an approved project folder.")
+        cursor = root
+        for part in relative.parts:
+            cursor = cursor / part
+            if cursor.is_symlink():
+                raise PreviewRefused("The preview path cannot contain symbolic links.")
     except OSError:
         raise PreviewRefused("The preview directory could not be inspected.") from None
-    if not resolved.is_dir() or resolved.parent != root:
+    except ValueError:
+        raise PreviewRefused("The preview directory must be inside the approved project root.") from None
+    if not resolved.is_dir() or resolved == root or root not in resolved.parents:
         raise PreviewRefused("The preview directory is not an approved project folder.")
     index = resolved / "index.html"
     if index.is_symlink() or not index.is_file():
@@ -151,13 +159,14 @@ def stop_static_preview(project_dir: Path) -> bool:
     except OSError:
         return False
     with _lock:
-        entry = _running.pop(root, None)
-    if entry is None:
-        return False
-    entry.server.shutdown()
-    entry.server.server_close()
-    entry.thread.join(timeout=2.0)
-    return True
+        roots = [candidate for candidate in _running
+                 if candidate == root or root in candidate.parents]
+        entries = [_running.pop(candidate) for candidate in roots]
+    for entry in entries:
+        entry.server.shutdown()
+        entry.server.server_close()
+        entry.thread.join(timeout=2.0)
+    return bool(entries)
 
 
 def active_previews() -> tuple[PreviewInfo, ...]:

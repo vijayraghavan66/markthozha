@@ -264,6 +264,7 @@ class TaskEngine:
             "budget": {"minutes": minutes, "rounds": rounds},
             "used": {"rounds": 0, "seconds": 0.0},
             "attempts": 0, "quota_until": 0.0, "wrap_up": False,
+            "coder_artifact_retry_count": 0, "coder_artifact_retry_pending": False,
             "notes_in": [], "events": [], "files": copied,
             "result": "", "report": "", "error": "",
         }
@@ -773,6 +774,14 @@ class TaskEngine:
                                                       + "\n".join(f"- {n}" for n in notes)})
                 self.store.mutate(tid, lambda x: x.update(notes_in=[]))
 
+            coder_task = fresh.get("agent") == "coder"
+            coder_files = self._coder_output_files(tid) if coder_task else []
+            retry_count = max(0, int(fresh.get("coder_artifact_retry_count") or 0))
+            retry_pending = bool(fresh.get("coder_artifact_retry_pending")) and not coder_files
+            if coder_task and not coder_files and retry_count > 0 and not retry_pending:
+                self._finish(tid, "failed", error=self._coder_artifact_failure(retry_count))
+                return
+
             turns = self._without_old_delegation_snapshot(turns)
             snapshot = self._delegation_snapshot(tid)
             if snapshot:
@@ -781,6 +790,16 @@ class TaskEngine:
             budget = fresh["budget"]
             spent = used_s >= budget["minutes"] * 60 or rounds >= budget["rounds"]
             final = bool(flags["finish"] or fresh.get("wrap_up") or spent)
+            recovery_decls = [d for d in decls if d.get("name") == "write_file"]
+            if retry_pending and not recovery_decls:
+                self._finish(tid, "failed", error=(
+                    "Coder produced no files under files/ and write_file is unavailable; "
+                    "nothing was delivered."))
+                return
+            if retry_pending:
+                # One bounded recovery turn remains available even if the
+                # normal budget expired; it may only create the missing file.
+                final = False
             if final:
                 why = ("the user asked you to stop and write it up" if (flags["finish"] or fresh.get("wrap_up"))
                        else "the time or round budget is spent")
@@ -789,7 +808,8 @@ class TaskEngine:
                                                       f"say plainly what is unfinished."})
 
             try:
-                reply = ask(system, trim_turns(turns), None if final else decls)
+                offered = recovery_decls if retry_pending else decls
+                reply = ask(system, trim_turns(turns), None if final else offered)
             except NoModel as e:
                 if final:
                     turns.pop()                      # ask again next time, same words
@@ -804,16 +824,38 @@ class TaskEngine:
                 self._finish(tid, "failed", error=str(e))
                 return
 
+            if retry_pending and flags["halt"]:
+                # Keep the durable recovery request pending across shutdown;
+                # the model response has not been allowed to execute a tool.
+                return
+            if retry_pending:
+                self.store.update(tid, coder_artifact_retry_pending=False)
+
             turns.append({"role": "model", "text": reply.get("text") or "", "calls": reply.get("calls") or []})
             if reply.get("text"):
                 last_text = reply["text"]
             calls = reply.get("calls") or []
 
             if final or not calls:
-                self.store.save_turns(tid, turns)
                 used_s += self._clock() - round_began
                 self._account(tid, used_s, rounds + (0 if final else 1))
                 result = (reply.get("text") or last_text or "").strip()
+                if coder_task and not self._coder_output_files(tid):
+                    if retry_count < 1 and recovery_decls:
+                        self.store.update(tid, coder_artifact_retry_count=1,
+                                          coder_artifact_retry_pending=True)
+                        turns.append({"role": "user", "text": (
+                            "[CODER OUTPUT CHECK] Your completion text is not a deliverable. "
+                            "There are no regular files under files/. Use the declared write_file "
+                            "tool now to save the requested complete source or project artifact "
+                            "under files/, then finish. This is your one correction turn; do not "
+                            "claim completion unless the file is actually saved.")})
+                        self.store.save_turns(tid, turns)
+                        self._event(tid, "progress", "coder completion had no artifact; one write_file correction was queued")
+                        continue
+                    self._finish(tid, "failed", error=self._coder_artifact_failure(retry_count))
+                    return
+                self.store.save_turns(tid, turns)
                 self._complete(tid, result or "The task ended without a written result.")
                 return
 
@@ -839,6 +881,10 @@ class TaskEngine:
                 # checkpoint a call with no result, which the next request would reject.
                 turns.pop()
                 self.store.save_turns(tid, turns)
+                if retry_pending and flags["halt"] and not self._coder_output_files(tid):
+                    # The one recovery call was interrupted before dispatch;
+                    # preserve its durable pending flag so restart can resume it.
+                    self.store.update(tid, coder_artifact_retry_pending=True)
                 continue
             turns.append({"role": "tool", "results": results})
             rounds += 1
@@ -886,12 +932,41 @@ class TaskEngine:
 
     def _complete(self, tid: str, result: str) -> None:
         task = self.store.get(tid)
+        if task and task.get("agent") == "coder" and not self._coder_output_files(tid):
+            self._finish(tid, "failed", error=self._coder_artifact_failure(
+                int(task.get("coder_artifact_retry_count") or 0)))
+            return
         report = ""
         try:
             report = str(self._write_report(task, result))
         except Exception as e:
             self._log(f"[Tasks] report for {tid} could not be written: {e}")
         self._finish(tid, "done", result=result[:_RESULT_CAP], report=report)
+
+    def _coder_output_files(self, tid: str, limit: int = 100) -> list[str]:
+        """List regular coder deliverables under its isolated `files/` folder."""
+        folder = self.store.workdir(tid) / "files"
+        if folder.is_symlink() or not folder.is_dir():
+            return []
+        found = []
+        try:
+            for path in folder.rglob("*"):
+                if path.is_symlink() or not path.is_file() or path.stat().st_size <= 0:
+                    continue
+                try:
+                    found.append(path.relative_to(folder).as_posix())
+                except ValueError:
+                    continue
+                if len(found) >= max(1, int(limit)):
+                    break
+        except OSError:
+            return []
+        return found
+
+    @staticmethod
+    def _coder_artifact_failure(retries: int) -> str:
+        return ("Coder produced no non-empty regular files under files/ after "
+                f"{max(0, int(retries))} correction attempt(s); nothing was delivered.")
 
     def _write_report(self, task: dict, result: str) -> Path:
         self.reports_dir.mkdir(parents=True, exist_ok=True)

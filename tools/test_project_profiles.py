@@ -19,6 +19,13 @@ class ProjectProfileTests(unittest.TestCase):
         self.assertIn("android", profile["languages"])
         self.assertIn("Do not advertise", profile["limits"])
 
+    def test_react_profile_is_built_but_not_browser_verified(self):
+        profile = next(row for row in PROFILES if row["id"] == "react_vite_build")
+        self.assertEqual(profile["state"], "sandbox_build_on_macos")
+        self.assertIn("offline npm ci", " ".join(profile["verified_steps"]))
+        self.assertIn("browser runtime behavior", profile["not_verified"])
+        self.assertIn("marked built, not browser-verified", profile["limits"])
+
     def test_dev_agent_profiles_mode_returns_the_same_status_matrix(self):
         self.assertEqual(dev_agent({"mode": "profiles"}), describe_profiles())
 
