@@ -373,37 +373,44 @@ class TaskEngine:
         return {"events": delivered, "cursor": next_cursor}
 
     def cancel(self, tid: str, finish: bool = False) -> bool:
-        t = self.store.get(tid)
-        if not t or t["status"] not in ACTIVE:
-            return False
-        children = [self.store.get(cid) for cid in t.get("children") or []]
-        children = [c for c in children if c and c.get("status") in ACTIVE]
         with self._lock:
+            # Recheck under the same lock used by _complete(). This closes the
+            # race where a worker passed its last cancellation check, completed
+            # the model call, and marked the task done as cancel() was arriving.
+            t = self.store.get(tid)
+            if not t or t["status"] not in ACTIVE:
+                return False
+            children = [self.store.get(cid) for cid in t.get("children") or []]
+            children = [c for c in children if c and c.get("status") in ACTIVE]
             flags = self._flags.get(tid)
             if flags is not None:                   # running now
                 flags["finish" if finish else "cancel"] = True
-                result = True
+            elif finish and children:
+                self.store.update(tid, wrap_up=True, status="waiting_children")
+            elif finish and (self.store.load_turns(tid) or (t.get("research") or {}).get("plan")):
+                # It has work to write up but is not running: let it run one
+                # last, tool-less round as soon as a worker and model are free.
+                self.store.update(tid, wrap_up=True, status="queued", not_before=0.0,
+                                  quota_until=0.0)
+                self._wake.set()
             else:
-                result = False
+                # Finish the state transition while holding _lock so the
+                # scheduler cannot race a queued task back into execution.
+                self._finish(tid, "cancelled")
         if flags is not None:
             for child in children:
                 self.cancel(child["id"], finish=finish)
-            return result
+            return True
         if finish and children:
-            self.store.update(tid, wrap_up=True, status="waiting_children")
             for child in children:
                 self.cancel(child["id"], finish=True)
             return True
-        if finish and (self.store.load_turns(tid) or (t.get("research") or {}).get("plan")):
-            # It has work to write up but is not running: let it run one last,
-            # tool-less round as soon as a worker and a model are free.
-            self.store.update(tid, wrap_up=True, status="queued", not_before=0.0, quota_until=0.0)
-            self._wake.set()
+        if finish and (t.get("wrap_up") or self.store.load_turns(tid)
+                       or (t.get("research") or {}).get("plan")):
             return True
         if children:
             for child in children:
                 self.cancel(child["id"])
-        self._finish(tid, "cancelled")
         return True
 
     def steer(self, tid: str, note: str) -> bool:
@@ -811,6 +818,13 @@ class TaskEngine:
                 offered = recovery_decls if retry_pending else decls
                 reply = ask(system, trim_turns(turns), None if final else offered)
             except NoModel as e:
+                if flags["cancel"]:
+                    if final:
+                        turns.pop()
+                    self.store.save_turns(tid, turns)
+                    self._account(tid, used_s + (self._clock() - round_began), rounds)
+                    self._finish(tid, "cancelled")
+                    return
                 if final:
                     turns.pop()                      # ask again next time, same words
                 self.store.save_turns(tid, turns)
@@ -824,9 +838,18 @@ class TaskEngine:
                 self._finish(tid, "failed", error=str(e))
                 return
 
-            if retry_pending and flags["halt"]:
-                # Keep the durable recovery request pending across shutdown;
-                # the model response has not been allowed to execute a tool.
+            if flags["cancel"] or flags["halt"]:
+                # The answer arrived after cancellation/shutdown. Do not run
+                # any newly requested tools or complete from stale model output.
+                if final:
+                    turns.pop()
+                self.store.save_turns(tid, turns)
+                self._account(tid, used_s + (self._clock() - round_began), rounds)
+                if flags["cancel"]:
+                    self._finish(tid, "cancelled")
+                # A shutdown stays running so the next process can retry this
+                # complete, unanswered model turn. Pending coder recovery
+                # state is intentionally left untouched.
                 return
             if retry_pending:
                 self.store.update(tid, coder_artifact_retry_pending=False)
@@ -931,17 +954,28 @@ class TaskEngine:
             traceback.print_exc()
 
     def _complete(self, tid: str, result: str) -> None:
-        task = self.store.get(tid)
-        if task and task.get("agent") == "coder" and not self._coder_output_files(tid):
-            self._finish(tid, "failed", error=self._coder_artifact_failure(
-                int(task.get("coder_artifact_retry_count") or 0)))
-            return
-        report = ""
-        try:
-            report = str(self._write_report(task, result))
-        except Exception as e:
-            self._log(f"[Tasks] report for {tid} could not be written: {e}")
-        self._finish(tid, "done", result=result[:_RESULT_CAP], report=report)
+        # Serialize the terminal transition with cancel(). If cancel wins the
+        # lock, a late model response cannot turn the task into done; if this
+        # completion wins, cancel() rechecks the terminal status and returns
+        # false instead of reporting a cancellation that did not happen.
+        with self._lock:
+            task = self.store.get(tid)
+            if not task or task.get("status") not in ACTIVE:
+                return
+            flags = self._flags.get(tid)
+            if flags and flags.get("cancel"):
+                self._finish(tid, "cancelled")
+                return
+            if task.get("agent") == "coder" and not self._coder_output_files(tid):
+                self._finish(tid, "failed", error=self._coder_artifact_failure(
+                    int(task.get("coder_artifact_retry_count") or 0)))
+                return
+            report = ""
+            try:
+                report = str(self._write_report(task, result))
+            except Exception as e:
+                self._log(f"[Tasks] report for {tid} could not be written: {e}")
+            self._finish(tid, "done", result=result[:_RESULT_CAP], report=report)
 
     def _coder_output_files(self, tid: str, limit: int = 100) -> list[str]:
         """List regular coder deliverables under its isolated `files/` folder."""

@@ -21,6 +21,48 @@ class _NoopTools:
 
 
 class TaskRecoveryTests(unittest.TestCase):
+    def test_cancel_during_inflight_model_call_cannot_become_done(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            task_id = ""
+            cancel_results = []
+            holder = {}
+
+            def ask(_system, _turns, _decls):
+                cancel_results.append(holder["engine"].cancel(task_id))
+                # Simulate a provider returning prose after the user canceled
+                # while the request was in flight.
+                return {"text": "The task completed successfully.", "calls": []}
+
+            engine = TaskEngine(root / "tasks", root / "reports", [],
+                                tools_factory=lambda *_: _NoopTools(),
+                                ask_fn=ask, autostart=False)
+            holder["engine"] = engine
+            task = engine.start("Cancel while the provider is responding", deliver="silent")
+            task_id = task["id"]
+            engine._flags[task_id] = {"cancel": False, "finish": False, "halt": False}
+
+            engine._run(task_id)
+
+            final = engine.get(task_id)
+            self.assertEqual(cancel_results, [True])
+            self.assertEqual(final["status"], "cancelled")
+            self.assertFalse(final.get("result"))
+
+    def test_cancel_and_complete_terminal_transition_is_serialized(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            engine = TaskEngine(root / "tasks", root / "reports", [], autostart=False)
+            task = engine.start("Resolve a terminal race", deliver="silent")
+            task_id = task["id"]
+            engine._flags[task_id] = {"cancel": True, "finish": False, "halt": False}
+            engine.store.update(task_id, status="running")
+
+            engine._complete(task_id, "late success")
+
+            self.assertEqual(engine.get(task_id)["status"], "cancelled")
+            self.assertFalse(engine.cancel(task_id))
+
     def test_pruning_preserves_children_and_dependencies_of_active_tasks(self):
         with tempfile.TemporaryDirectory() as tmp, patch("core.tasks.store._KEEP_FINISHED", 1):
             root = Path(tmp) / "tasks"
