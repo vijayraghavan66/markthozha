@@ -115,32 +115,79 @@ def _function_schema(tool: dict) -> dict:
     }
 
 
-def _response_schema() -> dict:
-    """Structured output schema for a tool-capable text turn.
+def _strict_argument_schema(node: dict) -> dict:
+    """Normalize a tool's input schema for Codex strict structured output."""
+    source = dict(node or {})
+    properties = source.get("properties")
+    if str(source.get("type") or "").lower() == "object" or isinstance(properties, dict):
+        properties = properties if isinstance(properties, dict) else {}
+        declared_required = set(source.get("required") or ())
+        strict_properties = {}
+        for name, child in properties.items():
+            child = _strict_argument_schema(child if isinstance(child, dict) else {})
+            if name not in declared_required:
+                child = {"anyOf": [child, {"type": "null"}]}
+            strict_properties[str(name)] = child
+        return {
+            "type": "object",
+            "properties": strict_properties,
+            # Structured output requires every declared property. Optional Mark
+            # arguments therefore allow null and are removed before dispatch.
+            "required": list(strict_properties),
+            "additionalProperties": False,
+        }
+    out = {}
+    for key, value in source.items():
+        if key in ("items",):
+            out[key] = _strict_argument_schema(value if isinstance(value, dict) else {})
+        elif key in ("anyOf", "oneOf", "allOf") and isinstance(value, list):
+            out[key] = [_strict_argument_schema(v) if isinstance(v, dict) else v for v in value]
+        elif key in ("additionalProperties", "required"):
+            continue
+        else:
+            out[key] = value
+    return out
 
-    Keep function arguments as a JSON object. Requiring them as an escaped
-    JSON string caused valid nested arrays and multiline task descriptions to
-    fail parsing during real child delegation.
+
+def _response_schema(tools: list[dict] | None = None) -> dict:
+    """Strict output schema with tool-specific, structured arguments.
+
+    Keeping arguments as an escaped JSON string caused nested arrays and
+    multiline child-task descriptions to fail during delegation. A closed
+    per-function schema lets the model return nested data directly.
     """
+    variants = []
+    for tool in tools or []:
+        fn = _function_schema(tool)
+        if not fn:
+            continue
+        variants.append({
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "enum": [fn["name"]]},
+                "arguments": _strict_argument_schema(fn.get("parameters") or {}),
+            },
+            "required": ["name", "arguments"],
+            "additionalProperties": False,
+        })
+    if not variants:
+        variants = [{
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "enum": [""]},
+                "arguments": {"type": "object", "properties": {},
+                              "required": [], "additionalProperties": False},
+            },
+            "required": ["name", "arguments"],
+            "additionalProperties": False,
+        }]
     return {
         "type": "object",
         "properties": {
             "content": {"type": "string"},
             "tool_calls": {
                 "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "name": {"type": "string"},
-                        "arguments": {
-                            "type": "object",
-                            "properties": {},
-                            "additionalProperties": True,
-                        },
-                    },
-                    "required": ["name", "arguments"],
-                    "additionalProperties": False,
-                },
+                "items": {"anyOf": variants},
             },
         },
         "required": ["content", "tool_calls"],
@@ -223,6 +270,7 @@ def _parse_output(raw: str, tools: list[dict] | None) -> tuple[str, list[Functio
             raise RuntimeError(f"Codex CLI returned invalid arguments for {name}") from None
         if not isinstance(args, dict):
             raise RuntimeError(f"Codex CLI returned non-object arguments for {name}")
+        args = {key: value for key, value in args.items() if value is not None}
         calls.append(FunctionCall(id=f"codex_{int(time.time() * 1000)}_{idx}",
                                   name=name, args=args))
     return str(data.get("content") or "").strip(), calls
@@ -285,7 +333,7 @@ class CodexCLI:
                  temperature: float | None = None) -> tuple[str, list[FunctionCall]]:
         del temperature  # Codex CLI controls generation through its selected model.
         seconds = max(10, min(300, int(timeout or self.timeout)))
-        schema = _response_schema()
+        schema = _response_schema(tools)
         prompt = _prompt(messages, tools)
         with tempfile.TemporaryDirectory(prefix="mark-codex-") as tmp:
             root = Path(tmp)
