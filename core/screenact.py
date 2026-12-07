@@ -480,6 +480,7 @@ def _pointer_event(observer: Optional[PointerObserver], phase: str, action: str,
         ("dispatched", "right_click"): "right_click",
         ("dispatched", "drag"): "up",
         ("dispatched", "scroll"): "scroll",
+        ("dispatched", "type"): "type",
     }
     delivered_phase = phases.get((str(phase), action))
     # Approaches are plans; failed moves are refusals. The overlay only receives
@@ -576,7 +577,8 @@ def _move_to(point: Point, *, observer: Optional[PointerObserver] = None,
 # ---------------------------------------------------------------------------
 def click(target: Target, *, button: str = "left", clicks: int = 1,
           expect_process: str = "", hold: tuple = (),
-          observer: Optional[PointerObserver] = None) -> Act:
+          observer: Optional[PointerObserver] = None,
+          before_press: Optional[Callable[[], None]] = None) -> Act:
     """Click a control.
 
     `expect_process` is the executable the caller believes owns this control.
@@ -612,6 +614,10 @@ def click(target: Target, *, button: str = "left", clicks: int = 1,
                     f"the window at that point belongs to {actual}, not "
                     f"{expect_process}; something may be covering it")
 
+        if before_press is not None:
+            before_press()
+            if _mouse_position() != (point.x, point.y):
+                raise OffTarget("the pointer moved before the button press; nothing was pressed")
         held = _hold_keys(hold)
         try:
             pyautogui.click(button=button, clicks=max(1, clicks),
@@ -707,8 +713,7 @@ def accessibility_type_text(text: str, *, pid: int, target: Optional[Element] = 
         return _fail("type", detail)
     point = element.center if element is not None else (0, 0)
     if element is not None:
-        _pointer_event(observer, "landed", "hover", point[0], point[1],
-                       target=element.label, origin="element")
+        _pointer_event(observer, "dispatched", "type", point[0], point[1], origin="element")
     return Act(ok=True, action="type", target=(element.label if element else "focused text control"),
                origin="element", point=point, detail="text inserted through AXSelectedText")
 
@@ -1013,7 +1018,8 @@ def _wheel(direction: str, notches: int) -> None:
 
 def scroll(direction: str = "down", amount: int = 3, *,
            target: Optional[Target] = None,
-           observer: Optional[PointerObserver] = None) -> Act:
+           observer: Optional[PointerObserver] = None,
+           before_wheel: Optional[Callable[[], None]] = None) -> Act:
     """Scroll, optionally with the cursor parked over a particular container.
 
     Where the cursor is matters: a page with a scrollable sidebar scrolls
@@ -1042,12 +1048,19 @@ def scroll(direction: str = "down", amount: int = 3, *,
 
     clicks = max(1, min(20, int(amount or 3)))
     try:
+        if before_wheel is not None:
+            before_wheel()
+            if point is None or _mouse_position() != (point.x, point.y):
+                raise OffTarget("the pointer moved before scrolling; nothing was scrolled")
         _wheel(str(direction or "down"), clicks)
         if point is not None:
             _pointer_event(observer, "dispatched", "scroll", point.x, point.y,
                            target=point.label, origin=point.origin)
         time.sleep(AFTER_KEY_S)
     except Exception as e:
+        if point is not None:
+            _pointer_event(observer, "failed", "scroll", point.x, point.y,
+                           target=point.label, origin=point.origin)
         return _fail("scroll", f"the scroll could not be delivered: {e}")
 
     return Act(ok=True, action="scroll", target=label, origin=origin,

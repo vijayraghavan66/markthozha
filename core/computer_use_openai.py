@@ -165,8 +165,16 @@ def _point(action: dict, frame: ScreenFrame, *, label: str = "OpenAI Computer Us
     py = _number(action.get("y"), "y")
     if not (0 <= px < frame.width and 0 <= py < frame.height):
         raise ComputerUseError("The requested pointer action falls outside the displayed screenshot.")
-    logical_x = round(float(frame.monitor["left"]) + px / frame.pixels_per_mouse_unit)
-    logical_y = round(float(frame.monitor["top"]) + py / frame.pixels_per_mouse_unit)
+    try:
+        left, top, width, height = (int(frame.monitor[k]) for k in ("left", "top", "width", "height"))
+        if width <= 0 or height <= 0:
+            raise ValueError
+    except (KeyError, TypeError, ValueError, OverflowError):
+        raise ComputerUseError("The capture has invalid desktop bounds.") from None
+    # Measure both axes from the actual image. Floor the local offset before
+    # adding the origin so the last Retina pixel never rounds onto a neighbour.
+    logical_x = left + math.floor(px * width / frame.width)
+    logical_y = top + math.floor(py * height / frame.height)
     return Point(logical_x, logical_y, origin="vision", label=label)
 
 

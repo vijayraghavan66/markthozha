@@ -418,6 +418,7 @@ class Element:
     # a light tint the model could not see; it clicked files again and again
     # to "select" them (2026-10-14).
     selected: Optional[bool] = None
+    identifier: str = ""   # optional native AXIdentifier (not a snapshot ID)
 
     @property
     def center(self) -> tuple[int, int]:
@@ -471,6 +472,8 @@ class Element:
             d["protected"] = True
         if self.checked is not None:
             d["checked"] = self.checked
+        if self.identifier and not self.protected:
+            d["identifier"] = self.identifier
         if verbose:
             d["depth"] = self.depth
         return d
@@ -1321,7 +1324,7 @@ def _scan_mac(pid: int, deadline: float, *, window_only: bool = False
     return out, title
 
 
-def _mac_window_for_pid(pid: int, title: str = "") -> tuple[int, tuple[int, int, int, int]]:
+def _mac_window_for_pid(pid: int, title: str = "", *, window_rect=None) -> tuple[int, tuple[int, int, int, int]]:
     """Find the largest ordinary window owned by one explicitly selected PID."""
     try:
         import Quartz
@@ -1343,6 +1346,9 @@ def _mac_window_for_pid(pid: int, title: str = "") -> tuple[int, tuple[int, int,
                 continue
             matches.append((int(row.get("kCGWindowNumber", 0) or 0), name, rect))
         exact = [row for row in matches if title and row[1] == title]
+        if window_rect is not None:
+            geometry = [row for row in (exact or matches) if row[2] == window_rect]
+            return (geometry[0][0], geometry[0][2]) if len(geometry) == 1 else (0, (0, 0, 0, 0))
         pool = exact or matches
         if not pool:
             return 0, (0, 0, 0, 0)
@@ -1385,7 +1391,8 @@ def look_application(pid: int, app_name: str = "", *,
         window_element = next((e for e in elements if e.role == ROLE_WINDOW), None)
         if window_element:
             view.window_rect = tuple(int(v) for v in window_element.rect)
-        window_id, window_rect = _mac_window_for_pid(int(pid), view.title)
+        window_id, window_rect = _mac_window_for_pid(
+            int(pid), view.title, window_rect=view.window_rect)
         view.window_id = int(window_id or 0)
         if window_rect[2] > 0 and window_rect[3] > 0:
             view.window_rect = window_rect
@@ -1421,8 +1428,23 @@ def capture_mac_window(pid: int, window_id: int):
     import io
     from PIL import Image
 
+    def exact_rect():
+        rows = Quartz.CGWindowListCopyWindowInfo(
+            Quartz.kCGWindowListOptionIncludingWindow, int(window_id)) or []
+        matches = [row for row in rows if int(row.get("kCGWindowNumber", 0)) == window_id
+                   and int(row.get("kCGWindowOwnerPID", 0)) == pid
+                   and int(row.get("kCGWindowLayer", 0)) == 0]
+        if len(matches) != 1:
+            raise RuntimeError("the requested window is no longer owned by the target app")
+        bounds = matches[0].get("kCGWindowBounds") or {}
+        rect = tuple(int(bounds.get(key, 0)) for key in ("X", "Y", "Width", "Height"))
+        if min(rect[2:]) <= 0:
+            raise RuntimeError("the requested window bounds are unavailable")
+        return rect
+
+    rect = exact_rect()
     options = (Quartz.kCGWindowImageBoundsIgnoreFraming
-               | Quartz.kCGWindowImageNominalResolution)
+               | Quartz.kCGWindowImageBestResolution)
     cgimage = Quartz.CGWindowListCreateImage(
         Quartz.CGRectNull, Quartz.kCGWindowListOptionIncludingWindow,
         int(window_id), options)
@@ -1434,10 +1456,9 @@ def capture_mac_window(pid: int, window_id: int):
     if data is None:
         raise RuntimeError("macOS could not encode the requested window image")
     image = Image.open(io.BytesIO(bytes(data))).convert("RGB")
-    _same_pid, rect = _mac_window_for_pid(int(pid))
-    if rect[2] <= 0 or rect[3] <= 0:
-        raise RuntimeError("the requested window bounds are unavailable")
-    scale = image.width / float(rect[2]) if rect[2] else 1.0
+    if exact_rect() != rect:
+        raise RuntimeError("the requested window changed during capture")
+    scale = image.width / float(rect[2])
     return image, {"left": rect[0], "top": rect[1], "width": rect[2],
                    "height": rect[3], "window_id": int(window_id),
                    "pid": int(pid), "target_window": True}, max(scale, 1.0)
@@ -1507,8 +1528,17 @@ def _element_from_ax(AS: Any, node: Any, eid: int, depth: int
     if value == name or protected:
         value = ""
 
-    enabled = bool(_ax_attr(AS, node, "AXEnabled"))
+    enabled_flag = _ax_attr(AS, node, "AXEnabled")
+    enabled = bool(enabled_flag)
     focused = bool(_ax_attr(AS, node, "AXFocused"))
+    # NSTextView (including TextEdit) can omit AXEnabled altogether.
+    # Only a focused, non-secure editor with a writable selection qualifies.
+    if enabled_flag is None and role == ROLE_EDIT and focused and not protected:
+        try:
+            error, settable = AS.AXUIElementIsAttributeSettable(node, "AXSelectedText", None)
+            enabled = error == 0 and bool(settable)
+        except Exception:
+            pass
     # A checkbox's or radio button's AXValue is its state: 1 on, 0 off.
     checked = None
     if role in (ROLE_CHECKBOX, ROLE_RADIO) and isinstance(value_raw, (int, float)) \
@@ -1527,6 +1557,7 @@ def _element_from_ax(AS: Any, node: Any, eid: int, depth: int
         enabled=enabled, focused=focused,
         scrollable=role in (ROLE_LIST, ROLE_TABLE, ROLE_TREE, ROLE_GROUP),
         depth=depth, protected=protected, checked=checked,
+        identifier=str(_ax_attr(AS, node, "AXIdentifier") or "") if not protected else "",
     ), window_title
 
 
@@ -1570,6 +1601,7 @@ def perform_mac_accessibility_action(pid: int, target: Element,
                 eid += 1
                 if (element.eid == target.eid and element.role == target.role
                         and element.label == target.label and element.rect == target.rect
+                        and element.identifier == target.identifier
                         and element.enabled and not element.protected):
                     matches.append(node)
             if depth < MAX_DEPTH:
@@ -2259,6 +2291,15 @@ def is_own_pid(pid: int) -> bool:
 # on all three platforms, because the answer is what stops a screen agent
 # clicking or typing into the assistant's own interface.
 # ---------------------------------------------------------------------------
+# Only the verified native click-through cursor registers its own window ID.
+_passive_mac_window_ids: set[int] = set()
+
+
+def _is_passive_mac_window(row) -> bool:
+    return (row.get("kCGWindowOwnerPID") == os.getpid()
+            and row.get("kCGWindowNumber") in _passive_mac_window_ids)
+
+
 def _quartz_windows(normal_layer_only: bool = True) -> list[tuple[int, tuple]]:
     """macOS on-screen windows, front to back, as (owner pid, rect in points).
 
@@ -2272,6 +2313,8 @@ def _quartz_windows(normal_layer_only: bool = True) -> list[tuple[int, tuple]]:
     for entry in Quartz.CGWindowListCopyWindowInfo(options,
                                                    Quartz.kCGNullWindowID) or []:
         try:
+            if _is_passive_mac_window(entry):
+                continue
             if normal_layer_only and int(entry.get("kCGWindowLayer", 0)) != 0:
                 continue
             if float(entry.get("kCGWindowAlpha", 1.0)) <= 0.01:
@@ -2376,6 +2419,25 @@ def _win_pid_at(x: int, y: int) -> int:
     pid = wintypes.DWORD(0)
     user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     return int(pid.value)
+
+
+def mac_window_id_at(x: int, y: int) -> int:
+    """Return the frontmost ordinary window at a Quartz point, or zero."""
+    if _OS != "mac":
+        return 0
+    import Quartz
+    rows = Quartz.CGWindowListCopyWindowInfo(
+        Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements,
+        Quartz.kCGNullWindowID) or []
+    for row in rows:
+        if (_is_passive_mac_window(row) or row.get("kCGWindowLayer", 0)
+                or float(row.get("kCGWindowAlpha", 1.0)) <= 0.01):
+            continue
+        bounds = row.get("kCGWindowBounds") or {}
+        left, top, width, height = (bounds.get(k, 0) for k in ("X", "Y", "Width", "Height"))
+        if left <= x < left + width and top <= y < top + height:
+            return int(row.get("kCGWindowNumber", 0))
+    return 0
 
 
 def window_pid_at(x: int, y: int) -> int:

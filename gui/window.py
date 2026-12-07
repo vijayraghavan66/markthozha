@@ -147,6 +147,7 @@ class MainWindow(QMainWindow):
     _quiz_hide_sig  = pyqtSignal()
     _review_sig     = pyqtSignal(str, str, object, object)  # document review payload
     _pointer_sig    = pyqtSignal(object)     # dispatched pointer events -> passive overlay
+    _region_preview_sig = pyqtSignal(object, object)  # worker result -> local preview on Qt thread
 
     def __init__(self, face_path: str):
         super().__init__()
@@ -493,6 +494,13 @@ class MainWindow(QMainWindow):
         sc_full.activated.connect(self._toggle_fullscreen)
         sc_intr = QShortcut(QKeySequence("Escape"), self)
         sc_intr.activated.connect(self._do_interrupt)
+        self._region_picker = None
+        self._region_capture = None
+        if _OS == "Darwin":
+            self._region_preview_sig.connect(self._show_region_preview)
+            sc_region = QShortcut(QKeySequence("Ctrl+Alt+Shift+R"), self)
+            sc_region.setAutoRepeat(False)
+            sc_region.activated.connect(self._pick_screen_region)
 
         # Mark 58: the start-up build, and the lines from the panels to the core.
         self._appearance_overlay = None
@@ -2069,6 +2077,75 @@ class MainWindow(QMainWindow):
         if overlay is not None:
             overlay.observe_dispatched(event)
 
+    def _pick_screen_region(self) -> None:
+        from PyQt6.QtGui import QCursor
+        from core.desktop_session import DesktopUnavailable, require_desktop
+        from gui.region_picker import RegionPicker
+
+        if self._region_picker is not None or self._region_capture is not None:
+            return
+        try:
+            require_desktop()
+        except DesktopUnavailable as exc:
+            self._log.append_log(f"SYS: {exc}")
+            return
+        screen = QApplication.screenAt(QCursor.pos())
+        if screen is None:
+            return
+        self._ghost_cursor.observe_dispatched({"phase": "clear"})
+        picker = self._region_picker = RegionPicker(self, screen)
+        picker.selected.connect(self._capture_selected_region)
+        picker.finished.connect(self._region_picker_finished)
+        picker.show()
+        picker.activateWindow()
+
+    def _cancel_region_capture(self) -> None:
+        if self._region_picker is not None:
+            self._region_picker.reject()
+        if self._region_capture is not None:
+            self._region_capture.set()
+            self._region_capture = None
+
+    def _region_picker_finished(self, _status) -> None:
+        self._region_picker = None
+
+    def _capture_selected_region(self, display, region) -> None:
+        from core.native_desktop import ObserveRequest, submit
+
+        pending = self._region_capture = threading.Event()
+        signal = self._region_preview_sig
+
+        def capture():
+            result = submit(ObserveRequest(display=display, region=region, screenshot=True),
+                            cancel_event=pending, timeout=3, action_budget=0)
+            if not pending.is_set():
+                try:
+                    signal.emit(pending, result)
+                except RuntimeError:  # HUD destroyed while the worker was returning
+                    pass
+
+        def start():
+            if self._region_capture is pending and not pending.is_set():
+                threading.Thread(target=capture, name="selected-region-capture", daemon=True).start()
+
+        # Let the WindowServer remove the selection shade before reading its pixels.
+        QTimer.singleShot(150, start)
+
+    def _show_region_preview(self, pending, result) -> None:
+        from core.native_desktop import Status
+        from gui.region_picker import show_local_preview
+
+        if self._region_capture is not pending:
+            return
+        self._region_capture = None
+        if result.status != Status.VERIFIED or result.screenshot is None:
+            self._log.append_log(f"SYS: Region capture: {result.detail}")
+            return
+        screenshot = result.screenshot
+        pixmap = QPixmap()
+        if pixmap.loadFromData(screenshot.png, "PNG"):
+            show_local_preview(self, pixmap, f"{screenshot.size[0]} × {screenshot.size[1]} px · No external transfer")
+
     def _on_pointer_mapping_failed(self, message: str) -> None:
         """Make a hidden ghost cursor's mapping failure visible to the user."""
         text = " ".join(str(message or "").split())[:200]
@@ -2728,6 +2805,7 @@ class MainWindow(QMainWindow):
             self._log.append_log("SYS: USB companion disabled; loopback listener closed.")
 
     def closeEvent(self, event):
+        self._cancel_region_capture()
         # Pairing is opt-in and process-scoped. Closing the desktop always
         # closes the loopback listener; credentials remain revocable in the
         # owner store for the next explicit enable.
@@ -3391,6 +3469,7 @@ class MainWindow(QMainWindow):
     # ────────────────────────────────────────────────────────────────────────────
 
     def _do_interrupt(self):
+        self._cancel_region_capture()
         if self.on_interrupt:
             self.on_interrupt()
 
