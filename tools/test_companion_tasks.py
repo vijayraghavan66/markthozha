@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -89,6 +90,44 @@ class CompanionTaskAdapterTests(unittest.TestCase):
             self.adapter.submit(DEVICE_A, "request-key-000006", "x" * 4097)
         with self.assertRaises(CompanionTaskError):
             self.adapter.submit("not-a-device", "request-key-000007", "Research something")
+        with self.assertRaises(CompanionTaskError):
+            self.adapter.submit(DEVICE_A, "request-key-000007", 42)
+
+    def test_progress_sequences_remain_stable_after_event_pruning(self):
+        task = {
+            "id": "internal", "status": "running", "title": "Long research",
+            "created": 1_800_000_000,
+            "events": [
+                {"seq": 198, "t": 1_800_000_001, "kind": "progress", "text": "step 198"},
+                {"seq": 199, "t": 1_800_000_002, "kind": "tool", "text": "fetch"},
+                {"seq": 200, "t": 1_800_000_003, "kind": "progress", "text": "step 200"},
+                {"seq": 201, "t": 1_800_000_004, "kind": "state", "text": "running"},
+            ],
+            "companion_request": {"device_id": DEVICE_A, "idempotency_key": "request-key-000010"},
+        }
+        projected = self.adapter._public_task(task)
+        self.assertEqual([event["seq"] for event in projected["events"]], [198, 200])
+        self.assertEqual(projected["latest_event_seq"], 201)
+
+    def test_task_lists_omit_large_results_and_bound_progress_payloads(self):
+        for index in range(20):
+            key = f"list-bound-{index:010d}"
+            task = self.adapter.submit(DEVICE_A, key, f"Task {index}")
+            internal = self.adapter._find_task(DEVICE_A, key)
+            self.engine.store.update(
+                internal["id"], result="R" * 8000, event_seq=200,
+                events=[{"seq": i + 1, "t": 1_800_000_000 + i,
+                         "kind": "progress", "text": "P" * 500}
+                        for i in range(200)],
+            )
+
+        rows = self.adapter.list(DEVICE_A, state="all", limit=100)
+        self.assertEqual(len(rows), 20)
+        self.assertTrue(all(row["result"] == "" for row in rows))
+        self.assertTrue(all(len(row["events"]) <= 5 for row in rows))
+        self.assertTrue(all(len(event["message"]) <= 300
+                            for row in rows for event in row["events"]))
+        self.assertLess(len(json.dumps(rows)), 100_000)
 
     def test_progress_projection_matches_android_task_event_fields(self):
         task = {
