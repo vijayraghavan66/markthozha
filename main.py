@@ -35,6 +35,7 @@ for _stream in ("stdout", "stderr"):
 # ─────────────────────────────────────────────────────────────────────────────
 
 import asyncio
+import os
 import re
 import threading
 import time
@@ -50,7 +51,7 @@ import sounddevice as sd
 import numpy as np
 from google import genai
 from google.genai import types
-from PyQt6.QtCore import QTimer
+from PyQt6.QtCore import QLockFile, QTimer
 from ui import JarvisUI
 from memory.memory_manager import (
     load_memory, update_memory, format_memory_for_prompt,
@@ -69,6 +70,8 @@ from core import inputlock, outcome
 from core.live_session import (
     ToolCallDeduper, contains_assistant_output, goaway_wait_seconds,
 )
+
+_INSTANCE_LOCK = None
 from core.action_loader import strip_meta
 from actions.screen_processor  import _capture_camera, _capture_screen
 from actions.system_monitor    import SystemMonitor, get_system_status
@@ -3546,6 +3549,7 @@ def _exit_process(code: int = 0) -> None:
     a plugin loop, a long download — so the window could close while the process
     stayed behind. The atexit handlers still run first: plugins hand things back
     there (cloud_agent returns Telegram to the server)."""
+    global _INSTANCE_LOCK
     import atexit
     import os as _os
     try:
@@ -3557,7 +3561,41 @@ def _exit_process(code: int = 0) -> None:
         sys.stderr.flush()
     except Exception:
         pass
+    # Keep the lock through plugin/resource cleanup so a second Thozha cannot
+    # take desktop ownership while this process is still running its handlers.
+    if _INSTANCE_LOCK is not None:
+        try:
+            _INSTANCE_LOCK.unlock()
+        except RuntimeError:
+            pass
+        _INSTANCE_LOCK = None
     _os._exit(code)
+
+
+def _instance_lock_path(home=None, platform=None, env=None) -> Path:
+    """One per-user lock for Thozha 3.0, separate from Mark LVIII."""
+    home = Path(home or Path.home())
+    platform = platform or sys.platform
+    env = os.environ if env is None else env
+    if platform == "darwin":
+        base = home / "Library" / "Application Support"
+    elif platform == "win32":
+        base = Path(env.get("LOCALAPPDATA") or home / "AppData" / "Local")
+    else:
+        base = Path(env.get("XDG_STATE_HOME") or home / ".local" / "state")
+    return base / "Thozha 3.0" / "instance.lock"
+
+
+def _acquire_instance_lock(path=None):
+    """Acquire a non-blocking single-instance lock, or return None if occupied."""
+    path = Path(path) if path is not None else _instance_lock_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        lock = QLockFile(str(path))
+        lock.setStaleLockTime(5000)
+        return lock if lock.tryLock(0) else None
+    except (OSError, RuntimeError):
+        return None
 
 
 def _open_provider_setup_if_requested(ui, argv=None) -> bool:
@@ -3575,6 +3613,13 @@ def _open_provider_setup_if_requested(ui, argv=None) -> bool:
 
 
 def main():
+    global _INSTANCE_LOCK
+    instance_lock = _acquire_instance_lock()
+    if instance_lock is None:
+        print("[Thozha 3.0] Another Thozha 3.0 instance is already running; not opening a duplicate.",
+              file=sys.stderr)
+        return
+    _INSTANCE_LOCK = instance_lock
     ui = JarvisUI("face.png")
     _open_provider_setup_if_requested(ui)
     holder: dict = {}
