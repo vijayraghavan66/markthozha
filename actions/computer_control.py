@@ -200,7 +200,18 @@ def _user_profile() -> dict:
         pass
     return {}
 
+
+def _keyboard_fallback_enabled() -> bool:
+    """Whether legacy computer-control actions may synthesize key input."""
+    try:
+        from memory.config_manager import get_keyboard_fallback_enabled
+        return get_keyboard_fallback_enabled()
+    except Exception:
+        return False
+
 def _type(text: str, interval: float = 0.03) -> str:
+    if not _keyboard_fallback_enabled():
+        return "Typing refused: keyboard injection is off; enable Keyboard Fallback in Controls."
     _require_pyautogui()
     time.sleep(0.3)
     pyautogui.typewrite(text, interval=interval)
@@ -208,6 +219,8 @@ def _type(text: str, interval: float = 0.03) -> str:
 
 
 def _smart_type(text: str, clear_first: bool = True) -> str:
+    if not _keyboard_fallback_enabled():
+        return "Typing refused: keyboard injection is off; enable Keyboard Fallback in Controls."
     _require_pyautogui()
     if clear_first:
         _clear_field()
@@ -259,12 +272,16 @@ def _click(x=None, y=None, button: str = "left", clicks: int = 1,
 
 
 def _hotkey(*keys) -> str:
+    if not _keyboard_fallback_enabled():
+        return "Hotkey refused: keyboard injection is off; enable Keyboard Fallback in Controls."
     _require_pyautogui()
     pyautogui.hotkey(*keys)
     return f"Hotkey: {'+'.join(keys)}"
 
 
 def _press(key: str) -> str:
+    if not _keyboard_fallback_enabled():
+        return "Key press refused: keyboard injection is off; enable Keyboard Fallback in Controls."
     _require_pyautogui()
     pyautogui.press(key)
     return f"Pressed: {key}"
@@ -306,12 +323,16 @@ def _drag(x1: int, y1: int, x2: int, y2: int,
 def _clipboard_get() -> str:
     if _require_pyperclip():
         return pyperclip.paste()
+    if not _keyboard_fallback_enabled():
+        return "Clipboard copy refused: keyboard injection is off and clipboard access is unavailable."
     _hotkey("ctrl", "c")
     time.sleep(0.2)
     return "(copied — pyperclip unavailable for read)"
 
 
 def _clipboard_paste(text: str) -> str:
+    if not _keyboard_fallback_enabled():
+        return "Paste refused: keyboard injection is off; enable Keyboard Fallback in Controls."
     if _require_pyperclip():
         pyperclip.copy(text)
         time.sleep(0.1)
@@ -331,6 +352,8 @@ def _screenshot(save_path: str | None = None) -> str:
 
 
 def _clear_field() -> str:
+    if not _keyboard_fallback_enabled():
+        return "Clear refused: keyboard injection is off; enable Keyboard Fallback in Controls."
     _require_pyautogui()
     select_key = "command" if _get_os() == "mac" else "ctrl"
     pyautogui.hotkey(select_key, "a")
@@ -565,6 +588,41 @@ def _screen_find(description: str) -> tuple[int, int] | None:
 
     return None
 
+def _wait_for_explicit_target_foreground(app_name: str, timeout: float = 2.0) -> int:
+    """Wait for the explicitly requested app to own foreground focus.
+
+    LaunchServices and System Events acknowledge activation asynchronously.
+    Reading the frontmost PID immediately after `open_app` could capture the
+    old Thozha PID and later reject every AX click. This waits only for the app
+    the user named; it never activates an app itself and returns 0 if another
+    program remains in front.
+    """
+    try:
+        from core import screenview
+        candidates = appidentity.running(app_name, include_self=False)
+        target_pids = {int(getattr(item, "pid", 0) or 0) for item in candidates}
+        deadline = time.monotonic() + max(0.0, min(5.0, float(timeout)))
+        while True:
+            # NSWorkspace's frontmostApplication can briefly return no PID on
+            # a worker thread while the AX scan still identifies the active
+            # app. Prefer the same View that will drive the planner, then use
+            # the cheap foreground query as a fallback.
+            try:
+                view = screenview.look(budget_s=0.35, allow_ocr=False)
+                pid = int(view.pid or 0)
+            except Exception:
+                pid = 0
+            if not pid:
+                pid = int(screenview.foreground_pid() or 0)
+            if pid and pid in target_pids:
+                return pid
+            if time.monotonic() >= deadline:
+                return 0
+            time.sleep(0.05)
+    except Exception:
+        return 0
+
+
 def computer_control(
     parameters: dict,
     response=None,
@@ -637,6 +695,7 @@ def computer_control(
             from core.codex_computer_use import run_codex_cli_computer_use
             goal = params.get("text") or params.get("description") or ""
             target_app = str(params.get("target_app") or params.get("app_name") or "").strip()
+            target_pid = 0
             if target_app:
                 dispatch = getattr(player, "run_tool", None) if player is not None else None
                 if not callable(dispatch):
@@ -645,9 +704,18 @@ def computer_control(
                 opened = dispatch("open_app", {"app_name": target_app})
                 if outcome.is_problem(opened):
                     return opened
+                target_pid = _wait_for_explicit_target_foreground(target_app)
+                if not target_pid:
+                    return outcome.failed(
+                        "computer_use",
+                        f"{target_app} was opened but its foreground process could not be verified",
+                        app=target_app,
+                    )
             with _user_interrupt_event(player) as cancel_event:
-                return run_codex_cli_computer_use(
-                    str(goal), player=player, cancel_event=cancel_event)
+                run_kwargs = {"player": player, "cancel_event": cancel_event}
+                if target_app and target_pid:
+                    run_kwargs.update(target_app=target_app, target_pid=target_pid)
+                return run_codex_cli_computer_use(str(goal), **run_kwargs)
 
         if action == "openai_computer_use":
             from core.computer_use_openai import run_configured_computer_use
@@ -763,18 +831,21 @@ def computer_control(
 TOOL = {
     "name": "computer_control",
     "tier": "core",
-    "brief": ("Control the desktop. For an explicitly requested screenshot-driven visual task, "
-              "use action='computer_use' with the full task; the signed-in Codex CLI plans from "
-              "screenshots and Mark dispatches bounded actions through screenact."),
+    "brief": ("Control the desktop. On macOS, prefer exact Accessibility controls; native AXPress "
+              "does not move the user's pointer. Screenshot-coordinate pointer fallback is off "
+              "until explicitly enabled in Controls."),
     "description": (
-        "Direct computer control: type, click, hotkeys, scroll, move mouse, "
-            "screenshots, find elements on screen, and CLOSE an application. "
+        "Computer control includes typing, hotkeys, screen inspection, and closing applications. "
+        "On macOS, exact Accessibility controls are activated with AXPress and the passive ghost "
+        "cursor reports the successful action without moving the user's physical pointer. "
+        "Screenshot-coordinate mouse actions fail closed unless Physical Pointer Fallback is "
+        "enabled in Controls. "
         "For an explicitly requested Codex CLI screenshot-driven visual session, call "
             "action='computer_use' with the complete task in 'text'. It uses the "
         "existing signed-in Codex CLI (no API key); screenshots are sent to the Codex "
         "service. Set target_app when the task names an application so Mark brings it "
         "forward before the first screenshot. Mark dispatches returned actions through "
-        "its single native screenact "
+        "its single native screenact/Accessibility dispatcher. "
         "dispatcher. For OpenAI Responses Computer Use via a "
             "separate API key, use action='openai_computer_use'. "
         "Use action='close_app' with 'app_name' whenever the user asks to "
@@ -794,7 +865,7 @@ TOOL = {
     # Used in place of `description` only when a small model is on a tool
     # budget - Gemini still gets the full text. See providers/schema.py.
     "brief": (
-        "Controls the computer: type, click, hotkeys, scroll, screenshots, and close_app to close a named application (put its name in 'app_name'). Use open_app to open one."
+        "Controls the computer. For a visual multi-step task use action='computer_use' with target_app and the complete task: signed-in Codex CLI plans from screenshots, while Mark revalidates Accessibility targets and dispatches AXPress. The separate ghost cursor shows the action without moving the physical mouse. Screenshot-coordinate pointer fallback is off unless enabled in Controls. Use open_app to open an app."
     ),
     "parameters": {
         "type": "OBJECT",

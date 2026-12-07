@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+import base64
+import json
 from pathlib import Path
 from unittest.mock import patch
 
@@ -23,7 +25,8 @@ class FakeResponse:
         return self._payload
 
     def iter_content(self, chunk_size=65536):
-        raw = self.text.encode("utf-8")
+        body = self.text if self.text else json.dumps(self._payload)
+        raw = body.encode("utf-8")
         for offset in range(0, len(raw), chunk_size):
             yield raw[offset:offset + chunk_size]
 
@@ -134,6 +137,81 @@ class GitHubResearchTests(unittest.TestCase):
                               wanted=["repo_research", "recall_memory"], log=lambda _x: None)
             self.assertTrue(tools.has_web)
             self.assertNotIn("recall_memory", tools.names)
+
+    def test_selected_file_is_retrieved_from_contents_api_with_source_link(self):
+        body = "def main():\n    return 'hello'\n"
+        entry = {"type": "file", "encoding": "base64",
+                 "content": base64.b64encode(body.encode()).decode(),
+                 "size": len(body),
+                 "html_url": "https://github.com/octo/example/blob/main/src/main.py"}
+        with patch("requests.get", side_effect=[FakeResponse(payload=metadata()),
+                                                  FakeResponse(payload=entry)]) as get:
+            result = repo_research.repo_research({
+                "repository": "octo/example", "sections": ["overview"],
+                "paths": ["src/main.py"]})
+        self.assertIn("def main():", result)
+        self.assertIn("https://github.com/octo/example/blob/main/src/main.py", result)
+        self.assertEqual(get.call_count, 2)
+        self.assertNotIn("Authorization", get.call_args_list[1].kwargs["headers"])
+
+    def test_path_validation_rejects_traversal_and_url_syntax(self):
+        for path in ("../secret", "src//main.py", "https://evil.test/file", "src/./main.py"):
+            with self.subTest(path=path):
+                result = repo_research.repo_research({
+                    "repository": "octo/example", "paths": [path]})
+                self.assertIn("repository paths", result)
+
+    def test_directory_exploration_is_bounded_and_source_linked(self):
+        entries = [{"type": "file", "name": f"file-{i}.py", "path": f"src/file-{i}.py"}
+                   for i in range(repo_research._MAX_DIRECTORY_ENTRIES + 2)]
+        with patch("requests.get", side_effect=[FakeResponse(payload=metadata()),
+                                                  FakeResponse(payload=entries)]) as get:
+            result = repo_research.repo_research({
+                "repository": "octo/example", "sections": ["directory"],
+                "directory": "src"})
+        self.assertIn("src/file-0.py", result)
+        self.assertIn("Only the first 40 entries", result)
+        self.assertIn("https://github.com/octo/example/tree/main/src", result)
+        self.assertEqual(get.call_count, 2)
+
+    def test_dependencies_retrieve_actual_manifest_with_source_link(self):
+        manifest = '{"dependencies":{"react":"^19.0.0"}}'
+        entry = {"type": "file", "name": "package.json", "path": "package.json",
+                 "encoding": "base64", "content": base64.b64encode(manifest.encode()).decode(),
+                 "size": len(manifest),
+                 "html_url": "https://github.com/octo/example/blob/main/package.json"}
+        root = [{"type": "file", "name": "package.json", "path": "package.json"}]
+        with patch("requests.get", side_effect=[FakeResponse(payload=metadata()),
+                                                  FakeResponse(payload=root),
+                                                  FakeResponse(payload=entry)]) as get:
+            result = repo_research.repo_research({
+                "repository": "octo/example", "sections": ["dependencies"]})
+        self.assertIn('"react":"^19.0.0"', result)
+        self.assertIn("https://github.com/octo/example/blob/main/package.json", result)
+        self.assertEqual(get.call_count, 3)
+
+    def test_compares_multiple_repositories_using_live_endpoint_data(self):
+        a = {**metadata(), "full_name": "octo/a", "description": "A"}
+        b = {**metadata(), "full_name": "octo/b", "description": "B",
+             "license": {"spdx_id": "Apache-2.0"}}
+        replies = [FakeResponse(payload=a), FakeResponse(payload={"Python": 100}),
+                   FakeResponse(payload=b), FakeResponse(payload={"TypeScript": 100})]
+        with patch("requests.get", side_effect=replies) as get:
+            result = repo_research.repo_research({"repositories": ["octo/a", "octo/b"]})
+        self.assertIn("## Repository comparison", result)
+        self.assertIn("octo/a", result)
+        self.assertIn("octo/b", result)
+        self.assertIn("Apache-2.0", result)
+        self.assertIn("TypeScript (100%)", result)
+        self.assertEqual(get.call_count, 4)
+
+    def test_source_file_limit_is_enforced_before_network_access(self):
+        with patch("requests.get") as get:
+            result = repo_research.repo_research({
+                "repository": "octo/example",
+                "paths": [f"src/{i}.py" for i in range(repo_research._MAX_SOURCE_FILES + 1)]})
+        self.assertIn("select up to 5", result)
+        get.assert_not_called()
 
 
 if __name__ == "__main__":

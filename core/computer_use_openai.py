@@ -64,6 +64,13 @@ def openai_provider_config() -> tuple[str, str]:
 def _capture_frame(monitor: dict | None = None) -> ScreenFrame:
     try:
         from core import screenview
+        if monitor is None:
+            # Capture the display that contains the foreground target window.
+            # Falling back to the primary monitor made a remote desktop or an
+            # app on another display invisible to the planner while the click
+            # coordinates were still interpreted relative to that primary.
+            view = screenview.look(budget_s=1.2, allow_ocr=False)
+            monitor = screenview.monitor_rect(view)
         image, bounds, scale = screenview.capture(monitor)
         width, height = image.size
         if width <= 0 or height <= 0 or width * height > _MAX_SCREEN_PIXELS:
@@ -230,7 +237,11 @@ def _dispatch_action(action: dict, frame: ScreenFrame, *, player=None,
                 raise ComputerUseError("Typing was refused because the focused field could not be inspected safely.")
             if any(getattr(element, "protected", False) for element in focused):
                 raise ComputerUseError("Typing into a password or protected field is not allowed.")
-            act = screenact.type_text(text)
+            if screenview._OS == "mac":
+                act = screenact.accessibility_type_text(
+                    text, pid=view.pid, observer=observer)
+            else:
+                act = screenact.type_text(text)
         else:
             raise ComputerUseError("OpenAI requested an unsupported computer action.")
     except ComputerUseError:

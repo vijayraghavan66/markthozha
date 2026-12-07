@@ -29,6 +29,7 @@ from core import outcome
 
 _WEB = {"web_search", "search_web", "fetch_page", "repo_research"}
 KNOWN = ("search_web", "web_search", "fetch_page", "repo_research", "notes", "write_file", "file_processor",
+         "verify_project",
          "recall_memory", "delegate_task", "delegation_status")
 _MAX_WRITE = 2_000_000
 
@@ -92,7 +93,9 @@ _DECLS = {
             "agent": {"type": "STRING"},
             "task": {"type": "STRING", "description": "A focused, self-contained subtask"},
             "files": {"type": "ARRAY", "items": {"type": "STRING"},
-                      "description": "Optional relative input paths from this task's workspace"}},
+                      "description": "Optional relative input paths from this task's workspace"},
+            "depends_on": {"type": "ARRAY", "items": {"type": "STRING"},
+                            "description": "Earlier child task IDs that must finish successfully first"}},
             "required": ["agent", "task"]},
     },
     "delegation_status": {
@@ -102,6 +105,15 @@ _DECLS = {
                         "omit task_ids to inspect all children."),
         "parameters": {"type": "OBJECT", "properties": {
             "task_ids": {"type": "ARRAY", "items": {"type": "STRING"}}}},
+    },
+    "verify_project": {
+        "name": "verify_project",
+        "description": ("Independently run an existing Python pytest suite from the files supplied under inputs/. "
+                        "or a Node.js built-in test suite; it can also run a no-emit TypeScript compiler check. "
+                        "Uses a fixed command in a fresh Codex workspace-only sandbox with network disabled; "
+                        "no dependencies are installed. Reports actual exit status and source hash. "
+                        "Use only after the coder child has finished and copied its candidate files."),
+        "parameters": {"type": "OBJECT", "properties": {}, "required": []},
     },
 }
 
@@ -128,7 +140,7 @@ def _inside(root: Path, rel: str) -> Path:
 
 class TaskTools:
     def __init__(self, workdir: Path, wanted, log=print, *, delegate_roles=(),
-                 delegate_fn=None, delegation_status_fn=None):
+                 delegate_fn=None, delegation_status_fn=None, cancel_event=None):
         self.workdir = Path(workdir)
         self.workdir.mkdir(parents=True, exist_ok=True)
         self._log = log
@@ -137,6 +149,7 @@ class TaskTools:
                                     if isinstance(r, str) and r)
         self._delegate = delegate_fn
         self._delegation_status = delegation_status_fn
+        self._cancel_event = cancel_event
         if not self._delegate:
             names = [n for n in names if n != "delegate_task"]
         if not self._delegation_status:
@@ -232,8 +245,11 @@ class TaskTools:
                     if not path.is_file() or path.is_symlink():
                         return outcome.failed(name, f"input is not a regular file: {rel}")
                     copied.append(str(path))
+                dependencies = args.get("depends_on") or []
+                if not isinstance(dependencies, list) or len(dependencies) > 3:
+                    return outcome.failed(name, "depends_on must contain at most three child task IDs")
                 return str(self._delegate(role, subtask, copied,
-                                          str(args.get("_task_call_id") or "")))
+                                          str(args.get("_task_call_id") or ""), dependencies))
             if name == "delegation_status":
                 if not self._delegation_status:
                     return outcome.failed(name, "delegation status is unavailable for this task")
@@ -241,6 +257,42 @@ class TaskTools:
                 if not isinstance(ids, list) or len(ids) > 8:
                     return outcome.failed(name, "task_ids must contain at most eight child IDs")
                 return str(self._delegation_status([str(i) for i in ids]))
+            if name == "verify_project":
+                candidate = self.workdir / "inputs"
+                if candidate.is_symlink() or not candidate.is_dir():
+                    return outcome.failed(name, "the verifier has no copied candidate under inputs/")
+                names = [path.name for path in candidate.rglob("*") if path.is_file() and not path.is_symlink()]
+                python_tests = any(n.startswith("test_") and n.endswith(".py")
+                                   or n.endswith("_test.py") for n in names)
+                node_tests = any(n.endswith((".js", ".mjs", ".cjs")) and
+                                 (n.startswith("test_") or ".test." in n) for n in names)
+                if python_tests:
+                    profile = "python_pytest"
+                elif node_tests:
+                    profile = "node_test"
+                elif "tsconfig.json" in names and any(n.endswith((".ts", ".tsx")) for n in names):
+                    profile = "typescript_check"
+                else:
+                    return outcome.failed(name, "no supported Python/pytest, Node.js, or TypeScript check was found")
+                from core.codex_verifier import verify_candidate
+                from memory.config_manager import get_provider_config
+                from providers.llm_codex_cli import configured_model
+                model = configured_model(str(get_provider_config("codex_cli").get("model") or ""))
+                verified = verify_candidate(
+                    candidate, profile, approved=True, approved_root=self.workdir,
+                    model=model, cancel_event=self._cancel_event,
+                )
+                details = {
+                    "command": verified.command,
+                    "exit_code": verified.exit_code,
+                    "source_sha256": verified.source_sha256,
+                    "elapsed_seconds": round(verified.elapsed_seconds, 2),
+                    "files": verified.files,
+                    "summary": verified.summary,
+                }
+                if not verified.passed:
+                    return outcome.failed(name, verified.summary, **details)
+                return outcome.done(name, **details)
             from core.action_loader import _call_handler
             if name == "file_processor":
                 if str(args.get("action") or "").lower() in ("run", "test"):

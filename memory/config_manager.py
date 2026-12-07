@@ -400,6 +400,28 @@ def save_output_device(name: str) -> None:
     _patch_config(output_device=(name or "").strip())
 
 
+def get_screen_pointer_fallback_enabled() -> bool:
+    """Whether screenshot-only actions may move the user's physical pointer.
+
+    Native Accessibility actions and the passive ghost cursor remain available
+    with this off. It is deliberately off for fresh installs.
+    """
+    return bool(load_api_keys().get("screen_pointer_fallback_enabled", False))
+
+
+def save_screen_pointer_fallback_enabled(enabled: bool) -> None:
+    _patch_config(screen_pointer_fallback_enabled=bool(enabled))
+
+
+def get_keyboard_fallback_enabled() -> bool:
+    """Whether fallback key/Unicode events may be injected into the foreground app."""
+    return bool(load_api_keys().get("keyboard_fallback_enabled", False))
+
+
+def save_keyboard_fallback_enabled(enabled: bool) -> None:
+    _patch_config(keyboard_fallback_enabled=bool(enabled))
+
+
 def get_plugin_enabled(plugin_name: str, default: bool = True) -> bool:
     """Plugins are enabled by default the moment they're discovered (opt-out
     model). `default` is what to answer before the user chose (plugins written

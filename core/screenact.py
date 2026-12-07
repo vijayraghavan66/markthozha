@@ -222,6 +222,14 @@ def available() -> tuple[bool, str]:
     return _permitted()
 
 
+def _keyboard_fallback_enabled() -> bool:
+    try:
+        from memory.config_manager import get_keyboard_fallback_enabled
+        return get_keyboard_fallback_enabled()
+    except Exception:
+        return False
+
+
 # ---------------------------------------------------------------------------
 # Aiming
 # ---------------------------------------------------------------------------
@@ -298,6 +306,19 @@ def _resolve(target: Target, action: str, *, for_typing: bool = False
     screenshot or a round trip.
     """
     if isinstance(target, Point):
+        if target.origin == "vision":
+            try:
+                from memory.config_manager import get_screen_pointer_fallback_enabled
+                pointer_enabled = get_screen_pointer_fallback_enabled()
+            except Exception:
+                pointer_enabled = False
+            if not pointer_enabled:
+                return None, _fail(
+                    action,
+                    "screenshot-only pointer control is off; enable Physical Pointer Fallback "
+                    "in Controls to move the system cursor",
+                    origin=target.origin, point=(target.x, target.y),
+                )
         # A bare point has already skipped every check an element allows, which
         # is precisely why its origin is recorded and surfaced.
         if not _on_screen(target.x, target.y):
@@ -411,6 +432,27 @@ class OffTarget(RuntimeError):
     """The cursor did not arrive where it was sent."""
 
 
+def _mouse_position() -> tuple[int, int]:
+    """Read the cursor in the same global point space used for Quartz input.
+
+    PyAutoGUI's macOS position adapter goes through ``NSEvent.mouseLocation``
+    (bottom-left origin) and flips Y using the main display height. AX targets
+    and CGEvent input are already in Quartz global top-left points. That
+    indirect conversion can disagree with the event destination across display
+    arrangements, so read the native event location directly on macOS.
+    """
+    if _OS == "mac":
+        try:
+            import Quartz
+            event = Quartz.CGEventCreate(None)
+            point = Quartz.CGEventGetLocation(event)
+            return int(round(point.x)), int(round(point.y))
+        except Exception:
+            pass
+    x, y = pyautogui.position()
+    return int(x), int(y)
+
+
 PointerObserver = Callable[[dict], None]
 
 
@@ -475,7 +517,7 @@ def _place(x: int, y: int, duration: float = MOVE_S, *,
     screenview.ensure_per_monitor_dpi()
     x, y = _off_the_stop(int(x), int(y))
     try:
-        start = tuple(int(v) for v in pyautogui.position())
+        start = _mouse_position()
     except Exception:
         start = None
     _pointer_event(observer, "approach", action, x, y,
@@ -495,7 +537,7 @@ def _place(x: int, y: int, duration: float = MOVE_S, *,
         # our target within this bound, refuse the click.
         deadline = time.monotonic() + 0.06
         while True:
-            at_x, at_y = pyautogui.position()
+            at_x, at_y = _mouse_position()
             if (abs(int(at_x) - int(x)) <= LANDING_SLACK_PX
                     and abs(int(at_y) - int(y)) <= LANDING_SLACK_PX):
                 break
@@ -601,6 +643,72 @@ def double_click(target: Target, **kw) -> Act:
 
 def right_click(target: Target, **kw) -> Act:
     return click(target, button="right", **kw)
+
+
+def accessibility_click(target: Element, *, pid: int,
+                        observer: Optional[PointerObserver] = None) -> Act:
+    """Press an exact macOS AX control without moving the user's mouse.
+
+    The passive cursor overlay is emitted only after ``AXPress`` succeeds; it
+    represents the real action while the physical system pointer stays free.
+    Coordinate-only targets are deliberately refused here.
+    """
+    action = "click"
+    if _OS != "mac":
+        return _fail(action, "native AX activation is available only on macOS")
+    if not isinstance(target, Element):
+        return _fail(action, "native AX activation requires an accessibility element")
+    if target.width < 2 or target.height < 2 or not target.enabled or target.protected:
+        return _fail(action, "the accessibility control is disabled or unsafe",
+                     target=target.label, origin="element")
+    permitted, why = _permitted()
+    if not permitted:
+        return _fail(action, why, target=target.label, origin="element")
+    try:
+        from core import screenview
+        succeeded, detail = screenview.perform_mac_accessibility_action(
+            int(pid), target, "AXPress")
+    except Exception as exc:
+        return _fail(action, f"native Accessibility activation failed ({type(exc).__name__})",
+                     target=target.label, origin="element")
+    if not succeeded:
+        return _fail(action, detail, target=target.label, origin="element")
+    x, y = target.center
+    # This is a visual report of the completed native action, never pointer
+    # input. The overlay has a separate position state from the system cursor.
+    _pointer_event(observer, "landed", "click", x, y,
+                   target=target.label, origin="element")
+    _pointer_event(observer, "dispatched", "click", x, y,
+                   target=target.label, origin="element")
+    return Act(ok=True, action=action, target=target.label, origin="element",
+               point=(x, y), detail="AXPress dispatched without moving the system pointer")
+
+
+def accessibility_type_text(text: str, *, pid: int, target: Optional[Element] = None,
+                             observer: Optional[PointerObserver] = None) -> Act:
+    """Insert text into a verified focused macOS AX selection, pointer-free."""
+    value = str(text or "")
+    if len(value) > 4000:
+        return _fail("type", "native text insertion is limited to 4000 characters")
+    if _OS != "mac":
+        return _fail("type", "native macOS text insertion is unavailable on this platform")
+    permitted, why = _permitted()
+    if not permitted:
+        return _fail("type", why)
+    try:
+        from core import screenview
+        succeeded, detail, element = screenview.set_mac_focused_selected_text(
+            int(pid), value, expected=target)
+    except Exception as exc:
+        return _fail("type", f"native Accessibility text insertion failed ({type(exc).__name__})")
+    if not succeeded:
+        return _fail("type", detail)
+    point = element.center if element is not None else (0, 0)
+    if element is not None:
+        _pointer_event(observer, "landed", "hover", point[0], point[1],
+                       target=element.label, origin="element")
+    return Act(ok=True, action="type", target=(element.label if element else "focused text control"),
+               origin="element", point=point, detail="text inserted through AXSelectedText")
 
 
 def minimize_window_at(x: Optional[int] = None, y: Optional[int] = None) -> bool:
@@ -1107,6 +1215,8 @@ def _chord_windows(parts: list) -> bool:
 
 def press(keys: str, *, presses: int = 1) -> Act:
     """A key or a chord: "enter", "esc", "ctrl+s", "alt+tab", "ctrl+shift+n"."""
+    if not _keyboard_fallback_enabled():
+        return _fail("press", "keyboard injection is off; enable Keyboard Fallback in Controls")
     ok, why = available()
     if not ok:
         return _fail("press", why)
@@ -1179,6 +1289,8 @@ def type_text(text: str, *, target: Optional[Target] = None,
     A field the platform marks as secret is refused before any of this, and
     that refusal has no override.
     """
+    if not _keyboard_fallback_enabled():
+        return _fail("type", "keyboard injection is off; use native Accessibility text insertion or enable Keyboard Fallback in Controls")
     ok, why = available()
     if not ok:
         return _fail("type", why)

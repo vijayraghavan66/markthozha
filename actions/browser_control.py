@@ -601,8 +601,9 @@ class _BrowserSession:
     All browsers open on the real profile via launch_persistent_context.
     """
 
-    def __init__(self, browser_name: str):
+    def __init__(self, browser_name: str, *, isolated_profile: bool = False):
         self.browser_name = browser_name
+        self.isolated_profile = bool(isolated_profile)
         self._spec        = _resolve_browser(browser_name)
 
         self._loop:    asyncio.AbstractEventLoop | None = None
@@ -694,6 +695,43 @@ class _BrowserSession:
         channel     = self._spec["channel"]
         engine_obj  = getattr(self._pw, engine_name)
 
+        if self.isolated_profile:
+            # A deliberately separate persistent profile. Public browsing and
+            # user-requested previews must not restore or inspect the user's
+            # real browser tabs, cookies, history, or employer sessions.
+            profile = Path.home() / ".jarvis_profiles" / "isolated" / self.browser_name
+            profile.mkdir(parents=True, exist_ok=True)
+            kwargs: dict = {
+                "headless": False,
+                "slow_mo": 0,
+                "viewport": None,
+                "no_viewport": True,
+                "timeout": 25_000,
+            }
+            if engine_name == "chromium":
+                kwargs["args"] = [
+                    "--start-maximized",
+                    "--disable-blink-features=AutomationControlled",
+                    "--no-first-run",
+                    "--disable-default-apps",
+                    "--no-default-browser-check",
+                ]
+                if _OS == "mac":
+                    # Playwright's Chromium defaults include --no-sandbox,
+                    # which Chrome warns about and which weakens the browser
+                    # boundary. On macOS the native Chromium sandbox is
+                    # available; require it for the isolated public browser.
+                    kwargs["ignore_default_args"] = ["--no-sandbox"]
+            if exe:
+                kwargs["executable_path"] = exe
+            elif channel:
+                kwargs["channel"] = channel
+            self._context = await engine_obj.launch_persistent_context(str(profile), **kwargs)
+            self.profile_kind = "isolated"
+            self._page = await self._adopt_page()
+            print(f"[Browser] ✅ Launched [{self.browser_name}] with the isolated Thozha profile")
+            return
+
         if engine_name == "firefox":
             profile = _firefox_profile_dir() or str(
                 Path.home() / ".jarvis_profiles" / "firefox"
@@ -730,6 +768,7 @@ class _BrowserSession:
                 "timeout":     25_000,
             }
             self._context = await engine_obj.launch_persistent_context(safari_profile, **kwargs)
+            self.profile_kind = "isolated"
             self._page = await self._adopt_page()
             print(f"[Browser] ✅ Safari launched")
             return
@@ -835,6 +874,10 @@ class _BrowserSession:
             return p.url
 
         result_url = await _do_goto(page)
+        try:
+            await page.bring_to_front()
+        except Exception:
+            pass
 
         if result_url in ("about:blank", "", None, prev_url) and prev_url in ("about:blank", "", None):
             print(f"[Browser] Still blank after goto — retrying on new tab: {url}")
@@ -856,6 +899,14 @@ class _BrowserSession:
             # opens in a separate one where they are signed in to nothing —
             # and a Gmail that asks them to log in looks like a broken
             # assistant unless somebody says why.
+            if self.profile_kind == "isolated":
+                try:
+                    title = await page.title()
+                except Exception:
+                    title = ""
+                return outcome.done("browser_control", opened=result_url,
+                                    title=title[:200], profile="isolated",
+                                    verified=True, visible=True)
             if self.profile_kind == "separate":
                 return outcome.unverified(
                     "browser_control",
@@ -1064,13 +1115,29 @@ class _SessionRegistry:
         self._lock             = threading.Lock()
         self._last_native_url: str                        = ""
 
-    def has(self, browser_name: str | None = None) -> bool:
+    @staticmethod
+    def _name(browser_name: str) -> str:
+        return _ALIASES.get(browser_name.lower().strip(), browser_name.lower().strip())
+
+    def _session_key(self, browser_name: str, isolated_profile: bool = False) -> str:
+        name = self._name(browser_name)
+        return f"{name}::isolated" if isolated_profile else name
+
+    def has(self, browser_name: str | None = None,
+            isolated_profile: bool = False) -> bool:
         """Is there an active automation session for this browser (or any)?"""
         with self._lock:
             if not browser_name:
                 return bool(self._sessions)
-            name = _ALIASES.get(browser_name.lower().strip(), browser_name.lower().strip())
-            return name in self._sessions
+            name = self._name(browser_name)
+            key = self._session_key(name, isolated_profile)
+            if key in self._sessions:
+                return True
+            # Once an explicit isolated session is active, later page actions
+            # may omit the flag without silently switching to the user's real
+            # profile or creating a second browser window.
+            active = self._sessions.get(self._active_browser)
+            return bool(active and active.browser_name == name)
 
     def note_native_url(self, url: str) -> None:
         self._last_native_url = url
@@ -1080,38 +1147,60 @@ class _SessionRegistry:
         url, self._last_native_url = self._last_native_url, ""
         return url
 
-    def _get_or_create(self, browser_name: str) -> _BrowserSession:
+    def _get_or_create(self, browser_name: str, *, isolated_profile: bool = False) -> _BrowserSession:
+        name = self._name(browser_name)
+        key = self._session_key(name, isolated_profile)
         with self._lock:
-            if browser_name not in self._sessions:
-                sess = _BrowserSession(browser_name)
+            if key not in self._sessions:
+                sess = _BrowserSession(name, isolated_profile=isolated_profile)
                 sess.start()
-                self._sessions[browser_name] = sess
-                print(f"[Registry] New session: {browser_name}")
-            return self._sessions[browser_name]
+                self._sessions[key] = sess
+                print(f"[Registry] New session: {name} ({'isolated' if isolated_profile else 'user profile'})")
+            return self._sessions[key]
 
-    def get(self, browser_name: str | None = None) -> _BrowserSession:
+    def get(self, browser_name: str | None = None, *,
+            isolated_profile: bool = False) -> _BrowserSession:
         if not browser_name:
-            browser_name = self._active_browser or _detect_default_browser()
-        browser_name = _ALIASES.get(browser_name.lower().strip(), browser_name.lower().strip())
-        sess = self._get_or_create(browser_name)
-        self._active_browser = browser_name
+            active = self._sessions.get(self._active_browser)
+            if active is not None and (not isolated_profile or active.isolated_profile):
+                return active
+            browser_name = _detect_default_browser()
+        browser_name = self._name(browser_name)
+        # Continue the selected isolated session when the model omits the
+        # profile parameter on the next click/read call.
+        active = self._sessions.get(self._active_browser)
+        if (not isolated_profile and active is not None
+                and active.browser_name == browser_name):
+            return active
+        sess = self._get_or_create(browser_name, isolated_profile=isolated_profile)
+        self._active_browser = self._session_key(browser_name, isolated_profile)
         return sess
 
-    def switch(self, browser_name: str) -> str:
-        browser_name = _ALIASES.get(browser_name.lower().strip(), browser_name.lower().strip())
-        self._get_or_create(browser_name)
-        self._active_browser = browser_name
-        return f"Active browser → {browser_name}"
+    def switch(self, browser_name: str, *, isolated_profile: bool = False) -> str:
+        browser_name = self._name(browser_name)
+        self._get_or_create(browser_name, isolated_profile=isolated_profile)
+        self._active_browser = self._session_key(browser_name, isolated_profile)
+        return f"Active browser → {browser_name} ({'isolated profile' if isolated_profile else 'user profile'})"
 
-    def close_one(self, browser_name: str) -> str:
+    def close_one(self, browser_name: str, *, isolated_profile: bool = False) -> str:
+        raw = str(browser_name or "")
+        if raw.endswith("::isolated"):
+            isolated_profile = True
+            raw = raw[:-len("::isolated")]
+        name = self._name(raw)
         with self._lock:
-            sess = self._sessions.pop(browser_name, None)
+            key = self._session_key(name, isolated_profile)
+            active = self._sessions.get(self._active_browser)
+            if (not isolated_profile and active is not None
+                    and active.browser_name == name):
+                key = self._active_browser
+            sess = self._sessions.pop(key, None)
         if sess:
             sess.close()
-            if self._active_browser == browser_name:
+            if self._active_browser == key:
                 self._active_browser = ""
-            return f"{browser_name} closed."
-        return f"No active session for: {browser_name}"
+            return f"{name} closed."
+        return f"No active session for: {name}"
 
     def close_all(self) -> str:
         with self._lock:
@@ -1132,8 +1221,10 @@ class _SessionRegistry:
                 return "No active browser sessions."
             lines = []
             for name in self._sessions:
+                session = self._sessions[name]
                 marker = " ◀ active" if name == self._active_browser else ""
-                lines.append(f"  • {name}{marker}")
+                profile = "isolated" if session.profile_kind == "isolated" else "user profile"
+                lines.append(f"  • {session.browser_name} ({profile}){marker}")
             return "Open browsers:\n" + "\n".join(lines)
 
 
@@ -1184,13 +1275,14 @@ def browser_control(
     params  = parameters or {}
     action  = params.get("action", "").lower().strip()
     browser = params.get("browser", "").lower().strip() or None
+    isolated_profile = bool(params.get("isolated_profile", params.get("incognito", False)))
     result  = _unknown_action(action)
 
     # Media on YouTube belongs to video_player, which opens the user's chosen
     # browser directly. This compatibility route protects against a model that
     # still sends a YouTube navigation here; going through Playwright can create
     # a detached Chrome profile and fail when that browser context has closed.
-    if action in ("go_to", "new_tab"):
+    if action in ("go_to", "new_tab") and not isolated_profile:
         from urllib.parse import parse_qs, urlparse
         raw_url = str(params.get("url") or "").strip()
         parsed = urlparse(raw_url)
@@ -1213,7 +1305,8 @@ def browser_control(
 
     if action == "switch":
         target = browser or params.get("target", "").lower().strip()
-        result = _registry.switch(target) if target else "Please specify a browser."
+        result = (_registry.switch(target, isolated_profile=isolated_profile)
+                  if target else "Please specify a browser.")
         _log(player, result)
         return result
 
@@ -1222,7 +1315,9 @@ def browser_control(
         _log(player, result)
         return result
 
-    if action in ("close", "close_all") and not _registry.has(browser if action == "close" else None):
+    has_session = (_registry.has(browser, isolated_profile=isolated_profile)
+                   if action == "close" and browser else _registry.has(None))
+    if action in ("close", "close_all") and not has_session:
         # "Close my browser windows" reached this tool, which only ever closes
         # windows it opened itself - and there are none. Answering "All
         # browsers closed: none" left the user's browser open and the model
@@ -1245,19 +1340,21 @@ def browser_control(
 
     if action == "close":
         target = browser or _registry._active_browser
-        result = _registry.close_one(target) if target else "No browser specified."
+        result = (_registry.close_one(target, isolated_profile=isolated_profile)
+                  if target else "No browser specified.")
         _log(player, result)
         return result
 
-    # ── Navigation is ALWAYS native ──────────────────────────────────────────
-    # go_to / search / new_tab open the site in the user's own browser —
-    # their own profile, logged-in accounts and start page; exactly as if the
-    # user had opened it themselves. A controlled window with about:blank never
-    # opens here. The only exception: if an automation flow is already running,
-    # navigation continues in that window (so multi-step tasks aren't split).
+    # ── Navigation uses the user browser by default ──────────────────────────
+    # The explicit isolated_profile path creates a separate visible browser
+    # window and never reads or restores the user's existing browser profile.
     if action in ("go_to", "search", "new_tab"):
-        if _registry.has(browser):
-            sess = _registry.get(browser)
+        if isolated_profile or _registry.has(browser):
+            if not browser:
+                browser = _detect_default_browser()
+                if _resolve_browser(browser) is None:
+                    browser = "chrome"
+            sess = _registry.get(browser, isolated_profile=isolated_profile)
             try:
                 if action == "search":
                     result = sess.run(sess.search(params.get("query", ""),
@@ -1295,7 +1392,7 @@ def browser_control(
     # only opens here, and as soon as it opens it goes to the user's last
     # navigated page — it doesn't sit on a blank page.
     try:
-        sess = _registry.get(browser)
+        sess = _registry.get(browser, isolated_profile=isolated_profile)
     except Exception as e:
         result = f"Could not start browser session: {e}"
         _log(player, result)
@@ -1373,6 +1470,13 @@ TOOL = {
         "results. 'close' and 'close_all' close only windows THIS tool opened; "
         "to close the user's own browser or its windows, use computer_control "
         "action='close_app'. "
+        "When the user asks you to show public search, research, or shopping "
+        "results in a visible browser without touching existing tabs, call this "
+        "tool with isolated_profile=true. It opens a visible, signed-out "
+        "Thozha profile, verifies the actual page URL/title, and reuses that "
+        "profile for follow-up actions. Never place an order or submit payment "
+        "unless the user explicitly asks. The default navigation path is "
+        "unchanged and still uses the user's real browser profile. "
         "THIS TOOL OPENS THE BROWSER ITSELF. Never call open_app for the "
         "browser first - doing both launches it twice, the second copy on a "
         "different profile with none of the user's sign-ins. For a normal "
@@ -1407,7 +1511,7 @@ TOOL = {
         "that the page is up. 'failed' means nothing happened."
     ),
     "brief": (
-        "Controls the web browser: open a URL, navigate, click, read the page."
+        "Controls the visible browser. Use isolated_profile=true for a clean, signed-out window that never reads user tabs; then go_to/search and use get_text/click/read actions in that same window. Close only sessions this tool opened."
     ),
     "parameters": {
         "type": "OBJECT",
@@ -1462,7 +1566,11 @@ TOOL = {
             },
             "incognito": {
                 "type": "BOOLEAN",
-                "description": "Open in private/incognito mode"
+                "description": "Compatibility alias for isolated_profile"
+            },
+            "isolated_profile": {
+                "type": "BOOLEAN",
+                "description": "Open a visible separate Thozha browser profile with no saved user/employer sessions; use for public pages the user asked to see. It verifies and reports the actual page URL/title."
             },
             "clear_first": {
                 "type": "BOOLEAN",

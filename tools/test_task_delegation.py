@@ -4,8 +4,10 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 import time
+from unittest.mock import patch
 
 from core.tasks.agents import parse
 from core.tasks.engine import TaskEngine
@@ -79,6 +81,46 @@ class TaskDelegationTests(unittest.TestCase):
                 "agent": "verifier", "task": "review"}))
             self.assertEqual(tool.execute("delegation_status", {}), "[]")
 
+    def test_task_tool_forwards_dependency_ids(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            received = []
+            tool = TaskTools(Path(tmp), ["delegate_task"], delegate_roles=["coder"],
+                             delegate_fn=lambda *args: received.append(args) or "started")
+            result = tool.execute("delegate_task", {
+                "agent": "coder", "task": "Implement the findings",
+                "depends_on": ["research-child"], "_task_call_id": "call-1"})
+            self.assertEqual(result, "started")
+            self.assertEqual(received[0][-1], ["research-child"])
+
+    def test_verifier_role_runs_only_the_staged_candidate_and_reports_exit_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inputs = root / "inputs"
+            inputs.mkdir()
+            (inputs / "test_answer.py").write_text("def test_answer(): assert 42 == 42\n")
+            cancellation = SimpleNamespace(is_set=lambda: False)
+            tool = TaskTools(root, ["verify_project"], cancel_event=cancellation)
+            verification = SimpleNamespace(
+                passed=True, command="python3 -m pytest -q", exit_code=0,
+                source_sha256="a" * 64, elapsed_seconds=1.2, files=1,
+                summary="pytest passed")
+            with patch("memory.config_manager.get_provider_config", return_value={}), \
+                    patch("providers.llm_codex_cli.configured_model", return_value="gpt-6-luna"), \
+                    patch("core.codex_verifier.verify_candidate",
+                          return_value=verification) as run:
+                result = tool.execute("verify_project", {})
+            self.assertIn("exit_code=0", result)
+            self.assertIn("source_sha256", result)
+            self.assertEqual(run.call_args.args[1], "python_pytest")
+            self.assertEqual(run.call_args.kwargs["approved_root"], root)
+            self.assertIs(run.call_args.kwargs["cancel_event"], cancellation)
+
+    def test_verifier_refuses_missing_or_symlinked_candidate_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tool = TaskTools(root, ["verify_project"])
+            self.assertIn("no copied candidate", tool.execute("verify_project", {}))
+
     def test_child_task_is_durable_limited_and_request_idempotent(self):
         with tempfile.TemporaryDirectory() as tmp:
             engine = _engine(Path(tmp))
@@ -113,6 +155,63 @@ class TaskDelegationTests(unittest.TestCase):
             engine.store.update(children[1], status="failed", error="review error")
             engine._resume_parent(parent["id"])
             self.assertEqual(engine.get(parent["id"])["status"], "queued")
+
+    def test_specialist_dependencies_hold_coder_until_research_finishes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            engine = _engine(Path(tmp))
+            parent = engine.start("Research and implement a small project", deliver="silent")
+            engine.store.update(parent["id"], status="running")
+            engine._delegate_task(parent["id"], "researcher", "Research design options", [], "r1")
+            researcher_id = engine.get(parent["id"])["children"][0]
+            engine._delegate_task(parent["id"], "coder", "Implement the selected approach", [],
+                                  "c1", [researcher_id])
+            researcher, coder = engine.get(researcher_id), engine.get(
+                engine.get(parent["id"])["children"][1])
+            self.assertEqual(researcher["status"], "queued")
+            self.assertEqual(coder["status"], "waiting_dependency")
+            self.assertEqual(coder["depends_on"], [researcher_id])
+            engine.store.update(researcher_id, status="done", result="Use the bounded adapter.")
+            engine._release_dependents()
+            self.assertEqual(engine.get(coder["id"])["status"], "queued")
+            self.assertEqual(engine.get(parent["id"])["status"], "waiting_children")
+
+    def test_failed_dependency_fails_dependent_and_unblocks_parent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            engine = _engine(Path(tmp))
+            parent = engine.start("Research then build", deliver="silent")
+            engine.store.update(parent["id"], status="running")
+            engine._delegate_task(parent["id"], "researcher", "Find the relevant API", [], "r")
+            researcher_id = engine.get(parent["id"])["children"][0]
+            engine._delegate_task(parent["id"], "coder", "Build a client", [], "c", [researcher_id])
+            coder_id = engine.get(parent["id"])["children"][1]
+            engine.store.update(researcher_id, status="failed", error="source unavailable")
+            engine._release_dependents()
+            self.assertEqual(engine.get(coder_id)["status"], "failed")
+            self.assertIn("dependency did not complete", engine.get(coder_id)["error"])
+            self.assertEqual(engine.get(parent["id"])["status"], "queued")
+
+    def test_independent_children_run_concurrently_with_two_workers(self):
+        import threading
+
+        barrier = threading.Barrier(2)
+        def ask_fn(_system, _turns, _decls):
+            barrier.wait(timeout=3)
+            return {"text": "Completed the bounded subtask.", "calls": []}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            engine = _engine(Path(tmp), ask_fn)
+            engine.max_parallel = 2
+            first = engine.start("Independent child A", agent="coder", deliver="silent")
+            second = engine.start("Independent child B", agent="verifier", deliver="silent")
+            engine._dispatch()
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if all(engine.get(tid)["status"] in ("done", "failed")
+                       for tid in (first["id"], second["id"])):
+                    break
+                time.sleep(0.02)
+            self.assertEqual(engine.get(first["id"])["status"], "done")
+            self.assertEqual(engine.get(second["id"])["status"], "done")
 
     def test_artifacts_are_copied_into_parent_workspace_and_status_is_scoped(self):
         with tempfile.TemporaryDirectory() as tmp:

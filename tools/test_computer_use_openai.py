@@ -11,6 +11,7 @@ from core.computer_use_openai import (
     OpenAIComputerUse,
     ScreenFrame,
     _dispatch_action,
+    _point,
     openai_provider_config,
 )
 
@@ -104,6 +105,13 @@ class ComputerUseOpenAITests(unittest.TestCase):
         self.assertEqual(click.call_args.args[0].y, 75)
         self.assertIsNotNone(click.call_args.kwargs["observer"])
 
+    def test_retina_screenshot_coordinates_map_through_monitor_origin_to_points(self):
+        frame = ScreenFrame("data:image/png;base64,AA==", 3840, 2160,
+                            {"left": 1512, "top": -43,
+                             "width": 1920, "height": 1080}, 2.0)
+        point = _point({"x": 1000, "y": 1000}, frame)
+        self.assertEqual((point.x, point.y), (2012, 457))
+
     def test_other_inputs_delegate_to_screenact(self):
         frame = ScreenFrame("data:image/png;base64,AA==", 100, 100,
                             {"left": 0, "top": 0, "width": 100, "height": 100}, 1.0)
@@ -123,7 +131,8 @@ class ComputerUseOpenAITests(unittest.TestCase):
             result = _dispatch_action({"type": "keypress", "keys":["CTRL", "A"]}, frame)
             self.assertIn("keypress input", result)
             press.assert_called_once_with("CTRL+A")
-        with patch("core.screenview.focused_editable", return_value=True), \
+        with patch("core.screenview._OS", "windows"), \
+                patch("core.screenview.focused_editable", return_value=True), \
                 patch("core.screenview.look", return_value=SimpleNamespace(
                     degraded=False, elements=[SimpleNamespace(focused=True, protected=False)])), \
                 patch("core.screenact.type_text", return_value=ok) as type_text:

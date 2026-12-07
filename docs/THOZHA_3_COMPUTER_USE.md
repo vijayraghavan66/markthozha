@@ -11,6 +11,34 @@ that dispatches mouse and keyboard actions. The loop is bounded by action,
 step, timeout, and cancellation limits, and the passive cursor overlay receives
 the actual dispatched pointer events.
 
+When the foreground app exposes a usable Accessibility tree, the planner also
+receives its interactable controls and should return an exact element ID, name,
+and role. Mark re-reads the tree after inference, checks that the same app and
+window still owns focus, resolves the exact target again, and on macOS invokes
+`AXUIElementPerformAction(AXPress)` without moving the system pointer. Only
+after the native action succeeds does the passive ghost cursor highlight that
+target. Focused macOS text controls use `AXSelectedText` insertion only when
+that focused control exposes the writable attribute; otherwise typing fails
+closed. Keypress injection is off by default; it can be explicitly enabled with
+**Keyboard Fallback** in Controls. Screenshot-coordinate mouse fallback is also
+off by default and can be explicitly enabled with **Physical Pointer Fallback**
+in Controls. Coordinates are relative to the attached screenshot's upper-left
+corner; Mark maps them through that capture's monitor origin and measured
+image-pixel scale. The capture is selected from the foreground window's monitor
+rather than assuming the primary display.
+
+Before dispatching a screenshot-coordinate action, Mark rechecks the foreground
+window, its accessibility digest when available, and a coarse fingerprint of
+the selected monitor screenshot. If the screen changed while Codex was
+planning, the action is refused and the task must be replanned. Repeated clicks
+and unchanged post-action screenshots also stop the loop instead of being
+treated as progress. Every action now carries an observable precondition and an
+expected postcondition in the strict schema. The next model call must compare a
+fresh screenshot/accessibility read with that postcondition and give evidence.
+After one unexpected result, it may propose one corrective action from the
+observed screen; if that correction repeats the target, remains ambiguous, or
+also fails verification, the loop stops without claiming success.
+
 This path does not read or store an OpenAI API key. It does send screenshots and
 the user task to the Codex service using the account already authenticated by
 the local Codex CLI; `--ephemeral` avoids saving a local conversation. A model
@@ -38,11 +66,13 @@ executes the returned actions. This option is not selected automatically.
   the permission is reported as unknown and normal platform behavior is kept.
 - Both paths use Mark's existing `screenact` dispatcher and report the result
   as a requested action; the application must still verify the visible result.
+- Mark's ghost cursor is output-only: it is sent the actual move/click dispatch
+  events from `screenact` and cannot synthesize or animate desktop input itself.
 - Do not place API keys in the prompt. Codex CLI sign-in and the OpenAI API key
   are separate credentials.
 - On this Mac, the current branch interpreter passed both permission
-  preflights, captured the 1800×1169 desktop, and dispatched a four-pixel
-  pointer move through `screenact` before restoring the cursor. The packaged
-  Thozha 3.0 app still needs its own restart and acceptance because macOS
+  preflights and a read-only coordinate probe found a 1512×982 primary capture
+  at scale 1.0 plus a second monitor with a negative vertical origin. The
+  packaged Thozha 3.0 app still needs its own restart and acceptance because macOS
   permissions are attached to the running app identity. The running original
   Mark checkout was not changed or restarted by this branch.

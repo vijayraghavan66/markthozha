@@ -323,8 +323,12 @@ def _describe_limits(has_vision: bool, has_mic: bool,
             "- You cannot inspect screen pixels directly in this conversation. "
             "You can call computer_control with action='computer_use' for an "
             "authorized visual task: the signed-in Codex CLI receives a fresh "
-            "screenshot and Mark dispatches its bounded action through the "
-            "native screen controller. When the user names an application, pass "
+            "screenshot and a current Accessibility snapshot. On macOS, prefer "
+            "the exact visible AX target: Mark activates it with AXPress and "
+            "shows the separate ghost cursor without moving the user's physical "
+            "mouse. Focused editable fields may use verified AXSelectedText. "
+            "Screenshot-coordinate pointer actions are unavailable unless the "
+            "user enabled Physical Pointer Fallback in Controls. When the user names an application, pass "
             "it as target_app so Mark brings it forward before screenshot capture. "
             "Screenshots and the task go to the "
             "Codex service. Verify the visible result before claiming success.")
@@ -1338,6 +1342,10 @@ class JarvisLive:
     def _on_text_command(self, text: str):
         if not self._loop or not self.session:
             return
+        # Typed input is real user activity too. If the mic is disabled, the
+        # proactive timer used to see no recent speech and could inject an
+        # unsolicited check-in while the person was actively typing.
+        self._last_user_speech = time.monotonic()
         # Respect wake-word sleep: a typed command must not be answered while
         # asleep either (the sleep gate is not just for the mic). Wake first with
         # "Hey Jarvis" or the WAKE NOW button.
@@ -1584,6 +1592,21 @@ class JarvisLive:
                                   else getattr(d, "name", "")) not in _blocked]
                 print(f"[JARVIS] {len(_blocked)} tool(s) withheld — "
                       f"this engine cannot serve them")
+
+            # Pipeline engines apply their size budget when they consume this
+            # config. Compact the declarations *before* stripping Mark-only
+            # metadata so the `brief` descriptions survive that budget pass.
+            # Stripping first made key workflows disappear from the actual
+            # runtime tool list even though the prompt and budget unit tests
+            # said they were available.
+            if _caps.get("tools") and (
+                    _caps.get("max_tools") or _caps.get("max_tool_chars")):
+                from providers import schema as _tool_schema
+                _all_decls = _tool_schema.budget(
+                    _all_decls,
+                    max_tools=_caps.get("max_tools"),
+                    max_chars=_caps.get("max_tool_chars"),
+                )
 
         _names = {(d.get("name") if isinstance(d, dict) else getattr(d, "name", ""))
                   for d in _all_decls}

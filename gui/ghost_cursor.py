@@ -21,13 +21,14 @@ import time
 from dataclasses import dataclass
 from typing import Mapping, Optional
 
-from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QWidget
 
 
 _ALLOWED_PHASES = {"move", "hover", "drag_move", "down", "up", "click",
                    "right_click", "double_click", "scroll"}
+_CURSOR_HOLD_SECONDS = 2.5
 _PLATFORM = {"Windows": "windows", "Darwin": "mac", "Linux": "linux"}.get(
     platform.system(), "unsupported")
 
@@ -114,6 +115,34 @@ def map_mouse_to_qt_local(
     if not (0 <= local_x < qwidth and 0 <= local_y < qheight):
         return None
     return local_x, local_y
+
+
+def map_screen_local_to_widget_local(
+    screen_local: tuple[float, float],
+    screen_geometry: tuple[float, float, float, float],
+    widget_global_origin: tuple[float, float],
+) -> Optional[tuple[float, float]]:
+    """Map a point within a QScreen to the overlay QWidget's actual local space.
+
+    The overlay is a top-level tool window owned by the HUD. Its native origin
+    may differ from ``QScreen.geometry().topLeft()`` on macOS even after
+    ``setGeometry`` (AppKit safe-area/window placement). Painting the screen
+    local point directly silently shifts the ghost. Use the measured widget
+    global origin so the painted global point remains the requested QScreen
+    point.
+    """
+    try:
+        x, y = map(float, screen_local)
+        left, top, width, height = map(float, screen_geometry)
+        origin_x, origin_y = map(float, widget_global_origin)
+    except (TypeError, ValueError):
+        return None
+    values = (x, y, left, top, width, height, origin_x, origin_y)
+    if not all(math.isfinite(value) for value in values) or width <= 0 or height <= 0:
+        return None
+    if not (0 <= x < width and 0 <= y < height):
+        return None
+    return left + x - origin_x, top + y - origin_y
 
 
 class GhostCursorOverlay(QWidget):
@@ -267,15 +296,49 @@ class GhostCursorOverlay(QWidget):
             return
 
         self._last_mapping_error = ""
-        screen, local = mapped
+        screen, screen_local = mapped
         geo = screen.geometry()
+        handle = self.windowHandle()
+        if handle is not None:
+            handle.setScreen(screen)
+        self.setGeometry(geo)
+        widget_origin = self.mapToGlobal(QPoint(0, 0))
+        local = map_screen_local_to_widget_local(
+            screen_local,
+            (geo.x(), geo.y(), geo.width(), geo.height()),
+            (widget_origin.x(), widget_origin.y()),
+        )
+        if local is None:
+            self.hide()
+            self.mapping_failed.emit("Ghost cursor hidden: the Qt overlay origin could not be mapped safely.")
+            return
+        # Validate the actual native widget transform before painting. This
+        # catches titlebar/safe-area offsets that the monitor-size ratio cannot.
+        global_x = widget_origin.x() + local[0]
+        global_y = widget_origin.y() + local[1]
+        expected_x = geo.x() + screen_local[0]
+        expected_y = geo.y() + screen_local[1]
+        if (abs(global_x - expected_x) > 1.0 or abs(global_y - expected_y) > 1.0):
+            self.hide()
+            self.mapping_failed.emit(
+                f"Ghost cursor hidden: Qt overlay transform differs by "
+                f"{global_x - expected_x:.0f},{global_y - expected_y:.0f} points."
+            )
+            return
         now = time.monotonic()
         self._trail = [(x, y, t) for x, y, t in self._trail if now - t < 0.45]
         start_mapped = None
         if event.from_x is not None and event.from_y is not None:
             start_mapped = self._display_mapping(event.from_x, event.from_y)
         if start_mapped is not None and start_mapped[0] is screen:
-            self._from = QPointF(*start_mapped[1])
+            start_local = map_screen_local_to_widget_local(
+                start_mapped[1],
+                (geo.x(), geo.y(), geo.width(), geo.height()),
+                (widget_origin.x(), widget_origin.y()),
+            )
+            if start_local is None:
+                start_local = local
+            self._from = QPointF(*start_local)
             self._position = QPointF(self._from)
         elif self._position is not None and self._screen is screen:
             self._from = QPointF(self._position)
@@ -296,10 +359,6 @@ class GhostCursorOverlay(QWidget):
             self._ripple_started = now
             self._ripple_point = QPointF(*local)
 
-        handle = self.windowHandle()
-        if handle is not None:
-            handle.setScreen(screen)
-        self.setGeometry(geo)
         if not self.isVisible():
             self.show()
         if not self._frame_timer.isActive():
@@ -315,7 +374,7 @@ class GhostCursorOverlay(QWidget):
             self._from.y() + (self._to.y() - self._from.y()) * eased,
         )
         self._trail = [(x, y, t) for x, y, t in self._trail if now - t < 0.45]
-        if now - self._last_event > 1.1:
+        if now - self._last_event > _CURSOR_HOLD_SECONDS:
             self._frame_timer.stop()
             self.hide()
         else:

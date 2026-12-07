@@ -89,6 +89,7 @@ CORE_TOOLS: tuple[str, ...] = (
     "repo_research",
     "conversation_history",
     "learned_workflows",
+    "background_tasks",
     "dev_agent",
     "routines",
     "delegate_task",

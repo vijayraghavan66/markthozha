@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -61,9 +62,9 @@ with patch.object(screenact, "available", return_value=(True, "")), \
      patch.object(screenact, "HOVER_S", 0), \
      patch.object(screenact, "AFTER_CLICK_S", 0), \
      patch("core.screenview.ensure_per_monitor_dpi", return_value=None), \
-     patch.object(screenact.pyautogui, "position", side_effect=lambda: tuple(position)), \
-     patch.object(screenact.pyautogui, "moveTo", side_effect=fake_move), \
-     patch.object(screenact.pyautogui, "click", return_value=None):
+     patch.object(screenact, "pyautogui", SimpleNamespace(
+         moveTo=fake_move, click=lambda **_kw: None)), \
+     patch.object(screenact, "_mouse_position", side_effect=lambda: tuple(position)):
     dispatched = []
     act = screenact.click(Point(300, 180, "element", "Save"), observer=dispatched.append)
 check("screenact emits only the actual movement and click dispatch",

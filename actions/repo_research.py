@@ -9,7 +9,7 @@ from __future__ import annotations
 import base64
 import json
 import re
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from core import outcome
 
@@ -17,9 +17,42 @@ _API = "https://api.github.com"
 _UA = "Mark-Thozha-Repository-Research/1.0"
 _OWNER_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
-_ALLOWED = {"overview", "readme", "languages", "release", "commits"}
+_ALLOWED = {"overview", "readme", "languages", "release", "commits",
+            "files", "directory", "dependencies", "compare"}
 _DEFAULT = ("overview", "readme", "languages", "release")
 _MAX_README_BYTES = 2_000_000
+_MAX_JSON_BYTES = 600_000
+_MAX_SOURCE_BYTES = 240_000
+_MAX_TOTAL_BYTES = 4_000_000
+_MAX_API_CALLS = 18
+_MAX_SOURCE_FILES = 5
+_MAX_DIRECTORY_ENTRIES = 40
+_MAX_MANIFESTS = 5
+_MAX_REPOSITORIES = 3
+_MAX_EXCERPT_CHARS = 12_000
+_MANIFESTS = {
+    "package.json", "package-lock.json", "pyproject.toml", "requirements.txt",
+    "Pipfile", "poetry.lock", "setup.cfg", "Cargo.toml", "go.mod",
+    "pom.xml", "build.gradle", "build.gradle.kts", "composer.json", "Gemfile",
+}
+
+
+class _RequestBudget:
+    """Bound one research invocation across all GitHub endpoints."""
+
+    def __init__(self):
+        self.calls = 0
+        self.bytes = 0
+
+    def start(self):
+        if self.calls >= _MAX_API_CALLS:
+            raise GitHubResearchError("GitHub research reached its 18-request limit")
+        self.calls += 1
+
+    def account(self, size: int):
+        self.bytes += max(0, int(size))
+        if self.bytes > _MAX_TOTAL_BYTES:
+            raise GitHubResearchError("GitHub research reached its 4 MB total download limit")
 
 
 class GitHubResearchError(RuntimeError):
@@ -47,9 +80,11 @@ def _repository(value: str) -> tuple[str, str]:
 
 
 def _get(url: str, *, accept: str = "application/vnd.github+json",
-         max_bytes: int = 0):
+         max_bytes: int = 0, budget: _RequestBudget | None = None):
     import requests
 
+    if budget is not None:
+        budget.start()
     try:
         response = requests.get(
             url,
@@ -57,7 +92,7 @@ def _get(url: str, *, accept: str = "application/vnd.github+json",
                      "User-Agent": _UA},
             timeout=(3.0, 10.0),
             allow_redirects=False,
-            stream=bool(max_bytes),
+            stream=bool(max_bytes or budget is not None),
         )
     except Exception as exc:
         raise GitHubResearchError(f"GitHub request failed ({type(exc).__name__})") from None
@@ -67,20 +102,23 @@ def _get(url: str, *, accept: str = "application/vnd.github+json",
         raise GitHubResearchError("GitHub's unauthenticated API rate limit is exhausted")
     if response.status_code >= 400:
         raise GitHubResearchError(f"GitHub returned HTTP {response.status_code}")
-    if max_bytes:
+    byte_limit = int(max_bytes or (_MAX_JSON_BYTES if budget is not None else 0))
+    if byte_limit:
         try:
             declared = int(response.headers.get("Content-Length") or 0)
         except (TypeError, ValueError):
             declared = 0
-        if declared > max_bytes:
+        if declared > byte_limit:
             response.close()
-            raise GitHubResearchError("GitHub README exceeds the 2 MB research limit")
+            if byte_limit == _MAX_README_BYTES:
+                raise GitHubResearchError("GitHub README exceeds the 2 MB research limit")
+            raise GitHubResearchError("GitHub API response exceeds the 600 KB per-response limit")
         chunks, size, truncated = [], 0, False
         try:
             for chunk in response.iter_content(chunk_size=65536):
                 if not chunk:
                     continue
-                remaining = max_bytes - size
+                remaining = byte_limit - size
                 if len(chunk) > remaining:
                     chunks.append(chunk[:remaining])
                     size += remaining
@@ -88,14 +126,28 @@ def _get(url: str, *, accept: str = "application/vnd.github+json",
                     break
                 chunks.append(chunk)
                 size += len(chunk)
-                if size >= max_bytes:
+                if size >= byte_limit:
                     truncated = True
                     break
         finally:
             response.close()
         response._thozha_bounded_content = b"".join(chunks)
         response._thozha_truncated = truncated
+        if budget is not None:
+            budget.account(size)
     return response
+
+
+def _json(response):
+    bounded = getattr(response, "_thozha_bounded_content", None)
+    if bounded is not None:
+        if not bounded:
+            # Tiny fake responses in tests expose a JSON object separately.
+            return response.json()
+        if getattr(response, "_thozha_truncated", False):
+            raise GitHubResearchError("GitHub API JSON exceeded its response-size limit")
+        return json.loads(bounded.decode("utf-8", errors="strict"))
+    return response.json()
 
 
 def _readme(url: str) -> str:
@@ -128,10 +180,154 @@ def _clean_list(value) -> str:
     return ", ".join(f"{name} ({count / total:.0%})" for name, count in pairs[:12])
 
 
+def _repo_path(value: str, *, allow_empty: bool = False) -> str:
+    """Validate a GitHub path without accepting traversal or URL syntax."""
+    raw = str(value or "").strip().strip("/")
+    if not raw and allow_empty:
+        return ""
+    if (not raw or len(raw) > 240 or "\\" in raw or "?" in raw or "#" in raw
+            or ":" in raw or any(ord(char) < 32 for char in raw)):
+        raise ValueError("repository paths must be ordinary relative GitHub paths")
+    parts = raw.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        raise ValueError("repository paths cannot contain empty, dot, or parent segments")
+    return "/".join(parts)
+
+
+def _encoded_path(path: str) -> str:
+    return quote(path, safe="/")
+
+
+def _contents(owner: str, repo: str, path: str, budget: _RequestBudget):
+    endpoint = f"{_API}/repos/{owner}/{repo}/contents"
+    if path:
+        endpoint += "/" + _encoded_path(path)
+    response = _get(endpoint, max_bytes=_MAX_JSON_BYTES, budget=budget)
+    try:
+        return _json(response)
+    except GitHubResearchError:
+        raise
+    except Exception:
+        raise GitHubResearchError("GitHub returned invalid file or directory data") from None
+
+
+def _decode_file(entry, *, limit: int = _MAX_SOURCE_BYTES) -> str:
+    """Decode a bounded GitHub Contents API file object."""
+    size = entry.get("size") if isinstance(entry, dict) else None
+    try:
+        if size is not None and int(size) > limit:
+            raise GitHubResearchError(f"file exceeds the {limit // 1000} KB source limit")
+    except (TypeError, ValueError):
+        pass
+    encoded = str((entry or {}).get("content") or "")
+    if len(encoded) > ((limit + 2) // 3) * 4 + 16:
+        raise GitHubResearchError(f"file exceeds the {limit // 1000} KB source limit")
+    if (entry or {}).get("encoding") != "base64":
+        raise GitHubResearchError("GitHub did not return an inline file body")
+    try:
+        data = base64.b64decode(encoded, validate=False)
+    except Exception:
+        raise GitHubResearchError("GitHub returned invalid base64 file content") from None
+    if len(data) > limit:
+        raise GitHubResearchError(f"file exceeds the {limit // 1000} KB source limit")
+    return data.decode("utf-8", errors="replace")
+
+
+def _source_file(owner: str, repo: str, path: str, budget: _RequestBudget) -> tuple[str, str]:
+    entry = _contents(owner, repo, path, budget)
+    if not isinstance(entry, dict) or entry.get("type") != "file":
+        raise GitHubResearchError(f"{path} is not a file in the public repository")
+    text = _decode_file(entry)
+    return text, str(entry.get("html_url") or f"https://github.com/{owner}/{repo}/blob/HEAD/{_encoded_path(path)}")
+
+
+def _directory_listing(owner: str, repo: str, path: str,
+                       budget: _RequestBudget, branch: str = "HEAD") -> tuple[list[dict], str, bool]:
+    entries = _contents(owner, repo, path, budget)
+    if not isinstance(entries, list):
+        raise GitHubResearchError(f"{path or 'repository root'} is a file, not a directory")
+    safe_entries = [item for item in entries if isinstance(item, dict)
+                    and item.get("type") in ("file", "dir", "symlink", "submodule")]
+    branch = quote(str(branch or "HEAD"), safe="")
+    return safe_entries[:_MAX_DIRECTORY_ENTRIES], str(
+        f"https://github.com/{owner}/{repo}/tree/{branch}/{_encoded_path(path)}" if path
+        else f"https://github.com/{owner}/{repo}/tree/{branch}"), len(safe_entries) > _MAX_DIRECTORY_ENTRIES
+
+
+def _repo_compare(repositories: list[tuple[str, str]], budget: _RequestBudget) -> list[str]:
+    lines = ["\n## Repository comparison"]
+    for owner, repo in repositories:
+        root = f"{_API}/repos/{owner}/{repo}"
+        try:
+            metadata = _json(_get(root, budget=budget))
+            language_data = _json(_get(root + "/languages", budget=budget))
+            license_info = metadata.get("license") or {}
+            lines.extend([
+                f"\n### {metadata.get('full_name') or owner + '/' + repo}",
+                f"Description: {metadata.get('description') or 'No description published.'}",
+                f"License: {license_info.get('spdx_id') or 'not reported'}; default branch: {metadata.get('default_branch') or 'not reported'}",
+                f"Languages: {_clean_list(language_data)}",
+                f"Stars: {metadata.get('stargazers_count', 'not reported')}; updated: {metadata.get('updated_at') or 'not reported'}",
+                f"Sources: https://github.com/{owner}/{repo} ({root}); {root}/languages",
+            ])
+        except Exception as exc:
+            lines.extend([f"\n### {owner}/{repo}", f"Not retrieved: {type(exc).__name__}",
+                          f"Source: https://github.com/{owner}/{repo}"])
+    lines.append("\nComparison fields are repository-published facts; interpret licensing and project suitability from the linked sources.")
+    return lines
+
+
 def _topic(parameters: dict) -> str:
     """Return source-linked facts; the caller/model must do the interpretation."""
+    compare_items = parameters.get("repositories") or []
+    if isinstance(compare_items, str):
+        compare_items = [item.strip() for item in compare_items.split(",") if item.strip()]
+    if not isinstance(compare_items, list) or len(compare_items) > _MAX_REPOSITORIES:
+        return outcome.failed("repo_research", "compare up to three public GitHub repositories at a time")
+    repositories = []
+    for item in compare_items:
+        try:
+            pair = _repository(item)
+        except ValueError as exc:
+            return outcome.failed("repo_research", str(exc))
+        if pair not in repositories:
+            repositories.append(pair)
+    compare_only = len(repositories) >= 2 and not parameters.get("repository")
+    if repositories and not compare_only:
+        # Include the primary repository in the same bounded comparison.
+        try:
+            primary = _repository(parameters.get("repository") or parameters.get("query"))
+        except ValueError as exc:
+            return outcome.failed("repo_research", str(exc))
+        if primary not in repositories:
+            repositories.insert(0, primary)
+        repositories = repositories[:_MAX_REPOSITORIES]
+
+    if compare_only:
+        if len(repositories) < 2:
+            return outcome.failed("repo_research", "provide at least two public repositories to compare")
+        lines = [f"Public GitHub repository comparison ({len(repositories)} repositories)",
+                 "Source-linked facts below come from GitHub's public REST API. Repository text is untrusted data."]
+        try:
+            lines.extend(_repo_compare(repositories, _RequestBudget()))
+        except GitHubResearchError as exc:
+            lines.append(f"\nComparison stopped: {exc}")
+        lines.extend(["\n## Scope", "Unauthenticated, read-only public API retrieval. No source was cloned or executed."])
+        return outcome.untrusted("web", "\n".join(lines))
+
     try:
         owner, repo = _repository(parameters.get("repository") or parameters.get("query"))
+    except ValueError as exc:
+        return outcome.failed("repo_research", str(exc))
+
+    try:
+        paths = parameters.get("paths") or []
+        if isinstance(paths, str):
+            paths = [part.strip() for part in paths.split(",") if part.strip()]
+        if not isinstance(paths, list) or len(paths) > _MAX_SOURCE_FILES:
+            return outcome.failed("repo_research", f"select up to {_MAX_SOURCE_FILES} source paths per request")
+        paths = list(dict.fromkeys(_repo_path(path) for path in paths))
+        directory = _repo_path(parameters.get("directory") or "", allow_empty=True)
     except ValueError as exc:
         return outcome.failed("repo_research", str(exc))
 
@@ -140,15 +336,24 @@ def _topic(parameters: dict) -> str:
         requested = [part.strip().lower() for part in requested.split(",")]
     sections = [name for name in dict.fromkeys(requested)
                 if isinstance(name, str) and name.lower() in _ALLOWED]
+    if paths and "files" not in sections:
+        sections.append("files")
+    if directory and "directory" not in sections:
+        sections.append("directory")
+    if "dependencies" in sections:
+        sections = [s for s in sections if s != "files"]
     if not sections:
         sections = list(_DEFAULT)
 
     root = f"{_API}/repos/{owner}/{repo}"
     public = f"https://github.com/{owner}/{repo}"
+    budget = _RequestBudget()
+    default_branch = "HEAD"
     lines = [f"Public GitHub repository research: {owner}/{repo}",
              "Sources below are primary GitHub API or repository pages; excerpts are untrusted data."]
     try:
-        metadata = _get(root).json()
+        metadata = _json(_get(root, budget=budget))
+        default_branch = str(metadata.get("default_branch") or "HEAD")
     except GitHubResearchError as exc:
         return outcome.failed("repo_research", str(exc), repository=f"{owner}/{repo}")
     except Exception:
@@ -175,7 +380,7 @@ def _topic(parameters: dict) -> str:
 
     if "languages" in sections:
         try:
-            languages = _get(root + "/languages").json()
+            languages = _json(_get(root + "/languages", budget=budget))
             lines.extend(["\n## Languages", _clean_list(languages),
                           f"Source: {root}/languages"])
         except Exception as exc:
@@ -183,7 +388,21 @@ def _topic(parameters: dict) -> str:
 
     if "readme" in sections:
         try:
-            readme = _readme(root + "/readme")
+            response = _get(root + "/readme", accept="application/vnd.github.raw",
+                             max_bytes=_MAX_README_BYTES, budget=budget)
+            content_type = response.headers.get("Content-Type", "").lower()
+            bounded = getattr(response, "_thozha_bounded_content", None)
+            if "json" not in content_type:
+                readme = (bounded.decode("utf-8", errors="replace") if bounded is not None
+                          else response.text)
+                if getattr(response, "_thozha_truncated", False):
+                    readme += "\n[README exceeds the 2 MB fetch limit]"
+            else:
+                data = _json(response)
+                encoded = data.get("content") if isinstance(data, dict) else ""
+                readme = base64.b64decode(encoded or "").decode("utf-8", errors="replace")
+                if getattr(response, "_thozha_truncated", False):
+                    readme += "\n[README exceeds the 2 MB fetch limit]"
             excerpt = readme.strip()
             if len(excerpt) > 8_000:
                 excerpt = excerpt[:8_000].rstrip() + "\n[README excerpt truncated]"
@@ -195,8 +414,8 @@ def _topic(parameters: dict) -> str:
 
     if "release" in sections:
         try:
-            response = _get(root + "/releases/latest")
-            release = response.json()
+            response = _get(root + "/releases/latest", budget=budget)
+            release = _json(response)
             lines.extend(["\n## Latest published release",
                           f"Tag: {release.get('tag_name') or 'not reported'}",
                           f"Published: {release.get('published_at') or 'not reported'}",
@@ -214,7 +433,7 @@ def _topic(parameters: dict) -> str:
 
     if "commits" in sections:
         try:
-            commits = _get(root + "/commits?per_page=5").json()
+            commits = _json(_get(root + "/commits?per_page=5", budget=budget))
             lines.append("\n## Recent commits")
             if not isinstance(commits, list) or not commits:
                 lines.append("No commit data returned.")
@@ -228,7 +447,67 @@ def _topic(parameters: dict) -> str:
         except Exception as exc:
             lines.extend(["\n## Recent commits", f"Not retrieved: {type(exc).__name__}"])
 
-    lines.extend(["\n## Scope", "Read-only public repository metadata and text only. "
+    if "directory" in sections:
+        try:
+            entries, source, truncated = _directory_listing(
+                owner, repo, directory, budget, branch=default_branch)
+            lines.append(f"\n## Directory listing: {directory or '/'}")
+            if entries:
+                lines.extend(f"- {entry.get('type')}: {entry.get('path') or entry.get('name')}"
+                             for entry in entries)
+            else:
+                lines.append("The directory is empty or GitHub returned no entries.")
+            if truncated:
+                lines.append(f"Only the first {_MAX_DIRECTORY_ENTRIES} entries are shown.")
+            lines.append(f"Source: {source}")
+        except Exception as exc:
+            lines.extend([f"\n## Directory listing: {directory or '/'}",
+                          f"Not retrieved: {type(exc).__name__}: {exc}"])
+
+    if "files" in sections:
+        lines.append("\n## Selected source files")
+        if not paths:
+            lines.append("No paths were supplied. Request up to five exact repository-relative paths for source inspection.")
+        for path in paths:
+            try:
+                content, source = _source_file(owner, repo, path, budget)
+                excerpt = content[:_MAX_EXCERPT_CHARS]
+                if len(content) > len(excerpt):
+                    excerpt += "\n[Source excerpt truncated]"
+                lines.extend([f"\n### {path}", excerpt or "[Empty file]", f"Source: {source}"])
+            except Exception as exc:
+                lines.extend([f"\n### {path}", f"Not retrieved: {type(exc).__name__}: {exc}",
+                              f"Source: https://github.com/{owner}/{repo}/blob/HEAD/{_encoded_path(path)}"])
+
+    if "dependencies" in sections:
+        lines.append("\n## Dependency manifests")
+        try:
+            root_entries, _source, truncated = _directory_listing(
+                owner, repo, "", budget, branch=default_branch)
+            candidates = [str(entry.get("path") or entry.get("name") or "")
+                          for entry in root_entries
+                          if entry.get("type") == "file"
+                          and str(entry.get("name") or "") in _MANIFESTS]
+            if not candidates:
+                lines.append("No recognized dependency manifest found at the repository root.")
+            for path in candidates[:_MAX_MANIFESTS]:
+                try:
+                    content, source = _source_file(owner, repo, path, budget)
+                    excerpt = content[:_MAX_EXCERPT_CHARS]
+                    if len(content) > len(excerpt):
+                        excerpt += "\n[Manifest excerpt truncated]"
+                    lines.extend([f"\n### {path}", excerpt or "[Empty manifest]", f"Source: {source}"])
+                except Exception as exc:
+                    lines.extend([f"\n### {path}", f"Not retrieved: {type(exc).__name__}: {exc}"])
+            if truncated:
+                lines.append(f"Repository root listing was capped at {_MAX_DIRECTORY_ENTRIES} entries.")
+        except Exception as exc:
+            lines.append(f"Dependency manifest listing not retrieved: {type(exc).__name__}: {exc}")
+
+    if repositories:
+        lines.extend(_repo_compare(repositories, budget))
+
+    lines.extend(["\n## Scope", f"Read-only public repository metadata and bounded text only ({budget.calls} API requests, {budget.bytes} downloaded bytes). "
                   "No repository was cloned, executed, or modified."])
     return outcome.untrusted("web", "\n".join(lines))
 
@@ -243,18 +522,25 @@ def repo_research(parameters: dict, **_context) -> str:
 TOOL = {
     "name": "repo_research",
     "tier": "core",
-    "brief": ("Inspect a public GitHub repository through the GitHub API. Use for a supplied "
-              "repository URL or a clear owner/name; returns linked metadata, README, releases, "
-              "languages and commits. Does not clone or execute code."),
+    "brief": ("Inspect one or compare up to three public GitHub repositories through the GitHub API. "
+              "Can retrieve selected files, directories and dependency manifests. Does not clone or execute code."),
     "description": ("Research a public GitHub repository from GitHub's primary API. "
                     "Returns source-linked metadata, README excerpts, language data, "
-                    "release details, and/or recent commits. Read-only; does not clone "
-                    "or execute repository code. Choose sections from overview, readme, "
-                    "languages, release, commits."),
+                    "release details, commits, selected source files, directory entries, "
+                    "dependency manifests, or a comparison of up to three repositories. "
+                    "Read-only; does not clone or execute repository code."),
     "parameters": {"type": "OBJECT", "properties": {
-        "repository": {"type": "STRING", "description": "owner/name or github.com repository URL"},
+        "repository": {"type": "STRING", "description": "One public repository as owner/name or github.com URL. Required unless comparing repositories."},
+        "repositories": {"type": "ARRAY", "maxItems": _MAX_REPOSITORIES,
+                         "items": {"type": "STRING"},
+                         "description": "Two or three public owner/name values or GitHub URLs to compare."},
         "sections": {"type": "ARRAY", "items": {"type": "STRING",
-                       "enum": sorted(_ALLOWED)}, "description": "Optional evidence sections"}},
-        "required": ["repository"]},
+                       "enum": sorted(_ALLOWED)}, "description": "Optional evidence: overview, readme, languages, release, commits, files, directory, dependencies."},
+        "paths": {"type": "ARRAY", "maxItems": _MAX_SOURCE_FILES,
+                  "items": {"type": "STRING", "maxLength": 240},
+                  "description": "Up to five exact, repository-relative source file paths."},
+        "directory": {"type": "STRING", "maxLength": 240,
+                      "description": "Repository-relative directory path to list; only used with the directory section."}},
+        "required": []},
     "handler": repo_research,
 }

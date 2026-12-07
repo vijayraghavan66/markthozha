@@ -1391,6 +1391,109 @@ def _element_from_ax(AS: Any, node: Any, eid: int, depth: int
     ), window_title
 
 
+def perform_mac_accessibility_action(pid: int, target: Element,
+                                     action: str = "AXPress") -> tuple[bool, str]:
+    """Invoke an exact foreground AX control without moving the mouse.
+
+    The incoming Element is only a snapshot. Re-scan the active app and bind
+    the action to the same semantic element and rectangle before calling AX;
+    stale or ambiguous IDs fail closed. This lets the visual cursor remain a
+    separate overlay while the user's physical pointer stays available.
+    """
+    if _OS != "mac":
+        return False, "native macOS Accessibility actions are unavailable on this platform"
+    if not isinstance(target, Element) or not target.interactable or target.protected:
+        return False, "target is not an actionable accessibility control"
+    if str(action) != "AXPress":
+        return False, "only AXPress is supported for native control activation"
+    if not pid or foreground_pid() != int(pid):
+        return False, "the target app is no longer in the foreground"
+    try:
+        import ApplicationServices as AS
+        if not AS.AXIsProcessTrusted():
+            return False, "macOS Accessibility permission is not granted"
+        app = AS.AXUIElementCreateApplication(int(pid))
+        frontier: list[tuple[Any, int]] = [(app, 0)]
+        eid = 0
+        matches: list[Any] = []
+        deadline = time.monotonic() + 2.0
+        while frontier:
+            if time.monotonic() > deadline:
+                return False, "the Accessibility tree scan timed out"
+            node, depth = frontier.pop(0)
+            element, _title = _element_from_ax(AS, node, eid, depth)
+            if element is not None:
+                eid += 1
+                if (element.eid == target.eid and element.role == target.role
+                        and element.label == target.label and element.rect == target.rect
+                        and element.enabled and not element.protected):
+                    matches.append(node)
+            if depth < MAX_DEPTH:
+                frontier.extend((child, depth + 1) for child in _ax_children(AS, node))
+        if len(matches) != 1:
+            return False, "the exact Accessibility control changed or is ambiguous"
+        err, actions = AS.AXUIElementCopyActionNames(matches[0], None)
+        if err or not actions or action not in [str(a) for a in actions]:
+            return False, "the Accessibility control does not support AXPress"
+        err = AS.AXUIElementPerformAction(matches[0], action)
+        if err:
+            return False, f"macOS refused AXPress (error {int(err)})"
+        return True, "AXPress dispatched without moving the system pointer"
+    except Exception as exc:
+        return False, f"macOS Accessibility action failed ({type(exc).__name__})"
+
+
+def set_mac_focused_selected_text(pid: int, text: str, expected: Optional[Element] = None
+                                  ) -> tuple[bool, str, Optional[Element]]:
+    """Replace the focused AX text selection without synthesizing keystrokes.
+
+    This is intentionally narrower than setting AXValue: replacing the whole
+    value could erase a document. If the focused editable control does not
+    expose writable AXSelectedText, typing is refused and the owner can choose
+    another method.
+    """
+    if _OS != "mac":
+        return False, "native macOS text insertion is unavailable on this platform", None
+    if not isinstance(text, str) or len(text) > 4000:
+        return False, "native text insertion is limited to 4000 characters", None
+    if not pid or foreground_pid() != int(pid):
+        return False, "the target app is no longer in the foreground", None
+    try:
+        import ApplicationServices as AS
+        if not AS.AXIsProcessTrusted():
+            return False, "macOS Accessibility permission is not granted", None
+        system = AS.AXUIElementCreateSystemWide()
+        err, node = AS.AXUIElementCopyAttributeValue(system, "AXFocusedUIElement", None)
+        if err or node is None:
+            return False, "there is no inspectable focused text control", None
+        role = str(_ax_attr(AS, node, "AXRole") or "")
+        subrole = str(_ax_attr(AS, node, "AXSubrole") or "")
+        if role not in ("AXTextField", "AXTextArea", "AXSearchField"):
+            return False, "the focused control is not a text field or text area", None
+        if "secure" in subrole.casefold():
+            return False, "typing into a password or secure field is refused", None
+        if not bool(_ax_attr(AS, node, "AXFocused")):
+            return False, "the focused text control could not be verified", None
+        element, _title = _element_from_ax(AS, node, 0, 0)
+        if (element is None or element.role != ROLE_EDIT or not element.focused
+                or element.protected or not element.enabled):
+            return False, "the focused element is not a writable, safe text control", None
+        if expected is not None and (
+                element.role != expected.role or element.label != expected.label
+                or element.rect != expected.rect or not expected.focused or expected.protected):
+            return False, "the focused text control changed after planning", None
+        selected_error, _selected = AS.AXUIElementCopyAttributeValue(
+            node, "AXSelectedText", None)
+        if selected_error:
+            return False, "the focused control does not expose a writable text selection", None
+        set_error = AS.AXUIElementSetAttributeValue(node, "AXSelectedText", text)
+        if set_error:
+            return False, "macOS refused to replace the selected text", None
+        return True, "selected text replaced through macOS Accessibility", element
+    except Exception as exc:
+        return False, f"macOS Accessibility text insertion failed ({type(exc).__name__})", None
+
+
 # ---------------------------------------------------------------------------
 # Backend 3 — Linux AT-SPI
 #
@@ -2082,6 +2185,8 @@ def _x11_active_pid() -> int:
 def foreground_pid() -> int:
     """The process whose window has the keyboard. 0 when nobody will say."""
     try:
+        if _OS == "windows":
+            return _windows_foreground_pid()
         if _OS == "linux":
             pid = _x11_active_pid()
             if pid:
@@ -2943,7 +3048,8 @@ def pid_at(x: int, y: int) -> int:
         return 0
 
 
-def foreground_pid() -> int:
+def _windows_foreground_pid() -> int:
+    """Windows implementation; keep the platform-dispatch function intact."""
     if _OS != "windows":
         return 0
     try:

@@ -1652,7 +1652,8 @@ class MainWindow(QMainWindow):
             tasks = eng.list(12) if eng else []
         except Exception:
             tasks = []
-        active = [t for t in tasks if t["status"] in ("running", "waiting_quota", "queued", "scheduled")]
+        active = [t for t in tasks if t["status"] in (
+            "running", "waiting_children", "waiting_dependency", "waiting_quota", "queued", "scheduled")]
         shown = (active + [t for t in tasks if t not in active])[:len(self._task_rows)]
         for i, row in enumerate(self._task_rows):
             task = shown[i] if i < len(shown) else None
@@ -1670,18 +1671,42 @@ class MainWindow(QMainWindow):
             t = None
         if not t:
             return
+        role = f" · {str(t['agent']).upper()}" if t.get("parent_task_id") and t.get("agent") else ""
+        head = (f"{t['title']}{role}\n\n{t['status']} · "
+                f"{t['used']['seconds'] / 60:.1f}/{t['budget']['minutes']} min · "
+                f"{t['used']['rounds']} rounds")
+        if t.get("parent_task_id"):
+            parent = eng.get(t["parent_task_id"]) if eng else None
+            if parent:
+                head += f"\nParent: {parent.get('title') or parent['id']}"
+        if t.get("error"):
+            head += f"\n{t['error']}"
+        lines = [f"· {e['text']}" for e in (t.get("events") or [])[-14:]
+                 if e.get("kind") in (
+                     "progress", "tool", "note", "state", "finding", "delegation", "delegated")]
+        children = []
+        for child_id in t.get("children") or []:
+            child = eng.get(child_id) if eng else None
+            if not child:
+                continue
+            child_role = str(child.get("agent") or "agent").upper()
+            child_head = (f"{child_role} · {child.get('title') or child_id} — "
+                          f"{child.get('status') or 'unknown'}")
+            children.append(child_head)
+            for event in (child.get("events") or [])[-3:]:
+                if event.get("kind") in ("progress", "tool", "finding", "state"):
+                    children.append(f"  · {event.get('text') or ''}")
+            if child.get("result") and child.get("status") in ("done", "failed", "cancelled"):
+                children.append(f"  Result: {str(child['result']).strip()[:700]}")
+        body = head
         if t["status"] == "done":
-            body = f"{t['title']}\n\n{(t.get('result') or '').strip()}"
+            body += f"\n\n{(t.get('result') or '').strip()}"
             if t.get("report"):
                 body += f"\n\n— Full report: {t['report']}"
-        else:
-            head = (f"{t['title']}\n\n{t['status']} · {t['used']['seconds'] / 60:.1f}/"
-                    f"{t['budget']['minutes']} min · {t['used']['rounds']} rounds")
-            if t.get("error"):
-                head += f"\n{t['error']}"
-            lines = [f"· {e['text']}" for e in (t.get("events") or [])[-14:]
-                     if e.get("kind") in ("progress", "tool", "note", "state", "finding")]
-            body = head + "\n\n" + "\n".join(lines)
+        if lines:
+            body += "\n\nACTIVITY\n" + "\n".join(lines)
+        if children:
+            body += "\n\nSPECIALISTS\n" + "\n".join(children)
         self._show_content("BACKGROUND TASK", body[:4000])
 
     def _build_right_panel(self) -> QWidget:
@@ -1811,6 +1836,14 @@ class MainWindow(QMainWindow):
         self._hud_btn = _row(QPushButton())
         self._hud_btn.clicked.connect(self._toggle_hud_style)
         self._refresh_hud_btn()
+
+        self._pointer_fallback_btn = _row(QPushButton())
+        self._pointer_fallback_btn.clicked.connect(self._toggle_screen_pointer_fallback)
+        self._refresh_screen_pointer_fallback_btn()
+
+        self._keyboard_fallback_btn = _row(QPushButton())
+        self._keyboard_fallback_btn.clicked.connect(self._toggle_keyboard_fallback)
+        self._refresh_keyboard_fallback_btn()
 
         w.adjustSize()
         return w
@@ -2928,6 +2961,51 @@ class MainWindow(QMainWindow):
         self._log.append_log({"face": "SYS: HUD switched to the animated face.",
                               "core": "SYS: HUD switched to the reactor core."}.get(
                                   want, "SYS: HUD switched to the deck core."))
+
+    def _refresh_screen_pointer_fallback_btn(self):
+        from memory.config_manager import get_screen_pointer_fallback_enabled
+        enabled = get_screen_pointer_fallback_enabled()
+        self._pointer_fallback_btn.setText(
+            f"🖱  SCREENSHOT POINTER FALLBACK: {'ON' if enabled else 'OFF'}"
+        )
+        self._pointer_fallback_btn.setStyleSheet(btn_css("on" if enabled else "off"))
+        self._pointer_fallback_btn.setToolTip(
+            "When ON, screenshot-only actions may move and click your physical system pointer. "
+            "Exact macOS Accessibility controls use AXPress and the separate ghost cursor either way."
+        )
+
+    def _toggle_screen_pointer_fallback(self):
+        from memory.config_manager import (get_screen_pointer_fallback_enabled,
+                                           save_screen_pointer_fallback_enabled)
+        enabled = not get_screen_pointer_fallback_enabled()
+        save_screen_pointer_fallback_enabled(enabled)
+        self._refresh_screen_pointer_fallback_btn()
+        self._log.append_log(
+            "SYS: Screenshot-only physical pointer fallback "
+            + ("enabled." if enabled else "disabled; native Accessibility remains available.")
+        )
+
+    def _refresh_keyboard_fallback_btn(self):
+        from memory.config_manager import get_keyboard_fallback_enabled
+        enabled = get_keyboard_fallback_enabled()
+        self._keyboard_fallback_btn.setText(
+            f"⌨  KEYBOARD FALLBACK: {'ON' if enabled else 'OFF'}"
+        )
+        self._keyboard_fallback_btn.setStyleSheet(btn_css("on" if enabled else "off"))
+        self._keyboard_fallback_btn.setToolTip(
+            "When ON, Mark may inject key presses and keystrokes into the foreground app. "
+            "Native macOS AXPress and AXSelectedText remain available while this is OFF."
+        )
+
+    def _toggle_keyboard_fallback(self):
+        from memory.config_manager import get_keyboard_fallback_enabled, save_keyboard_fallback_enabled
+        enabled = not get_keyboard_fallback_enabled()
+        save_keyboard_fallback_enabled(enabled)
+        self._refresh_keyboard_fallback_btn()
+        self._log.append_log(
+            "SYS: Keyboard fallback " + ("enabled." if enabled
+                                          else "disabled; native Accessibility remains available.")
+        )
 
     def _toggle_ptt(self):
         from memory.config_manager import (get_push_to_talk_enabled,

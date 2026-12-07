@@ -426,13 +426,83 @@ def _build_project_with_codex(description: str, project_name: str, timeout: int,
                 for rel in result.files
             }
             _JOB["summary"] = f"Created {len(result.files)} project files."
-    _update("completed")
     _log(player, f"Codex created {len(result.files)} files in {result.elapsed_seconds:.0f}s.")
     preview_url = _start_static_preview(project_dir, player)
     preview_note = f" Static preview: {preview_url}." if preview_url else ""
-    return (f"Created '{name}' with {len(result.files)} files in the restricted Codex "
-            f"workspace. Saved to: {project_dir}. Dependencies were not installed and "
-            f"the project was not executed.{preview_note}")
+    created_note = (f"Created '{name}' with {len(result.files)} files in the restricted Codex "
+                    f"workspace. Saved to: {project_dir}. Dependencies were not installed.")
+
+    # Executable projects receive a separate verifier turn over a staged copy.
+    # Only fixed profile commands run inside Codex's workspace-only sandbox,
+    # with network disabled. Missing tests or toolchains leave source unverified.
+    python_files = [rel for rel in result.files if rel.lower().endswith(".py")]
+    node_test_files = [rel for rel in result.files if rel.lower().endswith((".js", ".mjs", ".cjs"))
+                       and (Path(rel).name.startswith("test_") or ".test." in Path(rel).name
+                            or Path(rel).parts[0].lower() in ("test", "tests"))]
+    typescript_files = [rel for rel in result.files if rel.lower().endswith((".ts", ".tsx"))]
+    has_tsconfig = "tsconfig.json" in result.files
+    verify_profile = ("python_pytest" if python_files else
+                      "node_test" if node_test_files else
+                      "typescript_check" if typescript_files and has_tsconfig else "")
+    if verify_profile:
+        check_label = {"python_pytest": "Python pytest", "node_test": "Node.js built-in tests",
+                       "typescript_check": "TypeScript no-emit compiler"}[verify_profile]
+        _update("verifying", summary=f"Project files were written; independent {check_label} verification is running.")
+        _log(player, f"Starting the independent {check_label} verifier in a fresh restricted workspace…")
+        try:
+            from core.codex_verifier import verify_candidate
+            verification = verify_candidate(
+                project_dir, verify_profile, approved=True, approved_root=PROJECTS_DIR,
+                model=codex_model, timeout_seconds=min(max(timeout, 30), 240),
+                cancel_event=_JOB_CANCEL_EVENT,
+                progress=lambda msg: _log(player, msg),
+            )
+            detail = {
+                "status": "passed" if verification.passed else "failed",
+                "command": verification.command,
+                "exit_code": verification.exit_code,
+                "source_sha256": verification.source_sha256,
+                "elapsed_seconds": round(verification.elapsed_seconds, 2),
+                "summary": verification.summary,
+                "files": verification.files,
+            }
+        except Exception as exc:
+            detail = {"status": "cancelled" if _JOB_CANCEL_EVENT.is_set() else "unavailable",
+                      "summary": str(exc)[:240]}
+        _update(verification=detail)
+        if detail["status"] == "cancelled":
+            _update("cancelled", summary="Independent verification was cancelled; the generated project remains unverified.")
+            return created_note + " Independent verification was cancelled; this project remains unverified."
+        if detail["status"] == "passed":
+            final_status = "compiled" if verify_profile == "typescript_check" else "verified"
+            _update(final_status, summary=f"Independent {check_label} passed in Codex's network-disabled workspace sandbox.")
+            _log(player, f"Independent {check_label} passed in {detail['elapsed_seconds']:.1f}s; source hash stayed unchanged.")
+            claim = (" TypeScript type-check passed; no application build or runtime test was performed."
+                     if verify_profile == "typescript_check" else
+                     f" Independent {check_label} passed in {detail['elapsed_seconds']:.1f}s "
+                     "in Codex's network-disabled workspace sandbox.")
+            return (created_note + claim + f" Source SHA-256: {detail['source_sha256']}." + preview_note)
+        _update("unverified", summary="Files were created, but independent executable verification did not pass.")
+        _log(player, f"Independent verification did not pass: {detail['summary']}")
+        return (created_note + f" Independent verification did not pass: {detail['summary']} "
+                "This project is not marked verified." + preview_note)
+
+    if python_files:
+        _update("unverified", summary="Python source was written; pytest tests are required for independent verification.")
+        return (created_note + " Python source remains unverified because no pytest test files were included." +
+                preview_note)
+    if node_test_files:
+        _update("unverified", summary="Node tests were generated but no supported verification profile was selected.")
+        return created_note + " Node.js tests remain unverified."
+    if typescript_files:
+        _update("unverified", summary="TypeScript source was written; a tsconfig.json is required for a no-emit compiler check.")
+        return created_note + " TypeScript source remains unverified; React builds are not supported without controlled dependencies."
+    if preview_url:
+        _update("preview ready", summary="Static preview is running; browser interaction acceptance is still pending.")
+        return (created_note + " Static preview is running; browser behavior has not been independently verified." +
+                preview_note)
+    _update("unverified", summary="Source files were written; no executable acceptance profile applies.")
+    return created_note + " No executable acceptance profile applies, so the project remains unverified."
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1362,12 +1432,17 @@ def _run_job(job, name: str, who: str, speak=None, player=None) -> str:
                 states = [f.get("state") for f in _JOB["files"].values()]
                 wrote = any(state == "done" for state in states)
                 file_failed = any(state == "failed" for state in states)
-            if not wrote:
+                acceptance_status = str(_JOB.get("status") or "")
+            if acceptance_status == "cancelled":
+                status = "cancelled"
+            elif not wrote:
                 status = "nothing changed"
             elif (file_failed or "couldn't fully fix" in result or "could not" in result.lower()
                   or "static syntax checks found issues" in result
                   or "still fail their test" in result):
                 status = "finished with problems"
+            elif acceptance_status in ("verified", "compiled", "preview ready", "unverified"):
+                status = acceptance_status
         except Exception as e:
             try:
                 from core.codex_workspace import CodexWorkspaceError

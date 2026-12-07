@@ -9,6 +9,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication, QHBoxLayout, QMainWindow, QWidget
 
 from gui.window import MainWindow
+from gui.widgets import TaskRow
 
 
 class ResponsiveLayoutTests(unittest.TestCase):
@@ -53,6 +54,13 @@ class ResponsiveLayoutTests(unittest.TestCase):
         _window, left, _center, right = self._window(1000, 760, hud=True)
         self.assertEqual(left.maximumHeight(), 16777215)
         self.assertEqual(right.width(), 290)
+
+    def test_agent_wait_state_is_visibly_distinct_in_task_row(self):
+        row = TaskRow()
+        task = {"status": "waiting_children", "used": {"seconds": 0},
+                "budget": {"minutes": 5}}
+        self.assertEqual(row._state_text(task), "AGENTS")
+        self.assertIn("waiting_children", row._COLOURS)
 
 
 if __name__ == "__main__":

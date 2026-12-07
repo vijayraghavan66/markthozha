@@ -43,7 +43,8 @@ from core.tasks import agents as agent_profiles
 from core.tasks.brain import NoModel
 from core.tasks.store import TaskStore, new_id
 
-ACTIVE = ("queued", "scheduled", "running", "waiting_quota", "waiting_children")
+ACTIVE = ("queued", "scheduled", "running", "waiting_quota", "waiting_children",
+          "waiting_dependency")
 MAX_ATTEMPTS = 3
 MAX_DELEGATES_PER_TASK = 3
 MAX_TASK_INPUT_FILES = 100
@@ -162,13 +163,20 @@ class TaskEngine:
         wanted = list(profile.tools)
         if child:
             wanted = [n for n in wanted if n not in ("delegate_task", "delegation_status")]
+        flags = self._flags.get(task["id"], {})
+
+        class _Cancellation:
+            def is_set(_self):
+                return bool(flags.get("cancel") or flags.get("halt"))
+
         return TaskTools(
             self.store.workdir(task["id"]), wanted, log=self._log,
             delegate_roles=() if child else profile.delegate_roles,
-            delegate_fn=None if child else lambda role, objective, files, call_id:
-                self._delegate_task(task["id"], role, objective, files, call_id),
+            delegate_fn=None if child else lambda role, objective, files, call_id, dependencies:
+                self._delegate_task(task["id"], role, objective, files, call_id, dependencies),
             delegation_status_fn=None if child else lambda ids:
-                self._delegation_status(task["id"], ids))
+                self._delegation_status(task["id"], ids),
+            cancel_event=_Cancellation())
 
     # ── lifecycle ────────────────────────────────────────────────────────────
     def start_scheduler(self) -> None:
@@ -201,6 +209,7 @@ class TaskEngine:
             self.store.mutate(t["id"], lambda x, a=attempts: x.update(status="queued", attempts=a))
             self._event(t["id"], "state", "resuming after an interruption")
         self._reconcile_waiting_parents()
+        self._release_dependents()
 
     def _reconcile_waiting_parents(self) -> None:
         terminal = {"done", "failed", "cancelled"}
@@ -215,7 +224,8 @@ class TaskEngine:
     # ── the public surface ───────────────────────────────────────────────────
     def start(self, task: str, agent: str = "general", minutes=None, rounds=None,
               deliver: str = "voice", origin: str = "desk", not_before: float = 0.0,
-              files=None, title: str = "", extra: dict | None = None) -> dict:
+              files=None, title: str = "", extra: dict | None = None,
+              depends_on=None) -> dict:
         """`extra` is the caller's own bookkeeping, kept on the task and never read
         here — the cloud body keeps which chat a task reports to. It cannot
         overwrite a field the engine owns."""
@@ -228,13 +238,24 @@ class TaskEngine:
         now = self._clock()
         minutes = max(1, min(720, int(minutes or prof.minutes)))
         rounds = max(1, min(400, int(rounds or prof.rounds)))
+        dependencies = list(dict.fromkeys(str(x) for x in (depends_on or []) if str(x)))
+        if len(dependencies) > 3:
+            raise ValueError("a task may depend on at most three tasks")
+        dependency_tasks = [self.store.get(dep_id) for dep_id in dependencies]
+        if any(not dep for dep in dependency_tasks):
+            raise ValueError("a task dependency does not exist")
+        if any(dep.get("status") in ("failed", "cancelled") for dep in dependency_tasks):
+            raise ValueError("a task cannot start with a failed or cancelled dependency")
+        waiting_dependency = any(dep.get("status") != "done" for dep in dependency_tasks)
         tid = new_id()
         copied = self._copy_inputs(tid, files or [])
         not_before = float(not_before or 0)
         task_doc = {
             "id": tid, "agent": prof.name, "title": _title(title or text), "task": text,
             "origin": origin, "deliver": deliver if deliver in ("voice", "panel", "silent") else "voice",
-            "status": "scheduled" if not_before > now else "queued",
+            "status": ("waiting_dependency" if waiting_dependency else
+                       ("scheduled" if not_before > now else "queued")),
+            "depends_on": dependencies,
             "created": now, "started": 0.0, "finished": 0.0, "not_before": not_before,
             "budget": {"minutes": minutes, "rounds": rounds},
             "used": {"rounds": 0, "seconds": 0.0},
@@ -299,7 +320,8 @@ class TaskEngine:
         return True
 
     def _delegate_task(self, parent_id: str, role: str, objective: str,
-                       files: list[str], request_id: str) -> str:
+                       files: list[str], request_id: str,
+                       depends_on: list[str] | None = None) -> str:
         """Start one bounded child task, with an idempotent model-call key."""
         parent = self.store.get(parent_id)
         if not parent or parent.get("status") not in ("running", "waiting_children"):
@@ -314,6 +336,9 @@ class TaskEngine:
         if not objective:
             raise ValueError("a focused subtask is required")
         request_id = " ".join(str(request_id or "").split())[:100]
+        dependency_ids = list(dict.fromkeys(str(x) for x in (depends_on or []) if str(x)))
+        if len(dependency_ids) > 3:
+            raise ValueError("a specialist may depend on at most three earlier subtasks")
         with self._lock:
             parent = self.store.get(parent_id)
             if not parent or parent.get("status") not in ("running", "waiting_children"):
@@ -329,10 +354,13 @@ class TaskEngine:
             children = list(parent.get("children") or [])
             if len(children) >= MAX_DELEGATES_PER_TASK:
                 raise ValueError(f"at most {MAX_DELEGATES_PER_TASK} specialists may be assigned")
+            if any(dep_id not in children for dep_id in dependency_ids):
+                raise ValueError("a specialist may depend only on an earlier child of this parent")
             for child_id in children:
                 existing = self.store.get(child_id)
                 if (existing and existing.get("agent") == role
-                        and existing.get("task") == objective):
+                        and existing.get("task") == objective
+                        and list(existing.get("depends_on") or []) == dependency_ids):
                     if existing.get("status") in ACTIVE:
                         self.store.update(parent_id, status="waiting_children")
                     if request_id:
@@ -347,7 +375,8 @@ class TaskEngine:
                 objective, agent=role, files=files, title=objective,
                 minutes=minutes, rounds=rounds,
                 origin="agent", deliver="silent",
-                extra={"parent_task_id": parent_id, "delegation_depth": 1})
+                extra={"parent_task_id": parent_id, "delegation_depth": 1},
+                depends_on=dependency_ids)
             children.append(child["id"])
             if request_id:
                 calls[request_id] = child["id"]
@@ -380,12 +409,34 @@ class TaskEngine:
             rows.append({
                 "task_id": tid, "agent": child.get("agent"), "title": child.get("title"),
                 "status": child.get("status"),
+                "depends_on": list(child.get("depends_on") or []),
                 "events": [e for e in child.get("events") or [] if e.get("kind") in
                            ("progress", "tool", "state", "delegated")][-8:],
                 "result": (child.get("result") or "")[:8000],
                 "error": (child.get("error") or "")[:500], "artifacts": artifacts,
             })
         return json.dumps(rows, ensure_ascii=False)
+
+    def _release_dependents(self) -> None:
+        """Queue tasks whose dependencies completed; fail tasks with failed deps."""
+        with self._lock:
+            for listed in self.store.all():
+                task = self.store.get(listed["id"])
+                if not task or task.get("status") != "waiting_dependency":
+                    continue
+                deps = [self.store.get(dep_id) for dep_id in task.get("depends_on") or []]
+                failed = [dep for dep in deps if not dep or dep.get("status") in ("failed", "cancelled")]
+                if failed:
+                    names = ", ".join((dep.get("title") or dep["id"]) if dep else "missing task"
+                                      for dep in failed)
+                    self._finish(task["id"], "failed", error=f"dependency did not complete: {names}")
+                elif deps and all(dep.get("status") == "done" for dep in deps):
+                    not_before = float(task.get("not_before") or 0)
+                    status = "scheduled" if not_before > self._clock() else "queued"
+                    self.store.update(task["id"], status=status)
+                    self._event(task["id"], "state", "dependencies completed; "
+                                + ("scheduled" if status == "scheduled" else "ready to run"))
+                    self._wake.set()
 
     def _collect_child_artifacts(self, parent_id: str, child_id: str) -> list[str]:
         """Copy completed child `files/` outputs into the parent's isolated workspace."""
@@ -650,6 +701,8 @@ class TaskEngine:
         parent_id = task.get("parent_task_id")
         if parent_id and status in ("done", "failed", "cancelled"):
             self._resume_parent(parent_id)
+        if status in ("done", "failed", "cancelled"):
+            self._release_dependents()
 
     def _resume_parent(self, parent_id: str) -> None:
         parent = self.store.get(parent_id)

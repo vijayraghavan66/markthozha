@@ -1539,7 +1539,8 @@ class TaskRow(QWidget):
     of its budget it has used, and the last thing it reported. Click to see it."""
 
     clicked = pyqtSignal(str)
-    _COLOURS = {"running": "PRI", "queued": "TEXT_DIM", "scheduled": "ACC2",
+    _COLOURS = {"running": "PRI", "waiting_children": "ACC2", "waiting_dependency": "ACC2",
+                "queued": "TEXT_DIM", "scheduled": "ACC2",
                 "waiting_quota": "ACC", "done": "GREEN", "failed": "RED", "cancelled": "TEXT_DIM"}
 
     def __init__(self, parent=None):
@@ -1571,7 +1572,8 @@ class TaskRow(QWidget):
             return f"{used:.0f}/{t['budget']['minutes']}m"
         if s == "scheduled":
             return time.strftime("%H:%M", time.localtime(t.get("not_before") or 0))
-        return {"waiting_quota": "WAIT", "queued": "QUEUED", "done": "DONE",
+        return {"waiting_children": "AGENTS", "waiting_dependency": "DEPENDS",
+                "waiting_quota": "WAIT", "queued": "QUEUED", "done": "DONE",
                 "failed": "FAILED", "cancelled": "STOPPED"}.get(s, s.upper())
 
     def paintEvent(self, _):
@@ -1597,8 +1599,11 @@ class TaskRow(QWidget):
         p.setFont(px_font(11, QFont.Weight.DemiBold))
         p.setPen(QPen(qcol(C.WHITE)))
         room = max(10, int(W - 16 - sw - 6))
+        title = t.get("title") or ""
+        if t.get("parent_task_id") and t.get("agent"):
+            title = f"{str(t['agent']).upper()} · {title}"
         p.drawText(QRectF(14, 1, room, 18), Qt.AlignmentFlag.AlignVCenter,
-                   p.fontMetrics().elidedText(t.get("title") or "", Qt.TextElideMode.ElideRight, room))
+                   p.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, room))
 
         budget = max(1.0, t["budget"]["minutes"] * 60.0)
         frac = 1.0 if t["status"] == "done" else min(1.0, t["used"]["seconds"] / budget)
@@ -1608,7 +1613,7 @@ class TaskRow(QWidget):
 
         last = ""
         for ev in reversed(t.get("events") or []):
-            if ev.get("kind") in ("progress", "tool", "note", "finding") or t["status"] in ("failed", "waiting_quota"):
+            if ev.get("kind") in ("progress", "tool", "note", "finding", "delegation", "delegated") or t["status"] in ("failed", "waiting_quota"):
                 last = ev.get("text") or ""
                 break
         p.setFont(px_font(10))
