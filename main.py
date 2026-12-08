@@ -662,6 +662,7 @@ class JarvisLive:
         self._vision_last_time     = 0.0     # monotonic time of last screen_process call (cooldown guard)
         self._vision_busy          = False   # True while a vision capture/inject cycle is in flight
         self._interrupted          = False   # True while draining audio after user interrupt
+        self._voice_interrupt_pending = threading.Event()
         # Which engine is holding the conversation, and what it can do.
         # None means Gemini Live — the default and, unless somebody has gone to
         # the providers settings and chosen otherwise, always the case. Every
@@ -1746,6 +1747,37 @@ class JarvisLive:
                 pass
         self.ui.write_log("SYS: Interrupted — listening...")
 
+    def _try_voice_barge_in(self, indata) -> bool:
+        """Queue one voice interruption after EchoGuard's sustained evidence."""
+        try:
+            level = _pcm_level(indata)
+            if not self._echo.is_user_speech(indata, SEND_SAMPLE_RATE, level):
+                return False
+            if self._echo._run < self._echo.required_blocks:
+                return False
+            if self._voice_interrupt_pending.is_set():
+                return False
+            self._voice_interrupt_pending.set()
+            loop = self._loop
+            if loop is None:
+                self._voice_interrupt_pending.clear()
+                return False
+            loop.call_soon_threadsafe(self._finish_voice_barge_in)
+            return True
+        except Exception:
+            self._voice_interrupt_pending.clear()
+            return False
+
+    def _finish_voice_barge_in(self) -> None:
+        try:
+            with self._speaking_lock:
+                still_speaking = self._is_speaking
+            if still_speaking:
+                self.ui.write_log("SYS: Voice interruption detected.")
+                self.interrupt()
+        finally:
+            self._voice_interrupt_pending.clear()
+
     def speak(self, text: str):
         if not self._loop or not self.session:
             return
@@ -2211,17 +2243,20 @@ class JarvisLive:
 
     async def _listen_audio(self):
         print("[JARVIS] 🎤 Mic started")
+        mic_permission = True
         if _platform.system() == "Darwin":
             mic_permission = self._microphone_permission()
-            if mic_permission is not True:
-                note = ("macOS Microphone permission is denied or restricted for Thozha 3.0."
-                        if mic_permission is False else
-                        "macOS Microphone permission is unknown; enable Thozha 3.0 in "
-                        "System Settings > Privacy & Security > Microphone and restart.")
+            if mic_permission is False:
+                note = ("macOS Microphone permission is denied or restricted for Thozha 3.0. "
+                        "Enable it in System Settings > Privacy & Security > Microphone, then restart.")
                 self.ui.set_mic_available(False, note)
                 self.ui.write_log(f"ERR: {note} Audio capture stopped.")
                 return
-            self.ui.set_mic_available(True)
+            if mic_permission is True:
+                self.ui.set_mic_available(True)
+            else:
+                self.ui.set_mic_available(False, "Checking the live microphone stream…")
+                self.ui.write_log("SYS: Microphone authorization preflight is unknown; checking the actual stream.")
         loop = asyncio.get_event_loop()
 
         def callback(indata, frames, time_info, status):
@@ -2254,14 +2289,11 @@ class JarvisLive:
             # the echo of what we are playing right now", sustained long enough
             # that a cough or a keystroke cannot trigger it.
             if jarvis_speaking:
-                # Nothing is streamed while JARVIS talks.
-                #
-                # Interrupting by voice used to live here: `EchoGuard` can pick a
-                # user out from under our own echo, and `core/echo.py` still does
-                # that for the tail below. Re-enabling is small — classify each
-                # block here and call interrupt() after `required_blocks` of
-                # agreement — but it depends on the listener's room, so it stays
-                # out until it can be tried on real hardware.
+                # EchoGuard separates the playback reference from a user's
+                # voice. It requires sustained, calibrated evidence before the
+                # event loop interrupts; no audio block is forwarded to Gemini
+                # until the local response has stopped.
+                self._try_voice_barge_in(indata)
                 return
 
             # ── Echo tail ────────────────────────────────────────────────────
@@ -2338,9 +2370,18 @@ class JarvisLive:
 
             with _mic_stream:
                 print("[JARVIS] 🎤 Mic stream open")
+                if mic_permission is None:
+                    self.ui.set_mic_available(
+                        True, "The live input stream opened; macOS TCC preflight was inconclusive.")
+                    self.ui.write_log("SYS: Microphone input stream is open; TCC preflight was inconclusive.")
                 while True:
                     await asyncio.sleep(0.1)
         except Exception as e:
+            if mic_permission is None:
+                note = ("The microphone stream could not open while macOS authorization status was unknown. "
+                        "Check Thozha 3.0 in System Settings > Privacy & Security > Microphone.")
+                self.ui.set_mic_available(False, note)
+                self.ui.write_log(f"ERR: {note}")
             print(f"[JARVIS] ❌ Microphone error ({type(e).__name__}); details redacted.")
             raise
 

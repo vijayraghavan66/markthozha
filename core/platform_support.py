@@ -182,11 +182,10 @@ def detect() -> Support:
                 "then restart the app."
             )
         elif permissions["microphone"] is None:
-            support.can_capture_microphone = False
             support.notes.append(
                 "macOS Microphone permission could not be verified or has not "
-                "been decided. Enable Thozha 3.0 in System Settings > Privacy & "
-                "Security > Microphone, then restart the app."
+                "been decided. Thozha will check whether the live input stream "
+                "can open before labeling the microphone active."
             )
         return support
 

@@ -76,7 +76,7 @@ class MacPermissionTests(unittest.TestCase):
         self.assertTrue(any("Screen Recording permission is denied" in note for note in support.notes))
         self.assertTrue(any("Microphone permission is denied" in note for note in support.notes))
 
-    def test_missing_preflight_apis_are_unknown_and_fail_closed(self):
+    def test_missing_preflight_apis_fail_closed_except_stream_verified_microphone(self):
         with patch.object(platform_support.platform, "system", return_value="Darwin"), \
                 patch.dict(sys.modules, _preflight_modules(include_ax=False, include_quartz=False,
                                                            include_av=False)):
@@ -88,8 +88,11 @@ class MacPermissionTests(unittest.TestCase):
             support = platform_support.detect()
         self.assertFalse(support.can_control_input)
         self.assertFalse(support.can_capture_screen)
-        self.assertFalse(support.can_capture_microphone)
+        # Microphone access is confirmed by opening the real input stream when
+        # the AVFoundation preflight API is inconclusive.
+        self.assertTrue(support.can_capture_microphone)
         self.assertEqual(len(support.notes), 3)
+        self.assertIn("live input stream", support.notes[-1])
 
     def test_capture_fails_clearly_when_screen_recording_is_denied(self):
         with patch.object(screenview, "_OS", "mac"), \
