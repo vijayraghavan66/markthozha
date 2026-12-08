@@ -9,5 +9,22 @@ if [[ ! -x .venv/bin/python ]]; then
   exit 1
 fi
 
+# A terminal-launched Python process gets a different macOS TCC identity from
+# the assistant app. Use the stable app bundle for normal launch so privacy
+# permissions remain attached to Thozha 3.0 across restarts.
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  if [[ "${1:-}" == "--console" ]]; then
+    shift
+    exec .venv/bin/python main.py "$@"
+  fi
+  app_bundle="$PWD/Thozha 3.0.app"
+  launcher="$app_bundle/Contents/MacOS/Thozha3"
+  if [[ ! -x "$launcher" || macos/launcher.m -nt "$launcher" || tools/build_macos_app.sh -nt "$launcher" ]]; then
+    ./tools/build_macos_app.sh
+  fi
+  open -a "$app_bundle" --args "$@"
+  exit 0
+fi
+
 # `./run.sh --setup` opens the masked Gemini Live key/provider panel.
 exec .venv/bin/python main.py "$@"

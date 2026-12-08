@@ -76,7 +76,7 @@ class MacPermissionTests(unittest.TestCase):
         self.assertTrue(any("Screen Recording permission is denied" in note for note in support.notes))
         self.assertTrue(any("Microphone permission is denied" in note for note in support.notes))
 
-    def test_missing_preflight_apis_are_unknown_and_do_not_block_actions(self):
+    def test_missing_preflight_apis_are_unknown_and_fail_closed(self):
         with patch.object(platform_support.platform, "system", return_value="Darwin"), \
                 patch.dict(sys.modules, _preflight_modules(include_ax=False, include_quartz=False,
                                                            include_av=False)):
@@ -86,9 +86,9 @@ class MacPermissionTests(unittest.TestCase):
                 "microphone": None,
             })
             support = platform_support.detect()
-        self.assertTrue(support.can_control_input)
-        self.assertTrue(support.can_capture_screen)
-        self.assertTrue(support.can_capture_microphone)
+        self.assertFalse(support.can_control_input)
+        self.assertFalse(support.can_capture_screen)
+        self.assertFalse(support.can_capture_microphone)
         self.assertEqual(len(support.notes), 3)
 
     def test_capture_fails_clearly_when_screen_recording_is_denied(self):
@@ -99,26 +99,13 @@ class MacPermissionTests(unittest.TestCase):
             with self.assertRaisesRegex(PermissionError, "Screen Recording permission is denied"):
                 screenview.capture({"left": 0, "top": 0, "width": 1, "height": 1})
 
-    def test_capture_keeps_existing_behavior_when_preflight_is_unknown(self):
-        class FakeMSS:
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *_args):
-                return False
-
-            def grab(self, _bounds):
-                return types.SimpleNamespace(size=(1, 1), rgb=b"\xff\x00\x00")
-
+    def test_capture_fails_closed_when_screen_recording_is_unknown(self):
         with patch.object(screenview, "_OS", "mac"), \
-                patch.object(screenview, "_mss", FakeMSS), \
                 patch.object(platform_support, "macos_permissions", return_value={
                     "accessibility": None, "screen_recording": None
                 }):
-            image, monitor, scale = screenview.capture({"left": 0, "top": 0, "width": 1, "height": 1})
-        self.assertEqual(image.size, (1, 1))
-        self.assertEqual(monitor["width"], 1)
-        self.assertEqual(scale, 1.0)
+            with self.assertRaisesRegex(PermissionError, "permission is not verified"):
+                screenview.capture({"left": 0, "top": 0, "width": 1, "height": 1})
 
     def test_native_actuation_fails_clearly_when_accessibility_is_denied(self):
         denied = platform_support.Support(

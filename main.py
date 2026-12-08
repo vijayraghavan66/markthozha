@@ -2213,20 +2213,15 @@ class JarvisLive:
         print("[JARVIS] 🎤 Mic started")
         if _platform.system() == "Darwin":
             mic_permission = self._microphone_permission()
-            if mic_permission is False:
-                note = (
-                    "macOS Microphone permission is denied for the Python process "
-                    "running this Thozha checkout. Enable Python 3.12 in System "
-                    "Settings > Privacy & Security > Microphone, then restart Thozha."
-                )
+            if mic_permission is not True:
+                note = ("macOS Microphone permission is denied or restricted for Thozha 3.0."
+                        if mic_permission is False else
+                        "macOS Microphone permission is unknown; enable Thozha 3.0 in "
+                        "System Settings > Privacy & Security > Microphone and restart.")
                 self.ui.set_mic_available(False, note)
-                self.ui.write_log(f"ERR: {note}")
+                self.ui.write_log(f"ERR: {note} Audio capture stopped.")
                 return
-            if mic_permission is True:
-                self.ui.set_mic_available(True)
-            else:
-                self.ui.write_log(
-                    "SYS: Microphone permission is unknown; check System Settings before relying on voice.")
+            self.ui.set_mic_available(True)
         loop = asyncio.get_event_loop()
 
         def callback(indata, frames, time_info, status):

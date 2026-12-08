@@ -16,9 +16,16 @@ codex login
 ```
 
 The branch-local `.venv` keeps dependencies out of the original Mark LVIII
-environment. `faster-whisper` is included for the keyless speech fallback; the
-`base` model downloads on first use into ignored `memory/whisper_models/`.
-Whisper runs on CPU using int8. The OS voice speaks answers through macOS `say`.
+environment. On macOS, `./run.sh` opens the local `Thozha 3.0.app` bundle; if
+needed, it builds the small native launcher with Xcode's `clang` and ad-hoc
+signs it using bundle ID `com.vijay.thozha3`. This keeps the TCC identity stable
+across launches. Use `./run.sh --console` only for development; that runs under
+the Python identity and has different macOS permission records. The launcher
+does not bundle Python, so it still needs the repository `.venv`.
+
+`faster-whisper` is included for the keyless speech fallback; the `base` model
+downloads on first use into ignored `memory/whisper_models/`. Whisper runs on
+CPU using int8. The OS voice speaks answers through macOS `say`.
 
 ## Choosing a conversation engine
 
@@ -40,18 +47,19 @@ base-model load was under 1 second; the first model download took longer.
 
 ## Mic, screen, and computer use
 
-The branch app uses an always-listening pipeline while unmuted; push-to-talk is
-off by default. Use F4 or the on-screen mic button to mute, and Escape to stop
-the current response. On macOS, enable Microphone, Accessibility, and Screen
-Recording for the Python/Thozha process as the corresponding feature requests
-them. The app reports denied permissions in its activity log; diagnostics do
-not trigger permission prompts.
+The app uses an always-listening pipeline while unmuted; push-to-talk is off by
+default. Use F4 or the on-screen mic button to mute, and Escape to stop the
+current response. Enable **Microphone**, **Accessibility**, and **Screen & System
+Audio Recording** for **Thozha 3.0** in System Settings → Privacy & Security.
+Screen capture and desktop input stay unavailable until their switches are on
+and the app is restarted. The microphone switch is on in the current user
+settings; live speech still needs verification in the running app. The app's
+TCC diagnostics are read-only and do not reset or bypass permission decisions.
 
-When launched from source, macOS may identify the process as Python 3.12 in
-System Settings → Privacy & Security → Microphone. If the HUD shows
-`MIC UNAVAILABLE`, the application stops audio capture while typed requests
-remain available. An open PortAudio stream is not proof of TCC permission; this
-branch reads Apple's authorization state before labeling the microphone live.
+If macOS asks for an administrator password to modify the privacy list, enter
+it directly in System Settings. Do not enter it into Thozha or a chat. Use
+`Thozha 3.0.app` rather than `--console` for acceptance so the permission
+belongs to the stable app bundle instead of Python 3.12.
 
 Codex CLI `computer_use` is a separate visual action. It captures a fresh
 screenshot and asks the signed-in CLI for a bounded plan; Mark's `screenact`

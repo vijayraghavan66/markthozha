@@ -1421,8 +1421,12 @@ def capture_mac_window(pid: int, window_id: int):
     if _OS != "mac" or not pid or not window_id:
         raise RuntimeError("an exact macOS target window is required")
     from core.platform_support import macos_permissions
-    if macos_permissions()["screen_recording"] is False:
-        raise PermissionError("macOS Screen Recording permission is denied")
+    permission = macos_permissions()["screen_recording"]
+    if permission is not True:
+        message = ("macOS Screen Recording permission is denied"
+                   if permission is False else
+                   "macOS Screen Recording permission could not be verified")
+        raise PermissionError(message)
     import Quartz
     import AppKit
     import io
@@ -2100,11 +2104,13 @@ def capture(monitor: Optional[dict] = None) -> tuple[Any, dict, float]:
         # This is a read-only TCC preflight. Never request permission here:
         # capture can run inside an agent/OCR loop and must not summon a prompt.
         from core.platform_support import macos_permissions
-        if macos_permissions()["screen_recording"] is False:
+        permission = macos_permissions()["screen_recording"]
+        if permission is not True:
+            cause = ("denied" if permission is False else "not verified")
             raise PermissionError(
-                "macOS Screen Recording permission is denied for this app; "
-                "enable it in System Settings > Privacy & Security > Screen "
-                "Recording, then restart the app"
+                f"macOS Screen Recording permission is {cause} for Thozha 3.0; "
+                "enable it in System Settings > Privacy & Security > Screen & "
+                "System Audio Recording, then restart the app"
             )
     import PIL.Image
 

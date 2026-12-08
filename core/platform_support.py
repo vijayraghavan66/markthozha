@@ -152,10 +152,11 @@ def detect() -> Support:
                 "then restart the app."
             )
         elif permissions["accessibility"] is None:
+            support.can_control_input = False
             support.notes.append(
                 "macOS Accessibility permission could not be checked because "
-                "the native preflight API is unavailable; input permission is "
-                "unknown."
+                "the native preflight API is unavailable; input is unavailable "
+                "until permission can be verified."
             )
 
         if permissions["screen_recording"] is False:
@@ -166,23 +167,26 @@ def detect() -> Support:
                 "Recording, then restart the app."
             )
         elif permissions["screen_recording"] is None:
+            support.can_capture_screen = False
             support.notes.append(
                 "macOS Screen Recording permission could not be checked "
-                "because the native preflight API is unavailable; capture "
-                "permission is unknown."
+                "because the native preflight API is unavailable; capture is "
+                "unavailable until permission can be verified."
             )
         if permissions["microphone"] is False:
             support.can_capture_microphone = False
             support.notes.append(
-                "macOS Microphone permission is denied or restricted for the "
-                "Python process running this source checkout. "
+                "macOS Microphone permission is denied or restricted for "
+                "Thozha 3.0. "
                 "Enable it in System Settings > Privacy & Security > Microphone, "
                 "then restart the app."
             )
         elif permissions["microphone"] is None:
+            support.can_capture_microphone = False
             support.notes.append(
-                "macOS Microphone permission could not be checked or has not been "
-                "decided. Check System Settings > Privacy & Security > Microphone."
+                "macOS Microphone permission could not be verified or has not "
+                "been decided. Enable Thozha 3.0 in System Settings > Privacy & "
+                "Security > Microphone, then restart the app."
             )
         return support
 
