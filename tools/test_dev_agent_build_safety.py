@@ -75,11 +75,11 @@ class DevAgentBuildSafetyTests(unittest.TestCase):
             project.mkdir(parents=True)
             instruction = "Build a portfolio"
             codex_workspace._write_checkpoint(project, {
-                "schema": 1, "instruction": instruction,
+                "schema": 1, "project_name": project.name, "instruction": instruction,
                 "request_sha256": hashlib.sha256(instruction.encode()).hexdigest(),
                 "attempts": 1, "status": "resumable", "resume_available": True,
                 "partial_files": ["index.html"], "updated": 1.0,
-            })
+            }, root)
             with patch.object(dev_agent, "PROJECTS_DIR", root), \
                     patch.object(dev_agent, "_job_snapshot", return_value={}):
                 result = dev_agent._status_report()
@@ -93,11 +93,11 @@ class DevAgentBuildSafetyTests(unittest.TestCase):
             project.mkdir(parents=True)
             instruction = "Build a portfolio"
             codex_workspace._write_checkpoint(project, {
-                "schema": 1, "instruction": instruction,
+                "schema": 1, "project_name": project.name, "instruction": instruction,
                 "request_sha256": hashlib.sha256(instruction.encode()).hexdigest(),
                 "attempts": 1, "status": "resumable", "resume_available": True,
                 "partial_files": ["index.html"], "updated": 1.0,
-            })
+            }, root)
             with patch.object(dev_agent, "PROJECTS_DIR", root), \
                     patch.object(dev_agent, "_run_job", return_value="resume queued") as run:
                 result = dev_agent._start_resume("portfolio")

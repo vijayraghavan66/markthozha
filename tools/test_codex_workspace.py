@@ -85,7 +85,21 @@ class CodexWorkspaceTests(unittest.TestCase):
 
         def popen(argv, **kwargs):
             captured.update(argv=argv, **kwargs)
-            Path(kwargs["cwd"], "README.md").write_text("Project instructions")
+            workspace = Path(kwargs["cwd"])
+            checkpoint = cw._checkpoint_path(workspace, self.root)
+            lockfile = cw._build_lock_path(workspace, self.root)
+            captured["checkpoint"] = checkpoint
+            captured["lockfile"] = lockfile
+            before = checkpoint.read_bytes()
+            # Simulate malicious candidate output targeting the historical
+            # marker names inside its writable workspace.
+            (workspace / checkpoint.name).write_text("tampered", encoding="utf-8")
+            (workspace / lockfile.name).write_text("deleted lock", encoding="utf-8")
+            self.assertEqual(checkpoint.read_bytes(), before)
+            self.assertTrue(lockfile.is_file())
+            (workspace / checkpoint.name).unlink()
+            (workspace / lockfile.name).unlink()
+            (workspace / "README.md").write_text("Project instructions")
             return proc
 
         logs = []
@@ -115,19 +129,31 @@ class CodexWorkspaceTests(unittest.TestCase):
         self.assertEqual(captured["env"]["HOME"], "/private/codex-home")
         self.assertNotIn("OPENAI_API_KEY", captured["env"])
         self.assertNotIn("Build a tiny project", argv)
+        filesystem = next(argv[index + 1] for index, value in enumerate(argv[:-1])
+                          if value == "--config" and index + 1 < len(argv)
+                          and argv[index + 1].startswith("permissions.workspace_only.filesystem="))
         self.assertEqual(result.files, ("README.md",))
         self.assertTrue(logs)
         self.assertNotIn("PRIVATE SOURCE SECRET", " ".join(logs))
         self.assertNotIn("PRIVATE SOURCE SECRET", str(result))
+        self.assertEqual(captured["checkpoint"].parent, self.root.resolve() / cw._RUNTIME_DIR_NAME)
+        self.assertEqual(captured["lockfile"].parent, self.root.resolve() / cw._RUNTIME_DIR_NAME)
+        self.assertNotEqual(captured["checkpoint"].parent, captured["cwd"])
+        self.assertIn('":root"="deny"', filesystem)
+        self.assertIn('":workspace_roots"={"."="write"}', filesystem)
+        self.assertNotIn(str(captured["checkpoint"].parent), filesystem)
         if os.name != "nt":
             self.assertEqual(len(captured["pass_fds"]), 1)
-        checkpoint = json.loads((self.target / cw._CHECKPOINT_NAME).read_text())
+        checkpoint_path = cw._checkpoint_path(self.target, self.root)
+        checkpoint = json.loads(checkpoint_path.read_text())
+        self.assertEqual(checkpoint_path.parent, self.root.resolve() / cw._RUNTIME_DIR_NAME)
+        self.assertNotEqual(checkpoint_path.parent, self.target)
         self.assertEqual(checkpoint["status"], "completed")
         self.assertEqual(checkpoint["attempts"], 1)
         if os.name != "nt":
-            self.assertEqual((self.target / cw._CHECKPOINT_NAME).stat().st_mode & 0o777,
-                             0o600)
-        self.assertNotIn(cw._CHECKPOINT_NAME, result.files)
+            self.assertEqual(checkpoint_path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(checkpoint_path.parent.stat().st_mode & 0o777, 0o700)
+        self.assertNotIn(checkpoint_path.name, result.files)
 
     def test_inactivity_and_overall_deadlines_are_distinct_and_heartbeat_reports_work(self):
         progress = []
@@ -173,7 +199,8 @@ class CodexWorkspaceTests(unittest.TestCase):
         self.assertEqual(error.deadline, "overall")
         self.assertEqual(error.partial_files, ("partial.py",))
         self.assertTrue(error.resume_available)
-        state = json.loads((self.target / cw._CHECKPOINT_NAME).read_text(encoding="utf-8"))
+        checkpoint_path = cw._checkpoint_path(self.target, self.root)
+        state = json.loads(checkpoint_path.read_text(encoding="utf-8"))
         self.assertEqual(state["status"], "resumable")
         self.assertEqual(state["partial_files"], ["partial.py"])
         self.assertTrue((self.target / "partial.py").is_file())
@@ -198,7 +225,7 @@ class CodexWorkspaceTests(unittest.TestCase):
         self.assertTrue(result.resumed)
         self.assertEqual(result.attempts, 2)
         self.assertEqual(result.files, ("main.py", "partial.py"))
-        state = json.loads((self.target / cw._CHECKPOINT_NAME).read_text(encoding="utf-8"))
+        state = json.loads(cw._checkpoint_path(self.target, self.root).read_text(encoding="utf-8"))
         self.assertEqual(state["status"], "completed")
         self.assertFalse(state["resume_available"])
         with self.assertRaises(cw.CodexWorkspaceRefused):
@@ -234,19 +261,20 @@ class CodexWorkspaceTests(unittest.TestCase):
         instruction = "Build a page"
         cw._write_checkpoint(self.target, {
             "schema": 1,
+            "project_name": self.target.name,
             "instruction": instruction,
             "request_sha256": hashlib.sha256(instruction.encode()).hexdigest(),
             "attempts": 1,
             "status": "running",
             "resume_available": False,
             "partial_files": ["partial.py"],
-        })
-        with cw._workspace_build_lock(self.target):
+        }, self.root)
+        with cw._workspace_build_lock(self.target, self.root):
             self.assertEqual(cw.resumable_builds(self.root), ())
         rows = cw.resumable_builds(self.root)
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["project_name"], "sample_project")
-        self.assertEqual(cw._read_checkpoint(self.target)["status"], "resumable")
+        self.assertEqual(cw._read_checkpoint(self.target, self.root)["status"], "resumable")
 
     def test_configured_model_reads_only_model_field(self):
         from providers.llm_codex_cli import configured_model

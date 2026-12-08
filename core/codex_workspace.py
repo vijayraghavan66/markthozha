@@ -31,8 +31,8 @@ MAX_ARTIFACTS = 2_000
 MAX_PROMPT_BYTES = 100_000
 MAX_BUILD_ATTEMPTS = 2
 DEFAULT_INACTIVITY_SECONDS = 240
-_CHECKPOINT_NAME = ".thozha-codex-build.json"
-_BUILD_LOCK_NAME = ".thozha-codex-build.lock"
+_RUNTIME_DIR_NAME = ".thozha-codex-runtime"
+_LEGACY_STATE_NAMES = {".thozha-codex-build.json", ".thozha-codex-build.lock"}
 
 
 class CodexWorkspaceError(RuntimeError):
@@ -81,7 +81,7 @@ def _find_codex() -> str:
 
 
 def _validate_workspace(project_dir: Path, approved: bool,
-                        approved_root: Path | None, *, allow_build_lock: bool = False) -> Path:
+                        approved_root: Path | None) -> Path:
     if not approved:
         raise CodexWorkspaceRefused("This project destination has not been approved.")
     if approved_root is None:
@@ -105,9 +105,7 @@ def _validate_workspace(project_dir: Path, approved: bool,
         if target.is_symlink() or not target.is_dir():
             raise CodexWorkspaceRefused("The project destination is not an ordinary directory.")
         try:
-            entries = list(target.iterdir())
-            allowed = {target / _BUILD_LOCK_NAME} if allow_build_lock else set()
-            if any(entry not in allowed for entry in entries):
+            if next(target.iterdir(), None) is not None:
                 raise CodexWorkspaceRefused("Codex builds require a new or empty project directory.")
         except OSError:
             raise CodexWorkspaceRefused("The project destination could not be inspected.") from None
@@ -115,21 +113,47 @@ def _validate_workspace(project_dir: Path, approved: bool,
         try:
             target.mkdir()
         except FileExistsError:
-            entries = list(target.iterdir()) if target.is_dir() else []
-            allowed = {target / _BUILD_LOCK_NAME} if allow_build_lock else set()
-            if target.is_symlink() or not target.is_dir() or any(entry not in allowed for entry in entries):
+            if target.is_symlink() or not target.is_dir() or next(target.iterdir(), None) is not None:
                 raise CodexWorkspaceRefused("The project destination changed before the build started.") from None
     return target.resolve()
 
 
-def _checkpoint_path(workspace: Path) -> Path:
-    return workspace / _CHECKPOINT_NAME
+def _runtime_dir(approved_root: Path, *, create: bool) -> Path:
+    root = Path(approved_root).expanduser().resolve()
+    runtime = root / _RUNTIME_DIR_NAME
+    if runtime.is_symlink():
+        raise CodexWorkspaceRefused("The Codex runtime-state directory cannot be a symbolic link.")
+    if create:
+        runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
+    elif not runtime.exists():
+        return runtime
+    if not runtime.is_dir() or runtime.resolve().parent != root:
+        raise CodexWorkspaceRefused("The Codex runtime-state directory is not valid.")
+    if os.name != "nt":
+        runtime.chmod(0o700)
+    return runtime
+
+
+def _runtime_key(workspace: Path, approved_root: Path) -> str:
+    root = Path(approved_root).expanduser().resolve()
+    workspace = Path(workspace).expanduser().resolve()
+    if workspace.is_symlink() or workspace.parent != root or not workspace.is_dir():
+        raise CodexWorkspaceRefused("The Codex runtime state must map to one approved project folder.")
+    return hashlib.sha256(workspace.name.encode("utf-8")).hexdigest()[:32]
+
+
+def _checkpoint_path(workspace: Path, approved_root: Path) -> Path:
+    return _runtime_dir(approved_root, create=True) / (_runtime_key(workspace, approved_root) + ".json")
+
+
+def _build_lock_path(workspace: Path, approved_root: Path) -> Path:
+    return _runtime_dir(approved_root, create=True) / (_runtime_key(workspace, approved_root) + ".lock")
 
 
 @contextmanager
-def _workspace_build_lock(workspace: Path):
+def _workspace_build_lock(workspace: Path, approved_root: Path):
     """Hold one process-safe lock for the whole generation/resume attempt."""
-    path = workspace / _BUILD_LOCK_NAME
+    path = _build_lock_path(workspace, approved_root)
     if path.is_symlink():
         raise CodexWorkspaceRefused("The project build lock cannot be a symbolic link.")
     flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
@@ -174,8 +198,8 @@ def _workspace_build_lock(workspace: Path):
         os.close(fd)
 
 
-def _read_checkpoint(workspace: Path) -> dict:
-    path = _checkpoint_path(workspace)
+def _read_checkpoint(workspace: Path, approved_root: Path) -> dict:
+    path = _checkpoint_path(workspace, approved_root)
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 256_000:
         raise CodexWorkspaceRefused("No valid Codex build checkpoint exists in that project.")
     try:
@@ -187,9 +211,9 @@ def _read_checkpoint(workspace: Path) -> dict:
     return data
 
 
-def _write_checkpoint(workspace: Path, state: dict) -> None:
-    """Atomically persist bounded, owner-only state beside the project files."""
-    path = _checkpoint_path(workspace)
+def _write_checkpoint(workspace: Path, state: dict, approved_root: Path) -> None:
+    """Atomically persist bounded, owner-only state outside the CLI workspace."""
+    path = _checkpoint_path(workspace, approved_root)
     if path.is_symlink():
         raise CodexWorkspaceRefused("The Codex build checkpoint cannot be a symbolic link.")
     payload = json.dumps(state, ensure_ascii=False, separators=(",", ":"))
@@ -221,23 +245,35 @@ def resumable_builds(approved_root: Path) -> tuple[dict, ...]:
     root = Path(approved_root).expanduser().resolve()
     rows = []
     try:
-        for workspace in root.iterdir():
-            if workspace.is_symlink() or not workspace.is_dir():
-                continue
-            checkpoint = _checkpoint_path(workspace)
-            if checkpoint.is_symlink() or not checkpoint.is_file():
+        runtime = _runtime_dir(root, create=False)
+        if not runtime.exists():
+            return ()
+        for checkpoint in runtime.glob("*.json"):
+            if checkpoint.is_symlink() or not checkpoint.is_file() or checkpoint.stat().st_size > 256_000:
                 continue
             try:
-                with _workspace_build_lock(workspace):
-                    state = _read_checkpoint(workspace)
+                state = json.loads(checkpoint.read_text(encoding="utf-8"))
+                if not isinstance(state, dict) or state.get("schema") != 1:
+                    continue
+                project_name = state.get("project_name")
+                if (not isinstance(project_name, str) or not project_name
+                        or Path(project_name).name != project_name or project_name.startswith(".")):
+                    continue
+                workspace = root / project_name
+                if workspace.is_symlink() or not workspace.is_dir() or workspace.parent.resolve() != root:
+                    continue
+                if checkpoint != _checkpoint_path(workspace, root):
+                    continue
+                with _workspace_build_lock(workspace, root):
+                    state = _read_checkpoint(workspace, root)
                     attempts = int(state.get("attempts") or 0)
                     if state.get("status") == "running":
                         state.update(status="resumable" if attempts < MAX_BUILD_ATTEMPTS else "failed",
                                      resume_available=attempts < MAX_BUILD_ATTEMPTS,
                                      updated=time.time(),
                                      last_progress="Recovered after the application stopped.")
-                        _write_checkpoint(workspace, state)
-            except CodexWorkspaceError:
+                        _write_checkpoint(workspace, state, root)
+            except (CodexWorkspaceError, OSError, ValueError, TypeError):
                 continue
             if state.get("status") not in ("resumable", "cancelled") or not state.get("resume_available"):
                 continue
@@ -269,7 +305,7 @@ def _validate_resume(project_dir: Path, approved: bool,
     # Refuse a resume if any existing candidate path was replaced with a
     # symbolic link after the interrupted run.
     _artifact_files(workspace, allow_empty=True)
-    state = _read_checkpoint(workspace)
+    state = _read_checkpoint(workspace, root)
     if state.get("status") not in ("resumable", "cancelled", "running") or not state.get("resume_available"):
         raise CodexWorkspaceRefused("This project has no supported resume attempt remaining.")
     attempts = int(state.get("attempts") or 0)
@@ -490,7 +526,7 @@ def _artifact_files(workspace: Path, *, allow_empty: bool = False) -> tuple[str,
             if p.is_symlink():
                 raise CodexWorkspaceError("The workspace contains an unsupported symbolic link.")
             if p.is_file():
-                if p.name in (_CHECKPOINT_NAME, _BUILD_LOCK_NAME) or p.name.startswith(".thozha-build-state-"):
+                if p.name in _LEGACY_STATE_NAMES or p.name.startswith(".thozha-build-state-"):
                     continue
                 found.append(p.relative_to(workspace).as_posix())
                 if len(found) > MAX_ARTIFACTS:
@@ -530,7 +566,7 @@ def build_project(project_dir: Path, instruction: str, *, approved: bool = False
                     "The project request contains credential-like text; remove it before building.")
         workspace = (_validate_resume(Path(project_dir), approved, approved_root)[0] if resume else
                      _validate_workspace(Path(project_dir), approved, approved_root))
-        with _workspace_build_lock(workspace) as lock_fd:
+        with _workspace_build_lock(workspace, Path(approved_root)) as lock_fd:
             return build_project(
                 project_dir, instruction, approved=approved, approved_root=approved_root,
                 model=model, timeout_seconds=timeout_seconds, cancel_event=cancel_event,
@@ -551,12 +587,12 @@ def build_project(project_dir: Path, instruction: str, *, approved: bool = False
         instruction = state["instruction"]
         attempts = int(state["attempts"]) + 1
     else:
-        workspace = _validate_workspace(Path(project_dir), approved, approved_root,
-                                        allow_build_lock=True)
+        workspace = _validate_workspace(Path(project_dir), approved, approved_root)
         instruction = str(instruction or "").strip()
         attempts = 1
         state = {
             "schema": 1,
+            "project_name": workspace.name,
             "instruction": instruction,
             "request_sha256": hashlib.sha256(instruction.encode("utf-8")).hexdigest(),
             "attempts": attempts,
@@ -569,10 +605,10 @@ def build_project(project_dir: Path, instruction: str, *, approved: bool = False
             "partial_files": [],
             "resume_available": False,
         }
-        _write_checkpoint(workspace, state)
+        _write_checkpoint(workspace, state, Path(approved_root))
     cancel_event = cancel_event or threading.Event()
     state.update(status="running", attempts=attempts, updated=time.time(), resume_available=False)
-    _write_checkpoint(workspace, state)
+    _write_checkpoint(workspace, state, Path(approved_root))
     instruction_prefix = (
         ("Continue the approved partial project already in this workspace. Inspect the existing files, "
          "preserve correct work, and finish or repair only what remains. Do not restart from scratch. "
@@ -591,7 +627,7 @@ def build_project(project_dir: Path, instruction: str, *, approved: bool = False
     if len(prompt.encode("utf-8")) > MAX_PROMPT_BYTES:
         state.update(status="failed", updated=time.time(), resume_available=False,
                      last_error="prompt_size_limit")
-        _write_checkpoint(workspace, state)
+        _write_checkpoint(workspace, state, Path(approved_root))
         raise CodexWorkspaceError("The project request exceeds the configured size limit.")
     selected_model = configured_model(model)
     argv = [
@@ -620,7 +656,7 @@ def build_project(project_dir: Path, instruction: str, *, approved: bool = False
         state.update(status="resumable" if attempts < MAX_BUILD_ATTEMPTS else "failed",
                      updated=time.time(), resume_available=attempts < MAX_BUILD_ATTEMPTS,
                      last_error="cli_start_failed")
-        _write_checkpoint(workspace, state)
+        _write_checkpoint(workspace, state, Path(approved_root))
         raise CodexWorkspaceError("Codex CLI could not be started.") from None
     def write_prompt():
         try:
@@ -640,7 +676,7 @@ def build_project(project_dir: Path, instruction: str, *, approved: bool = False
         events.append({"elapsed_seconds": round(time.monotonic() - started, 1),
                        "message": str(message)[:180]})
         del events[:-40]
-        _write_checkpoint(workspace, state)
+        _write_checkpoint(workspace, state, Path(approved_root))
         if progress:
             try:
                 progress(message)
@@ -655,10 +691,10 @@ def build_project(project_dir: Path, instruction: str, *, approved: bool = False
         elapsed = max(0.0, time.monotonic() - started)
         state.update(status="completed", updated=time.time(), elapsed_seconds=round(elapsed, 1),
                      partial_files=list(files), resume_available=False)
-        _write_checkpoint(workspace, state)
+        _write_checkpoint(workspace, state, Path(approved_root))
         return WorkspaceResult(files=files,
                                elapsed_seconds=elapsed, attempts=attempts, resumed=resume,
-                               state_path=str(_checkpoint_path(workspace)))
+                               state_path=str(_checkpoint_path(workspace, Path(approved_root))))
     except (CodexWorkspaceCancelled, CodexWorkspaceTimeout, CodexWorkspaceError) as exc:
         try:
             files = _artifact_files(workspace, allow_empty=True)
@@ -671,10 +707,10 @@ def build_project(project_dir: Path, instruction: str, *, approved: bool = False
         state.update(status=status, updated=time.time(), elapsed_seconds=round(elapsed, 1),
                      partial_files=list(files), resume_available=can_resume,
                      last_error=type(exc).__name__)
-        _write_checkpoint(workspace, state)
+        _write_checkpoint(workspace, state, Path(approved_root))
         try:
             exc.partial_files = files
-            exc.state_path = str(_checkpoint_path(workspace))
+            exc.state_path = str(_checkpoint_path(workspace, Path(approved_root)))
             exc.resume_available = can_resume
             exc.deadline = getattr(exc, "deadline", "process")
         except Exception:
