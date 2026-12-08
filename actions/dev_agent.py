@@ -441,20 +441,26 @@ def _preferred_preview_dir(project_dir: Path) -> Path:
 
 
 def _build_project_with_codex(description: str, project_name: str, timeout: int,
-                              player=None) -> str:
+                              player=None, *, resume: bool = False) -> str:
     """Build a new project directly in an approved, empty Codex workspace."""
-    from core.codex_workspace import build_project
+    from core.codex_workspace import (CodexWorkspaceCancelled, CodexWorkspaceError,
+                                      CodexWorkspaceTimeout, build_project)
 
     name = _codex_project_name(project_name, description)
     project_dir = PROJECTS_DIR / name
-    _update("planning", summary="Codex CLI is preparing a new project workspace.")
-    _log(player, "Codex is preparing a new project in its restricted workspace…")
+    _update("resuming" if resume else "planning",
+            summary=("Codex CLI is resuming the saved project workspace."
+                     if resume else "Codex CLI is preparing a new project workspace."))
+    _log(player, ("Codex is resuming the saved project workspace…" if resume else
+                  "Codex is preparing a new project workspace…"))
 
     def progress(message: str) -> None:
         if message.startswith("Codex is planning"):
             _update("planning")
         elif message.startswith("Codex finished"):
             _update("checking")
+        elif message.startswith("Codex is still working"):
+            _update(progress_message=message)
         else:
             _update("writing")
         _log(player, message)
@@ -464,11 +470,45 @@ def _build_project_with_codex(description: str, project_name: str, timeout: int,
         codex_model = str(get_provider_config("codex_cli").get("model") or "")
     except Exception:
         codex_model = ""
-    result = build_project(
-        project_dir, description, approved=True, approved_root=PROJECTS_DIR,
-        model=codex_model, timeout_seconds=timeout, cancel_event=_JOB_CANCEL_EVENT,
-        progress=progress,
-    )
+    try:
+        result = build_project(
+            project_dir, description, approved=True, approved_root=PROJECTS_DIR,
+            model=codex_model, timeout_seconds=timeout, cancel_event=_JOB_CANCEL_EVENT,
+            progress=progress, resume=resume,
+        )
+    except (CodexWorkspaceCancelled, CodexWorkspaceTimeout, CodexWorkspaceError) as exc:
+        partial_files = tuple(getattr(exc, "partial_files", ()) or ())
+        for rel in partial_files:
+            with _state_lock:
+                if _JOB:
+                    _JOB["files"][rel] = {
+                        "action": "preserved", "state": "partial",
+                        "what": "Intermediate output preserved; not verified",
+                    }
+        resume_available = bool(getattr(exc, "resume_available", False))
+        if isinstance(exc, CodexWorkspaceCancelled) or _JOB_CANCEL_EVENT.is_set():
+            status = "cancelled"
+            summary = (f"Codex was cancelled; {len(partial_files)} partial file(s) were preserved. "
+                       + ("One explicit resume attempt is available." if resume_available else
+                          "No resume attempt remains."))
+        elif isinstance(exc, CodexWorkspaceTimeout):
+            status = "resumable" if resume_available else "failed"
+            deadline = "inactivity" if exc.deadline == "inactivity" else "overall"
+            summary = (f"Codex hit the {deadline} deadline after {exc.elapsed_seconds:.0f}s; "
+                       f"{len(partial_files)} partial file(s) were preserved. "
+                       + ("One explicit resume attempt is available." if resume_available else
+                          "The bounded resume attempt was already used."))
+        else:
+            status = "resumable" if resume_available else "failed"
+            summary = (f"Codex could not complete this run ({type(exc).__name__}); "
+                       f"{len(partial_files)} partial file(s) were preserved. "
+                       + ("One explicit resume attempt is available." if resume_available else
+                          "No resume attempt remains."))
+        _update(status, summary=summary, result=summary,
+                partial_files=list(partial_files), resume_available=resume_available,
+                checkpoint=getattr(exc, "state_path", ""))
+        _log(player, summary)
+        return summary
     with _state_lock:
         if _JOB:
             _JOB["files"] = {
@@ -745,6 +785,17 @@ def _status_report() -> str:
     """What the coding agent is doing, or did — for the assistant to say."""
     j = _job_snapshot()
     if not j:
+        try:
+            from core.codex_workspace import resumable_builds
+            pending = resumable_builds(PROJECTS_DIR)
+        except Exception:
+            pending = ()
+        if pending:
+            rows = "; ".join(
+                f"{row['project_name']} ({row['partial_files']} partial files, "
+                f"attempt {row['attempts']} of 2)" for row in pending[:8])
+            return ("No project build is running. Resumable Codex builds: " + rows
+                    + ". Call dev_agent mode='resume' with project_name matching one of these folders.")
         return ("The coding agent has not worked on a folder in this session. "
                 "Tell the user that, in one sentence.")
     took = (j["finished"] or time.time()) - j["started"]
@@ -1550,6 +1601,8 @@ def _run_job(job, name: str, who: str, speak=None, player=None) -> str:
                 acceptance_status = str(_JOB.get("status") or "")
             if acceptance_status == "cancelled":
                 status = "cancelled"
+            elif acceptance_status in ("resumable", "partial"):
+                status = acceptance_status
             elif not wrote:
                 status = "nothing changed"
             elif (file_failed or "couldn't fully fix" in result or "could not" in result.lower()
@@ -1611,6 +1664,31 @@ def _start_build(description: str, language: str, project_name: str,
     return _run_job(job, name, who, speak, player)
 
 
+def _start_resume(project_name: str, speak=None, player=None) -> str:
+    """Resume one saved Codex workspace attempt after an interruption."""
+    global _job_name
+    raw = str(project_name or "").strip()
+    if not raw:
+        pending = _status_report()
+        return pending if "Resumable Codex builds:" in pending else (
+            "Name the project folder whose Codex build you want to resume.")
+    name = _codex_project_name(raw, raw)
+    try:
+        from core.codex_workspace import resumable_builds
+        pending = resumable_builds(PROJECTS_DIR)
+    except Exception as exc:
+        return f"Resume status is unavailable ({type(exc).__name__})."
+    if not any(row.get("project_name") == name for row in pending):
+        return f"No bounded Codex resume attempt is available for '{name}'."
+    if not _job_lock.acquire(blocking=False):
+        return f"I am still working on '{_job_name}', sir. One job at a time."
+    _job_name = name
+    folder = PROJECTS_DIR / name
+    _new_job(folder, "Codex CLI", f"Resume interrupted build '{name}'", player, kind="build")
+    job = lambda: _build_project_with_codex("", name, 600, player=player, resume=True)
+    return _run_job(job, name, "Codex CLI", speak, player)
+
+
 def dev_agent(
     parameters: dict,
     response=None,
@@ -1625,6 +1703,9 @@ def dev_agent(
     if mode == "profiles":
         from core.project_profiles import describe_profiles
         return describe_profiles()
+    if mode == "resume":
+        return _start_resume(str(p.get("project_name") or folder or ""),
+                             speak=speak, player=player)
     if mode == "status":
         result = _status_report()
         try:
@@ -1668,8 +1749,10 @@ def dev_agent(
         return _start_improve(folder, description, speak=speak, player=player)
     language     = p.get("language", "python").strip()
     project_name = p.get("project_name", "").strip()
-    default_timeout = 600 if _coding_provider().split("@", 1)[0] == "codex_cli" else 30
-    timeout      = int(p.get("timeout", default_timeout))
+    # The execution budget is host policy. Do not let a model-selected timeout
+    # silently truncate a complex project (the prior 120s default did exactly
+    # that); keep one bounded six-minute Codex attempt and one explicit resume.
+    timeout = 600 if _coding_provider().split("@", 1)[0] == "codex_cli" else 30
 
     if not description:
         return "Please describe the project you want me to build, sir."
@@ -1695,7 +1778,11 @@ TOOL = {
         "mode='build' creates a brand-new standalone project, only when no "
         "folder is meant. mode='preview' starts a loopback-only static preview "
         "for a generated folder, and mode='stop_preview' stops it. "
-        "mode='status' reports jobs/previews, and mode='cancel' stops a Codex build. "
+        "mode='status' reports jobs/previews and resumable projects; mode='resume' "
+        "continues one interrupted Codex workspace attempt by project_name; mode='cancel' "
+        "stops a Codex build. Codex gets a 600s overall deadline, 240s without a structured "
+        "progress event, and at most one explicit resume. Individual connection and model-call "
+        "deadlines are internal to Codex CLI and are not separately observable here. "
         "Before calling with improve or build, FIRST say one short sentence that "
         "you are handing it to the coding agent, then call it in the same turn."),
     "parameters": {
@@ -1707,7 +1794,7 @@ TOOL = {
             },
             "mode": {
                 "type": "STRING",
-                "description": "'profiles' lists actual verification coverage; 'improve' changes a folder; 'build' creates a project source draft; 'preview' or 'stop_preview' manages a safe static preview; 'status' reports progress; 'cancel' stops an active Codex build"
+                "description": "'profiles' lists coverage; 'improve' changes a folder; 'build' creates a project; 'resume' continues one interrupted Codex build by project_name; 'preview' or 'stop_preview' manages preview; 'status' reports active and resumable work; 'cancel' stops an active build"
             },
             "folder": {
                 "type": "STRING",
@@ -1721,14 +1808,8 @@ TOOL = {
                 "type": "STRING",
                 "description": "Optional project folder name"
             },
-            "timeout": {
-                "type": "INTEGER",
-                "description": "Build time limit in seconds (default: 600 for Codex CLI, 30 for the existing builder)"
-            }
         },
-        "required": [
-            "description"
-        ]
+        "required": []
     },
     "handler": dev_agent,
 }

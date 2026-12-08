@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+import hashlib
 from pathlib import Path
 from unittest.mock import patch
 
 from actions import dev_agent
+from core import codex_workspace
 
 
 class DevAgentBuildSafetyTests(unittest.TestCase):
@@ -65,6 +67,57 @@ class DevAgentBuildSafetyTests(unittest.TestCase):
                     "Create a project", "python", "sandbox_project", 10)
             self.assertIn("no safe project file paths", result)
             self.assertFalse((Path(temp) / "escape.py").exists())
+
+    def test_status_lists_only_resumable_codex_checkpoints(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "projects"
+            project = root / "portfolio"
+            project.mkdir(parents=True)
+            instruction = "Build a portfolio"
+            codex_workspace._write_checkpoint(project, {
+                "schema": 1, "project_name": project.name, "instruction": instruction,
+                "request_sha256": hashlib.sha256(instruction.encode()).hexdigest(),
+                "attempts": 1, "status": "resumable", "resume_available": True,
+                "partial_files": ["index.html"], "updated": 1.0,
+            }, root)
+            with patch.object(dev_agent, "PROJECTS_DIR", root), \
+                    patch.object(dev_agent, "_job_snapshot", return_value={}):
+                result = dev_agent._status_report()
+            self.assertIn("Resumable Codex builds: portfolio", result)
+            self.assertIn("1 partial files", result)
+
+    def test_resume_mode_reuses_only_a_named_supported_checkpoint(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "projects"
+            project = root / "portfolio"
+            project.mkdir(parents=True)
+            instruction = "Build a portfolio"
+            codex_workspace._write_checkpoint(project, {
+                "schema": 1, "project_name": project.name, "instruction": instruction,
+                "request_sha256": hashlib.sha256(instruction.encode()).hexdigest(),
+                "attempts": 1, "status": "resumable", "resume_available": True,
+                "partial_files": ["index.html"], "updated": 1.0,
+            }, root)
+            with patch.object(dev_agent, "PROJECTS_DIR", root), \
+                    patch.object(dev_agent, "_run_job", return_value="resume queued") as run:
+                result = dev_agent._start_resume("portfolio")
+                self.assertEqual(result, "resume queued")
+                job = run.call_args.args[0]
+                with patch.object(dev_agent, "_build_project_with_codex", return_value="resumed") as build:
+                    self.assertEqual(job(), "resumed")
+                    build.assert_called_once_with("", "portfolio", 600,
+                                                  player=None, resume=True)
+            if dev_agent._job_lock.locked():
+                dev_agent._job_lock.release()
+
+    def test_model_cannot_choose_a_shorter_codex_wall_clock_timeout(self):
+        with patch.object(dev_agent, "_coding_provider", return_value="codex_cli"), \
+                patch.object(dev_agent, "_start_build", return_value="started") as start:
+            result = dev_agent.dev_agent({"mode": "build", "description": "Build a portfolio",
+                                          "timeout": 120})
+        self.assertEqual(result, "started")
+        self.assertEqual(start.call_args.args[3], 600)
+        self.assertNotIn("timeout", dev_agent.TOOL["parameters"]["properties"])
 
 
 if __name__ == "__main__":
