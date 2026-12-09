@@ -2,7 +2,8 @@
 
 Updated: 2026-12-09 (Asia/Kolkata). The learning increment is based on
 `d9fe55cf83e78e6cb2a9055b28e576a7bb84a512`; the latest integration checkpoint
-is `6ccd4bf` (initial Teach Mode/skill-store increment: `eb38602`).
+is `4f7fb9d` (importer and Learning Center implementation: `6ccd4bf`; initial
+Teach Mode/skill-store increment: `eb38602`).
 The integration checkout uses `markthozha` for Vijay's repository; `origin`
 continues to point at upstream Mark and is not a publishing destination.
 
