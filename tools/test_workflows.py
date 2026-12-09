@@ -60,6 +60,39 @@ class WorkflowStoreTests(unittest.TestCase):
         result = self.store.run(row["id"], lambda *_: "status=done")
         self.assertTrue(result["verified"])
 
+    def test_execution_learning_records_typed_outcomes_and_suggests_review_only(self):
+        row = self.store.create_draft("Coding setup", "Start coding setup", steps())
+        self.store.review(row["id"], True)
+        self.store.run(row["id"], lambda *_: "status=failed error=private value")
+        saved = self.store.get(row["id"])
+        history = saved["run_history"]
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["version"], 1)
+        self.assertEqual(history[0]["outcome"], "failed")
+        self.assertEqual(history[0]["failure_category"], "failed")
+        self.assertEqual(history[0]["steps"], [
+            {"step": 1, "tool": "open_app", "status": "failed"}])
+        self.assertNotIn("private value", str(history))
+        self.assertNotIn("parameters", str(history))
+        insights = self.store.learning_insights(row["id"])
+        self.assertEqual(len(insights), 1)
+        self.assertIn("failed or requested approval", insights[0])
+        self.assertIn("No change was made automatically", insights[0])
+
+    def test_restoring_a_version_creates_a_new_disabled_revision(self):
+        row = self.store.create_draft("Coding setup", "Start coding setup", steps()[:1])
+        self.store.review(row["id"], True)
+        changed = self.store.update_draft(row["id"], name="Work setup", steps=steps())
+        self.assertEqual(changed["version"], 2)
+        restored = self.store.restore_version(row["id"], 1)
+        self.assertEqual(restored["version"], 3)
+        self.assertEqual(restored["name"], "Coding setup")
+        self.assertEqual(restored["actions"], steps()[:1])
+        self.assertFalse(restored["enabled"])
+        self.assertIsNone(restored["approval_manifest"])
+        with self.assertRaisesRegex(WorkflowError, "not been approved"):
+            self.store.run(row["id"], lambda *_: self.fail("restored draft executed"))
+
     def test_proposal_skill_can_be_reviewed_but_never_executed(self):
         row = self.store.create_skill_draft(
             "Research repositories deeply", "Research this repository", "research", [],

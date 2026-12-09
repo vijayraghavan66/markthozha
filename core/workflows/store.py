@@ -24,8 +24,22 @@ from core.tasks.store import read_json, write_json
 MAX_WORKFLOWS = 100
 MAX_STEPS = 12
 MAX_REVISIONS = 20
+MAX_RUN_HISTORY = 100
 MAX_TEXT = 120
 MAX_INSTRUCTIONS = 4000
+INSTRUCTION_KINDS = frozenset({
+    "personal_preference", "behavioral_guideline", "project_instruction",
+})
+_SECRET_LITERALS = (
+    re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b"),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"(?i)\b(password|passwd|passcode|secret|api[ _-]?key|access[ _-]?token|"
+               r"refresh[ _-]?token|auth[ _-]?token|token|otp|verification[ _-]?code)"
+               r"\b\s*(?:=|:|\bis\b)\s*(?:\"[^\"]*\"|'[^']*'|[^\s,;]+)"),
+    re.compile(r"(?:^|\s)(?:/Users/[^\s]+|/home/[^\s]+|[A-Za-z]:\\[^\s]+)"),
+)
 SkillType: TypeAlias = Literal[
     "instructional", "deterministic_local", "multi_step_workflow", "research",
     "development", "native_desktop", "agent_based",
@@ -107,7 +121,14 @@ def _clean_text(value: Any, name: str, maximum: int, *, required: bool = False) 
         raise WorkflowError(f"{name} is too long or contains control characters")
     if required and not text:
         raise WorkflowError(f"{name} is required")
+    if name in {"skill name", "skill trigger", "skill instructions"} and any(
+            pattern.search(text) for pattern in _SECRET_LITERALS):
+        raise WorkflowError("skill text cannot contain credentials or literal private paths")
     return text
+
+
+def _clean_instruction_text(value: Any) -> str:
+    return _clean_text(value, "skill instructions", MAX_INSTRUCTIONS)
 
 
 def _normalize_provenance(value: Any = None) -> dict:
@@ -160,6 +181,7 @@ def _approval_manifest(row: dict) -> dict:
         "id": row.get("id"), "name": row.get("name"), "trigger": row.get("trigger"),
         "normalized_trigger": row.get("normalized_trigger"),
         "skill_type": row.get("skill_type"), "instructions": row.get("instructions", ""),
+        "instruction_kind": row.get("instruction_kind", ""),
         "actions": row.get("actions", []), "platforms": row.get("platforms", []),
         "required_capabilities": row.get("required_capabilities", []),
         "provenance": row.get("provenance", {}), "version": row.get("version", 1),
@@ -198,6 +220,9 @@ class WorkflowStore:
             # manifest binding on first read/save without being re-enabled.
             row.setdefault("skill_type", "deterministic_local")
             row.setdefault("instructions", "")
+            row.setdefault("instruction_kind", "")
+            history = row.get("run_history", [])
+            row["run_history"] = history[-MAX_RUN_HISTORY:] if isinstance(history, list) else []
             row.setdefault("provenance", {
                 "origin": "legacy_reviewed" if row.get("enabled") else "user_authored",
                 "source": "legacy_workflow_store",
@@ -233,6 +258,39 @@ class WorkflowStore:
             return [copy.deepcopy(row) for row in rows
                     if include_disabled or row.get("enabled")]
 
+    def reviewed_instructions(self, *, max_items: int = 12,
+                              max_chars: int = 2400) -> list[dict]:
+        """Return only owner-reviewed, user-authored guidance for prompt use."""
+        limit = max(0, min(int(max_items), 20))
+        char_limit = max(0, min(int(max_chars), 6000))
+        out, used = [], 0
+        with self._lock:
+            for row in self._load()["workflows"]:
+                provenance = row.get("provenance")
+                provenance = provenance if isinstance(provenance, dict) else {}
+                manifest = row.get("approval_manifest")
+                if (row.get("skill_type") != "instructional"
+                        or row.get("state") != "reviewed"
+                        or provenance.get("origin") not in {
+                            "user_authored", "conversation"}
+                        or not isinstance(manifest, dict)):
+                    continue
+                if manifest.get("digest") != _manifest_digest(row):
+                    continue
+                try:
+                    instruction = _clean_instruction_text(row.get("instructions") or "")
+                except WorkflowError:
+                    continue
+                kind = row.get("instruction_kind")
+                if not instruction or kind not in INSTRUCTION_KINDS:
+                    continue
+                cost = len(instruction) + len(str(row.get("name") or ""))
+                if len(out) >= limit or used + cost > char_limit:
+                    break
+                out.append({"name": row["name"], "kind": kind, "instruction": instruction})
+                used += cost
+        return out
+
     def get(self, workflow_id: str) -> dict | None:
         with self._lock:
             row = self._find(self._load(), workflow_id)
@@ -251,6 +309,7 @@ class WorkflowStore:
     def create_skill_draft(self, name: str, trigger: str, skill_type: str,
                            steps: Any = None, provenance: Any = None, *,
                            instructions: str = "",
+                           instruction_kind: str = "",
                            required_capabilities: Any = None) -> dict:
         """Create a reviewed-skill record without granting capabilities.
 
@@ -265,7 +324,13 @@ class WorkflowStore:
         if kind not in SKILL_TYPES:
             raise WorkflowError("skill type is not in the registered taxonomy")
         source = _normalize_provenance(provenance)
-        instructions = _clean_text(instructions, "skill instructions", MAX_INSTRUCTIONS)
+        instructions = _clean_instruction_text(instructions)
+        instruction_kind = str(instruction_kind or "").strip().lower()
+        if kind == "instructional":
+            if instruction_kind not in INSTRUCTION_KINDS:
+                raise WorkflowError("instructional skills need a registered instruction kind")
+        elif instruction_kind:
+            raise WorkflowError("instruction kind applies only to instructional skills")
         if kind in EXECUTABLE_SKILL_TYPES:
             clean_steps = validate_steps(steps)
             if instructions:
@@ -290,6 +355,7 @@ class WorkflowStore:
                 "id": "wf_" + secrets.token_hex(6), "name": name,
                 "trigger": trigger, "normalized_trigger": norm,
                 "skill_type": kind, "instructions": instructions,
+                "instruction_kind": instruction_kind,
                 "provenance": source,
                 "actions": clean_steps, "state": "draft", "enabled": False,
                 "platforms": [platform.system()],
@@ -307,6 +373,7 @@ class WorkflowStore:
         return {"version": row.get("version", 1), "name": row["name"],
                 "trigger": row["trigger"], "skill_type": row.get("skill_type", "deterministic_local"),
                 "instructions": row.get("instructions", ""),
+                "instruction_kind": row.get("instruction_kind", ""),
                 "actions": copy.deepcopy(row["actions"]),
                 "platforms": copy.deepcopy(row.get("platforms", [])),
                 "required_capabilities": copy.deepcopy(row.get("required_capabilities", [])),
@@ -317,6 +384,8 @@ class WorkflowStore:
                      trigger: str | None = None, steps: Any = None,
                      skill_type: str | None = None, provenance: Any = None,
                      instructions: str | None = None,
+                     instruction_kind: str | None = None,
+                     platforms: list[str] | None = None,
                      required_capabilities: Any = None) -> dict:
         with self._lock:
             data = self._load()
@@ -336,9 +405,24 @@ class WorkflowStore:
             if kind not in SKILL_TYPES:
                 raise WorkflowError("skill type is not in the registered taxonomy")
             source = _normalize_provenance(provenance if provenance is not None else row.get("provenance"))
-            instruction_text = _clean_text(instructions if instructions is not None else
-                                            row.get("instructions", ""),
-                                            "skill instructions", MAX_INSTRUCTIONS)
+            instruction_text = _clean_instruction_text(
+                instructions if instructions is not None else row.get("instructions", ""))
+            instruction_kind_value = str(
+                instruction_kind if instruction_kind is not None
+                else row.get("instruction_kind", "") or "").strip().lower()
+            if kind == "instructional":
+                if instruction_kind_value not in INSTRUCTION_KINDS:
+                    raise WorkflowError("instructional skills need a registered instruction kind")
+            elif instruction_kind_value:
+                raise WorkflowError("instruction kind applies only to instructional skills")
+            target_platforms = row.get("platforms", [platform.system()])
+            if platforms is not None:
+                if (not isinstance(platforms, list) or not platforms
+                        or any(value not in {"Darwin", "Windows", "Linux"} for value in platforms)):
+                    raise WorkflowError("platform list is invalid")
+                target_platforms = sorted(set(platforms))
+            if platform.system() not in target_platforms:
+                raise WorkflowError("the restored skill version does not support this platform")
             raw_steps = steps if steps is not None else row.get("actions")
             if kind in EXECUTABLE_SKILL_TYPES:
                 clean_steps = validate_steps(raw_steps)
@@ -353,10 +437,12 @@ class WorkflowStore:
             capabilities = _validate_declared_capabilities(
                 required_capabilities, _capabilities_for_steps(clean_steps))
             new_fields = (updated_name, updated_trigger, clean_steps, kind,
-                          instruction_text, source, capabilities)
+                          instruction_text, instruction_kind_value, source,
+                          target_platforms, capabilities)
             old_fields = (row["name"], row["trigger"], row["actions"],
                           row.get("skill_type", "deterministic_local"),
-                          row.get("instructions", ""), row.get("provenance", {}),
+                          row.get("instructions", ""), row.get("instruction_kind", ""),
+                          row.get("provenance", {}), row.get("platforms", []),
                           row.get("required_capabilities", []))
             if new_fields == old_fields:
                 return copy.deepcopy(row)
@@ -368,7 +454,9 @@ class WorkflowStore:
             row["actions"] = clean_steps
             row["skill_type"] = kind
             row["instructions"] = instruction_text
+            row["instruction_kind"] = instruction_kind_value
             row["provenance"] = source
+            row["platforms"] = target_platforms
             row["approval_manifest"] = None
             row["version"] = int(row.get("version", 1)) + 1
             row["updated"] = self._clock()
@@ -377,6 +465,65 @@ class WorkflowStore:
             row["versions"] = row["versions"][-MAX_REVISIONS:]
             self._save(data)
             return copy.deepcopy(row)
+
+    def restore_version(self, workflow_id: str, version: int) -> dict:
+        """Restore a prior reviewed snapshot as a new, disabled draft revision."""
+        try:
+            version_number = int(version)
+        except (TypeError, ValueError):
+            raise WorkflowError("version must be a whole number")
+        with self._lock:
+            data = self._load()
+            row = self._find(data, workflow_id)
+            if row is None:
+                raise WorkflowError("no skill has that id")
+            snapshot = next((item for item in row.get("versions", [])
+                             if int(item.get("version", -1)) == version_number), None)
+            if snapshot is None:
+                raise WorkflowError("that version is not in the saved history")
+            return self.update_draft(
+                workflow_id, name=snapshot.get("name"), trigger=snapshot.get("trigger"),
+                steps=copy.deepcopy(snapshot.get("actions")),
+                skill_type=snapshot.get("skill_type", "deterministic_local"),
+                provenance=copy.deepcopy(snapshot.get("provenance", {})),
+                instructions=snapshot.get("instructions", ""),
+                instruction_kind=snapshot.get("instruction_kind", ""),
+                platforms=list(snapshot.get("platforms") or [platform.system()]),
+                required_capabilities=list(snapshot.get("required_capabilities") or []),
+            )
+
+    def learning_insights(self, workflow_id: str) -> list[str]:
+        """Summarize recurring outcomes without retaining provider text or args."""
+        row = self.get(workflow_id)
+        if row is None:
+            return []
+        history = [item for item in row.get("run_history", [])
+                   if item.get("version") == row.get("version")]
+        if not history:
+            return []
+        totals: dict[tuple[int, str], dict[str, int]] = {}
+        for run in history:
+            for step in run.get("steps", []):
+                key = (int(step.get("step", 0)), str(step.get("tool", "unknown")))
+                counts = totals.setdefault(key, {"runs": 0, "failed": 0, "unverified": 0})
+                counts["runs"] += 1
+                if step.get("status") in {"failed", "ask"}:
+                    counts["failed"] += 1
+                elif step.get("status") != "done":
+                    counts["unverified"] += 1
+        insights = []
+        for (step_number, tool), counts in sorted(totals.items()):
+            if counts["failed"]:
+                insights.append(
+                    f"Review step {step_number} ({tool}): it failed or requested approval in "
+                    f"{counts['failed']} of {counts['runs']} runs of version {row['version']}. "
+                    "No change was made automatically.")
+            elif counts["unverified"]:
+                insights.append(
+                    f"Review step {step_number} ({tool}): {counts['unverified']} of "
+                    f"{counts['runs']} runs were not independently verified. "
+                    "No change was made automatically.")
+        return insights[:MAX_STEPS]
 
     def review(self, workflow_id: str, approved: bool) -> dict:
         with self._lock:
@@ -456,6 +603,9 @@ class WorkflowStore:
         results = []
         verified = False
         dispatched = False
+        run_started = self._clock()
+        monotonic_started = time.monotonic()
+        failure_category = ""
         try:
             for index, step in enumerate(clean_steps, 1):
                 result = dispatcher(step["tool"], copy.deepcopy(step["parameters"]))
@@ -466,11 +616,26 @@ class WorkflowStore:
                 results.append({"step": index, "tool": step["tool"], "status": status,
                                 "result": result_text})
                 if status in ("failed", "ask") or result_text.startswith("FAILED:"):
+                    failure_category = status if status in ("failed", "ask") else "failed"
                     break
             dispatched = (len(results) == len(clean_steps)
                           and all(item["status"] not in ("failed", "ask") for item in results))
             verified = dispatched and all(item["status"] == "done" for item in results)
+            if dispatched and not verified:
+                failure_category = "unverified"
+        except Exception as exc:
+            failure_category = type(exc).__name__[:80]
+            raise
         finally:
+            outcome = ("verified" if verified else "dispatched_unverified" if dispatched
+                       else "failed")
+            history_entry = {
+                "version": int(row.get("version", 1)), "started": run_started,
+                "duration_ms": max(0, int((time.monotonic() - monotonic_started) * 1000)),
+                "outcome": outcome, "failure_category": failure_category,
+                "steps": [{"step": int(item["step"]), "tool": str(item["tool"]),
+                           "status": str(item["status"])} for item in results],
+            }
             with self._lock:
                 self._running.discard(workflow_id)
                 data = self._load()
@@ -481,6 +646,10 @@ class WorkflowStore:
                     current["last_result"] = ("verified" if verified else
                                                "dispatched; result unverified" if dispatched else
                                                "stopped after a failed step")
+                    history = current.get("run_history", [])
+                    if not isinstance(history, list):
+                        history = []
+                    current["run_history"] = (history + [history_entry])[-MAX_RUN_HISTORY:]
                     self._save(data)
         return {"id": workflow_id, "name": row["name"],
                 "completed": verified, "dispatched": dispatched, "verified": verified,

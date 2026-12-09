@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -50,6 +51,12 @@ check("failed input is not marked as delivered", len(events) == count)
 
 position = [10, 10]
 
+
+@contextmanager
+def fake_owner_lease(**_kwargs):
+    """Keep this fully mocked click out of the real desktop lease."""
+    yield lambda: None
+
 def fake_move(x, y, duration=0):
     position[:] = [int(x), int(y)]
 
@@ -64,7 +71,8 @@ with patch.object(screenact, "available", return_value=(True, "")), \
      patch("core.screenview.ensure_per_monitor_dpi", return_value=None), \
      patch.object(screenact, "pyautogui", SimpleNamespace(
          moveTo=fake_move, click=lambda **_kw: None)), \
-     patch.object(screenact, "_mouse_position", side_effect=lambda: tuple(position)):
+     patch.object(screenact, "_mouse_position", side_effect=lambda: tuple(position)), \
+     patch("core.native_desktop.owner_lease", side_effect=fake_owner_lease):
     dispatched = []
     act = screenact.click(Point(300, 180, "element", "Save"), observer=dispatched.append)
 check("screenact emits only the actual movement and click dispatch",

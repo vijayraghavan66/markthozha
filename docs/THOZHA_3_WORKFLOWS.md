@@ -13,7 +13,7 @@ last result.
 2. The `learned_workflows` action creates a disabled draft. Teach Mode can call
    `WorkflowStore.create_skill_draft(...)` with the `native_desktop` kind and
    `user_demonstration` provenance after turning observations into typed steps.
-3. Open Setup → Reviewed Workflows and inspect the exact steps and provenance.
+3. Open Setup → Learning Center and inspect the exact steps and provenance.
 4. Approve the draft in the UI. The approval digest binds its identity, trigger,
    kind, instructions, typed steps, platform, derived capabilities, provenance,
    and version. Any later edit creates a new disabled version.
@@ -38,12 +38,18 @@ the in-process run lock is shared across all workflow-store instances.
 The action list is capped at 12 steps and the store at 100 workflows. Exact
 trigger collisions are refused. Runs stop at the first failed or confirmation
 result. `started` and `unverified` tool responses are never reported as
-verified completion. Current OS capability failures are reported by the native
+verified completion. Bounded local run history records the skill version,
+duration, typed step names, status categories, and a short failure category; it
+does not retain tool results or arguments. The Learning Center can surface a
+review suggestion after a failed or unverified step, but never edits a skill
+automatically. Restoring a version creates a new disabled revision that must
+be reviewed again. Current OS capability failures are reported by the native
 action rather than bypassed by the workflow.
 
 `tools/test_workflows.py` covers typed-action validation, draft approval,
 approval-manifest binding and tamper detection, proposal-only skill types,
-provenance, version re-review, legacy migration, concurrent duplicate runs,
-and result truthfulness. `tools/test_workflow_pipeline_fast_path.py` verifies an exact
-trigger runs without a language-model request. Native approval and real desktop
-execution still require an unlocked Mac.
+provenance, version re-review and restore, bounded execution learning,
+legacy migration, concurrent duplicate runs, and result truthfulness.
+`tools/test_workflow_pipeline_fast_path.py` verifies an exact trigger runs
+without a language-model request. Native approval and real desktop execution
+still require an unlocked Mac.

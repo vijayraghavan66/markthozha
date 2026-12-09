@@ -146,6 +146,7 @@ class MainWindow(QMainWindow):
     _quiz_sig       = pyqtSignal(str, object, object)  # (topic, questions, grader)
     _quiz_hide_sig  = pyqtSignal()
     _review_sig     = pyqtSignal(str, str, object, object)  # document review payload
+    _learning_sig   = pyqtSignal()         # Learning Center requested from a worker
     _pointer_sig    = pyqtSignal(object)     # dispatched pointer events -> passive overlay
     _region_preview_sig = pyqtSignal(object, object)  # worker result -> local preview on Qt thread
 
@@ -466,6 +467,7 @@ class MainWindow(QMainWindow):
         self._quiz_sig.connect(self._show_quiz)
         self._quiz_hide_sig.connect(self._hide_quiz)
         self._review_sig.connect(self._show_review)
+        self._learning_sig.connect(self._open_learning_center)
         self._cam_stop = threading.Event()
         self._ghost_cursor = GhostCursorOverlay(self)
         self._ghost_cursor.mapping_failed.connect(self._on_pointer_mapping_failed)
@@ -1789,7 +1791,7 @@ class MainWindow(QMainWindow):
         _btn("🎧  AUDIO DEVICES", self._open_audio_devices)
         _btn("🧠  MEMORY", self._open_memory_panel)
         _btn("▤  CONVERSATION HISTORY", self._open_history)
-        _btn("⌘  REVIEWED WORKFLOWS", self._open_workflows)
+        _btn("🧠  LEARNING CENTER", self._open_learning_center)
         _btn("🧩  PLUGINS", self._open_plugin_manager)
         _btn("⚙  PLUGIN SETTINGS", self._open_plugin_settings)
         _btn("🔒  UNLOCK PIN", self._set_unlock_pin)
@@ -3391,11 +3393,15 @@ class MainWindow(QMainWindow):
         self._history_panel = panel
 
     def _open_workflows(self):
+        return self._open_learning_center()
+
+    def _open_learning_center(self):
         from gui.workflow_panel import WorkflowPanel
         panel = WorkflowPanel(parent=self.centralWidget())
         self._centre_overlay(panel)
         panel.finished.connect(panel.deleteLater)
         panel.show()
+        self._learning_center_panel = panel
         self._workflow_panel = panel
 
     # ── Irreversible-action confirmation ─────────────────────────────────────

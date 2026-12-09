@@ -299,6 +299,10 @@ class JarvisUI:
         """Thread-safe: draw the coding agent's live progress in the panel."""
         self._win._codejob_sig.emit(dict(job))
 
+    def show_learning_center(self) -> None:
+        """Thread-safe: open the owner-visible Teach Mode and skill manager."""
+        self._win._learning_sig.emit()
+
     def show_quiz(self, topic: str, questions, grade=None) -> None:
         """Thread-safe: put an interactive quiz on the board.
 

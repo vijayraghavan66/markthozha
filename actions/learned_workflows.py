@@ -52,15 +52,19 @@ def learned_workflows(parameters: dict, player=None) -> str:
             if not callable(dispatch):
                 return "The desktop action dispatcher is not available in this session."
             result = store.run(workflow_id, dispatch)
-            done = sum(bool(item["ok"]) for item in result["results"])
+            results = list(result.get("results") or [])
+            verified_steps = sum(item.get("status") == "done" for item in results)
+            attempted_steps = len(results)
             count = len(row.get("actions", []))
             if result["verified"]:
-                return f"Workflow {row['name']} completed and each step reported verified: {done}/{count}."
+                return (f"Workflow {row['name']} completed and each step reported verified: "
+                        f"{verified_steps}/{count}.")
             if result["dispatched"]:
-                return (f"Workflow {row['name']} dispatched {done}/{count} steps, but the results "
+                return (f"Workflow {row['name']} dispatched {attempted_steps}/{count} steps, but the results "
                         "are unverified. Check the activity log before relying on the outcome.")
             return (f"Workflow {row['name']} stopped after a failed step: "
-                    f"{done}/{count} steps were dispatched. Check the activity log.")
+                    f"{verified_steps}/{count} steps reported verified before failure. "
+                    "Check the activity log.")
         return "Choose list, create, update, disable, or run. Approval and deletion are available in the Workflows panel."
     except WorkflowError as exc:
         return f"Workflow request refused: {exc}"
