@@ -7,7 +7,7 @@ from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSpinBox, QTextEdit,
-    QVBoxLayout, QWidget,
+    QVBoxLayout, QWidget, QFileDialog, QInputDialog,
 )
 
 from gui.style import hud_font, px_font
@@ -17,6 +17,7 @@ from core.teach_mode import (
     TeachModeError, TargetApplication, discover_teachable_apps, get_teach_session,
     proposed_observed_steps,
 )
+from core.skill_import import SkillImportError, import_skill, read_skill_file
 from core.workflows import (
     EXECUTABLE_SKILL_TYPES, INSTRUCTION_KINDS, SKILL_TYPES, WorkflowError, WorkflowStore,
 )
@@ -56,6 +57,9 @@ class WorkflowPanel(QDialog):
         saved.setFont(hud_font(10))
         saved.setStyleSheet(f"color:{C.PRI};")
         outer.addWidget(saved)
+        import_skill_button = QPushButton("IMPORT REVIEWABLE SKILL.MD")
+        import_skill_button.clicked.connect(self._import_instructional_skill)
+        outer.addWidget(import_skill_button)
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
         self._scroll.setStyleSheet(f"QScrollArea {{ border:1px solid {C.BORDER}; background:{C.PANEL}; }}")
@@ -75,6 +79,14 @@ class WorkflowPanel(QDialog):
         self._teach_timer.timeout.connect(self._refresh_teach_state)
         self.refresh()
         self._refresh_teach_state()
+
+    def _message(self, icon, title: str, text: str, *,
+                 buttons=QMessageBox.StandardButton.Ok, default=None):
+        box = QMessageBox(icon, str(title), str(text), buttons, self)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        if default is not None:
+            box.setDefaultButton(default)
+        return box.exec()
 
     def _build_teach_controls(self, outer):
         section = QWidget()
@@ -133,10 +145,12 @@ class WorkflowPanel(QDialog):
         body.addWidget(self._authorize)
 
         self._teach_status = QLabel("OBSERVATION OFF")
+        self._teach_status.setTextFormat(Qt.TextFormat.PlainText)
         self._teach_status.setFont(hud_font(9))
         self._teach_status.setStyleSheet(f"color:{C.TEXT_MED}; border:0; background:transparent;")
         body.addWidget(self._teach_status)
         self._event_summary = QLabel("No events recorded.")
+        self._event_summary.setTextFormat(Qt.TextFormat.PlainText)
         self._event_summary.setWordWrap(True)
         self._event_summary.setFont(hud_font(7))
         self._event_summary.setStyleSheet(f"color:{C.TEXT_MED}; border:0; background:transparent;")
@@ -192,7 +206,7 @@ class WorkflowPanel(QDialog):
                                 owner_authorized=self._authorize.isChecked(),
                                 duration_seconds=self._duration.value())
         except TeachModeError as exc:
-            QMessageBox.warning(self, "Teach Mode did not start", str(exc))
+            self._message(QMessageBox.Icon.Warning, "Teach Mode did not start", str(exc))
             return
         self._review_ready = False
         self._pending_events = []
@@ -258,10 +272,10 @@ class WorkflowPanel(QDialog):
                 {"origin": "user_demonstration", "source": "local_accessibility_observation"},
             )
         except (ValueError, WorkflowError) as exc:
-            QMessageBox.warning(self, "Skill draft not saved", str(exc))
+            self._message(QMessageBox.Icon.Warning, "Skill draft not saved", str(exc))
             return
-        QMessageBox.information(
-            self, "Draft saved",
+        self._message(
+            QMessageBox.Icon.Information, "Draft saved",
             f"{row['name']} was saved as disabled version {row['version']}. "
             "Review its typed steps below and approve it before execution."
         )
@@ -281,6 +295,43 @@ class WorkflowPanel(QDialog):
         self._save_teach.setEnabled(False)
         self._discard_teach.setEnabled(False)
         self._start_teach.setEnabled(bool(self._apps_by_id))
+
+    def _import_instructional_skill(self):
+        answer = self._message(
+            QMessageBox.Icon.Question, "Import instructional skill",
+            "This reads one local SKILL.md file as untrusted text. It will not fetch a URL, "
+            "verify source metadata online, run code, grant tools, or enter the assistant prompt. "
+            "Do not import employer, confidential, or credential-containing content. Continue?",
+            buttons=
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            default=QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Choose SKILL.md", "", "Skill instructions (SKILL.md)")
+        if not path:
+            return
+        fields = []
+        for title, label in (("Source URL", "Pinned HTTPS source URL"),
+                             ("Pinned revision", "Hex commit hash (7–64 digits)"),
+                             ("License", "License identifier (for example, Apache-2.0)")):
+            value, accepted = QInputDialog.getText(self, title, label)
+            if not accepted:
+                return
+            fields.append(value.strip())
+        try:
+            parsed = read_skill_file(path, source=fields[0], revision=fields[1],
+                                     license_id=fields[2])
+            row = import_skill(self._store, parsed)
+        except (SkillImportError, WorkflowError) as exc:
+            self._message(QMessageBox.Icon.Warning, "Skill not imported", str(exc))
+            return
+        self._message(
+            QMessageBox.Icon.Information, "Imported as disabled draft",
+            f"{row['name']} was imported for review with pinned source/license metadata. "
+            "Imported text stays out of the prompt and cannot execute. Review it, then use "
+            "COPY AS OWNER GUIDANCE if you want to create a separate local draft.")
+        self.refresh()
 
     def _clear(self):
         while self._rows.count():
@@ -317,12 +368,16 @@ class WorkflowPanel(QDialog):
             state = "REVIEWED GUIDANCE · NO EXECUTOR"
         else:
             state = "DRAFT · DISABLED"
-        head = QLabel(f"{row['name']}  ·  {skill_type}  ·  {state}  ·  v{row['version']}")
+        head = QLabel()
+        head.setTextFormat(Qt.TextFormat.PlainText)
+        head.setText(f"{row['name']}  ·  {skill_type}  ·  {state}  ·  v{row['version']}")
         head.setWordWrap(True)
         head.setFont(hud_font(10))
-        head.setStyleSheet(f"color:{C.ACC if row.get('enabled') else C.WARN}; border:0; background:transparent;")
+        head.setStyleSheet(f"color:{C.ACC if row.get('enabled') else C.ACC2}; border:0; background:transparent;")
         layout.addWidget(head)
-        trigger = QLabel(f"Reference phrase: {row['trigger']}")
+        trigger = QLabel()
+        trigger.setTextFormat(Qt.TextFormat.PlainText)
+        trigger.setText(f"Reference phrase: {row['trigger']}")
         trigger.setWordWrap(True)
         trigger.setFont(hud_font(8))
         trigger.setStyleSheet(f"color:{C.TEXT}; border:0; background:transparent;")
@@ -346,7 +401,9 @@ class WorkflowPanel(QDialog):
                 + (f" · {run['failure_category']}" if run.get("failure_category") else ""))
         for index, step in enumerate(row.get("actions", []), 1):
             action_lines.append(f"{index}. {step['tool']}  {json.dumps(step['parameters'], ensure_ascii=False)}")
-        detail = QLabel("\n".join(action_lines))
+        detail = QLabel()
+        detail.setTextFormat(Qt.TextFormat.PlainText)
+        detail.setText("\n".join(action_lines))
         detail.setWordWrap(True)
         detail.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         detail.setFont(hud_font(7))
@@ -399,9 +456,16 @@ class WorkflowPanel(QDialog):
         elif row.get("state") != "deleted":
             approve = QPushButton("APPROVE EXACT STEPS")
             if skill_type == "instructional":
-                approve.setText("APPROVE GUIDANCE")
+                approve.setText("REVIEW IMPORT" if (row.get("provenance") or {}).get("origin") == "imported"
+                                else "APPROVE GUIDANCE")
             approve.clicked.connect(lambda _=False, item=row: self._approve(item))
             buttons.addWidget(approve)
+        if (row.get("skill_type") == "instructional"
+                and (row.get("provenance") or {}).get("origin") == "imported"):
+            copy_guidance = QPushButton("COPY AS OWNER GUIDANCE")
+            copy_guidance.clicked.connect(lambda _=False, item=row:
+                                          self._copy_imported_guidance(item))
+            buttons.addWidget(copy_guidance)
         buttons.addWidget(edit_toggle)
         remove = QPushButton("DELETE")
         remove.clicked.connect(lambda _=False, wid=row["id"], name=row["name"]: self._delete(wid, name))
@@ -434,7 +498,14 @@ class WorkflowPanel(QDialog):
         self._rows.addWidget(card)
 
     def _approve(self, row: dict):
-        if row.get("skill_type") == "instructional":
+        provenance = row.get("provenance") or {}
+        if row.get("skill_type") == "instructional" and provenance.get("origin") == "imported":
+            question = (f"Record that you reviewed imported '{row['name']}'?\n\n"
+                        f"Source: {provenance.get('source')}\n"
+                        f"Revision: {provenance.get('revision')} · License: {provenance.get('license')}\n\n"
+                        "This remains out of prompts and cannot execute. To use its text as guidance, "
+                        "create a separate owner-authored copy and review that draft.")
+        elif row.get("skill_type") == "instructional":
             question = (f"Approve the owner-authored guidance for '{row['name']}'?\n\n"
                         f"[{row.get('instruction_kind')}] {row.get('instructions')}\n\n"
                         "This informs relevant conversations; it cannot run tools or grant permissions.")
@@ -448,39 +519,70 @@ class WorkflowPanel(QDialog):
                 for i, step in enumerate(row.get("actions", []), 1))
             question = (f"Enable '{row['name']}' when the exact phrase '{row['trigger']}' is used?\n\n"
                         f"The workflow will run these exact actions:\n{actions}")
-        answer = QMessageBox.question(self, "Approve workflow", question,
-                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                      QMessageBox.StandardButton.No)
+        answer = self._message(
+            QMessageBox.Icon.Question, "Review skill", question,
+            buttons=QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            default=QMessageBox.StandardButton.No)
         if answer == QMessageBox.StandardButton.Yes:
             self._store.review(row["id"], True)
             self.refresh()
+
+    def _copy_imported_guidance(self, row: dict):
+        answer = self._message(
+            QMessageBox.Icon.Question, "Create owner-authored draft",
+            f"Create a separate local guidance draft from '{row['name']}'?\n\n"
+            "The imported copy stays inert. This new draft has no tools, stays disabled, "
+            "and must be reviewed again before it can inform conversations.",
+            buttons=QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            default=QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            copy = self._store.create_skill_draft(
+                name=f"{row['name'][:110]} (local)",
+                trigger=f"Owner guidance {row['id']}",
+                skill_type="instructional", steps=[],
+                provenance={"origin": "user_authored", "source": f"import_copy_{row['id']}"},
+                instructions=row.get("instructions", ""),
+                instruction_kind=row.get("instruction_kind") or "behavioral_guideline",
+                required_capabilities=[],
+            )
+        except WorkflowError as exc:
+            self._message(QMessageBox.Icon.Warning, "Draft not created", str(exc))
+            return
+        self._message(
+            QMessageBox.Icon.Information, "Owner-authored draft created",
+            f"{copy['name']} is disabled version {copy['version']}. Review it separately before use.")
+        self.refresh()
 
     def _disable(self, workflow_id: str):
         self._store.review(workflow_id, False)
         self.refresh()
 
     def _restore_version(self, workflow_id: str, version: int):
-        answer = QMessageBox.question(
-            self, "Restore version",
+        answer = self._message(
+            QMessageBox.Icon.Question, "Restore version",
             f"Restore version {version} as a new disabled draft? It must be reviewed again before use.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No)
+            buttons=QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            default=QMessageBox.StandardButton.No)
         if answer != QMessageBox.StandardButton.Yes:
             return
         try:
             row = self._store.restore_version(workflow_id, version)
         except WorkflowError as exc:
-            QMessageBox.warning(self, "Version not restored", str(exc))
+            self._message(QMessageBox.Icon.Warning, "Version not restored", str(exc))
             return
-        QMessageBox.information(
-            self, "Restored as draft",
+        self._message(
+            QMessageBox.Icon.Information, "Restored as draft",
             f"Version {version} was restored as disabled version {row['version']}. Review it before use.")
         self.refresh()
 
     def _delete(self, workflow_id: str, name: str):
-        answer = QMessageBox.question(self, "Delete workflow", f"Delete '{name}' and its version history?",
-                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                      QMessageBox.StandardButton.No)
+        answer = self._message(
+            QMessageBox.Icon.Question, "Delete skill",
+            f"Delete '{name}' and its version history?",
+            buttons=QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            default=QMessageBox.StandardButton.No)
         if answer == QMessageBox.StandardButton.Yes:
             self._store.delete(workflow_id)
             self.refresh()
@@ -493,7 +595,7 @@ class WorkflowPanel(QDialog):
                                      skill_type=skill_type, instruction_kind=instruction_kind,
                                      instructions=instructions, steps=actions)
         except (ValueError, WorkflowError) as exc:
-            QMessageBox.warning(self, "Workflow not saved", str(exc))
+            self._message(QMessageBox.Icon.Warning, "Skill not saved", str(exc))
             return
         self.refresh()
 

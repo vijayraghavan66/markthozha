@@ -8,11 +8,18 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from actions import learned_instructions, teach_mode
+from core.action_loader import discover_actions
 from core.teach_mode import get_teach_session
 from core.workflows import WorkflowStore
 
 
 class LearningActionTests(unittest.TestCase):
+    def test_learning_tools_are_discovered_by_the_live_action_registry(self):
+        actions_dir = Path(__file__).resolve().parents[1] / "actions"
+        registry = discover_actions(actions_dir, logger=lambda _line: None)
+        self.assertTrue(registry.has("teach_mode"))
+        self.assertTrue(registry.has("learned_instructions"))
+
     def test_explicit_instruction_becomes_a_disabled_review_draft(self):
         with tempfile.TemporaryDirectory() as directory:
             store = WorkflowStore(Path(directory) / "skills.json")

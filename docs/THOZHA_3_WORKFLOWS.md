@@ -46,6 +46,20 @@ automatically. Restoring a version creates a new disabled revision that must
 be reviewed again. Current OS capability failures are reported by the native
 action rather than bypassed by the workflow.
 
+## Imported instructional skills
+
+The first importer supports only a local, owner-selected `SKILL.md` using a
+restricted `name`/`description` YAML frontmatter subset. Thozha reads at most
+64 KiB, does not fetch source URLs or execute scripts, and requires a pinned
+HTTPS source URL, hexadecimal revision, and license identifier. Unsupported
+frontmatter, code blocks, active HTML, credential/path content, or requests for
+unauthorized capabilities are refused. The imported item is a disabled,
+non-executable artifact and stays out of model prompts. After inspecting its
+source, revision, license, and content, the owner can create a separate local
+guidance draft; that copy still needs its own review. This importer does not
+support OpenJarvis TOML pipelines, network resolvers, arbitrary scripts, or
+automatic dependency installation.
+
 `tools/test_workflows.py` covers typed-action validation, draft approval,
 approval-manifest binding and tamper detection, proposal-only skill types,
 provenance, version re-review and restore, bounded execution learning,
