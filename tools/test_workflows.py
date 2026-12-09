@@ -43,6 +43,102 @@ class WorkflowStoreTests(unittest.TestCase):
             self.store.create_draft("unsafe", "do unsafe thing", [
                 {"tool": "open_app", "parameters": {"app_name": "Calculator", "shell": True}}])
 
+    def test_taught_skill_stores_provenance_and_derived_capabilities(self):
+        row = self.store.create_skill_draft(
+            "Start my coding setup", "Start my coding setup", "native_desktop", steps(),
+            {"origin": "user_demonstration", "source": "local_accessibility_observation"})
+        self.assertEqual(row["skill_type"], "native_desktop")
+        self.assertEqual(row["provenance"]["origin"], "user_demonstration")
+        self.assertEqual(row["required_capabilities"],
+                         ["application_launch", "window_management"])
+        self.assertFalse(row["enabled"])
+        self.assertIsNone(row["approval_manifest"])
+
+        approved = self.store.review(row["id"], True)
+        self.assertTrue(approved["enabled"])
+        self.assertEqual(len(approved["approval_manifest"]["digest"]), 64)
+        result = self.store.run(row["id"], lambda *_: "status=done")
+        self.assertTrue(result["verified"])
+
+    def test_proposal_skill_can_be_reviewed_but_never_executed(self):
+        row = self.store.create_skill_draft(
+            "Research repositories deeply", "Research this repository", "research", [],
+            {"origin": "conversation", "source": "owner_instruction"},
+            instructions="Inspect relevant source files and cite their paths.")
+        self.assertEqual(row["required_capabilities"], [])
+        self.assertFalse(row["enabled"])
+        reviewed = self.store.review(row["id"], True)
+        self.assertEqual(reviewed["state"], "reviewed")
+        self.assertFalse(reviewed["enabled"])
+        self.assertIsNone(self.store.match("Research this repository"))
+        with self.assertRaisesRegex(WorkflowError, "not been approved"):
+            self.store.run(row["id"], lambda *_: self.fail("proposal dispatched"))
+
+    def test_unknown_or_inconsistent_capabilities_are_rejected(self):
+        with self.assertRaisesRegex(WorkflowError, "not registered"):
+            self.store.create_skill_draft(
+                "unsafe capability", "unsafe capability", "native_desktop", steps(),
+                required_capabilities=["shell_execution"])
+        with self.assertRaisesRegex(WorkflowError, "exactly match"):
+            self.store.create_skill_draft(
+                "incomplete capability", "incomplete capability", "native_desktop", steps(),
+                required_capabilities=["application_launch"])
+
+    def test_imported_skill_requires_source_version_and_license(self):
+        with self.assertRaisesRegex(WorkflowError, "pinned revision, and license"):
+            self.store.create_skill_draft(
+                "Imported launcher", "launch imported", "native_desktop", steps(),
+                {"origin": "imported", "source": "https://example.invalid/skill"})
+        with self.assertRaisesRegex(WorkflowError, "without credentials or query"):
+            self.store.create_skill_draft(
+                "Imported launcher", "launch imported", "native_desktop", steps(),
+                {"origin": "imported", "source": "https://example.invalid/skill?token=secret",
+                 "revision": "abc123", "license": "MIT"})
+        with self.assertRaisesRegex(WorkflowError, "non-sensitive identifier"):
+            self.store.create_skill_draft(
+                "Observed launcher", "launch observed", "native_desktop", steps(),
+                {"origin": "user_demonstration", "source": "/Users/person/private/project"})
+
+    def test_approval_binds_platform_caps_provenance_type_and_version(self):
+        changes = {
+            "platforms": ["DifferentOS"],
+            "required_capabilities": ["application_launch"],
+            "provenance": {"origin": "user_authored", "source": "changed"},
+            "skill_type": "multi_step_workflow",
+            "version": 9,
+            "trigger": "a different phrase",
+        }
+        for field, value in changes.items():
+            with self.subTest(field=field):
+                row = self.store.create_skill_draft(
+                    "Reviewed skill", f"Reviewed {field}", "native_desktop", steps(),
+                    {"origin": "user_demonstration", "source": "accessibility"})
+                self.store.review(row["id"], True)
+                data = self.store._load()
+                stored = self.store._find(data, row["id"])
+                stored[field] = value
+                self.store._save(data)
+                dispatched = []
+                with self.assertRaises(WorkflowError):
+                    self.store.run(row["id"], lambda *args: dispatched.append(args))
+                self.assertEqual(dispatched, [])
+
+    def test_old_enabled_workflow_record_migrates_without_losing_execution(self):
+        row = self.store.create_draft("Legacy setup", "Run legacy setup", steps()[:1])
+        self.store.review(row["id"], True)
+        data = self.store._load()
+        stored = self.store._find(data, row["id"])
+        for key in ("skill_type", "instructions", "provenance", "approval_manifest"):
+            stored.pop(key, None)
+        self.store._save(data)
+
+        migrated = self.store.get(row["id"])
+        self.assertEqual(migrated["skill_type"], "deterministic_local")
+        self.assertEqual(migrated["provenance"]["origin"], "legacy_reviewed")
+        self.assertTrue(migrated["enabled"])
+        result = self.store.run(row["id"], lambda *_: "status=done")
+        self.assertTrue(result["verified"])
+
     def test_changed_workflow_increments_version_and_requires_review_again(self):
         row = self.store.create_draft("Coding setup", "Start coding setup", steps())
         self.store.review(row["id"], True)
