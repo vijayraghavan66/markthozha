@@ -1,8 +1,8 @@
 # Thozha 3.0 feature and acceptance matrix
 
 Updated: 2026-12-09 (Asia/Kolkata). The learning increment is based on
-`d9fe55cf83e78e6cb2a9055b28e576a7bb84a512` and published on the integration
-branch as `eb38602`.
+`d9fe55cf83e78e6cb2a9055b28e576a7bb84a512`; the latest integration checkpoint
+is `6ccd4bf` (initial Teach Mode/skill-store increment: `eb38602`).
 The integration checkout uses `markthozha` for Vijay's repository; `origin`
 continues to point at upstream Mark and is not a publishing destination.
 
