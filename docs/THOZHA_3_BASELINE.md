@@ -33,6 +33,9 @@
   as the default. No Ollama provider is selected.
 - The Codex CLI provider now has a non-inference sign-in probe; it discards raw
   CLI output so account details are not sent to the provider panel or logs.
+- On 2026-12-11, the real sign-in probe succeeded and one bounded provider
+  request returned `READY` with no tool calls. The probe made no inference; the
+  single response was a harmless integration check and exposed no credentials.
 - The `computer_control` tool now has an optional `computer_use` path driven by
   screenshot input to the signed-in Codex CLI, with Mark's `screenact` as the
   only input dispatcher. A separate `openai_computer_use` Responses API path
@@ -83,12 +86,13 @@ Android and Jarvis Link components also still need physical acceptance.
 
 The personal Thozha 3.0 implementation remains in its separate `thozha-3.0`
 branch and `vijayraghavan66/markthozha` repository. It descends directly from
-the Mark baseline above; its current checkpoint is `220680a` and its merge base
-with Mark `main` is `87ae1c6`. Its latest combined automated run passed 469
-tests with one platform-specific skip. That does not establish live voice or
-native desktop acceptance: the current Calculator/ghost-cursor attempt was not
-visually observed after the computer-use UI timed out. The original Thozha
-monorepo was not modified by this checkpoint.
+the Mark baseline above; its latest implementation checkpoint is `220680a`,
+with subsequent documentation-only audit commits on the same branch. Its merge
+base with Mark `main` is `87ae1c6`. The combined automated run passed 469 tests
+with one platform-specific skip; a focused provider/delegation/recovery/handoff
+run passed 50 tests. These results do not establish live voice or native desktop
+acceptance: CUA lists the current app as running but times out when binding its
+window. The original Thozha monorepo was not modified by this checkpoint.
 
 ## Architecture rule
 
