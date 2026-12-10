@@ -3,10 +3,20 @@
 ## Verified Mark baseline
 
 - Upstream: `FatihMakes/Mark-LVIII`.
-- Baseline was read from the user's working Mark LVIII installation.
+- The clean upstream baseline was checked out at the exact commit below in a
+  separate detached worktree; the user's original Mark LVIII worktree was left
+  untouched.
 - Clean upstream commit: `87ae1c6c50acbbee19020fe646b0f04512a70635`; it still
   matches `FatihMakes/Mark-LVIII` `main` on 2026-12-07.
 - License: CC BY-NC 4.0. This branch is personal and non-commercial.
+- On 2026-12-10, `python -m providers._tests` passed **99/99** in both the clean
+  upstream worktree and the user's modified Mark worktree. These are local,
+  mocked provider/voice-pipeline checks and need no API key. They do not rerun
+  README's reported live Gemini 89-request tool-selection evaluation; that
+  claim remains upstream-reported evidence rather than a new live result.
+- The user's original Mark worktree contains uncommitted local changes, so it is
+  not interchangeable with the clean upstream baseline. Its changes remain
+  uncommitted and were not copied back into Mark or pushed from that checkout.
 - Core path: `main.py` owns the asyncio Gemini Live session; `core/action_loader.py`
   registers native actions; `core/plugin_loader.py` manages plugins;
   `core/tasks/` owns durable background tasks and tool-calling; `providers/registry.py`
@@ -69,6 +79,15 @@ the newer `codex/web-*` branches, and `sahaa/autonomous-workspace` were
 enumerated and reviewed from a separate temporary checkout. No Thozha source
 was copied because root ownership/license boundaries remain unclear; the
 Android and Jarvis Link components also still need physical acceptance.
+
+The personal Thozha 3.0 implementation remains in its separate `thozha-3.0`
+branch and `vijayraghavan66/markthozha` repository. It descends directly from
+the Mark baseline above; its current checkpoint is `220680a` and its merge base
+with Mark `main` is `87ae1c6`. Its latest combined automated run passed 469
+tests with one platform-specific skip. That does not establish live voice or
+native desktop acceptance: the current Calculator/ghost-cursor attempt was not
+visually observed after the computer-use UI timed out. The original Thozha
+monorepo was not modified by this checkpoint.
 
 ## Architecture rule
 
