@@ -35,14 +35,16 @@ The process acquires a per-user `Thozha 3.0` lock before creating its window.
 It refuses a second Thozha 3.0 process but uses no lock shared with the
 separate Mark LVIII installation.
 
-## Microphone access
+## macOS privacy access
 
-The current launcher executes Python 3.12 from `.venv`, so macOS may associate
-Microphone access with that Python identity rather than the `.app` bundle. If
-the app reports denied access, inspect **System Settings → Privacy & Security
-→ Microphone** for the Python process identity and restart Thozha after making
-any permission change. This project does not modify TCC state or reset
-permissions.
+On 2026-12-10, a TCC log attributed a microphone request from the Python child
+to responsible app `com.vijay.thozha3` and reported it allowed. That evidence is
+specific to microphone access; it does not establish Accessibility or Screen
+Recording status. If Thozha reports one of those unavailable, check the
+corresponding **System Settings → Privacy & Security** entry for the signed
+Thozha 3.0 app. Launch with `./run.sh` so the stable bundle remains responsible;
+`--console` is a development path. This project does not modify TCC state or
+reset permissions.
 
 ## Existing credentials and Codex
 
