@@ -57,24 +57,28 @@ class PointerLandingTests(unittest.TestCase):
                 patch.object(screenact, "pyautogui", self._fake_mouse(lambda: (30, 40))):
             self.assertEqual(screenact._mouse_position(), (30, 40))
 
-    def test_ax_press_emits_ghost_only_after_native_success_without_mouse_input(self):
+    def test_ax_press_animates_overlay_from_pointer_without_moving_system_cursor(self):
         target = Element(4, "button", "2", "", 364, 640, 48, 48)
         events = []
         with patch.object(screenact, "_OS", "mac"), \
                 patch("core.native_desktop.owner_lease", side_effect=self._owner_lease), \
                 patch.object(screenact, "available", return_value=(True, "")), \
+                patch.object(screenact, "_permitted", return_value=(True, "")), \
                 patch("core.screenview.perform_mac_accessibility_action",
                       return_value=(True, "AXPress dispatched")) as native, \
-                patch.object(screenact, "_mouse_position", side_effect=AssertionError("must not read/move pointer")), \
+                patch.object(screenact, "_mouse_position", return_value=(100, 200)), \
                 patch.object(screenact, "pyautogui", SimpleNamespace(
                     moveTo=lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("pointer move")),
                     click=lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("pointer click")))):
             act = screenact.accessibility_click(target, pid=123, observer=events.append)
-        self.assertTrue(act.ok)
+        self.assertTrue(act.ok, str(act))
         native.assert_called_once_with(123, target, "AXPress")
         self.assertEqual((act.point[0], act.point[1]), (388, 664))
-        self.assertEqual([event["phase"] for event in events], ["move", "click"])
-        self.assertTrue(all(event["delivered"] for event in events))
+        self.assertEqual([event["phase"] for event in events], ["click"])
+        self.assertEqual((events[0]["x"], events[0]["y"]), (388, 664))
+        self.assertEqual((events[0]["from_x"], events[0]["from_y"]), (100, 200))
+        self.assertEqual(events[0]["label"], target.label)
+        self.assertTrue(events[0]["delivered"])
 
     def test_failed_ax_press_emits_no_ghost_event(self):
         target = Element(4, "button", "2", "", 364, 640, 48, 48)
