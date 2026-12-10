@@ -165,6 +165,27 @@ class TransferConsentTests(unittest.TestCase):
         pending.assert_not_called()
         run.assert_called_once()
 
+    def test_open_calculator_phrase_uses_local_ax_without_pointer_consent(self):
+        player = SimpleNamespace(on_interrupt=lambda: None,
+                                 run_tool=lambda *_args: "status=done action=open_app verified=true")
+        with patch.object(nd.sys, "platform", "darwin"), \
+                patch("core.screenview._OS", "mac"), \
+                patch("core.confirm.pending_title", return_value="") as pending, \
+                patch("core.confirm.request", side_effect=AssertionError("local AX is not external")), \
+                patch("actions.computer_control._wait_for_explicit_target_foreground", return_value=42), \
+                patch("core.codex_computer_use.run_codex_cli_computer_use",
+                      return_value="Calculator verified 27 × 13 = 351.") as run:
+            result = computer_control({
+                "action": "computer_use",
+                "text": "Open Calculator and calculate 27 * 13",
+            }, player=player)
+        self.assertIn("351", result)
+        pending.assert_not_called()
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0], "Open Calculator and calculate 27 * 13")
+        self.assertEqual(run.call_args.kwargs["target_app"], "Calculator")
+        self.assertEqual(run.call_args.kwargs["target_pid"], 42)
+
     def test_screen_debug_waits_for_explicit_approval_before_capture(self):
         from actions.code_helper import code_helper
         request = {}

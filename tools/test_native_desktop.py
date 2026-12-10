@@ -62,6 +62,14 @@ class CalculatorTests(unittest.TestCase):
     def test_parser_never_extracts_actions_from_longer_tasks(self):
         self.assertIsNone(calc.parse_product("Calculate 27 × 13 and paste it"))
 
+    def test_parser_accepts_explicit_open_calculator_task_and_infers_target(self):
+        text = "Open Calculator and calculate 27 * 13"
+        product = calc.parse_product(text)
+        self.assertEqual((product.left, product.right, product.result), ("27", "13", "351"))
+        inferred = calc.parse_calculator_task(text)
+        self.assertEqual((inferred.left, inferred.right), ("27", "13"))
+        self.assertIsNone(calc.parse_calculator_task("Calculate 27 * 13"))
+
 
 class DesktopTests(unittest.TestCase):
     def test_stale_frame_does_not_dispatch_and_clears_overlay(self):

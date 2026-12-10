@@ -15,6 +15,7 @@ from core.computer_use_openai import ScreenFrame
 from core.codex_computer_use import (
     ACTION_SCHEMA, MAX_STEPS, CodexCLIComputerUse, _accessibility_context,
     _calculator_ax_value, _calculator_postcondition_value, _invoke_codex,
+    _planner_prompt,
     action_schema,
 )
 from core.screenview import Element, View
@@ -42,6 +43,16 @@ class CodexCLIComputerUseTests(unittest.TestCase):
         self.assertIn('"text":"351"', context)
         self.assertIn('"name":"Equals"', context)
         self.assertNotIn("secret-value", context)
+
+    def test_empty_accessibility_snapshot_does_not_instruct_user_to_enable_pointer_fallback(self):
+        view = View(source="ax", degraded=False, app="Calculator", pid=123, elements=[])
+        context = _accessibility_context(view)
+        self.assertIn("No interactable Accessibility controls", context)
+        prompt = _planner_prompt("Open Calculator and calculate 27 * 13", [], context,
+                                pointer_fallback_enabled=False)
+        self.assertIn("no action was dispatched", prompt)
+        self.assertIn("Do not misdiagnose this as a missing macOS permission", prompt)
+        self.assertNotIn("enable Physical Pointer Fallback", prompt)
 
     def test_calculator_display_postcondition_extracts_exact_numeric_value(self):
         self.assertEqual(

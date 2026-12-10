@@ -2,7 +2,12 @@
 
 The [native desktop interface](THOZHA_3_NATIVE_DESKTOP.md) provides local typed
 operations. Explicit Calculator multiplication uses that local AX path first;
-it does not run Codex or send screenshots.
+it does not run Codex or send screenshots. This includes natural requests such
+as “Open Calculator and calculate 27 * 13”: when Calculator is named and the
+whole request is a bounded multiplication, the dispatcher infers that exact
+target if `target_app` was omitted, opens Calculator, and uses its verified AX
+workflow. It must not ask for screen sharing or Physical Pointer Fallback for
+this supported calculation.
 
 ## Codex CLI path (no API key)
 
@@ -30,6 +35,12 @@ in Controls. Coordinates are relative to the attached screenshot's upper-left
 corner; Mark maps them through that capture's monitor origin and measured
 image-pixel scale. The capture is selected from the foreground window's monitor
 rather than assuming the primary display.
+
+If an Accessibility snapshot exposes no controls and pointer fallback is off,
+the planner is instructed to stop and report that no action was dispatched. It
+must not misdiagnose the empty snapshot as a macOS permission failure or tell
+the owner to change Controls settings. A supported native route, such as the
+Calculator fast path above, should run before screenshot planning.
 
 Before dispatching a screenshot-coordinate action, Mark rechecks the foreground
 window, its accessibility digest when available, and a coarse fingerprint of

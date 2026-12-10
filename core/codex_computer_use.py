@@ -105,10 +105,10 @@ def _find_codex_cli():
 def _accessibility_context(view) -> str:
     """Serialize only live, interactable accessibility targets, never field values."""
     if view is None:
-        return "Unavailable. Use screenshot coordinates cautiously."
+        return "Unavailable; do not invent Accessibility targets."
     if view.source not in ("ax", "uia", "atspi") or view.degraded:
         reason = str(view.reason or "the accessibility tree was unavailable")[:240]
-        return f"Unavailable ({reason}). Use screenshot coordinates cautiously."
+        return f"Unavailable ({reason}); do not invent Accessibility targets."
     targets = []
     for element in view.elements:
         if element.protected:
@@ -138,7 +138,7 @@ def _accessibility_context(view) -> str:
                     "read_only": True,
                 })
     if not targets:
-        return "No interactable controls were exposed. Use screenshot coordinates cautiously."
+        return "No interactable Accessibility controls were exposed in this snapshot."
     return json.dumps({"app": view.app, "window_title": view.title,
                        "controls": targets[:120]}, ensure_ascii=False,
                       separators=(",", ":"))
@@ -164,8 +164,10 @@ def _planner_prompt(task: str, history: list[str], accessibility: str = "", *,
         + ("If no accessible control is exposed, screenshot-coordinate pointer actions are enabled. "
            if pointer_fallback_enabled else
            "Screenshot-coordinate pointer actions are disabled; do not output click/move/drag/scroll "
-           "coordinates. Use an accessible keyboard route if available, otherwise stop and tell the "
-           "user to enable Physical Pointer Fallback in Controls.")
+           "coordinates. Use an available Accessibility action. If no safe Accessibility target or "
+           "other authorized route exists, stop and state that no action was dispatched because "
+           "the target exposed no usable controls. Do not misdiagnose this as a missing macOS "
+           "permission or ask the user to change Controls settings.")
         + " "
         "Screenshot coordinates start at the top-left of the attached image, not at the desktop origin; "
         "the native dispatcher applies the captured monitor origin and pixel scale. Do not add offsets. "

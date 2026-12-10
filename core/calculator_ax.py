@@ -22,13 +22,43 @@ class Product:
         return str(int(self.left) * int(self.right))
 
 
-def parse_product(goal: str) -> Product | None:
-    match = re.fullmatch(
-        r"(?:calculate\s+|compute\s+|what is\s+)?(0|[1-9]\d{0,3})\s*"
-        r"(?:×|\*|x|times|multiplied\s+by)\s*(0|[1-9]\d{0,3})[?.!]?",
-        goal.strip(), re.ASCII | re.IGNORECASE,
+_PRODUCT_EXPRESSION = (
+    r"(0|[1-9]\d{0,3})\s*(?:×|\*|x|times|multiplied\s+by)\s*"
+    r"(0|[1-9]\d{0,3})[?.!]?"
+)
+
+
+def _plain_product(goal: str) -> Product | None:
+    text = str(goal or "").strip()
+    # Keep a full-string match: a longer task such as “calculate and paste it”
+    # must not be collapsed into an arithmetic request.
+    pattern = re.compile(
+        r"(?:calculate\s+|compute\s+|what is\s+)?"
+        + _PRODUCT_EXPRESSION + r"$",
+        re.ASCII | re.IGNORECASE,
     )
+    match = pattern.fullmatch(text)
     return Product(*match.groups()) if match else None
+
+
+def parse_calculator_task(goal: str) -> Product | None:
+    """Parse bounded arithmetic only when the request explicitly names Calculator."""
+    text = str(goal or "").strip()
+    prefixes = (
+        r"(?:please\s+)?(?:open|launch|start)\s+(?:the\s+)?calculator(?:\s+app)?\s*(?:,?\s*(?:and\s*)?)",
+        r"(?:please\s+)?(?:in|using)\s+(?:the\s+)?calculator(?:\s+app)?\s*,?\s*",
+        r"(?:please\s+)?calculator\s+(?:and\s+)?",
+    )
+    for prefix in prefixes:
+        match = re.match(prefix, text, re.ASCII | re.IGNORECASE)
+        if match:
+            return _plain_product(text[match.end():])
+    return None
+
+
+def parse_product(goal: str) -> Product | None:
+    """Parse a bare calculation or an explicit Calculator task phrase."""
+    return _plain_product(goal) or parse_calculator_task(goal)
 
 
 def _read_display(view: screenview.View) -> str:

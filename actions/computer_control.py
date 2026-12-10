@@ -701,7 +701,7 @@ def _computer_control_dispatch(
       random_data   — generate fake form data
       user_data     — pull real data from memory
     """
-    params = parameters or {}
+    params = dict(parameters or {})
     action = params.get("action", "").lower().strip()
 
     if not action:
@@ -724,14 +724,24 @@ def _computer_control_dispatch(
         local_calculator = False
         if action == "computer_use":
             target_name = str(params.get("target_app") or params.get("app_name") or "").strip().casefold()
-            if target_name == "calculator":
-                try:
-                    from core.calculator_ax import parse_product
-                    from core.screenview import _OS as _screen_os
-                    local_calculator = _screen_os == "mac" and parse_product(
-                        params.get("text") or params.get("description") or "") is not None
-                except Exception:
-                    local_calculator = False
+            try:
+                from core.calculator_ax import parse_calculator_task, parse_product
+                from core.screenview import _OS as _screen_os
+                goal = str(params.get("text") or params.get("description")
+                           or params.get("task") or "")
+                local_calculator = (
+                    _screen_os == "mac"
+                    and ((target_name == "calculator" and parse_product(goal) is not None)
+                         or (not target_name and parse_calculator_task(goal) is not None))
+                )
+                if local_calculator and not target_name:
+                    # The request itself explicitly names Calculator, so keep
+                    # the deterministic AX path even when the model omitted
+                    # target_app from its function arguments.
+                    params["target_app"] = "Calculator"
+                    params["text"] = goal
+            except Exception:
+                local_calculator = False
         if (action in {"computer_use", "openai_computer_use", "screen_find", "screen_click"}
                 and not _approved_external_transfer and not local_calculator):
             from core import confirm
