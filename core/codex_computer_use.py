@@ -598,7 +598,8 @@ class CodexCLIComputerUse:
         self.max_total_seconds = max(self.timeout, min(600.0, float(max_total_seconds)))
 
     def run(self, goal: str, *, player=None, cancel_event=None,
-            target_app: str = "", target_pid: int = 0, owner_check=None) -> str:
+            target_app: str = "", target_pid: int = 0, owner_check=None,
+            transfer_check=None) -> str:
         task = str(goal or "").strip()
         try:
             task_bytes = len(task.encode("utf-8"))
@@ -647,6 +648,9 @@ class CodexCLIComputerUse:
 
             for _step in range(self.max_steps):
                 self._check(cancel_event, started, owner_check)
+                if callable(transfer_check) and not transfer_check():
+                    raise ComputerUseError(
+                        "The session screenshot-sharing permission expired or was revoked; no new image was sent.")
                 planned_view = observe_fn(budget_s=1.2, allow_ocr=False)
                 if target_app and target_pid and planned_view is not None \
                         and planned_view.pid != target_pid:
@@ -729,6 +733,10 @@ class CodexCLIComputerUse:
                     output_path.unlink(missing_ok=True)
                 except Exception as exc:
                     raise ComputerUseError(f"The screenshot could not be staged ({type(exc).__name__}).") from None
+
+                if callable(transfer_check) and not transfer_check():
+                    raise ComputerUseError(
+                        "The session screenshot-sharing permission expired or was revoked; no new image was sent.")
 
                 prompt = _planner_prompt(
                     task, history, _accessibility_context(planned_view),
@@ -1047,7 +1055,8 @@ class CodexCLIComputerUse:
 
 
 def run_codex_cli_computer_use(goal: str, *, player=None, cancel_event=None,
-                              target_app: str = "", target_pid: int = 0) -> str:
+                              target_app: str = "", target_pid: int = 0,
+                              transfer_check=None) -> str:
     """Prefer the local Calculator workflow; otherwise use authenticated Codex CLI."""
     from core import screenview
     if screenview._OS == "mac" and target_pid and target_app.strip().casefold() == "calculator":
@@ -1070,7 +1079,7 @@ def run_codex_cli_computer_use(goal: str, *, player=None, cancel_event=None,
         with owner_lease(cancel_event=cancel_event, timeout=runner.max_total_seconds) as check:
             return runner.run(goal, player=player, cancel_event=cancel_event,
                               target_app=target_app, target_pid=target_pid,
-                              owner_check=check)
+                              owner_check=check, transfer_check=transfer_check)
     except Exception:
         pointer = getattr(player, "show_pointer_event", None)
         if callable(pointer):

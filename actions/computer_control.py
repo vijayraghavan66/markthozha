@@ -722,7 +722,7 @@ def _computer_control_dispatch(
     try:
 
         local_calculator = False
-        if action == "computer_use":
+        if action in {"computer_use", "openai_computer_use"}:
             target_name = str(params.get("target_app") or params.get("app_name") or "").strip().casefold()
             try:
                 from core.calculator_ax import parse_calculator_task, parse_product
@@ -744,6 +744,20 @@ def _computer_control_dispatch(
                 local_calculator = False
         if (action in {"computer_use", "openai_computer_use", "screen_find", "screen_click"}
                 and not _approved_external_transfer and not local_calculator):
+            from core import authorization, confirm
+            transfer_scope = authorization.screen_share_scope(action, params)
+            session_screen_grant = authorization.has_session_grant(
+                "screen_share", transfer_scope)
+            if session_screen_grant:
+                authorization.record_decision(
+                    "screen_share", transfer_scope, "session_grant_used",
+                    title="Codex computer use")
+        else:
+            transfer_scope = None
+            session_screen_grant = False
+        if (action in {"computer_use", "openai_computer_use", "screen_find", "screen_click"}
+                and not _approved_external_transfer and not local_calculator
+                and not session_screen_grant):
             from core import confirm
             if confirm.pending_title():
                 return "Another confirmation is already waiting on the HUD; resolve it before requesting visual computer use."
@@ -784,9 +798,10 @@ def _computer_control_dispatch(
                 run=run_approved, report=report,
                 on_cancel=lambda: getattr(player, "write_log", lambda *_: None)(
                     "SYS: External screen transfer cancelled; no screenshot or Accessibility context was sent."),
+                authorization_scope={"capability": "screen_share", "scope": transfer_scope},
             )
 
-        if action == "computer_use":
+        if action == "computer_use" or (action == "openai_computer_use" and local_calculator):
             from core.codex_computer_use import run_codex_cli_computer_use
             goal = params.get("text") or params.get("description") or ""
             target_app = str(params.get("target_app") or params.get("app_name") or "").strip()
@@ -801,23 +816,45 @@ def _computer_control_dispatch(
                     return opened
                 target_pid = _wait_for_explicit_target_foreground(target_app)
                 if not target_pid:
+                    reason = (f"{target_app} was opened, but its foreground process could not be verified")
+                    if target_app.casefold() == "calculator":
+                        try:
+                            from core.platform_support import macos_permissions
+                            accessibility = macos_permissions().get("accessibility")
+                            if accessibility is False:
+                                reason = ("Calculator was opened, but macOS Accessibility permission is not "
+                                          "available to the running Thozha process. No Calculator control was pressed.")
+                            elif accessibility is None:
+                                reason = ("Calculator was opened, but Thozha could not verify Accessibility access "
+                                          "for the running process. No Calculator control was pressed.")
+                        except Exception:
+                            pass
                     return outcome.failed(
                         "computer_use",
-                        f"{target_app} was opened but its foreground process could not be verified",
+                        reason,
                         app=target_app,
                     )
             with _user_interrupt_event(player) as cancel_event:
                 run_kwargs = {"player": player, "cancel_event": cancel_event}
                 if target_app and target_pid:
                     run_kwargs.update(target_app=target_app, target_pid=target_pid)
+                if session_screen_grant and transfer_scope is not None:
+                    from core import authorization
+                    run_kwargs["transfer_check"] = lambda: authorization.has_session_grant(
+                        "screen_share", transfer_scope)
                 return run_codex_cli_computer_use(str(goal), **run_kwargs)
 
         if action == "openai_computer_use":
             from core.computer_use_openai import run_configured_computer_use
             goal = params.get("text") or params.get("description") or ""
             with _user_interrupt_event(player) as cancel_event:
+                run_kwargs = {"player": player, "cancel_event": cancel_event}
+                if session_screen_grant and transfer_scope is not None:
+                    from core import authorization
+                    run_kwargs["transfer_check"] = lambda: authorization.has_session_grant(
+                        "screen_share", transfer_scope)
                 return run_configured_computer_use(
-                    str(goal), player=player, cancel_event=cancel_event)
+                    str(goal), **run_kwargs)
 
         if action == "type":
             return _type(params.get("text", ""))
@@ -919,6 +956,18 @@ def _computer_control_dispatch(
 
     except Exception as e:
         print(f"[ComputerControl] ❌ {action} failed ({type(e).__name__}); details redacted.")
+        if action == "computer_use" and local_calculator:
+            # The deterministic local Calculator path returns deliberately
+            # user-safe status details (for example, Accessibility is denied,
+            # the AX target went stale, or another desktop task owns input).
+            # Preserve those details so a failed action is actionable instead
+            # of collapsing into the generic redacted ComputerUseError text.
+            try:
+                from core.computer_use_openai import ComputerUseError
+                if isinstance(e, ComputerUseError):
+                    return outcome.failed("computer_use", str(e)[:500])
+            except Exception:
+                pass
         return outcome.failed("computer_control", f"{type(e).__name__}; error details redacted")
 
 

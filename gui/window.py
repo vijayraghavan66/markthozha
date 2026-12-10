@@ -1792,6 +1792,7 @@ class MainWindow(QMainWindow):
         _btn("🧠  MEMORY", self._open_memory_panel)
         _btn("▤  CONVERSATION HISTORY", self._open_history)
         _btn("🧠  LEARNING CENTER", self._open_learning_center)
+        _btn("🔐  PERMISSIONS", self._open_permissions)
         _btn("🧩  PLUGINS", self._open_plugin_manager)
         _btn("⚙  PLUGIN SETTINGS", self._open_plugin_settings)
         _btn("🔒  UNLOCK PIN", self._set_unlock_pin)
@@ -3403,6 +3404,14 @@ class MainWindow(QMainWindow):
         panel.show()
         self._learning_center_panel = panel
         self._workflow_panel = panel
+
+    def _open_permissions(self):
+        from gui.permissions_panel import PermissionsPanel
+        panel = PermissionsPanel(parent=self.centralWidget())
+        self._centre_overlay(panel)
+        panel.finished.connect(panel.deleteLater)
+        panel.show()
+        self._permissions_panel = panel
 
     # ── Irreversible-action confirmation ─────────────────────────────────────
 

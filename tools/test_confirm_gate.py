@@ -1,0 +1,58 @@
+"""Confirmation requests must not overwrite another waiting owner decision."""
+from __future__ import annotations
+
+import unittest
+from unittest.mock import Mock
+
+from core import confirm
+
+
+class ConfirmationGateTests(unittest.TestCase):
+    def setUp(self):
+        with confirm._lock:
+            confirm._pending = None
+        confirm.bind(lambda *_: None, lambda: None, lambda *_: None)
+
+    def tearDown(self):
+        with confirm._lock:
+            confirm._pending = None
+        confirm.bind(None, None, None)
+
+    def test_second_request_does_not_replace_or_queue_behind_first(self):
+        first_cancel = Mock()
+        second_cancel = Mock()
+        first = confirm.request("first", "Stop the current service", "test scope",
+                                lambda: "stopped", on_cancel=first_cancel)
+        second = confirm.request("second", "Share a screenshot", "test scope",
+                                 lambda: "sent", on_cancel=second_cancel)
+        self.assertIn("CONFIRMATION_PENDING", first)
+        self.assertIn("pending confirmation for 'Stop the current service'", second)
+        self.assertEqual(confirm.pending_title(), "Stop the current service")
+        second_cancel.assert_called_once()
+        first_cancel.assert_not_called()
+        confirm.resolve(False)
+        first_cancel.assert_called_once()
+        self.assertEqual(confirm.pending_title(), "")
+
+    def test_expired_pending_confirmation_is_cancelled_before_replacement(self):
+        canceled = Mock()
+        show = Mock()
+        hide = Mock()
+        confirm.bind(show, hide)
+        old_timeout = confirm.TIMEOUT_SECONDS
+        try:
+            confirm.TIMEOUT_SECONDS = 0
+            confirm.request("old", "Old decision", "scope", lambda: "done",
+                            on_cancel=canceled)
+            result = confirm.request("new", "New decision", "scope", lambda: "done")
+        finally:
+            confirm.TIMEOUT_SECONDS = old_timeout
+        canceled.assert_called_once()
+        self.assertIn("CONFIRMATION_PENDING", result)
+        self.assertEqual(confirm.pending_title(), "New decision")
+        self.assertEqual(hide.call_count, 1)
+        confirm.resolve(False)
+
+
+if __name__ == "__main__":
+    unittest.main()

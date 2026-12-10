@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import AsyncMock
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -39,6 +40,35 @@ class ScreenTransferConsentTests(unittest.TestCase):
         self.assertIn("send it to Google Gemini", pending["detail"])
         self.assertIn("Read the current page", pending["detail"])
         self.assertFalse(live._vision_busy)
+
+    def test_gemini_session_grant_passes_its_exact_scope_to_capture(self):
+        import asyncio
+
+        live = main.JarvisLive.__new__(main.JarvisLive)
+        live._vision_busy = False
+        live._vision_last_time = 0.0
+        live.session = object()
+        live.ui = SimpleNamespace(muted=False, set_state=lambda *_: None,
+                                  write_log=lambda *_: None)
+        live._action_registry = SimpleNamespace(scheduling=lambda _name: None)
+        live._plugin_registry = SimpleNamespace(scheduling=lambda _name: None)
+        live._live_nonblocking_tools = set()
+        scope = {"provider": "gemini_live", "purpose": "screen_process", "app": "screen"}
+        capture = AsyncMock(return_value="status=done action=screen_process")
+        live._capture_and_send_approved_vision = capture
+
+        with patch("core.authorization.has_session_grant", return_value=True), \
+             patch("core.authorization.screen_share_scope", return_value=scope), \
+             patch("core.authorization.record_decision"):
+            response = asyncio.run(live._execute_tool(SimpleNamespace(
+                id="screen-call-session", name="screen_process",
+                args={"angle": "screen", "text": "Read this page"})))
+
+        self.assertEqual(response.response["result"],
+                         "status=done action=screen_process")
+        capture.assert_awaited_once_with(
+            {"angle": "screen", "text": "Read this page"}, live.session,
+            authorization_scope=scope)
 
     def test_no_bound_confirmation_interface_fails_closed(self):
         live = main.JarvisLive.__new__(main.JarvisLive)

@@ -129,6 +129,25 @@ class DesktopLeaseTests(unittest.TestCase):
 
 
 class TransferConsentTests(unittest.TestCase):
+    def test_local_calculator_reports_safe_accessibility_failure_reason(self):
+        from core.computer_use_openai import ComputerUseError
+
+        player = SimpleNamespace(on_interrupt=lambda: None,
+                                 run_tool=lambda *_args: "status=done action=open_app verified=true")
+        with patch.object(nd.sys, "platform", "darwin"), \
+                patch("core.screenview._OS", "mac"), \
+                patch("actions.computer_control._wait_for_explicit_target_foreground", return_value=42), \
+                patch("core.codex_computer_use.run_codex_cli_computer_use",
+                      side_effect=ComputerUseError(
+                          "Calculator opened, but Accessibility is unavailable; no button was pressed.")):
+            result = computer_control({
+                "action": "computer_use", "target_app": "Calculator",
+                "text": "Calculate 27 * 13"}, player=player)
+
+        self.assertIn("status=failed", result)
+        self.assertIn("Accessibility is unavailable", result)
+        self.assertIn("no button was pressed", result)
+
     def test_visual_task_waits_for_hud_approval_before_any_capture(self):
         request = {}
         player = SimpleNamespace(request_say=lambda _msg: None,
@@ -185,6 +204,44 @@ class TransferConsentTests(unittest.TestCase):
         self.assertEqual(run.call_args.args[0], "Open Calculator and calculate 27 * 13")
         self.assertEqual(run.call_args.kwargs["target_app"], "Calculator")
         self.assertEqual(run.call_args.kwargs["target_pid"], 42)
+
+    def test_openai_route_still_uses_local_calculator_without_screen_consent(self):
+        player = SimpleNamespace(on_interrupt=lambda: None,
+                                 run_tool=lambda *_args: "status=done action=open_app verified=true")
+        with patch.object(nd.sys, "platform", "darwin"), \
+                patch("core.screenview._OS", "mac"), \
+                patch("core.confirm.pending_title", return_value=""), \
+                patch("core.confirm.request", side_effect=AssertionError("no screenshot is needed")), \
+                patch("actions.computer_control._wait_for_explicit_target_foreground", return_value=42), \
+                patch("core.codex_computer_use.run_codex_cli_computer_use",
+                      return_value="Calculator verified 27 × 13 = 351.") as run, \
+                patch("core.computer_use_openai.run_configured_computer_use",
+                      side_effect=AssertionError("the local Calculator request must not use this API")):
+            result = computer_control({
+                "action": "openai_computer_use",
+                "text": "Open Calculator and calculate 27 * 13",
+            }, player=player)
+
+        self.assertIn("351", result)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.kwargs["target_app"], "Calculator")
+
+    def test_calculator_launch_is_not_misreported_when_ax_control_is_unavailable(self):
+        player = SimpleNamespace(on_interrupt=lambda: None,
+                                 run_tool=lambda *_args: "status=done action=open_app verified=true")
+        with patch.object(nd.sys, "platform", "darwin"), \
+                patch("core.screenview._OS", "mac"), \
+                patch("core.confirm.request", side_effect=AssertionError("local Calculator should not share a screenshot")), \
+                patch("actions.computer_control._wait_for_explicit_target_foreground", return_value=0), \
+                patch("core.platform_support.macos_permissions", return_value={"accessibility": False}), \
+                patch("core.codex_computer_use.run_codex_cli_computer_use") as run:
+            result = computer_control({
+                "action": "computer_use", "text": "Open Calculator and calculate 27 * 13"},
+                player=player)
+        self.assertIn("Calculator was opened", result)
+        self.assertIn("Accessibility permission is not available", result)
+        self.assertIn("No Calculator control was pressed", result)
+        run.assert_not_called()
 
     def test_screen_debug_waits_for_explicit_approval_before_capture(self):
         from actions.code_helper import code_helper

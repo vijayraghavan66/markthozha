@@ -378,7 +378,9 @@ def _close_others(keep: list[str]) -> str:
         return "; ".join(results)
 
     return confirm.request(key="close_others", title=f"Close {len(apps)} apps",
-                           detail=f"{listed} (kept: {', '.join(keep) or 'nothing'})", run=run)
+                           detail=f"{listed} (kept: {', '.join(keep) or 'nothing'})", run=run,
+                           authorization_scope={"capability": "bulk_close",
+                                                "scope": {"purpose": "close_others"}})
 
 
 # ── the tool ──────────────────────────────────────────────────────────────────

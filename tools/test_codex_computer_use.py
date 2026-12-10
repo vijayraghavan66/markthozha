@@ -15,7 +15,7 @@ from core.computer_use_openai import ScreenFrame
 from core.codex_computer_use import (
     ACTION_SCHEMA, MAX_STEPS, CodexCLIComputerUse, _accessibility_context,
     _calculator_ax_value, _calculator_postcondition_value, _invoke_codex,
-    _planner_prompt,
+    _planner_prompt, run_codex_cli_computer_use,
     action_schema,
 )
 from core.screenview import Element, View
@@ -32,6 +32,27 @@ def _response(*, done, action=None, message="", postcondition_met=None, observat
 
 
 class CodexCLIComputerUseTests(unittest.TestCase):
+    def test_calculator_request_uses_native_ax_before_codex_screenshot_planner(self):
+        from core.native_desktop import CalculatorRequest, Status
+
+        verified = SimpleNamespace(
+            status=Status.VERIFIED,
+            detail="Calculator verified 27 × 13 = 351.",
+        )
+        with patch("core.screenview._OS", "mac"), \
+             patch("core.native_desktop.submit", return_value=verified) as submit, \
+             patch.object(CodexCLIComputerUse, "run",
+                          side_effect=AssertionError("local AX must not call Codex")):
+            result = run_codex_cli_computer_use(
+                "Open Calculator and calculate 27 * 13",
+                target_app="Calculator", target_pid=4242)
+
+        self.assertEqual(result, verified.detail)
+        request = submit.call_args.args[0]
+        self.assertIsInstance(request, CalculatorRequest)
+        self.assertEqual(request.pid, 4242)
+        self.assertEqual(request.product.result, "351")
+
     def test_accessibility_context_includes_read_only_postcondition_values(self):
         view = View(source="ax", degraded=False, app="Calculator", pid=123, elements=[
             Element(1, "button", "Equals", "", 10, 10, 20, 20, True),

@@ -656,7 +656,7 @@ class JarvisLive:
         self._is_speaking         = False
         self._speaking_lock       = threading.Lock()
         self._phone_active        = False   # True while phone mic is streaming; pauses PC mic
-        self._pending_vision       = None    # (img_bytes, mime_type, question, angle) to inject after tool response
+        self._pending_vision       = None    # image payload plus optional session grant scope
         self._vision_cam_active    = False   # True if camera was opened for vision → auto-close after response
         self._vision_close_pending = False   # True after vision injected; next turn_complete closes camera
         self._vision_last_time     = 0.0     # monotonic time of last screen_process call (cooldown guard)
@@ -2032,9 +2032,47 @@ class JarvisLive:
 
         return out
 
-    async def _execute_tool(self, fc, *, nonblocking: bool = False) -> types.FunctionResponse:
+    async def _execute_tool(self, fc, *, nonblocking: bool = False,
+                            _authorization_approved: bool = False) -> types.FunctionResponse:
         name = fc.name
         args = dict(fc.args or {})
+
+        if not _authorization_approved and name in {"save_memory", "manage_monitor", "undo"}:
+            from core import authorization, confirm, outcome
+            requirement = authorization.action_requirement(name, args)
+            if requirement and authorization.authorization_required(requirement):
+                loop = asyncio.get_running_loop()
+
+                def run_authorized():
+                    future = asyncio.run_coroutine_threadsafe(
+                        self._execute_tool(fc, nonblocking=nonblocking,
+                                           _authorization_approved=True), loop)
+                    response = future.result(timeout=60.0)
+                    payload = getattr(response, "response", {})
+                    if isinstance(payload, dict):
+                        return str(payload.get("result") or "Done.")
+                    return "The approved action finished."
+
+                def report(result):
+                    speak = getattr(self.ui, "request_say", None)
+                    if callable(speak):
+                        speak("[AUTHORIZED ACTION FINISHED] Tell the user briefly that the approved action ended. Result: "
+                              + outcome.untrusted("authorized-action-result", str(result)[:1000]))
+
+                pending = confirm.request(
+                    key=f"authorization:{name}:{requirement['capability']}",
+                    title=requirement["title"], detail=requirement["detail"],
+                    run=run_authorized, report=report,
+                    authorization_scope={"capability": requirement["capability"],
+                                         "scope": requirement.get("scope") or {}},
+                )
+                return types.FunctionResponse(id=fc.id, name=name,
+                                              response={"result": pending})
+
+            if requirement:
+                authorization.record_decision(
+                    requirement["capability"], requirement.get("scope"),
+                    "automatically_allowed", title=requirement["title"])
 
         print(f"[JARVIS] 🔧 {_tool_log_summary(name, args)}")
         _t_tool = time.monotonic()
@@ -2086,10 +2124,26 @@ class JarvisLive:
                     result = "Vision is still processing the previous request. I will not call this again."
                 else:
                     # Local screen capture is separate from sending its contents
-                    # to Gemini. Ask on the HUD before transmitting a screen or
-                    # camera frame; without the UI/owner approval, nothing is
-                    # captured or sent.
-                    result = self._request_screen_transfer_confirmation(args)
+                    # to Gemini. A screen-scoped session grant is checked here;
+                    # otherwise ask on the HUD before transmission. Camera frames
+                    # always use the per-frame confirmation path.
+                    screen_session_grant = False
+                    if str(args.get("angle") or "screen").strip().lower() != "camera":
+                        try:
+                            from core.authorization import has_session_grant, screen_share_scope
+                            screen_session_grant = has_session_grant(
+                                "screen_share", screen_share_scope("screen_process", args))
+                        except Exception:
+                            screen_session_grant = False
+                    if screen_session_grant:
+                        from core.authorization import record_decision, screen_share_scope
+                        scope = screen_share_scope("screen_process", args)
+                        result = await self._capture_and_send_approved_vision(
+                            args, self.session, authorization_scope=scope)
+                        record_decision("screen_share", scope, "session_grant_used",
+                                        title="Gemini screen context")
+                    else:
+                        result = self._request_screen_transfer_confirmation(args)
 
             elif name == "close_camera":
                 self.ui.stop_camera_stream()
@@ -2416,6 +2470,13 @@ class JarvisLive:
             return outcome.failed("screen_process",
                                   "the Gemini session is unavailable; no image was captured or sent")
         angle = str(args.get("angle") or "screen").strip().lower()
+        screen_scope = None
+        if angle != "camera":
+            try:
+                from core.authorization import has_session_grant, record_decision, screen_share_scope
+                screen_scope = screen_share_scope("screen_process", args)
+            except Exception:
+                screen_scope = None
         source = "camera frame" if angle == "camera" else "screen capture"
         title = ("Share one camera frame with Gemini" if angle == "camera"
                  else "Share one screen image with Gemini")
@@ -2433,16 +2494,54 @@ class JarvisLive:
                 return outcome.failed("screen_process",
                                       f"approved capture could not be sent ({type(exc).__name__})")
 
+        if screen_scope is not None and has_session_grant("screen_share", screen_scope):
+            from core.authorization import record_decision
+
+            def send_session_granted():
+                # Recheck at use time. A revoked or expired session grant must
+                # not be reused after the user changed the panel settings.
+                from core.authorization import has_session_grant
+                if not has_session_grant("screen_share", screen_scope):
+                    self.ui.write_log("SYS: Temporary screenshot permission expired or was revoked; nothing was captured.")
+                    return
+                try:
+                    future = asyncio.run_coroutine_threadsafe(
+                        self._capture_and_send_approved_vision(
+                            args, session, authorization_scope=screen_scope), loop)
+                    result = future.result(timeout=45.0)
+                except Exception as exc:
+                    result = outcome.failed(
+                        "screen_process",
+                        f"the temporarily authorized capture failed ({type(exc).__name__})")
+                record_decision("screen_share", screen_scope, "session_grant_used",
+                                title="Gemini screen context")
+                self.ui.write_log(f"SYS: Session-authorized screen transfer finished ({'done' if 'status=done' in str(result) else 'not completed'}).")
+
+            threading.Thread(target=send_session_granted, daemon=True,
+                             name="session-screen-transfer").start()
+            return outcome.started("screen_process", source="screen",
+                                   permission="temporary exact-scope session grant")
+
         return confirm_gate.request(
             key="external_screen_transfer", title=title,
             detail=detail, run=run_after_approval,
             on_cancel=lambda: self.ui.write_log(
                 "SYS: Screen transfer declined; no screen or camera image was captured."),
+            authorization_scope={"capability": "screen_share", "scope": screen_scope or {
+                "provider": "gemini_live", "purpose": "screen_process",
+                "app": "camera" if angle == "camera" else "screen",
+            }},
         )
 
-    async def _capture_and_send_approved_vision(self, args: dict, session) -> str:
+    async def _capture_and_send_approved_vision(self, args: dict, session, *,
+                                                authorization_scope: dict | None = None) -> str:
         """Capture and attach one frame only after the user approved transfer."""
         from core import outcome
+
+        if authorization_scope is not None:
+            from core.authorization import has_session_grant
+            if not has_session_grant("screen_share", authorization_scope):
+                return outcome.failed("screen_process", "temporary screen-sharing permission expired or was revoked; no image was captured")
 
         if session is not self.session:
             return outcome.failed("screen_process", "the Live session changed; no image was sent")
@@ -2466,7 +2565,11 @@ class JarvisLive:
                 img_b, mime_t = await asyncio.get_running_loop().run_in_executor(None, _capture_screen)
             if session is not self.session:
                 raise RuntimeError("the Live session changed during capture")
-            self._pending_vision = (img_b, mime_t, question, angle)
+            if authorization_scope is not None:
+                from core.authorization import has_session_grant
+                if not has_session_grant("screen_share", authorization_scope):
+                    raise RuntimeError("temporary screen-sharing permission expired or was revoked")
+            self._pending_vision = (img_b, mime_t, question, angle, authorization_scope)
             sent = await self._flush_pending_vision()
             if not sent:
                 raise RuntimeError("the approved image could not be attached")
@@ -2499,7 +2602,15 @@ class JarvisLive:
             return False
 
         import base64 as _b64
-        img_b, mime_t, question, angle = self._pending_vision
+        pending = self._pending_vision
+        img_b, mime_t, question, angle = pending[:4]
+        authorization_scope = pending[4] if len(pending) > 4 else None
+        if authorization_scope is not None:
+            from core.authorization import has_session_grant
+            if not has_session_grant("screen_share", authorization_scope):
+                self._pending_vision = None
+                self._vision_busy = False
+                return False
         self._pending_vision = None
         b64 = _b64.b64encode(img_b).decode("ascii")
         print(f"[Vision] 📤 {len(img_b):,} bytes (angle={angle}) → main session")

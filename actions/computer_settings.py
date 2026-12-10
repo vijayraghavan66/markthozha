@@ -877,6 +877,12 @@ _IRREVERSIBLE = {
                     "Anything unsaved will be lost. The computer restarts in 10 seconds."),
     "shutdown":    ("Shut this computer down",
                     "Anything unsaved will be lost. The computer powers off in 10 seconds."),
+    "lock_screen": ("Lock this Mac",
+                    "The screen locks immediately; you must unlock it to continue using the desktop."),
+    "sleep_display": ("Turn off the displays",
+                      "The displays go dark; Thozha will not wake them or perform more desktop actions."),
+    "screen_off":  ("Turn off the displays",
+                    "The displays go dark; Thozha will not wake them or perform more desktop actions."),
     # Not obviously destructive, and that is exactly why it was missed: turning
     # the WiFi off cuts the assistant's own connection to the Live API, so it
     # cannot be asked to turn it back on.
@@ -1052,6 +1058,8 @@ def _computer_settings_dispatch(
         return confirm.request(
             key=action, title=title, detail=detail,
             run=lambda f=func, a=action: (f(), f"{a} done.")[1],
+            authorization_scope={"capability": "system_change",
+                                 "scope": {"purpose": action}},
         )
 
     if action in ("volume_set", "set_volume"):

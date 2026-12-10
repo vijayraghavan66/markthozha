@@ -158,8 +158,33 @@ class ActionRegistry:
         rec = self._actions.get(name)
         if rec is None or not rec.valid:
             return f"Action '{name}' is not available."
+        context = ctx or {}
         try:
-            return _call_handler(rec.handler, parameters, ctx or {}) or "Done."
+            from core import authorization
+            requirement = authorization.action_requirement(name, parameters or {})
+            if requirement:
+                capability = requirement["capability"]
+                scope = requirement.get("scope") or {}
+                if authorization.authorization_required(requirement):
+                    from core import confirm, outcome
+                    player = context.get("player")
+
+                    def run_authorized():
+                        return _call_handler(rec.handler, parameters or {}, context) or "Done."
+
+                    def report(result):
+                        speak = getattr(player, "request_say", None) if player is not None else None
+                        if callable(speak):
+                            speak("[AUTHORIZED ACTION FINISHED] Tell the user briefly that the approved action ended. Result: "
+                                  + outcome.untrusted("authorized-action-result", str(result)[:1600]))
+
+                    return confirm.request(
+                        key=f"authorization:{name}:{capability}",
+                        title=requirement["title"], detail=requirement["detail"],
+                        run=run_authorized, report=report,
+                        authorization_scope={"capability": capability, "scope": scope},
+                    )
+            return _call_handler(rec.handler, parameters, context) or "Done."
         except Exception as e:
             self._logger(f"Action '{name}' crashed during run(): {e}")
             traceback.print_exc()

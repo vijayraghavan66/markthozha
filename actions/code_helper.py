@@ -579,11 +579,20 @@ def code_helper(
         return _optimize_action(file_path, code, language, output_path, player)
 
     elif action == "screen_debug":
-        from core import confirm, outcome
+        from core import authorization, confirm, outcome
         if confirm.pending_title():
             return outcome.ask("code_helper",
                                "another confirmation is already waiting on screen; answer it first",
                                wanted="screen_debug")
+
+        share_scope = authorization.screen_share_scope(
+            "screen_debug", {"app": "screen"})
+        if authorization.has_session_grant("screen_share", share_scope):
+            result = _screen_debug_action(description, file_path, player, speak)
+            authorization.record_decision(
+                "screen_share", share_scope, "session_grant_used",
+                title="Gemini screen debugging")
+            return result
 
         def report(result):
             request_say = getattr(player, "request_say", None) if player is not None else None
@@ -598,6 +607,7 @@ def code_helper(
                     "the screenshot shared."),
             run=lambda: _screen_debug_action(description, file_path, player, speak),
             report=report,
+            authorization_scope={"capability": "screen_share", "scope": share_scope},
         )
 
     else:

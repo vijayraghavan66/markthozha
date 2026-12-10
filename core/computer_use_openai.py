@@ -289,12 +289,15 @@ class OpenAIComputerUse:
         self.timeout = max(5.0, min(90.0, float(timeout)))
         self.max_total_seconds = max(self.timeout, min(300.0, float(max_total_seconds)))
 
-    def run(self, goal: str, *, player=None, cancel_event: threading.Event | None = None) -> str:
+    def run(self, goal: str, *, player=None, cancel_event: threading.Event | None = None,
+            transfer_check=None) -> str:
         task = str(goal or "").strip()
         if not task or len(task.encode("utf-8")) > _MAX_TYPE_CHARS:
             raise ComputerUseError("Describe one computer task in 1 to 4000 UTF-8 bytes.")
         started = time.monotonic()
         self._check_limits(started, cancel_event)
+        if callable(transfer_check) and not transfer_check():
+            raise ComputerUseError("The session screenshot-sharing permission expired or was revoked.")
         frame = self._capture()
         user_prompt = (
             "Use the computer tool only to carry out the user's explicit task. "
@@ -314,6 +317,8 @@ class OpenAIComputerUse:
         actions_done = 0
         for step in range(self.max_steps):
             self._check_limits(started, cancel_event)
+            if callable(transfer_check) and not transfer_check():
+                raise ComputerUseError("The session screenshot-sharing permission expired or was revoked; no new image was sent.")
             response = self._request(self.api_key, payload, timeout=self.timeout)
             if str(response.get("status", "completed")) != "completed":
                 raise ComputerUseError("OpenAI did not complete the Computer Use request.")
@@ -343,6 +348,8 @@ class OpenAIComputerUse:
                     raise ComputerUseError("OpenAI marked the computer action call incomplete.")
                 for action in actions:
                     self._check_limits(started, cancel_event)
+                    if callable(transfer_check) and not transfer_check():
+                        raise ComputerUseError("The session screenshot-sharing permission expired or was revoked; no further action was sent.")
                     label = self._dispatch(action, frame, player=player)
                     actions_done += 1
                     log = getattr(player, "write_log", None) if player is not None else None
@@ -352,6 +359,8 @@ class OpenAIComputerUse:
                         except Exception:
                             pass
                     if action.get("type") != "screenshot":
+                        if callable(transfer_check) and not transfer_check():
+                            raise ComputerUseError("The session screenshot-sharing permission expired or was revoked; no new image was sent.")
                         frame = self._capture(frame.monitor)
                 call_outputs.append({
                     "type": "computer_call_output",
@@ -375,7 +384,8 @@ class OpenAIComputerUse:
 
 
 def run_configured_computer_use(goal: str, *, player=None,
-                                cancel_event: threading.Event | None = None) -> str:
+                                cancel_event: threading.Event | None = None,
+                                transfer_check=None) -> str:
     """Use the explicitly configured OpenAI API provider; never Codex CLI auth."""
     try:
         from memory.config_manager import get_provider_config
@@ -386,4 +396,5 @@ def run_configured_computer_use(goal: str, *, player=None,
     if base != "https://api.openai.com/v1":
         raise ComputerUseError("Choose the official OpenAI API endpoint in ENGINE & PROVIDERS first.")
     runner = OpenAIComputerUse(config.get("api_key") or "", config.get("model") or "")
-    return runner.run(goal, player=player, cancel_event=cancel_event)
+    return runner.run(goal, player=player, cancel_event=cancel_event,
+                      transfer_check=transfer_check)

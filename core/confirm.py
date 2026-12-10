@@ -59,6 +59,7 @@ class _Pending:
     # (plugins/screen_agent) is released at once.
     report:    Optional[Callable[[str], None]] = None
     on_cancel: Optional[Callable[[], None]] = None
+    authorization_scope: Optional[dict] = None
 
 
 _pending: Optional[_Pending] = None
@@ -98,7 +99,8 @@ def request(key: str, title: str, detail: str, run: Callable[[], str],
             report: Optional[Callable[[str], None]] = None,
             on_cancel: Optional[Callable[[], None]] = None,
             always: Optional[Callable[[], None]] = None,
-            on_behalf: bool = False) -> str:
+            on_behalf: bool = False,
+            authorization_scope: Optional[dict] = None) -> str:
     """Park an irreversible action behind the on-screen gate.
 
     `report(result)` receives what `run` returned once it ran; `on_cancel()`
@@ -118,10 +120,29 @@ def request(key: str, title: str, detail: str, run: Callable[[], str],
         return (f"I cannot confirm '{title}' right now because the interface is "
                 f"not available, so I have not done it.")
 
+    now = time.monotonic()
+    expired = None
     with _lock:
-        _pending = _Pending(key=key, title=title, detail=detail,
-                            run=run, at=time.monotonic(),
-                            report=report, on_cancel=on_cancel)
+        if _pending is not None and now - _pending.at <= TIMEOUT_SECONDS:
+            occupied = _pending
+        else:
+            occupied = None
+            expired, _pending = _pending, None
+            _pending = _Pending(key=key, title=title, detail=detail,
+                                run=run, at=now,
+                                report=report, on_cancel=on_cancel,
+                                authorization_scope=dict(authorization_scope or {}))
+
+    if occupied is not None:
+        _call(on_cancel)
+        return (f"There is already a pending confirmation for '{occupied.title}'. "
+                "This operation was not queued or performed; resolve the visible confirmation first.")
+
+    if expired is not None:
+        _log(f"SYS: Confirmation expired — {expired.title}")
+        _record_decision(expired, "expired")
+        _call(expired.on_cancel)
+        _call(_hide_cb)
 
     try:
         _show_cb(title, detail)
@@ -161,13 +182,17 @@ def resolve(accepted: bool) -> None:
 
     if time.monotonic() - p.at > TIMEOUT_SECONDS:
         _log(f"SYS: Confirmation expired — {p.title}")
+        _record_decision(p, "expired")
         _call(p.on_cancel)
         return
 
     if not accepted:
         _log(f"SYS: Cancelled — {p.title}")
+        _record_decision(p, "cancelled")
         _call(p.on_cancel)
         return
+
+    _record_decision(p, "approved")
 
     def _worker():
         try:
@@ -180,6 +205,23 @@ def resolve(accepted: bool) -> None:
 
     threading.Thread(target=_worker, daemon=True,
                      name=f"confirm-{p.key}").start()
+
+
+def _record_decision(pending: _Pending, decision: str) -> None:
+    data = pending.authorization_scope or {}
+    capability = str(data.get("capability") or "manual_confirmation")[:64]
+    scope = data.get("scope") if isinstance(data.get("scope"), dict) else {
+        "purpose": pending.key,
+    }
+    # Keep config persistence off the Qt event handler; only a short decision
+    # record (never prompt text or tool arguments) is written.
+    def write():
+        try:
+            from core.authorization import record_decision
+            record_decision(capability, scope, decision, title=pending.title)
+        except Exception:
+            pass
+    threading.Thread(target=write, daemon=True, name="authorization-audit").start()
 
 
 def pending_title() -> str:
