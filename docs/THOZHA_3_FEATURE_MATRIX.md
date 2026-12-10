@@ -1,7 +1,8 @@
 # Thozha 3.0 feature and acceptance matrix
 
-Updated: 2026-12-10 (Asia/Kolkata). The current `thozha-3.0` checkpoint is
-`4f9ef17`, based directly on the verified Mark LVIII commit `87ae1c6`.
+Updated: 2026-12-11 (Asia/Kolkata). The last code implementation checkpoint is
+`220680a`; audit documentation is maintained on the same `thozha-3.0` branch,
+which is based directly on the verified Mark LVIII commit `87ae1c6`.
 The initial Teach Mode/skill-store increment is `eb38602`.
 The integration checkout uses `markthozha` for Vijay's repository; `origin`
 continues to point at upstream Mark and is not a publishing destination.
