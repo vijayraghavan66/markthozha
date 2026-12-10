@@ -453,6 +453,20 @@ def _mouse_position() -> tuple[int, int]:
     return int(x), int(y)
 
 
+def _pointer_visual_origin() -> tuple[int, int] | None:
+    """Read a safe animation origin for pointer-free Accessibility actions.
+
+    AXPress and AXSelectedText do not move the system pointer. Reading its
+    current position lets the separate overlay animate from where the user's
+    cursor already is, without injecting any pointer input. The visual remains
+    useful if a platform does not expose a reliable cursor position.
+    """
+    try:
+        return _mouse_position()
+    except Exception:
+        return None
+
+
 PointerObserver = Callable[[dict], None]
 
 
@@ -678,6 +692,7 @@ def accessibility_click(target: Element, *, pid: int,
     permitted, why = _permitted()
     if not permitted:
         return _fail(action, why, target=target.label, origin="element")
+    visual_origin = _pointer_visual_origin()
     try:
         from core import screenview
         background_option = ({"allow_background": True} if allow_background else {})
@@ -691,10 +706,8 @@ def accessibility_click(target: Element, *, pid: int,
     x, y = target.center
     # This is a visual report of the completed native action, never pointer
     # input. The overlay has a separate position state from the system cursor.
-    _pointer_event(observer, "landed", "click", x, y,
-                   target=target.label, origin="element")
     _pointer_event(observer, "dispatched", "click", x, y,
-                   target=target.label, origin="element")
+                   target=target.label, origin="element", start=visual_origin)
     return Act(ok=True, action=action, target=target.label, origin="element",
                point=(x, y), detail="AXPress dispatched without moving the system pointer")
 
@@ -715,6 +728,7 @@ def accessibility_type_text(text: str, *, pid: int, target: Optional[Element] = 
     permitted, why = _permitted()
     if not permitted:
         return _fail("type", why)
+    visual_origin = _pointer_visual_origin()
     try:
         from core import screenview
         succeeded, detail, element = screenview.set_mac_focused_selected_text(
@@ -725,7 +739,8 @@ def accessibility_type_text(text: str, *, pid: int, target: Optional[Element] = 
         return _fail("type", detail)
     point = element.center if element is not None else (0, 0)
     if element is not None:
-        _pointer_event(observer, "dispatched", "type", point[0], point[1], origin="element")
+        _pointer_event(observer, "dispatched", "type", point[0], point[1],
+                       origin="element", start=visual_origin)
     return Act(ok=True, action="type", target=(element.label if element else "focused text control"),
                origin="element", point=point, detail="text inserted through AXSelectedText")
 
