@@ -7,7 +7,8 @@
   separate detached worktree; the user's original Mark LVIII worktree was left
   untouched.
 - Clean upstream commit: `87ae1c6c50acbbee19020fe646b0f04512a70635`; it still
-  matches `FatihMakes/Mark-LVIII` `main` on 2026-12-07.
+  matches `FatihMakes/Mark-LVIII` `main`, verified with `git ls-remote` on
+  2026-12-10 (and previously on 2026-12-07).
 - License: CC BY-NC 4.0. This branch is personal and non-commercial.
 - On 2026-12-10, `python -m providers._tests` passed **99/99** in both the clean
   upstream worktree and the user's modified Mark worktree. These are local,
