@@ -64,7 +64,8 @@ class MacPermissionTests(unittest.TestCase):
             support = platform_support.detect()
         self.assertFalse(support.can_control_input)
         self.assertTrue(support.can_capture_screen)
-        self.assertTrue(any("Accessibility permission is denied" in note for note in support.notes))
+        self.assertTrue(any("Accessibility permission is not available" in note for note in support.notes))
+        self.assertTrue(any("does not block opening applications" in note for note in support.notes))
 
         with patch.object(platform_support.platform, "system", return_value="Darwin"), \
                 patch.dict(sys.modules, _preflight_modules(accessibility=True, screen_recording=False,
@@ -120,6 +121,15 @@ class MacPermissionTests(unittest.TestCase):
             ok, message = screenact.available()
         self.assertFalse(ok)
         self.assertIn("Accessibility permission is denied", message)
+
+    def test_model_limits_keep_app_launch_available_when_native_input_is_denied(self):
+        support = platform_support.Support(
+            os_name="macOS", can_control_input=False,
+            notes=["Accessibility is unavailable for native control."],
+        )
+        description = "\n".join(platform_support.describe_for_model(support))
+        self.assertIn("Opening an app through the app launcher remains available", description)
+        self.assertNotIn("cannot open applications", description)
 
 if __name__ == "__main__":
     unittest.main()

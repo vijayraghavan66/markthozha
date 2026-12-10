@@ -147,16 +147,17 @@ def detect() -> Support:
         if permissions["accessibility"] is False:
             support.can_control_input = False
             support.notes.append(
-                "macOS Accessibility permission is denied for this app. Enable "
-                "it in System Settings > Privacy & Security > Accessibility, "
-                "then restart the app."
+                "macOS Accessibility permission is not available for native control. "
+                "This does not block opening applications. To click or type in another app, "
+                "enable Thozha 3.0 in System Settings > Privacy & Security > Accessibility, "
+                "then restart it."
             )
         elif permissions["accessibility"] is None:
             support.can_control_input = False
             support.notes.append(
                 "macOS Accessibility permission could not be checked because "
-                "the native preflight API is unavailable; input is unavailable "
-                "until permission can be verified."
+                "the native preflight API is unavailable; native input is unavailable "
+                "until permission can be verified. Application launching remains available."
             )
 
         if permissions["screen_recording"] is False:
@@ -242,10 +243,10 @@ def describe_for_model(support: Support) -> list[str]:
     lines: list[str] = []
     if not support.can_control_input:
         lines.append(
-            "- You CANNOT type, click, press keys or move the mouse in this "
-            "session: this operating system does not permit one program to "
-            "drive another. Do not attempt it and do not report having done "
-            "it — say plainly that this machine does not allow it.")
+            "- Native control of other apps (typing, clicking, pressing keys, or "
+            "Accessibility actions) is unavailable in this session. Opening an app "
+            "through the app launcher remains available and does not require Accessibility. "
+            "Do not say an app cannot be opened because native control is unavailable.")
     if not support.can_capture_screen:
         lines.append(
             "- You CANNOT see the screen in this session, for the same reason. "

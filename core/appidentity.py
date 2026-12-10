@@ -664,6 +664,18 @@ def snapshot() -> set[int]:
         return set()
 
 
+def frontmost_pid() -> int:
+    """Read the macOS frontmost app process through NSWorkspace, without AX."""
+    if _OS != "Darwin":
+        return 0
+    try:
+        from AppKit import NSWorkspace
+        app = NSWorkspace.sharedWorkspace().frontmostApplication()
+        return int(app.processIdentifier()) if app is not None else 0
+    except Exception:
+        return 0
+
+
 def wait_for_launch(spoken: str, before: set[int],
                     timeout: float = 12.0, poll: float = 0.25) -> Optional[Match]:
     """Wait for a NEW process answering to `spoken`, and return it.

@@ -195,6 +195,26 @@ def _launch_macos(app_name: str) -> bool:
     return _last_resort(app_name)
 
 
+def _activate_existing_macos(spoken: str, launcher_name: str,
+                             candidates: list[appidentity.Match], *,
+                             timeout: float = 1.5) -> str:
+    """Activate a running app through Launch Services, without AX/System Events.
+
+    Opening or raising an app is a Launch Services operation. It must keep
+    working when Accessibility is unavailable; AX is required later only if
+    the user asks Thozha to control elements inside that app.
+    """
+    if not _launch_macos(launcher_name or spoken):
+        return "failed"
+    expected = {int(item.pid) for item in candidates if int(item.pid or 0)}
+    deadline = time.monotonic() + max(0.1, min(5.0, float(timeout)))
+    while time.monotonic() < deadline:
+        if appidentity.frontmost_pid() in expected:
+            return "verified"
+        time.sleep(0.05)
+    return "unverified"
+
+
 _LINUX_TERMINALS = [
     "x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal",
     "xterm", "lxterminal", "mate-terminal", "tilix", "alacritty", "kitty",
@@ -418,6 +438,26 @@ def open_app(parameters=None, response=None, player=None,
         # is why failing all of these falls through to the launcher rather than
         # reporting failure. Typing the name into the Start Menu raises a
         # running Store app, and that is the path that ends up serving them.
+        if _SYSTEM == "Darwin":
+            activation = _activate_existing_macos(
+                spoken, appidentity.launcher_name(spoken), existing[:8])
+            if activation == "verified":
+                _log(player, f"{get_assistant_name()}: {best.label} brought to the front.")
+                return _then_screen_agent(outcome.done(
+                    "open_app", app=spoken, matched=best.label,
+                    already_running=True, focused=True, verified=True,
+                ))
+            if activation == "unverified":
+                _log(player, f"{get_assistant_name()}: Launch Services accepted {spoken}, but foreground could not be confirmed.")
+                return outcome.unverified(
+                    "open_app", "macOS accepted the app activation request, but its foreground process could not be verified",
+                    app=spoken, activation_requested=True,
+                )
+            return outcome.failed(
+                "open_app", "macOS did not accept the app activation request",
+                app=spoken,
+            )
+
         for candidate in existing[:8]:
             from core.native_desktop import owner_lease
             with owner_lease() as check:
