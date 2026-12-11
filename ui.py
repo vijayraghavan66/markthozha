@@ -234,6 +234,9 @@ class JarvisUI:
         GIL, so no signal/lock is needed for this cosmetic value."""
         try:
             self._win.hud.set_audio_level(level)
+            isl = getattr(self._win, "_island", None)
+            if isl is not None:
+                self._win._level_sig.emit(float(level))
         except Exception:
             pass
 
@@ -286,6 +289,15 @@ class JarvisUI:
         """Thread-safe, passive visualization of a real screenact dispatch."""
         if isinstance(event, dict):
             self._win._pointer_sig.emit(dict(event))
+
+    def task_event(self, task_id: str, status: str, title: str = "", stage: str = "") -> None:
+        """Thread-safe: real background-task lifecycle -> notch island."""
+        self._win._task_sig.emit(str(task_id or ""), str(status or ""),
+                                 str(title or "")[:80], str(stage or "")[:80])
+
+    def live_transcript(self, who: str, text: str) -> None:
+        """Thread-safe: partial transcript as Gemini streams it."""
+        self._win._transcript_sig.emit(str(who or ""), str(text or "")[:400])
 
     def wait_for_api_key(self):
         while not self._win._ready:

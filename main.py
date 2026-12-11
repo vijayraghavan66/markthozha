@@ -1275,6 +1275,52 @@ class JarvisLive:
             lines.append("A full report is available in the task panel and saved report file.")
         return "\n".join(lines)
 
+    @staticmethod
+    def _reviewed_instruction_snapshot() -> dict:
+        from core.workflows import WorkflowStore
+        from core.paths import memory_dir
+        rows = WorkflowStore(memory_dir() / "workflows.json").reviewed_instructions()
+        return {r["name"]: f"[{r['kind']}] {r['instruction']}" for r in rows}
+
+    async def _watch_reviewed_instructions(self, session) -> None:
+        """Make approvals and revocations effective in the *current* session.
+
+        The system prompt is a snapshot taken at connect time. The authoritative
+        store is ``workflows.json``; this watcher diffs it and sends a silent
+        context update (turn_complete=False, so Gemini does not answer it)
+        whenever an owner-reviewed instruction is added, edited or revoked."""
+        try:
+            known = await asyncio.to_thread(self._reviewed_instruction_snapshot)
+        except Exception:
+            known = {}
+        while session is self.session:
+            await asyncio.sleep(2.0)
+            try:
+                now = await asyncio.to_thread(self._reviewed_instruction_snapshot)
+            except Exception:
+                continue
+            if now == known:
+                continue
+            added = {k: v for k, v in now.items() if known.get(k) != v}
+            removed = [k for k in known if k not in now]
+            lines = ["[OWNER-REVIEWED LEARNING NOTES UPDATED — authoritative, replaces earlier notes]"]
+            for k, v in added.items():
+                lines.append(f"- ACTIVE {v.split(']')[0]}] {k}: {v.split('] ', 1)[-1]}")
+            for k in removed:
+                lines.append(f"- REVOKED: '{k}' no longer applies. Stop following it.")
+            lines.append("Current active set: " + (", ".join(now) or "none") + ". Do not reply to this note.")
+            try:
+                await session.send_client_content(
+                    turns={"role": "user", "parts": [{"text": "\n".join(lines)}]},
+                    turn_complete=False)
+                known = now
+                self.ui.write_log(
+                    f"SYS: Learning notes updated live ({len(added)} active change(s), {len(removed)} revoked).")
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                print(f"[Learning] live update failed ({type(exc).__name__}); applies on reconnect")
+
     async def _pump_background_task_events(self, session) -> None:
         """Replay durable task progress in the HUD and results into this session."""
         from core.tasks import desktop
@@ -1308,6 +1354,14 @@ class JarvisLive:
                     and kind == "state")
                 child = bool(str(event.get("parent_task_id") or "").strip())
                 deliver = str(event.get("deliver") or "voice")
+                if not child:
+                    try:
+                        self.ui.task_event(
+                            task_id, str(event.get("status") or ""),
+                            str(event.get("title") or ""),
+                            " ".join(str(event.get("text") or event.get("stage") or "").split())[:80])
+                    except Exception:
+                        pass
 
                 if terminal and not child and deliver == "voice":
                     # Never inject a task completion into active speech or
@@ -2894,6 +2948,10 @@ class JarvisLive:
                             # twice AND made the avatar mouth it twice.
                             if txt and not _is_repeat_chunk(txt, out_buf):
                                 out_buf.append(txt)
+                                try:
+                                    self.ui.live_transcript("thozha", " ".join(out_buf)[-400:])
+                                except Exception:
+                                    pass
                                 # Hand the words to the mouth as they arrive, so
                                 # the avatar can form the consonants the audio
                                 # alone cannot show. Pure string work — it adds
@@ -2913,6 +2971,10 @@ class JarvisLive:
                                     self._arm_stall()
                                 in_buf.append(txt)
                                 self._last_user_speech = time.monotonic()
+                                try:
+                                    self.ui.live_transcript("you", " ".join(in_buf)[-400:])
+                                except Exception:
+                                    pass
 
                         if sc.turn_complete:
                             if (in_buf and not out_buf and not _assistant_output
@@ -3878,6 +3940,8 @@ class JarvisLive:
                         tg.create_task(self._run_background_monitor())
                         tg.create_task(self._run_proactive_mode())
                     tg.create_task(self._run_sleep_watch())
+                    tg.create_task(self._watch_reviewed_instructions(session),
+                                   name="reviewed-instruction-sync")
                     if self._dashboard:
                         tg.create_task(self._relay_phone_audio())
 
@@ -4107,6 +4171,11 @@ def main():
               file=sys.stderr)
         return
     _INSTANCE_LOCK = instance_lock
+    try:
+        from core import temp_capture
+        temp_capture.sweep_stale()          # leftovers from an interrupted session
+    except Exception:
+        pass
     ui = JarvisUI("face.png")
     _open_provider_setup_if_requested(ui)
     holder: dict = {}

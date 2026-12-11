@@ -94,11 +94,11 @@ _SAFE_SCREENSHOT_ROOTS = (
 )
 
 def _safe_screenshot_path(requested: str | None) -> Path:
-    import tempfile
-    fallback = Path(tempfile.gettempdir()) / "thozha_screens" / "screenshot.png"
-    fallback.parent.mkdir(parents=True, exist_ok=True)
+    from core import temp_capture
     if not requested:
-        return fallback
+        # Assistant-owned: registered for deletion after use.
+        return temp_capture.new_path()
+    fallback = None
     try:
         p = Path(requested).expanduser().resolve()
         for root in _SAFE_SCREENSHOT_ROOTS:
@@ -107,7 +107,8 @@ def _safe_screenshot_path(requested: str | None) -> Path:
                 return p
     except Exception:
         pass
-    return fallback
+    from core import temp_capture
+    return fallback or temp_capture.new_path()
 
 def _require_pyautogui():
     """Refuse early, with the sentence that says what to install.
@@ -432,8 +433,19 @@ def _clipboard_paste(text: str) -> str:
 def _screenshot(save_path: str | None = None) -> str:
     _require_pyautogui()
     path = _safe_screenshot_path(save_path)
-    img  = pyautogui.screenshot()
-    img.save(str(path))
+    try:
+        img  = pyautogui.screenshot()
+        img.save(str(path))
+    except Exception:
+        from core import temp_capture
+        temp_capture.release(path)
+        raise
+    if not save_path:
+        from core import temp_capture
+        # Nobody asked for a file: the image was only for a look. Keep it
+        # just long enough for a caller in this turn, then delete it.
+        threading.Timer(120.0, temp_capture.release, args=(path,)).start()
+        return f"Screenshot captured (temporary, auto-deleted after use): {path}"
     return f"Screenshot saved: {path}"
 
 

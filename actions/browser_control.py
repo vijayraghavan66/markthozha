@@ -1072,9 +1072,18 @@ class _BrowserSession:
     async def screenshot(self, path: str = None) -> str:
         page = await self._get_page()
         try:
-            import tempfile
-            save_path = path or str(Path(tempfile.gettempdir()) / "thozha_browser_screenshot.png")
-            await page.screenshot(path=save_path, full_page=False)
+            from core import temp_capture
+            save_path = path or str(temp_capture.new_path())
+            try:
+                await page.screenshot(path=save_path, full_page=False)
+            except Exception:
+                if not path:
+                    temp_capture.release(save_path)
+                raise
+            if not path:
+                import threading as _th
+                _th.Timer(120.0, temp_capture.release, args=(save_path,)).start()
+                return f"Screenshot captured (temporary, auto-deleted after use): {save_path}"
             return f"Screenshot saved: {save_path}"
         except Exception as e:
             return f"Screenshot error: {e}"

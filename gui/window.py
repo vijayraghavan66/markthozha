@@ -148,6 +148,9 @@ class MainWindow(QMainWindow):
     _review_sig     = pyqtSignal(str, str, object, object)  # document review payload
     _learning_sig   = pyqtSignal()         # Learning Center requested from a worker
     _pointer_sig    = pyqtSignal(object)     # dispatched pointer events -> passive overlay
+    _task_sig       = pyqtSignal(str, str, str, str)  # task id, status, title, stage -> island
+    _level_sig      = pyqtSignal(float)      # real mic/playback level -> island bars
+    _transcript_sig = pyqtSignal(str, str)   # who, live partial transcript -> island
     _region_preview_sig = pyqtSignal(object, object)  # worker result -> local preview on Qt thread
 
     def __init__(self, face_path: str):
@@ -471,6 +474,8 @@ class MainWindow(QMainWindow):
         self._cam_stop = threading.Event()
         self._ghost_cursor = GhostCursorOverlay(self)
         self._ghost_cursor.mapping_failed.connect(self._on_pointer_mapping_failed)
+        self._island = None
+        self._init_island()
 
         # Camera preview overlay (child of central widget, positioned in resizeEvent)
         self._cam_preview = _CameraPreview(self.centralWidget())
@@ -478,7 +483,9 @@ class MainWindow(QMainWindow):
         # Clipboard panel (child of central widget, bottom-center)
         self._clipboard_panel = ClipboardPanel(self.centralWidget())
         self._clipboard_panel.action_requested.connect(self._on_clipboard_action)
-        QApplication.clipboard().dataChanged.connect(self._on_clipboard_changed)
+        # Clipboard awareness is opt-in (config "clipboard_suggestions": true).
+        if bool(_read_full_config().get("clipboard_suggestions", False)):
+            QApplication.clipboard().dataChanged.connect(self._on_clipboard_changed)
 
         # What covers the window while a plugin holds the input lock
         # (core/inputlock) - Face Lock until it has seen the owner.
@@ -3459,7 +3466,8 @@ class MainWindow(QMainWindow):
     def _on_clipboard_changed(self):
         try:
             text = QApplication.clipboard().text().strip()
-            if len(text) >= 10:
+            from core.clipboard_privacy import is_sensitive
+            if len(text) >= 10 and not is_sensitive(text):
                 self._clipboard_sig.emit(text)
         except Exception:
             pass
@@ -3535,7 +3543,48 @@ class MainWindow(QMainWindow):
         if self.on_text_command:
             threading.Thread(target=self.on_text_command, args=(txt,), daemon=True).start()
 
+    # ── Thozha Island (notch presence) ─────────────────────────────────────
+    def _init_island(self):
+        cfg = _read_full_config()
+        mode = str(cfg.get("island_mode", "auto")).lower()
+        if mode in ("off", "none", "window") or _OS != "Darwin":
+            return
+        try:
+            from gui.island import ThozhaIsland
+            isl = ThozhaIsland(mode=mode)
+            isl.set_name(cfg.get("assistant_name", "Thozha") or "Thozha")
+            isl.submit_text.connect(self._island_submit)
+            isl.open_workspace.connect(self._island_open_workspace)
+            isl.request_interrupt.connect(self._do_interrupt)
+            isl.request_mute.connect(self._toggle_mute)
+            self._log_sig.connect(isl.on_log)
+            self._state_sig.connect(isl.set_state)
+            self._mic_availability_sig.connect(lambda ok, _n: isl.set_mic(ok))
+            self._task_sig.connect(isl.on_task_event)
+            self._transcript_sig.connect(isl.live_transcript)
+            self._level_sig.connect(isl.set_level)
+            self._confirm_sig.connect(isl.show_approval)
+            self._confirm_hide_sig.connect(isl.hide_approval)
+            isl.show()
+            self._island = isl
+        except Exception as exc:
+            print(f"[Island] unavailable ({type(exc).__name__}: {exc})")
+
+    def _island_submit(self, text: str):
+        self._log.append_log(f"You: {text}")
+        if self.on_text_command:
+            threading.Thread(target=self.on_text_command, args=(text,), daemon=True).start()
+
+    def _island_open_workspace(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
     def _apply_state(self, state: str):
+        if self._island is not None and state == "MUTED":
+            self._island.set_muted(True)
+        elif self._island is not None and state == "LISTENING":
+            self._island.set_muted(False)
         self.hud.state    = state
         self.hud.speaking = (state == "SPEAKING")
         if hasattr(self, "_state_chip"):

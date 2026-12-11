@@ -100,8 +100,8 @@ def _has_error(output: str) -> bool:
 def _take_screenshot() -> Path | None:
     try:
         import pyautogui
-        import tempfile
-        screenshot_path = Path(tempfile.gettempdir()) / f"thozha_debug_{int(time.time())}.png"
+        from core import temp_capture
+        screenshot_path = temp_capture.new_path()
         screenshot = pyautogui.screenshot()
         screenshot.save(str(screenshot_path))
         print(f"[Code] 📸 Screenshot: {screenshot_path}")
@@ -492,13 +492,14 @@ Be specific and actionable. If you see an error message, quote it exactly."""
 
         response = gemini.call(contents, tier=gemini.SMART, timeout_ms=45_000)
         if response is None:
+            __import__('core.temp_capture', fromlist=['x']).release(screenshot_path)
             return "Sir, I couldn't reach Gemini to analyse that screenshot."
 
         analysis = (response.text or "").strip()
         print(f"[Code] ✅ Screen analysis complete")
 
         try:
-            screenshot_path.unlink()
+            __import__('core.temp_capture', fromlist=['x']).release(screenshot_path)
         except Exception:
             pass
 
@@ -517,7 +518,7 @@ Be specific and actionable. If you see an error message, quote it exactly."""
     except Exception as e:
 
         try:
-            screenshot_path.unlink()
+            __import__('core.temp_capture', fromlist=['x']).release(screenshot_path)
         except Exception:
             pass
         return f"Screen analysis failed: {e}"
