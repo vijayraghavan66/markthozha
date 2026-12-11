@@ -1,69 +1,77 @@
 #!/usr/bin/env bash
+# Build the signed Thozha.app launcher (embeds the project's Python runtime).
+#   THOZHA_APP_BUNDLE   output bundle (default: <project>/Thozha.app)
+#   THOZHA_PROJECT_PATH project recorded in Info.plist (default: this checkout)
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP_BUNDLE="${THOZHA_APP_BUNDLE:-$PROJECT_DIR/Thozha 4.0.app}"
+APP_BUNDLE="${THOZHA_APP_BUNDLE:-$PROJECT_DIR/Thozha.app}"
+PROJECT_PATH="${THOZHA_PROJECT_PATH:-$PROJECT_DIR}"
 CONTENTS="$APP_BUNDLE/Contents"
 MACOS="$CONTENTS/MacOS"
+RES="$CONTENTS/Resources"
 SIGNING_IDENTITY="${THOZHA_CODESIGN_IDENTITY:-Thozha 3.0 Local Code Signing}"
 LOGIN_KEYCHAIN="${THOZHA_LOGIN_KEYCHAIN:-$HOME/Library/Keychains/login.keychain-db}"
+VERSION="$(cd "$PROJECT_DIR" && git describe --tags --always 2>/dev/null || echo dev)"
 
-mkdir -p "$MACOS"
-xcrun --sdk macosx clang -fobjc-arc "$PROJECT_DIR/macos/launcher.m" -framework Foundation \
-  -o "$MACOS/Thozha4"
+PY="$PROJECT_DIR/.venv/bin/python"
+[[ -x "$PY" ]] || { echo "Missing $PY — create the venv first."; exit 2; }
+PY_INC="$("$PY" -c 'import sysconfig;print(sysconfig.get_paths()["include"])')"
+PY_LIBDIR="$("$PY" -c 'import sysconfig;print(sysconfig.get_config_var("LIBDIR"))')"
+PY_VER="$("$PY" -c 'import sys;print(f"{sys.version_info[0]}.{sys.version_info[1]}")')"
+PY_FRAMEWORK_LIB="$("$PY" -c 'import sysconfig,os;print(os.path.join(sysconfig.get_config_var("PYTHONFRAMEWORKPREFIX"),sysconfig.get_config_var("PYTHONFRAMEWORK")+".framework","Versions",sysconfig.get_config_var("VERSION"),"Python"))')"
 
-cat > "$CONTENTS/Info.plist" <<'PLIST'
+[[ -f "$PY_FRAMEWORK_LIB" ]] || PY_FRAMEWORK_LIB="$PY_LIBDIR/libpython$PY_VER.dylib"
+
+rm -rf "$APP_BUNDLE"
+mkdir -p "$MACOS" "$RES"
+xcrun --sdk macosx clang -fobjc-arc -O2 -I"$PY_INC" "$PROJECT_DIR/macos/launcher.m" \
+  -framework Foundation "$PY_FRAMEWORK_LIB" -o "$MACOS/Thozha"
+
+[[ -f "$PROJECT_DIR/macos/Thozha.icns" ]] || "$PY" "$PROJECT_DIR/tools/make_icon.py" "$PROJECT_DIR/macos/Thozha.icns"
+cp "$PROJECT_DIR/macos/Thozha.icns" "$RES/Thozha.icns"
+
+cat > "$CONTENTS/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
-  <key>CFBundleExecutable</key><string>Thozha4</string>
+  <key>CFBundleExecutable</key><string>Thozha</string>
   <key>CFBundleIdentifier</key><string>com.vijay.thozha3</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>CFBundleName</key><string>Thozha 4.0</string>
+  <key>CFBundleName</key><string>Thozha</string>
+  <key>CFBundleDisplayName</key><string>Thozha</string>
+  <key>CFBundleIconFile</key><string>Thozha</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>4.0</string>
-  <key>CFBundleVersion</key><string>4.0</string>
+  <key>CFBundleShortVersionString</key><string>5.0</string>
+  <key>CFBundleVersion</key><string>${VERSION}</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSMultipleInstancesProhibited</key><true/>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSHumanReadableCopyright</key><string>Thozha — personal build. Based on Mark LVIII (non-commercial licence, see LICENSE).</string>
+  <key>ThozhaProjectPath</key><string>${PROJECT_PATH}</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>Thozha uses the microphone for voice conversation while the assistant is open.</string>
   <key>NSScreenCaptureUsageDescription</key>
-  <string>Thozha captures a screen image only after you confirm sharing it with an AI service.</string>
+  <string>Thozha captures a screen image when you ask it to look at your screen.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Thozha controls apps such as your browser when you ask it to.</string>
 </dict>
 </plist>
 PLIST
-
-chmod 0755 "$MACOS/Thozha4"
-chmod 0644 "$CONTENTS/Info.plist"
+chmod 0755 "$MACOS/Thozha"
 
 IDENTITY_HASH="$(security find-identity -v -p codesigning "$LOGIN_KEYCHAIN" 2>/dev/null \
   | awk -v name="$SIGNING_IDENTITY" 'index($0, "\"" name "\"") { print $2; exit }')"
 if [[ -z "$IDENTITY_HASH" ]]; then
-  if [[ "${THOZHA_ALLOW_ADHOC_SIGNING:-0}" == "1" ]]; then
-    echo "⚠️  Building with an ad-hoc signature; macOS privacy grants may not survive a rebuild."
-    codesign --force --deep --sign - --identifier com.vijay.thozha3 "$APP_BUNDLE"
-  else
-    echo "A stable Thozha code-signing identity is missing from $LOGIN_KEYCHAIN."
-    echo "Create it with: ./tools/setup_macos_signing_identity.sh"
-    echo "Ad-hoc signing is available only with THOZHA_ALLOW_ADHOC_SIGNING=1."
-    exit 3
-  fi
-else
-  codesign --force --deep --sign "$IDENTITY_HASH" --identifier com.vijay.thozha3 "$APP_BUNDLE"
+  echo "Stable signing identity '$SIGNING_IDENTITY' missing. Run ./tools/setup_macos_signing_identity.sh"
+  exit 3
 fi
+codesign --force --deep --sign "$IDENTITY_HASH" --identifier com.vijay.thozha3 "$APP_BUNDLE"
 codesign --verify --deep --strict "$APP_BUNDLE"
-REQUIREMENTS="$(codesign -d -r- "$APP_BUNDLE" 2>&1)"
-if [[ -z "$IDENTITY_HASH" ]]; then
-  [[ "$REQUIREMENTS" == *'identifier "com.vijay.thozha3"'* ]] || {
-    echo "The ad-hoc bundle identifier is not correct."
-    exit 4
-  }
-else
-  [[ "$REQUIREMENTS" == *'identifier "com.vijay.thozha3"'* && "$REQUIREMENTS" != *'designated => cdhash'* ]] || {
-    echo "The signed bundle does not have a stable Thozha designated requirement."
-    exit 4
-  }
-fi
-echo "Built signed Thozha 4.0 launcher: $APP_BUNDLE"
+REQ="$(codesign -d -r- "$APP_BUNDLE" 2>&1)"
+[[ "$REQ" == *'identifier "com.vijay.thozha3"'* && "$REQ" != *'designated => cdhash'* ]] || {
+  echo "Signed bundle lacks the stable Thozha designated requirement."; exit 4; }
+echo "Built signed Thozha.app ($VERSION): $APP_BUNDLE"

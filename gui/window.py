@@ -2820,7 +2820,54 @@ class MainWindow(QMainWindow):
             runtime.close()
             self._log.append_log("SYS: USB companion disabled; loopback listener closed.")
 
+    def show_workspace(self):
+        self.show()
+        self.setWindowState((self.windowState() & ~Qt.WindowState.WindowMinimized)
+                            | Qt.WindowState.WindowActive)
+        self.raise_()
+        self.activateWindow()
+
+    def install_app_menu(self, shell):
+        from PyQt6.QtGui import QAction
+        from gui import app_shell
+        bar = self.menuBar()
+        m = bar.addMenu("Thozha")
+        about = QAction("About Thozha", self)
+        about.setMenuRole(QAction.MenuRole.AboutRole)
+        about.triggered.connect(lambda: app_shell.show_about(self))
+        m.addAction(about)
+        login = QAction("Open at Login", self, checkable=True)
+        login.setChecked(app_shell.login_item_enabled())
+        login.toggled.connect(app_shell.set_login_item)
+        m.addAction(login)
+        quit_ = QAction("Quit Thozha", self)
+        quit_.setMenuRole(QAction.MenuRole.QuitRole)
+        quit_.setShortcut("Ctrl+Q")
+        quit_.triggered.connect(self._quit_app)
+        m.addAction(quit_)
+        win = bar.addMenu("Window")
+        ws = QAction("Show Workspace", self)
+        ws.setShortcut("Ctrl+0")
+        ws.triggered.connect(self.show_workspace)
+        win.addAction(ws)
+        summoner = getattr(self, "_summoner", None)
+        if summoner is not None:
+            summoner.add_menu_action("Open workspace", self.show_workspace)
+            summoner.add_menu_action("About Thozha", lambda: app_shell.show_about(self))
+            summoner.add_menu_action("Quit Thozha", self._quit_app)
+
+    def _quit_app(self):
+        self._really_quit = True
+        from PyQt6.QtWidgets import QApplication
+        QApplication.instance().quit()
+
     def closeEvent(self, event):
+        # Closing the workspace keeps the ambient assistant (island, voice,
+        # tasks) running; only explicit Quit ends the process.
+        if not getattr(self, "_really_quit", False) and getattr(self, "_island", None) is not None:
+            event.ignore()
+            self.hide()
+            return
         self._cancel_region_capture()
         # Pairing is opt-in and process-scoped. Closing the desktop always
         # closes the loopback listener; credentials remain revocable in the

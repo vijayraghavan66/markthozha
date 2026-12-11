@@ -17,10 +17,10 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
     shift
     exec .venv/bin/python main.py "$@"
   fi
-  app_bundle="$PWD/Thozha 4.0.app"
-  launcher="$app_bundle/Contents/MacOS/Thozha4"
+  app_bundle="$HOME/Applications/Thozha.app"
+  launcher="$app_bundle/Contents/MacOS/Thozha"
   if [[ ! -x "$launcher" || macos/launcher.m -nt "$launcher" || tools/build_macos_app.sh -nt "$launcher" ]]; then
-    ./tools/build_macos_app.sh
+    ./tools/install_thozha_app.sh --no-open
   fi
   open -a "$app_bundle" --args "$@"
   exit 0

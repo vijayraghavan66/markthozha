@@ -107,7 +107,17 @@ class JarvisUI:
         self._app.aboutToQuit.connect(self._restore_sigint_handler)
         signal.signal(signal.SIGINT, self._handle_sigint)
         self._app.setStyle("Fusion")
+        from gui import app_shell
+        if app_shell.another_instance_running():
+            print("[App] Thozha is already running; asked it to show the workspace.")
+            sys.exit(0)
+        self._shell = app_shell.AppShell(self._app)
         self._win = MainWindow(face_path)
+        self._shell.show_requested.connect(self._win.show_workspace)
+        try:
+            self._win.install_app_menu(self._shell)
+        except Exception as exc:
+            print(f"[App] menu unavailable ({type(exc).__name__}: {exc})")
         self.root = _RootShim(self._app)
         self._win.show()
 
