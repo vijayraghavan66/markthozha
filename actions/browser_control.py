@@ -1345,6 +1345,20 @@ def browser_control(
         _log(player, result)
         return result
 
+    # ── The user's REAL signed-in browser (macOS, Chromium family) ───────────
+    # Playwright cannot attach to an already-running Chrome, so every
+    # interactive action used to land in a separate signed-out profile. Drive
+    # the user's own windows through the browser's AppleScript dictionary
+    # instead. Playwright is only used when isolated_profile is asked for.
+    if not isolated_profile and not _registry.has(browser):
+        from core import real_browser
+        real_name = browser or _detect_default_browser()
+        if real_browser.supported(real_name):
+            result = _real_browser_action(real_browser, action, params, real_name)
+            if result is not None:
+                _log(player, result)
+                return result
+
     # ── Navigation uses the user browser by default ──────────────────────────
     # The explicit isolated_profile path creates a separate visible browser
     # window and never reads or restores the user's existing browser profile.
@@ -1447,6 +1461,43 @@ def browser_control(
     return result
 
 
+def _real_browser_action(rb, action: str, params: dict, name: str):
+    """Run one action in the user's own browser; None = not handled here."""
+    if action in ("go_to", "new_tab"):
+        url = str(params.get("url") or "").strip()
+        if not url:
+            return rb.current(name) if action == "go_to" else None
+        return rb.navigate(_normalize_url(url), name, new_tab=action == "new_tab")
+    if action == "search":
+        base = _SEARCH_ENGINES.get(str(params.get("engine", "google")).lower(),
+                                   _SEARCH_ENGINES["google"])
+        from urllib.parse import quote_plus
+        return rb.navigate(base + quote_plus(params.get("query", "")), name)
+    if action in ("get_url",):
+        return rb.current(name)
+    if action == "get_text":
+        return rb.page_text(name)
+    if action in ("back", "forward", "reload", "close_tab"):
+        return rb.simple(action, name)
+    if action in ("click", "smart_click"):
+        desc = params.get("description") or params.get("text") or params.get("selector") or ""
+        return rb.click(str(desc), name)
+    if action in ("type", "smart_type"):
+        return rb.type_text(str(params.get("description") or params.get("selector") or ""),
+                            str(params.get("text", "")),
+                            submit=bool(params.get("submit", False)),
+                            clear_first=bool(params.get("clear_first", True)),
+                            browser=name)
+    if action == "press" and str(params.get("key", "")).lower() == "enter":
+        return rb.type_text("", "", submit=True, clear_first=False, browser=name)
+    if action == "scroll":
+        return rb.scroll(params.get("direction", "down"),
+                         int(params.get("amount", 600)), name)
+    if action == "list_tabs":
+        return rb.tabs(name)
+    return None   # screenshot, fill_form, other keys → existing path
+
+
 def _log(player, text: str):
     # ONE line, once. This printed the same string twice whenever a player was
     # attached - which is always, in the real app - and the second copy read in
@@ -1475,8 +1526,14 @@ TOOL = {
         "tool with isolated_profile=true. It opens a visible, signed-out "
         "Thozha profile, verifies the actual page URL/title, and reuses that "
         "profile for follow-up actions. Never place an order or submit payment "
-        "unless the user explicitly asks. The default navigation path is "
-        "unchanged and still uses the user's real browser profile. "
+        "unless the user explicitly asks. BY DEFAULT EVERY ACTION (go_to, "
+        "search, get_text, smart_click, smart_type, scroll, back, list_tabs) "
+        "RUNS IN THE USER'S OWN RUNNING, SIGNED-IN BROWSER WINDOW - their "
+        "accounts, cookies and tabs - never a sandbox profile. Act like the "
+        "user would: open the site, get_text to read it, smart_click what it "
+        "shows, smart_type into fields (submit=true to press Enter). If a "
+        "result says needs_user_setting, tell the user that exact one-time "
+        "menu setting. "
         "THIS TOOL OPENS THE BROWSER ITSELF. Never call open_app for the "
         "browser first - doing both launches it twice, the second copy on a "
         "different profile with none of the user's sign-ins. For a normal "
@@ -1518,7 +1575,11 @@ TOOL = {
         "properties": {
             "action": {
                 "type": "STRING",
-                "description": "go_to | search | click | type | scroll | fill_form | smart_click | smart_type | get_text | get_url | press | new_tab | close_tab | screenshot | back | forward | reload | switch | list_browsers | close | close_all"
+                "description": "go_to | search | click | type | scroll | fill_form | smart_click | smart_type | get_text | get_url | press | new_tab | close_tab | list_tabs | screenshot | back | forward | reload | switch | list_browsers | close | close_all"
+            },
+            "submit": {
+                "type": "BOOLEAN",
+                "description": "For type/smart_type: press Enter / submit after typing"
             },
             "browser": {
                 "type": "STRING",

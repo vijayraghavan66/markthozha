@@ -116,8 +116,31 @@ class IsolatedBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("verified=True", result)
         self.assertIn("profile=isolated", result)
 
-    def test_default_navigation_keeps_the_existing_native_profile_path(self):
-        with patch.object(browser, "_open_native", return_value="status=unverified action=browser_control") as native, \
+    def test_default_actions_drive_the_users_real_signed_in_browser(self):
+        from core import real_browser
+        with patch.object(real_browser, "supported", return_value=True), \
+                patch.object(real_browser, "navigate",
+                             return_value="status=done profile=real") as nav, \
+                patch.object(real_browser, "click",
+                             return_value="status=done clicked=Sign in") as click, \
+                patch.object(browser, "_open_native",
+                             side_effect=AssertionError("no blind launch")), \
+                patch.object(browser._registry, "get",
+                             side_effect=AssertionError("no sandbox profile")), \
+                patch.object(browser._registry, "has", return_value=False):
+            r1 = browser.browser_control({"action": "go_to", "browser": "chrome",
+                                          "url": "example.org"})
+            r2 = browser.browser_control({"action": "smart_click", "browser": "chrome",
+                                          "description": "Sign in"})
+        nav.assert_called_once_with("https://example.org", "chrome", new_tab=False)
+        click.assert_called_once_with("Sign in", "chrome")
+        self.assertIn("profile=real", r1)
+        self.assertIn("status=done", r2)
+
+    def test_default_navigation_falls_back_to_native_where_unsupported(self):
+        from core import real_browser
+        with patch.object(real_browser, "supported", return_value=False), \
+                patch.object(browser, "_open_native", return_value="status=unverified action=browser_control") as native, \
                 patch.object(browser._registry, "has", return_value=False):
             result = browser.browser_control({
                 "action": "go_to", "browser": "chrome", "url": "https://example.org/"})
