@@ -72,3 +72,38 @@ Android, LAN/remote access and smart-home work are **paused**. Source, APK, pair
 - Noise and one-word lines no longer set titles.
 - Clean up… lists chats that look like noise and archives them in bulk. Archiving can be undone, nothing is deleted, and the active chat is never archived.
 - The sidebar no longer scrolls sideways; long titles are cut short with "…".
+
+## 5.4.1 — Identity, genuine agent visibility, speech-gate fix (after 1e25b62)
+
+**Identity (implemented, automated + live-model verified).** `core/identity.py` is
+the single source of name/owner/provenance. Gemini Live instruction, background
+GPT agents, cloud prompts, edition shim, UI and `thozha_self set_name` all read
+it. Inherited "JARVIS" config values resolve to Thozha. Live probe
+(`tools/probe_identity_live.py`, real Gemini Live session with the app's own
+instruction): answers "Thozha / developed by Vijay / Gemini + GPT-Codex", and
+after rename "Friday / Vijay", then restored. Rename in the installed app
+reconnects the Live session with context kept.
+
+**Agent visibility root cause (implemented, automated + pipeline verified).**
+The task engine, child delegation and island feed already worked (13 real tasks
+on disk, parent→coder→verifier). Two gaps hid them: (1) `dev_agent`/Codex jobs
+ran in a private thread outside the task store, so the island never saw them —
+now mirrored as `origin=external` tasks with real events, conversation owner
+and terminal state; restart fails orphans honestly; (2) Gemini answered
+substantial work in speech — the Live instruction now requires handing it off.
+Real pipeline run: `docs/verification/5.4.1-agent-pipeline-evidence.json`
+(general → coder → verifier, all owned by the originating conversation, verifier
+ran 7 tests exit 0; deliverable independently re-checked).
+
+**Speech gate (implemented, synthetic-verified).** Measured defect: the
+average-based noise floor rose on quiet speech and silenced speech 5–8 dB above
+the room entirely. Now a minimum-statistics floor and default ratio 2.0. In-app
+Settings → Microphone: on/off, sensitivity (applies live), content-free meter.
+`speech_gate.evaluate()` gives before/after retention. Limitation: the gate is
+energy-based, so bursty noise (typing) still passes; owner-voice accuracy for
+Tamil/Tanglish is NOT verified.
+
+**Pending owner acceptance:** voice identity questions in the installed app,
+spoken rename, a spoken complex objective with the island watched, real-voice
+Tamil/Tanglish recognition. Not started this round: HeyClicky, Teach Mode 6.0,
+autonomous operator work.
