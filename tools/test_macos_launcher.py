@@ -35,10 +35,10 @@ class MacLauncherTests(unittest.TestCase):
     def test_normal_launcher_uses_bundle_and_console_mode_is_explicit(self):
         root = Path(__file__).resolve().parents[1]
         text = (root / "run.sh").read_text(encoding="utf-8")
-        self.assertIn('app_bundle="$PWD/Thozha 4.0.app"', text)
+        self.assertIn('app_bundle="$HOME/Applications/Thozha.app"', text)
         self.assertIn('open -a "$app_bundle" --args "$@"', text)
         self.assertIn('"${1:-}" == "--console"', text)
-        self.assertIn("./tools/build_macos_app.sh", text)
+        self.assertIn("./tools/install_thozha_app.sh", text)
 
 
 if __name__ == "__main__":

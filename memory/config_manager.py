@@ -154,8 +154,11 @@ def save_assistant_config(assistant_name: str, user_name: str) -> None:
 # ── Assistant voice ──────────────────────────────────────────────────────────
 # Gemini Live prebuilt voices. Names are proper nouns — identical in every
 # language, so this list is safe to show verbatim in any locale.
-AVAILABLE_VOICES = ["Charon", "Puck", "Kore", "Fenrir", "Aoede"]
-DEFAULT_VOICE    = "Charon"
+from core.voice_catalog import VOICES as _VOICE_CATALOG
+_LEGACY_VOICES = ["Charon", "Puck", "Kore", "Fenrir", "Aoede"]
+# Full verified catalogue (core/voice_catalog.py); legacy five keep their order.
+AVAILABLE_VOICES = _LEGACY_VOICES + [v for v in _VOICE_CATALOG if v not in _LEGACY_VOICES]
+DEFAULT_VOICE = "Charon"
 
 
 def get_voice() -> str:
@@ -172,7 +175,33 @@ def save_voice(voice_name: str) -> None:
     ensure_config_dir()
     data = _read_for_write()
     v = (voice_name or "").strip()
-    data["voice_name"] = v if v in AVAILABLE_VOICES else DEFAULT_VOICE
+    new = v if v in AVAILABLE_VOICES else DEFAULT_VOICE
+    prev = data.get("voice_name") or DEFAULT_VOICE
+    if prev != new:
+        data["previous_voice_name"] = prev   # "use your previous voice"
+    data["voice_name"] = new
+    _write_config(data)
+
+
+def get_previous_voice() -> str:
+    v = load_api_keys().get("previous_voice_name", "") or ""
+    return v if v in AVAILABLE_VOICES else ""
+
+
+# Conversation language preference: auto | en | ta | ta-en.
+LANGUAGE_PREFS = ("auto", "en", "ta", "ta-en")
+
+
+def get_language_pref() -> str:
+    v = str(load_api_keys().get("language_pref", "auto") or "auto")
+    return v if v in LANGUAGE_PREFS else "auto"
+
+
+@_locked
+def save_language_pref(value: str) -> None:
+    ensure_config_dir()
+    data = _read_for_write()
+    data["language_pref"] = value if value in LANGUAGE_PREFS else "auto"
     _write_config(data)
 
 

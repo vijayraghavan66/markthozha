@@ -1630,6 +1630,41 @@ def _element_from_ax(AS: Any, node: Any, eid: int, depth: int
     ), window_title
 
 
+def _hit_test_rebind(AS, app, pid: int, target: Element) -> list:
+    """Find the exact snapshot control by hit-testing its centre.
+
+    Returns [node] only when an element at that point (or up to 4 ancestors)
+    belongs to the same pid and has the same role, label, rect and
+    identifier; anything else returns [] so the caller falls back to the
+    full, ordered scan. Never guesses."""
+    try:
+        if target.width <= 2 or target.height <= 2:
+            return []
+        cx = float(target.left + target.width / 2.0)
+        cy = float(target.top + target.height / 2.0)
+        err, node = AS.AXUIElementCopyElementAtPosition(app, cx, cy, None)
+        if err or node is None:
+            return []
+        for _ in range(5):
+            try:
+                perr, npid = AS.AXUIElementGetPid(node, None)
+                if perr or int(npid) != int(pid):
+                    return []
+            except Exception:
+                pass
+            el, _t = _element_from_ax(AS, node, target.eid, target.depth)
+            if (el is not None and el.role == target.role and el.label == target.label
+                    and el.rect == target.rect and el.identifier == target.identifier
+                    and el.enabled and not el.protected):
+                return [node]
+            node = _ax_attr(AS, node, "AXParent")
+            if node is None:
+                return []
+    except Exception:
+        return []
+    return []
+
+
 def perform_mac_accessibility_action(pid: int, target: Element,
                                      action: str = "AXPress", *,
                                      allow_background: bool = False) -> tuple[bool, str]:
@@ -1657,13 +1692,22 @@ def perform_mac_accessibility_action(pid: int, target: Element,
         if allow_background:
             root = (_ax_attr(AS, app, "AXFocusedWindow")
                     or next(iter(_ax_attr(AS, app, "AXWindows") or ()), app))
-        frontier: list[tuple[Any, int]] = [(root, 0)]
+        # Scoped re-bind first: hit-test the snapshot's own rectangle and walk
+        # up a few parents. Large Electron trees (VS Code) exceed any sane
+        # full-scan budget; this checks the same identity (role, label, rect,
+        # identifier) in a handful of AX calls.
+        matches: list[Any] = _hit_test_rebind(AS, app, int(pid), target)
+        if len(matches) == 1:
+            frontier: list[tuple[Any, int]] = []
+        else:
+            matches = []
+            frontier = [(root, 0)]
         eid = 0
-        matches: list[Any] = []
         deadline = time.monotonic() + 2.0
         while frontier:
             if time.monotonic() > deadline:
-                return False, "the Accessibility tree scan timed out"
+                return False, ("the Accessibility tree scan timed out and the control "
+                               "was not found at its last known position")
             node, depth = frontier.pop(0)
             element, _title = _element_from_ax(AS, node, eid, depth)
             if element is not None:

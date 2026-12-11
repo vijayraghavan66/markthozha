@@ -27,6 +27,15 @@ os.environ.setdefault("QT_LOGGING_RULES", "qt.multimedia.*=false")
 from PyQt6.QtWidgets import QApplication
 from PyQt6.QtCore import QTimer
 
+# Never let PyQt's atexit hook tear down Qt objects: shutdown may run on the
+# asyncio worker thread (voice "shut down"), and destroying the tray icon /
+# main window off the main thread segfaulted the app (crash report 20:39).
+try:
+    from PyQt6 import sip as _sip
+    _sip.setdestroyonexit(False)
+except Exception:
+    pass
+
 from gui import hud as _gui_hud
 from gui import metrics as _gui_metrics
 from gui import overlays as _gui_overlays

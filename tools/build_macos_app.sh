@@ -56,6 +56,8 @@ cat > "$CONTENTS/Info.plist" <<PLIST
   <string>Thozha uses the microphone for voice conversation while the assistant is open.</string>
   <key>NSScreenCaptureUsageDescription</key>
   <string>Thozha captures a screen image when you ask it to look at your screen.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>Thozha uses the camera only when you ask it to look through it.</string>
   <key>NSAppleEventsUsageDescription</key>
   <string>Thozha controls apps such as your browser when you ask it to.</string>
 </dict>

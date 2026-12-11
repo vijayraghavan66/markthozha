@@ -18,7 +18,7 @@ from datetime import datetime
 from PyQt6.QtCore import Qt, QTimer, QRectF, QPointF, pyqtSignal, QSize
 from PyQt6.QtGui import QColor, QPainter, QPen, QFont, QTextOption, QKeyEvent
 from PyQt6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
+    QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
     QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
@@ -877,6 +877,9 @@ class SettingsPage(QWidget):
             ("Name and voice", "What the assistant is called and how it sounds.", "Customize…",
              g("_open_customize")),
         ])
+        lay.addSpacing(12)
+        lay.addWidget(_label("VOICE STUDIO", "eyebrow", "eyebrow"))
+        lay.addWidget(VoiceStudio(ws))
         section("Voice", [
             ("Audio devices", "Microphone and speaker Thozha uses.", "Choose…", g("_open_audio_devices")),
             ("Wake word", "Local, opt-in. Thozha only listens for the phrase.", "Toggle", g("_toggle_wake_word")),
@@ -902,10 +905,150 @@ class SettingsPage(QWidget):
             ("Plugins", "Installed extensions.", "Manage…", g("_open_plugin_manager")),
         ])
         section("Diagnostics", [
+            ("Execution traces", "Redacted, correlated traces of tasks and desktop actions "
+             "(~/Library/Logs/Thozha/trace.jsonl, rotated at 2 MB).", "Export report…",
+             lambda: _export_diag(ws)),
             ("Classic dashboard", "The original Mark interface, kept as a recovery view.",
              "Switch", ws.show_legacy),
         ])
         lay.addStretch(1)
+
+
+def _export_diag(ws):
+    try:
+        from core import diagnostics
+        path = diagnostics.export_report()
+        ws.win._log_sig.emit(f"SYS: Redacted diagnostic report saved to {path}")
+        import subprocess
+        subprocess.Popen(["open", "-R", str(path)])
+    except Exception as exc:
+        ws.win._log_sig.emit(f"ERR: Diagnostic export failed ({type(exc).__name__}).")
+
+
+class VoiceStudio(QFrame):
+    """Real Gemini prebuilt voices (verified against the live model). Selecting
+    one saves it and rebuilds the voice session at the next turn boundary,
+    carrying recent conversation over. Preview = a short line spoken by a
+    one-off Live session with that voice (needs network)."""
+
+    def __init__(self, ws):
+        super().__init__()
+        self.ws = ws
+        self.setObjectName("card")
+        from core import voice_catalog as vc
+        from memory.config_manager import get_voice
+        self.vc = vc
+        v = QVBoxLayout(self)
+        v.setContentsMargins(16, 12, 16, 12)
+        v.setSpacing(10)
+        self.current = _label("", "body_m")
+        v.addWidget(self.current)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.reg = "feminine" if vc.VOICES.get(get_voice(), ("masculine",))[0] == "feminine" else "masculine"
+        self.btn_f = _button("Feminine", "btn", lambda: self._set_reg("feminine"))
+        self.btn_m = _button("Masculine", "btn", lambda: self._set_reg("masculine"))
+        row.addWidget(self.btn_f)
+        row.addWidget(self.btn_m)
+        row.addStretch(1)
+        self.btn_prev = _button("Preview", "btn", self._preview)
+        self.btn_reset = _button("Restore default", "btn", lambda: self._choose(vc.DEFAULT_VOICE))
+        row.addWidget(self.btn_prev)
+        row.addWidget(self.btn_reset)
+        v.addLayout(row)
+        self.grid = QGridLayout()
+        self.grid.setHorizontalSpacing(8)
+        self.grid.setVerticalSpacing(8)
+        v.addLayout(self.grid)
+        v.addWidget(_label("Gemini Live prebuilt voices. Changing voice reconnects the voice "
+                           "session after the current reply; background tasks keep running and "
+                           "recent conversation is carried over. No pitch effects are used.",
+                           "small", "muted", wrap=True))
+        self._sel = get_voice()
+        self._render()
+
+    def _set_reg(self, reg):
+        self.reg = reg
+        self._render()
+
+    def _render(self):
+        while self.grid.count():
+            w = self.grid.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        from memory.config_manager import get_voice
+        cur = get_voice()
+        self.current.setText(f"Current voice · {self.vc.describe(cur)}")
+        for i, name in enumerate(self.vc.by_register(self.reg)):
+            style = self.vc.VOICES[name][1]
+            b = _button(f"{name}  ·  {style}" + ("  ✓" if name == cur else ""),
+                        "primary" if name == cur else "btn",
+                        lambda _=False, n=name: self._choose(n))
+            self.grid.addWidget(b, i // 3, i % 3)
+        self.btn_f.setObjectName("primary" if self.reg == "feminine" else "btn")
+        self.btn_m.setObjectName("primary" if self.reg == "masculine" else "btn")
+        for b in (self.btn_f, self.btn_m):
+            b.style().unpolish(b); b.style().polish(b)
+
+    def _choose(self, name):
+        from memory.config_manager import save_voice, get_voice
+        if name == get_voice():
+            return
+        save_voice(name)
+        cb = getattr(self.ws.win, "on_voice_change", None)
+        if callable(cb):
+            cb()
+        self.ws.win._log_sig.emit(f"SYS: Voice set to {self.vc.describe(name)}.")
+        self._render()
+
+    def _preview(self):
+        from memory.config_manager import get_voice
+        name = get_voice()
+        self.btn_prev.setEnabled(False)
+        self.btn_prev.setText("Playing…")
+        import threading
+
+        def run():
+            ok = _preview_voice(name)
+            QTimer.singleShot(0, lambda: (self.btn_prev.setEnabled(True),
+                                          self.btn_prev.setText("Preview" if ok else "Preview failed")))
+        threading.Thread(target=run, daemon=True).start()
+
+
+def _preview_voice(name: str) -> bool:
+    """One short, separate Live call that only speaks a sample sentence."""
+    try:
+        import asyncio
+        import numpy as np
+        import sounddevice as sd
+        from google import genai
+        from google.genai import types
+        from memory.config_manager import get_gemini_key
+
+        async def go():
+            c = genai.Client(api_key=get_gemini_key(), http_options={"api_version": "v1beta"})
+            cfg = types.LiveConnectConfig(
+                response_modalities=["AUDIO"],
+                speech_config=types.SpeechConfig(voice_config=types.VoiceConfig(
+                    prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=name))))
+            buf = bytearray()
+            async with c.aio.live.connect(model="models/gemini-3.1-flash-live-preview", config=cfg) as s:
+                await s.send_client_content(turns={"role": "user", "parts": [{"text":
+                    "In one short friendly sentence, introduce yourself as Thozha's new voice."}]},
+                    turn_complete=True)
+                async for r in s.receive():
+                    if r.data:
+                        buf.extend(r.data)
+                    if r.server_content and r.server_content.turn_complete:
+                        break
+            return bytes(buf)
+        pcm = asyncio.run(asyncio.wait_for(go(), 25))
+        if not pcm:
+            return False
+        sd.play(np.frombuffer(pcm, dtype=np.int16), 24000, blocking=True)
+        return True
+    except Exception:
+        return False
 
 
 # ── shell ──────────────────────────────────────────────────────────────────

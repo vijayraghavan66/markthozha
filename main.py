@@ -1354,11 +1354,15 @@ class JarvisLive:
                     and kind == "state")
                 child = bool(str(event.get("parent_task_id") or "").strip())
                 deliver = str(event.get("deliver") or "voice")
-                if not child:
+                # Children (researcher / developer / verifier) are shown too:
+                # the island counts only genuinely running ones.
+                if True:
                     try:
+                        _role = str(event.get("agent") or event.get("role") or "").strip()
                         self.ui.task_event(
                             task_id, str(event.get("status") or ""),
-                            str(event.get("title") or ""),
+                            ((_role.capitalize() + " · ") if child and _role else "")
+                            + str(event.get("title") or ""),
                             " ".join(str(event.get("text") or event.get("stage") or "").split())[:80])
                     except Exception:
                         pass
@@ -1571,6 +1575,22 @@ class JarvisLive:
         self._reconnect_event.clear()
         keep   = self._reconnect_keep
         reason = getattr(self, "_reconnect_reason", "") or "settings"
+        if reason in ("new voice", "language"):
+            # Turn boundary: let the confirming reply finish before rebuilding,
+            # so the tool result is spoken and nothing in flight is cut off.
+            deadline = time.monotonic() + 20.0
+            await asyncio.sleep(0.6)
+            while time.monotonic() < deadline:
+                ev = self._turn_done_event
+                speaking = bool(getattr(self, "_is_speaking", False) or getattr(self, "speaking", False))
+                if (ev is None or ev.is_set()) and not speaking:
+                    break
+                await asyncio.sleep(0.25)
+            await asyncio.sleep(0.8)
+            if not keep:
+                # A fresh session (the voice is fixed at connect time) — carry
+                # the recent conversation over as context instead of losing it.
+                self._carry_turns = list(self._session_log[-12:])
         self.ui.write_log(
             f"SYS: Applying {reason} — reconnecting"
             + ("..." if keep else " (starting a fresh conversation)...")
@@ -2112,6 +2132,42 @@ class JarvisLive:
         })
 
         parts = [time_ctx, identity_ctx]
+        try:
+            from memory.config_manager import get_language_pref as _glp
+            _lp = _glp()
+        except Exception:
+            _lp = "auto"
+        parts.append({
+            "auto": ("[LANGUAGE]\nThe user mixes English and Tamil (Tanglish) freely. Treat any "
+                     "Tamil or Tamil-English speech as Tamil/English, never as Hindi or Spanish. "
+                     "Reply in the language the user just used. If a transcript looks like an "
+                     "unrelated language or is garbled, do NOT act on it — ask the user to repeat, "
+                     "especially before any action.\n"),
+            "en": "[LANGUAGE]\nThe user speaks English. Reply in English. If a transcript is garbled or in another language, ask to repeat; never act on it.\n",
+            "ta": "[LANGUAGE]\nThe user speaks Tamil. Reply in Tamil. Never interpret their speech as Hindi or another language; if unclear, ask to repeat before acting.\n",
+            "ta-en": ("[LANGUAGE]\nThe user speaks Tamil and English, often mixed in one sentence "
+                      "(Tanglish). Reply in the same mix they used. Never interpret their speech as "
+                      "Hindi or Spanish; if a transcript is unclear, ask to repeat before acting.\n"),
+        }.get(_lp, ""))
+        try:
+            from memory.config_manager import load_api_keys as _lak
+            _pace = str(_lak().get("speaking_pace", "normal"))
+        except Exception:
+            _pace = "normal"
+        if _pace in ("slow", "fast"):
+            parts.append(f"[SPEAKING PACE]\nSpeak noticeably {'slower, with clear pauses' if _pace == 'slow' else 'faster and more concisely'}.\n")
+        parts.append(
+            "[SELF]\nQuestions or changes about YOU (your voice, speaking speed, language, mute, "
+            "appearance, clipboard suggestions, which agents/tasks are running, your model, "
+            "permissions, version) use the thozha_self tool — never macOS System Settings. "
+            "Your voice is a Gemini prebuilt voice, not macOS text-to-speech.\n"
+            "[OBJECTIVES]\nFor a request with several steps inside apps (open X, go to Y, then do Z), "
+            "call desktop_agent ONCE with intent=do and the COMPLETE request as goal; do not "
+            "split it into single clicks yourself. An intermediate success is not completion: "
+            "report only what the tool verified. If a result says unverified, do not repeat the "
+            "action; tell the user what is uncertain. For follow-ups ('the other one', 'go back', "
+            "'continue', 'try a different approach') call desktop_agent with goal describing the "
+            "follow-up; it keeps the last app, target and objective.\n")
         if mem_str:
             parts.append(mem_str)
         if learned_guidance:
@@ -3850,6 +3906,19 @@ class JarvisLive:
                         # and "it reconnected and still knows what we were doing"
                         # is the whole point, and it is invisible otherwise.
                         self.ui.write_log("SYS: Reconnected — conversation restored.")
+                    carry = getattr(self, "_carry_turns", None)
+                    if carry:
+                        self._carry_turns = None
+                        note = ("[CONTEXT CARRIED OVER] Your voice/language was just changed, so this "
+                                "is a new voice session. Recent conversation for continuity "
+                                "(do not reply to this note):\n" + "\n".join(t[:300] for t in carry))
+                        try:
+                            await session.send_client_content(
+                                turns={"role": "user", "parts": [{"text": note}]},
+                                turn_complete=False)
+                            self.ui.write_log("SYS: New voice active — recent conversation carried over.")
+                        except Exception:
+                            pass
 
                     # Wake word: if enabled, come up ASLEEP (mic gated, silent)
                     # until the user says "Hey Jarvis" or taps wake in the UI.
@@ -4103,6 +4172,15 @@ def _exit_process(code: int = 0) -> None:
     global _INSTANCE_LOCK
     import atexit
     import os as _os
+    # Crash 2026-12-11 20:39 (EXC_BAD_ACCESS): this ran on the asyncio thread,
+    # and PyQt's own atexit hook destroyed QMainWindow/QSystemTrayIcon off the
+    # main thread while the main run loop was still firing timers. Qt objects
+    # must never be destroyed from a worker thread; the OS reclaims them anyway.
+    try:
+        from PyQt6 import sip as _sip
+        _sip.setdestroyonexit(False)
+    except Exception:
+        pass
     try:
         atexit._run_exitfuncs()
     except Exception:

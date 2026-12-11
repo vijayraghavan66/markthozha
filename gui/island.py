@@ -34,7 +34,24 @@ from gui.island_motion import Spring, HoverMachine, display_state
 
 # ── design tokens ───────────────────────────────────────────────────────────
 
-ACCENT = QColor(255, 179, 64)          # Thozha amber — the single accent
+def _accent_from_config() -> QColor:
+    """Pearl-silver by default; amber (or any hex) is an optional theme
+    via config "island_accent"."""
+    try:
+        from memory.config_manager import load_api_keys
+        v = str(load_api_keys().get("island_accent", "pearl") or "pearl").lower()
+    except Exception:
+        v = "pearl"
+    named = {"pearl": QColor(226, 230, 238), "amber": QColor(255, 179, 64),
+             "blue": QColor(120, 170, 255), "mint": QColor(130, 225, 190)}
+    if v in named:
+        return named[v]
+    c = QColor(v)
+    return c if c.isValid() else named["pearl"]
+
+
+ACCENT = _accent_from_config()        # pearl silver unless the user picks a theme
+PEARL = QColor(236, 239, 246)
 TEXT = QColor(245, 245, 247)
 TEXT_2 = QColor(235, 235, 245, 158)    # secondary label (Apple-like 60%)
 TEXT_3 = QColor(235, 235, 245, 92)
@@ -45,8 +62,12 @@ ERR = QColor(255, 105, 97)
 OK = QColor(98, 214, 140)
 SURFACE = QColor(0, 0, 0)
 
-COMPACT_W = {"listening": 300, "thinking": 250, "speaking": 360,
-             "working": 340, "done": 330, "approval": 420, "offline": 260}
+# Visual timing (measured starting points, see docs): speech-glow release,
+# post-response hold, stale-thinking guard.
+VOICE_RELEASE_S = 1.0
+RESPONSE_HOLD_S = 2.0
+THINKING_STALE_S = 45.0
+COMPACT_W = {"done": 320, "approval": 420, "offline": 200}
 OPEN_W, OPEN_H = 520, 286
 SHOULDER = 22                          # resting wings either side of the notch
 _BAR_COUNT = 9
@@ -135,6 +156,12 @@ class ThozhaIsland(QWidget):
         self._you = ""
         self._reply = ""
         self._tasks: dict[str, dict] = {}
+        self._view = "chat"                # expanded view: chat | activity
+        self._glow = 0.0                   # whole-surface illumination 0..1
+        self._flash = 0.0                  # completion flash
+        self._floor = 0.02                 # adaptive mic noise floor
+        self._voice_at = 0.0               # last time real speech energy was seen
+        self._conv_at = time.monotonic()   # last conversation-state update
         self._mic_ok = True
         self._muted = False
         self._name_lc = "thozha"
@@ -280,13 +307,20 @@ class ThozhaIsland(QWidget):
         return self._rect_for(OPEN_W, self._open_h()).adjusted(-14, 0, 14, 18)
 
     def _open_h(self) -> float:
-        extra = 46 * min(2, len(self._tasks))
-        return OPEN_H + extra + self._top_inset()
+        # Fixed: background events never resize an open panel.
+        return OPEN_H + 46 + self._top_inset()
+
+    def _running_count(self) -> int:
+        return sum(1 for t in self._tasks.values() if t.get("status") == "running")
 
     # ── public API, Qt thread ──────────────────────────────────────────────
 
     def set_state(self, state: str):
+        """LISTENING from the runtime means "microphone open", not "user is
+        speaking" — that is decided only by real speech energy (set_level)."""
         s = (state or "").upper()
+        prev = self._conv
+        self._conv_at = time.monotonic()
         if s in ("OFFLINE", "DISCONNECTED", "CONNECTING", "RECONNECTING"):
             self._offline, self._conv = True, None
         elif s == "THINKING":
@@ -295,23 +329,40 @@ class ThozhaIsland(QWidget):
             self._offline, self._conv = False, "speaking"
         elif s == "LISTENING":
             self._offline = False
-            # listening with no real voice energy is rest — no fake animation
-            self._conv = "listening" if self._level >= 0.08 else None
+            recent = time.monotonic() - self._voice_at < VOICE_RELEASE_S
+            self._conv = "listening" if recent else None
         elif s in ("SLEEPING", "IDLE", "MUTED"):
             self._offline, self._conv = False, None
         else:
             return
+        if prev == "speaking" and self._conv != "speaking":
+            # response finished: hold the visuals briefly, then rest
+            QTimer.singleShot(int(RESPONSE_HOLD_S * 1000) + 50, self._expire_text)
         self._apply_state()
+
+    def _expire_text(self):
+        if self._conv is None and not self.hover.is_open:
+            self._line = ""
+        self._kick()
 
     def set_level(self, level: float):
         try:
             lv = max(0.0, min(1.0, float(level)))
         except Exception:
             return
-        self._level, self._level_at = lv, time.monotonic()
-        if lv > 0.08 and self._conv is None:
-            self._conv = "listening"
-            self._apply_state()
+        now = time.monotonic()
+        self._level, self._level_at = lv, now
+        if self._conv == "speaking":
+            self._kick()
+            return                         # playback level, not the user
+        # adaptive noise floor: room hum must not read as "listening"
+        if lv < self._floor * 1.6 + 0.02:
+            self._floor = self._floor * 0.97 + lv * 0.03
+        if lv > max(0.08, self._floor * 2.4 + 0.05) and not self._muted:
+            self._voice_at = now
+            if self._conv is None:
+                self._conv = "listening"
+                self._apply_state()
         self._kick()
 
     def set_mic(self, available: bool):
@@ -351,20 +402,35 @@ class ThozhaIsland(QWidget):
     def on_task_event(self, task_id: str, status: str, title: str, stage: str):
         if not task_id:
             return
-        if status in ("done", "failed", "cancelled"):
+        status = (status or "").lower()
+        if status in ("done", "completed", "failed", "cancelled"):
             t = self._tasks.pop(task_id, {"title": title})
             label = t.get("title") or title or "Task"
-            verb = {"done": "Finished", "failed": "Failed",
-                    "cancelled": "Cancelled"}[status]
+            ok = status in ("done", "completed")
+            verb = "Finished" if ok else {"failed": "Failed"}.get(status, "Cancelled")
             self._line = f"{verb} · {label}"
-            self._done_ok = status == "done"
-            self._done_until = time.monotonic() + 4.0
-            QTimer.singleShot(4100, self._apply_state)
+            self._done_ok = ok
+            self._done_until = time.monotonic() + 3.5
+            self._flash = 1.0 if ok else 0.6
+            QTimer.singleShot(3600, self._apply_state)
         else:
             row = self._tasks.setdefault(task_id, {})
             row["title"] = title or row.get("title") or "Task"
-            row["stage"] = stage or row.get("stage") or status
+            row["stage"] = stage or row.get("stage") or ""
+            # running / queued / waiting are kept distinct: only "running"
+            # counts as an active agent.
+            row["status"] = {"queued": "queued", "pending": "queued", "waiting": "waiting",
+                             "blocked": "waiting", "paused": "waiting"}.get(status, "running")
             row["t0"] = row.get("t0") or time.monotonic()
+        if self.hover.is_open:
+            self.update()                  # never reshape an open panel
+            if not self._timer.isActive():
+                self._kick()
+            self.state = display_state(
+                approval=self._approval, conversation=self._conv,
+                done=time.monotonic() < self._done_until,
+                tasks=self._running_count(), offline=self._offline)
+            return
         self._apply_state()
 
     def show_approval(self, title: str, detail: str):
@@ -386,7 +452,7 @@ class ThozhaIsland(QWidget):
         self.state = display_state(
             approval=self._approval, conversation=self._conv,
             done=time.monotonic() < self._done_until,
-            tasks=len(self._tasks), offline=self._offline)
+            tasks=self._running_count(), offline=self._offline)
         self._retarget()
 
     def _retarget(self):
@@ -414,8 +480,9 @@ class ThozhaIsland(QWidget):
                 w, h = self._compact_size()
                 self._w.set(w, 1.0)
                 self._h.set(h, 1.0)
-                self._rad.set(10.0 if self.state == "collapsed" else 16.0, 1.0)
-                self._compact.set(0.0 if self.state == "collapsed" else 1.0)
+                rowless = self.state in ("collapsed", "listening", "speaking", "thinking", "working")
+                self._rad.set(10.0 if rowless else 16.0, 1.0)
+                self._compact.set(0.0 if rowless else 1.0)
         if self._reduce:
             for s in (self._w, self._h, self._rad, self._compact):
                 s.snap()
@@ -425,9 +492,14 @@ class ThozhaIsland(QWidget):
         self._kick()
 
     def _compact_size(self):
+        """Voice states do NOT grow the island — the surface glows instead.
+        Only states with something to read get a compact row."""
         rw, rh = self._rest_size()
-        if self.state == "collapsed":
-            return rw + 14 * self._near, rh + 2 * self._near
+        if self.state in ("collapsed", "listening", "speaking", "thinking"):
+            grow = {"listening": 10, "speaking": 16, "thinking": 6}.get(self.state, 0)
+            return rw + 14 * self._near + grow, rh + 2 * self._near
+        if self.state == "working":
+            return rw + 70, rh           # "2 agents" sits in the right wing
         w = COMPACT_W.get(self.state, 300)
         return max(w, rw + 40), rh + (34 if self.state != "approval" else 54)
 
@@ -465,6 +537,11 @@ class ThozhaIsland(QWidget):
     def mousePressEvent(self, e):
         p = e.position()
         if self.hover.is_open and self._content.value > 0.5:
+            for seg in ("seg_chat", "seg_act"):
+                if self._btn_rect(seg).contains(p):
+                    self._view = "chat" if seg == "seg_chat" else "activity"
+                    self.update()
+                    return
             for name in ("workspace", "pin", "stop", "mic"):
                 if name == "stop" and not self._show_stop():
                     continue
@@ -560,9 +637,27 @@ class ThozhaIsland(QWidget):
 
         if now - self._level_at > 0.25:
             self._level *= math.exp(-dt * 8)
-            if self._conv == "listening" and self._level < 0.03:
-                self._conv = None
-                self._apply_state()
+        if self._conv == "listening" and now - self._voice_at > VOICE_RELEASE_S:
+            self._conv = None             # silence: visually release, mic stays open
+            self._apply_state()
+        if self._conv == "thinking" and now - self._conv_at > THINKING_STALE_S:
+            self._conv = None             # no provider event for 45 s: not "thinking"
+            self._apply_state()
+        # whole-surface illumination from REAL amplitude, smooth attack/release
+        if self.state in ("listening", "speaking"):
+            tgt = min(1.0, 0.18 + self._level * 1.6)
+        elif self.state == "thinking":
+            tgt = 0.22
+        else:
+            tgt = 0.0
+        tgt = max(tgt, self._flash)
+        self._flash *= math.exp(-dt * 1.6)
+        if self._flash < 0.02:
+            self._flash = 0.0
+        rate = 14.0 if tgt > self._glow else 3.2
+        self._glow += (tgt - self._glow) * min(1.0, dt * rate)
+        if self._glow < 0.004 and tgt == 0:
+            self._glow = 0.0
         audio = self.state in ("listening", "speaking")
         for i in range(_BAR_COUNT):
             centre = 1.0 - abs(i - (_BAR_COUNT - 1) / 2) / (_BAR_COUNT / 2)
@@ -575,7 +670,10 @@ class ThozhaIsland(QWidget):
 
         self._sync_input()
         self.update()
-        if not (moving or phase or self._level > 0.01
+        if self.state == "thinking" and not self._reduce:
+            phase = True
+        if not (moving or phase or self._level > 0.01 or self._glow > 0.0
+                or self._flash > 0.0 or self._conv == "listening"
                 or any(b > 0.01 for b in self._bars)):
             self._timer.stop()                # idle: no redraws at all
             self._update_mask()
@@ -612,6 +710,9 @@ class ThozhaIsland(QWidget):
     def _btn_rect(self, which: str) -> QRectF:
         r = self._panel()
         top = self._top_inset() + 14
+        if which in ("seg_chat", "seg_act"):
+            x = r.left() + 22 + 32 + 130
+            return QRectF(x + (0 if which == "seg_chat" else 66), top + 4, 64, 24)
         if which in ("pin", "workspace"):
             idx = {"workspace": 0, "pin": 1}[which]
             return QRectF(r.right() - 22 - 30 * (idx + 1) - 2 * idx, top + 1, 30, 30)
@@ -628,8 +729,13 @@ class ThozhaIsland(QWidget):
         r = self._panel()
         c = self._composer_rect()
         out = []
-        n = min(2, len(self._tasks))
-        for i, tid in enumerate(list(self._tasks)[:2]):
+        if self._view == "activity":
+            ids = list(self._tasks)[:4]
+            top = self._top_inset() + 62
+            return [(tid, QRectF(r.left() + 18, top + 40 * i, r.width() - 36, 34))
+                    for i, tid in enumerate(ids)]
+        n = min(1, len(self._tasks))
+        for i, tid in enumerate(list(self._tasks)[:1]):
             y = c.top() - 12 - 38 * (n - i)
             out.append((tid, QRectF(r.left() + 18, y, r.width() - 36, 34)))
         return out
@@ -718,6 +824,7 @@ class ThozhaIsland(QWidget):
             p.setPen(HAIR)
             p.drawPath(path)
 
+        self._paint_glow(p, path, r)
         p.setClipPath(path)
         top = self._top_inset()
         if self._compact.value > 0.01:
@@ -738,6 +845,54 @@ class ThozhaIsland(QWidget):
             self._paint_rest(p, r)
         p.end()
 
+    def _paint_glow(self, p: QPainter, path: QPainterPath, r: QRectF):
+        """Whole-island illumination diffused through the material: a soft
+        pearl light rising from the lower edge plus a lit rim. Intensity is the
+        smoothed REAL mic/playback amplitude; thinking adds a slow travelling
+        sheen. Nothing is drawn at rest."""
+        g = self._glow
+        if g <= 0.004:
+            return
+        from PyQt6.QtGui import QRadialGradient, QPen
+        col = PEARL if self.state != "done" or self._done_ok else ERR
+        if self.state == "done" and self._done_ok:
+            col = OK
+        p.save()
+        p.setClipPath(path)
+        # inner diffusion from the bottom edge
+        rad = QRadialGradient(QPointF(r.center().x(), r.bottom() + r.height() * 0.15),
+                              max(r.width(), r.height()) * 0.75)
+        c0 = QColor(col); c0.setAlphaF(min(1.0, 0.34 * g))
+        c1 = QColor(col); c1.setAlphaF(0.0)
+        rad.setColorAt(0.0, c0)
+        rad.setColorAt(1.0, c1)
+        p.fillPath(path, rad)
+        if self.state == "thinking" and not self._reduce:
+            x = r.left() + (r.width() + 120) * self._phase - 60
+            sheen = QLinearGradient(x - 60, 0, x + 60, 0)
+            sc = QColor(col); sc.setAlphaF(0.0)
+            sheen.setColorAt(0.0, sc)
+            sc2 = QColor(col); sc2.setAlphaF(0.16)
+            sheen.setColorAt(0.5, sc2)
+            sheen.setColorAt(1.0, sc)
+            p.fillPath(path, sheen)
+        p.restore()
+        # lit rim (outside + inside), fades toward the bezel
+        rim = QLinearGradient(0, 0, 0, r.bottom())
+        a = QColor(col); a.setAlphaF(0.0)
+        b = QColor(col); b.setAlphaF(min(1.0, 0.55 * g))
+        rim.setColorAt(0.0, a)
+        rim.setColorAt(0.55, a if self._notch else b)
+        rim.setColorAt(1.0, b)
+        for w, alpha in ((6.0, 0.10), (3.0, 0.22), (1.2, 0.9)):
+            pen = QPen(rim, w)
+            p.save()
+            p.setOpacity(alpha)
+            p.setPen(pen)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(path)
+            p.restore()
+
     # ── identity: the Thozha "seed" ───────────────────────────────────────
 
     def _paint_seed(self, p: QPainter, c: QPointF, size: float = 1.0):
@@ -748,8 +903,10 @@ class ThozhaIsland(QWidget):
         core = 4.2 * size
         ring = (8.5 + 3.5 * lv) * size
         p.setPen(Qt.PenStyle.NoPen)
+        lv = max(lv, self._glow * 0.6)
+        ring = (8.5 + 3.5 * lv) * size
         halo = QColor(ACCENT)
-        halo.setAlphaF(0.10 + 0.25 * lv)
+        halo.setAlphaF(0.04 + 0.22 * lv)
         p.setBrush(halo)
         p.drawEllipse(c, ring + 2.5 * size, ring + 2.5 * size)
         from PyQt6.QtGui import QPen
@@ -771,11 +928,13 @@ class ThozhaIsland(QWidget):
         p.drawEllipse(c, core, core)
 
     def _status_colour(self) -> QColor:
-        if not self._mic_ok or self._muted or self._offline:
+        if self._offline:
+            return QColor(255, 196, 92)   # reconnecting: amber, not alarm red
+        if not self._mic_ok or self._muted:
             return ERR
-        return {"listening": ACCENT, "speaking": ACCENT, "thinking": TEXT_2,
-                "working": ACCENT, "approval": ACCENT,
-                "done": OK if self._done_ok else ERR}.get(self.state, QColor(255, 255, 255, 90))
+        return {"listening": PEARL, "speaking": PEARL, "thinking": TEXT_2,
+                "working": ACCENT, "approval": QColor(255, 196, 92),
+                "done": OK if self._done_ok else ERR}.get(self.state, QColor(255, 255, 255, 70))
 
     def _paint_rest(self, p: QPainter, r: QRectF):
         """Resting: a tiny seed in the left wing, status in the right.
@@ -786,9 +945,20 @@ class ThozhaIsland(QWidget):
         p.setOpacity(0.7 + 0.3 * self._near)
         self._paint_seed(p, QPointF(r.left() + SHOULDER / 2 + 3, cy), s)
         p.restore()
+        n = self._running_count()
+        if n and self.state in ("working", "collapsed", "listening", "speaking", "thinking"):
+            p.setFont(_font(11, QFont.Weight.DemiBold))
+            p.setPen(TEXT_2)
+            label = f"{n} agent" + ("s" if n != 1 else "")
+            if self.state == "working":
+                p.drawText(QRectF(r.right() - 74, 0, 64, cy * 2),
+                           Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, label)
+            else:
+                p.drawText(QRectF(r.right() - SHOULDER - 6, 0, SHOULDER, cy * 2),
+                           Qt.AlignmentFlag.AlignCenter, str(n))
+            return
         p.setPen(Qt.PenStyle.NoPen)
-        dot = ACCENT if self._tasks else self._status_colour()
-        p.setBrush(dot)
+        p.setBrush(self._status_colour())
         p.drawEllipse(QPointF(r.right() - SHOULDER / 2 - 3, cy), 2.4, 2.4)
 
     def _paint_bars(self, p: QPainter, rect: QRectF, colour: QColor):
@@ -865,11 +1035,9 @@ class ThozhaIsland(QWidget):
             return "Microphone muted"
         if not self._mic_ok:
             return "Microphone unavailable"
-        base = {"listening": "Listening", "thinking": "Thinking",
+        base = {"listening": "Hearing you", "thinking": "Thinking",
                 "speaking": "Speaking", "working": "Working in the background",
                 "approval": "Needs your decision", "done": "Done"}.get(self.state, "Ready")
-        if self._tasks and self.state not in ("working",):
-            base += f"  ·  {len(self._tasks)} running"
         return base
 
     def _paint_icon_btn(self, p: QPainter, r: QRectF, kind: str, active=False):
@@ -929,15 +1097,37 @@ class ThozhaIsland(QWidget):
         p.setPen(TEXT_2 if not (self._offline or self._muted) else ERR)
         p.drawText(QRectF(r.left() + pad + 32, top + 18, 300, 16), Qt.AlignmentFlag.AlignVCenter,
                    self._header_status())
+        for seg, label in (("seg_chat", "Chat"), ("seg_act", "Activity")):
+            sr = self._btn_rect(seg)
+            sel = (self._view == "chat") == (seg == "seg_chat")
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(FILL_HI if sel else (FILL if self._hot(sr) else Qt.BrushStyle.NoBrush))
+            p.drawRoundedRect(sr, 12, 12)
+            p.setFont(_font(11.5, QFont.Weight.DemiBold if sel else QFont.Weight.Medium))
+            p.setPen(TEXT if sel else TEXT_3)
+            n = self._running_count()
+            txt = label + (f" {n}" if seg == "seg_act" and n else "")
+            p.drawText(sr, Qt.AlignmentFlag.AlignCenter, txt)
         self._paint_icon_btn(p, self._btn_rect("pin"), "pin", self.hover.pinned)
         self._paint_icon_btn(p, self._btn_rect("workspace"), "workspace")
 
         tasks = self._task_rects()
-        body_bottom = (tasks[0][1].top() if tasks else self._composer_rect().top()) - 14
+        body_bottom = ((tasks[0][1].top() if tasks and self._view == "chat"
+                        else self._composer_rect().top()) - 14)
         body = QRectF(r.left() + pad, top + 50, r.width() - 2 * pad, body_bottom - top - 50)
         y = body.top()
 
-        if self.state == "approval":
+        if self._view == "activity":
+            if not self._tasks:
+                p.setFont(_font(13.5, QFont.Weight.Medium))
+                p.setPen(TEXT_2)
+                p.drawText(QRectF(body.left(), y + 8, body.width(), 22), 0, "Nothing running")
+                p.setFont(_font(12, QFont.Weight.Normal))
+                p.setPen(TEXT_3)
+                p.drawText(QRectF(body.left(), y + 32, body.width(), 40), Qt.TextFlag.TextWordWrap,
+                           "Background research, coding and verification agents appear here "
+                           "while they actually run.")
+        elif self.state == "approval":
             p.setFont(_font(10.5, QFont.Weight.DemiBold))
             p.setPen(ACCENT)
             p.drawText(QRectF(body.left(), y, body.width(), 14), 0, "WAITING FOR YOU")
@@ -1005,7 +1195,8 @@ class ThozhaIsland(QWidget):
                 p.drawEllipse(box)
             else:
                 p.drawArc(box, int(-self._phase * 360 * 16), 110 * 16)
-            el = self._elapsed(t.get("t0", time.monotonic()))
+            st = t.get("status", "running")
+            el = self._elapsed(t.get("t0", time.monotonic())) if st == "running" else st
             p.setFont(_font(12.5, QFont.Weight.Medium))
             p.setPen(TEXT)
             fm = QFontMetrics(p.font())

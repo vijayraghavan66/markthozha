@@ -1,0 +1,109 @@
+{
+ "schema": 1,
+ "workflows": [
+  {
+   "id": "wf_4346461343e5",
+   "name": "Delete screenshots after use",
+   "trigger": "Instruction: Delete screenshots after use",
+   "normalized_trigger": "instruction delete screenshots after use",
+   "skill_type": "instructional",
+   "instructions": "Whenever a screenshot is captured to analyze the screen, delete the screenshot file from the desktop immediately after the operation is complete. Do not leave temporary screenshot files on the desktop.",
+   "instruction_kind": "behavioral_guideline",
+   "provenance": {
+    "origin": "conversation",
+    "source": "owner_instruction"
+   },
+   "actions": [],
+   "state": "reviewed",
+   "enabled": false,
+   "platforms": [
+    "Darwin"
+   ],
+   "required_capabilities": [],
+   "approval_manifest": {
+    "digest": "8177cd9a6c386e88e87fa307a7c1cf5d8b941d3ef63ea9a7492fb80e974fa4ea",
+    "reviewed_at": 1796997085.381541,
+    "legacy_migrated": false
+   },
+   "version": 1,
+   "versions": [
+    {
+     "version": 1,
+     "name": "Delete screenshots after use",
+     "trigger": "Instruction: Delete screenshots after use",
+     "skill_type": "instructional",
+     "instructions": "Whenever a screenshot is captured to analyze the screen, delete the screenshot file from the desktop immediately after the operation is complete. Do not leave temporary screenshot files on the desktop.",
+     "instruction_kind": "behavioral_guideline",
+     "actions": [],
+     "platforms": [
+      "Darwin"
+     ],
+     "required_capabilities": [],
+     "provenance": {
+      "origin": "conversation",
+      "source": "owner_instruction"
+     },
+     "saved": 1796997052.7046132
+    }
+   ],
+   "created": 1796997052.7046132,
+   "updated": 1796997085.3815439,
+   "runs": 0,
+   "last_run": 0.0,
+   "last_result": "",
+   "run_history": []
+  },
+  {
+   "id": "wf_ebc4a80ec484",
+   "name": "Log Failed Actions to Desktop",
+   "trigger": "Instruction: Log Failed Actions to Desktop",
+   "normalized_trigger": "instruction log failed actions to desktop",
+   "skill_type": "instructional",
+   "instructions": "Record all failed actions, including full details of the intent, target, and reason, into a text file named 'failed_actions_log.txt' on the desktop.",
+   "instruction_kind": "personal_preference",
+   "provenance": {
+    "origin": "conversation",
+    "source": "owner_instruction"
+   },
+   "actions": [],
+   "state": "reviewed",
+   "enabled": false,
+   "platforms": [
+    "Darwin"
+   ],
+   "required_capabilities": [],
+   "approval_manifest": {
+    "digest": "c60d4e8956b1611cde48a8d9a028acf75bd20f2869e833fd85cb5738211224c8",
+    "reviewed_at": 1796998480.38364,
+    "legacy_migrated": false
+   },
+   "version": 1,
+   "versions": [
+    {
+     "version": 1,
+     "name": "Log Failed Actions to Desktop",
+     "trigger": "Instruction: Log Failed Actions to Desktop",
+     "skill_type": "instructional",
+     "instructions": "Record all failed actions, including full details of the intent, target, and reason, into a text file named 'failed_actions_log.txt' on the desktop.",
+     "instruction_kind": "personal_preference",
+     "actions": [],
+     "platforms": [
+      "Darwin"
+     ],
+     "required_capabilities": [],
+     "provenance": {
+      "origin": "conversation",
+      "source": "owner_instruction"
+     },
+     "saved": 1796998457.701099
+    }
+   ],
+   "created": 1796998457.701099,
+   "updated": 1796998480.3836422,
+   "runs": 0,
+   "last_run": 0.0,
+   "last_result": "",
+   "run_history": []
+  }
+ ]
+}

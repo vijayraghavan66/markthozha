@@ -70,6 +70,42 @@ def desktop_agent(parameters: dict, player=None) -> str:
     text = str(p.get("text") or "")[:4000]
     if not goal:
         goal = f"{intent} {target} in {app}".strip()
+    # Contextual follow-ups ("go back", "the other one", "continue"): reuse the
+    # last objective's app, revalidated below by resolving it again (never a
+    # stale pid, rect or coordinate). The previous objective is passed to the
+    # planner as context, not replayed.
+    with _CTX_LOCK:
+        last = dict(_LAST)
+    if not app and last.get("app") and _is_followup(goal):
+        app = last["app"]
+    if last.get("goal") and _is_followup(goal):
+        goal = f"{goal}\n(Follow-up. Previous objective: {last['goal'][:300]}; " \
+               f"last result: {last.get('result', '')[:200]})"
+    from core import diagnostics
+    trace = diagnostics.start("desktop", "desktop_agent", intent=intent, app=app,
+                              target=target[:60])
+    result = _desktop_agent(goal, intent, target, app, text, player)
+    diagnostics.finish(trace, result)
+    with _CTX_LOCK:
+        _LAST.update(app=app or _LAST.get("app", ""), goal=goal.split("\n(Follow-up")[0],
+                     target=target, result=str(result)[:300], at=time.time())
+    return result
+
+
+import threading as _threading
+import re as _re
+_CTX_LOCK = _threading.Lock()
+_LAST: dict = {}
+_FOLLOWUP = _re.compile(
+    r"\b(that|this|it|the other|second|third|next|previous|again|back|continue|same|"
+    r"instead|different approach|what happened|there)\b", _re.I)
+
+
+def _is_followup(goal: str) -> bool:
+    return bool(_FOLLOWUP.search(goal or "")) and len((goal or "").split()) <= 14
+
+
+def _desktop_agent(goal, intent, target, app, text, player) -> str:
     from core import screenview
     if screenview._OS != "mac":
         return outcome.failed("desktop_agent", "Accessibility-first desktop control is implemented for macOS")
