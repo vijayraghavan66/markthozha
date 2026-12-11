@@ -2167,7 +2167,7 @@ class JarvisLive:
                     result = "Specify action (add/remove/list) and a topic."
 
             elif name == "shutdown_jarvis":
-                self.ui.write_log("SYS: Shutdown requested.")
+                self.ui.write_log("SYS: Waiting for confirmation to close Thozha.")
                 async def _do_shutdown():
                     # The goodbye is said while the summary is written, and the
                     # process ends once the goodbye has been HEARD — a fixed 1.5 s
@@ -2196,7 +2196,24 @@ class JarvisLive:
                     await asyncio.gather(_goodbye(), self._wrap_up())
                     self._stop_engines()
                     _exit_process(0)
-                self._keep_task(asyncio.create_task(_do_shutdown()))
+
+                def _shutdown_after_confirmation():
+                    future = asyncio.run_coroutine_threadsafe(_do_shutdown(), loop)
+                    try:
+                        return future.result(timeout=30.0) or "Thozha is closing."
+                    except TimeoutError:
+                        future.cancel()
+                        return "Shutdown did not complete; Thozha remains available."
+
+                result = confirm_gate.request(
+                    key="shutdown_jarvis",
+                    title="Close Thozha",
+                    detail=("This ends the current live session and closes the Thozha 3.0 app. "
+                            "Confirm only if you explicitly asked to exit."),
+                    run=_shutdown_after_confirmation,
+                    on_cancel=lambda: self.ui.write_log(
+                        "SYS: Shutdown cancelled; Thozha is still running."),
+                )
 
             elif self._action_registry.has(name):
                 # file_processor: fall back to the currently-uploaded file when none is given
