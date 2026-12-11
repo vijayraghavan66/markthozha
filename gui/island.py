@@ -219,8 +219,12 @@ class ThozhaIsland(QWidget):
     # ── placement & lifecycle ──────────────────────────────────────────────
 
     def _rest_size(self):
+        # Resting must be EXACTLY the physical notch width/height — zero
+        # extra geometry, no shoulders, no status mark.  The invisible
+        # interaction region (used by the hover machine) is larger than the
+        # visible shape and is defined in _rest_region().
         if self._notch:
-            return self._notch[3] + 2 * SHOULDER, self._notch[4]
+            return self._notch[3], self._notch[4]
         return 132.0, 30.0
 
     def _top_inset(self) -> float:
@@ -299,8 +303,12 @@ class ThozhaIsland(QWidget):
         return QRectF((self.CANVAS_W - w) / 2.0, 0.0, w, h)
 
     def _rest_region(self) -> QRectF:
-        w, h = self._rest_size()
-        return self._rect_for(w, h).adjusted(-8, 0, 8, 8)
+        # Invisible interaction region: wider than the visible notch so hover
+        # is discoverable, but the VISIBLE shape itself remains EXACTLY the
+        # physical notch geometry.
+        w, h = self._notch[3], self._notch[4] if self._notch else (132.0, 30.0)
+        interact_w = w + 120      # 60 pt left + 60 pt right hover zone
+        return self._rect_for(interact_w, h + 16).adjusted(-4, 0, 4, 4)
 
     def _open_region(self) -> QRectF:
         # the open panel plus a bridge back to the notch and a 14 pt margin
@@ -807,9 +815,8 @@ class ThozhaIsland(QWidget):
         self._paint_shadow(p, r, grow)
         path = self._shape_path(r, self._rad.value)
         p.fillPath(path, QColor(0, 0, 0, 255))
-        if not self._notch and grow <= 0.02:
-            p.setPen(HAIR)
-            p.drawPath(path)
+        # No outline or stroke at any time.  The black surface must remain
+        # visually black; only the glow (when active) is drawn around it.
 
         self._paint_glow(p, path, r)
         p.setClipPath(path)
@@ -833,40 +840,32 @@ class ThozhaIsland(QWidget):
         p.end()
 
     def _paint_glow(self, p: QPainter, path: QPainterPath, r: QRectF):
-        """Whole-island illumination diffused through the material: a soft
-        pearl light rising from the lower edge plus a lit rim. Intensity is the
-        smoothed REAL mic/playback amplitude; thinking adds a slow travelling
-        sheen. Nothing is drawn at rest."""
+        """Whole-island illumination: a single soft perimeter glow driven by
+        REAL microphone/playback amplitude.  The black surface stays black.
+        Thinking adds a travelling sheen.  When idle, nothing is drawn."""
         g = self._glow
-        if g <= 0.004:
+        if g <= 0.002:
             return
         from PyQt6.QtGui import QPen
-        col = QColor(ERR if (self.state == "done" and not self._done_ok) else
-                     OK if self.state == "done" else PEARL)
-        # perimeter glow: layered strokes, widest/faintest outermost, drawn
-        # inside AND outside the edge; the black surface stays black.
-        for w, alpha in ((7.0, 0.07), (4.0, 0.14), (2.0, 0.28), (1.0, 0.55)):
+        col = PEARL
+        # One layered stroke that follows the actual edge, inside and outside.
+        # Alpha is very low so the black surface remains black.
+        for width, base_alpha in ((6.0, 0.045), (3.0, 0.09), (1.2, 0.18)):
             c = QColor(col)
-            c.setAlphaF(min(1.0, alpha * g * 1.4))
-            p.setPen(QPen(c, w))
+            c.setAlphaF(min(1.0, base_alpha * g))
+            p.setPen(QPen(c, width))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawPath(path)
-        # very faint diffusion hugging the inside edge only (not a slab)
-        p.save()
-        p.setClipPath(path)
-        c = QColor(col)
-        c.setAlphaF(0.10 * g)
-        p.setPen(QPen(c, 10.0))
-        p.drawPath(path)
         if self.state == "thinking" and not self._reduce:
-            x = r.left() + (r.width() + 120) * self._phase - 60
-            sheen = QLinearGradient(x - 50, 0, x + 50, 0)
+            # Slow travelling sheen only while actually thinking
+            x = r.left() + (r.width() + 80) * self._phase - 40
+            sheen = QLinearGradient(x - 40, 0, x + 40, 0)
             z = QColor(col); z.setAlphaF(0.0)
-            m = QColor(col); m.setAlphaF(0.30)
+            m = QColor(col); m.setAlphaF(0.22)
             sheen.setColorAt(0.0, z); sheen.setColorAt(0.5, m); sheen.setColorAt(1.0, z)
-            p.setPen(QPen(sheen, 2.0))
+            p.setPen(QPen(sheen, 1.4))
+            p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawPath(path)
-        p.restore()
 
     # ── identity: the Thozha "seed" ───────────────────────────────────────
 
@@ -912,21 +911,10 @@ class ThozhaIsland(QWidget):
                 "done": OK if self._done_ok else ERR}.get(self.state, QColor(255, 255, 255, 70))
 
     def _paint_rest(self, p: QPainter, r: QRectF):
-        """Resting: a tiny seed in the left wing, status in the right.
-        Discoverable, nothing to read, nothing animating."""
-        cy = r.center().y() if not self._notch else self._top_inset() / 2
-        n = self._running_count()
-        if n and self.state in ("working", "collapsed", "listening", "speaking", "thinking"):
-            p.setFont(_font(11, QFont.Weight.DemiBold))
-            p.setPen(TEXT_2)
-            label = f"{n} agent" + ("s" if n != 1 else "")
-            if self.state == "working":
-                p.drawText(QRectF(r.right() - 74, 0, 64, cy * 2),
-                           Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, label)
-            else:
-                p.drawText(QRectF(r.right() - SHOULDER - 6, 0, SHOULDER, cy * 2),
-                           Qt.AlignmentFlag.AlignCenter, str(n))
-            return
+        """Resting: absolutely nothing drawn.  The physical notch remains
+        pitch-black and visually identical to macOS's own camera housing.
+        Background agents are indicated only when the island expands."""
+        pass
 
     def _paint_bars(self, p: QPainter, rect: QRectF, colour: QColor):
         p.setPen(Qt.PenStyle.NoPen)
