@@ -121,6 +121,34 @@ def thozha_self(parameters: dict, player=None) -> str:
 
     if op in ("status", "describe", "what"):
         return _status()
+    if op in ("identity", "who", "whoami"):
+        from core import identity as ident
+        snap = ident.snapshot()
+        return outcome.done("thozha_self", name=snap["assistant_name"],
+                            developed_by=snap["owner_name"],
+                            conversation_model="Google Gemini Live",
+                            background_model="OpenAI GPT/Codex",
+                            upstream=f"derived in part from {ident.UPSTREAM} (non-commercial licence)")
+    if op == "set_name":
+        from core import identity as ident
+        old = ident.assistant_name()
+        new = ident.set_assistant_name(value)
+        if not new:
+            return outcome.ask("thozha_self", "What name should I use? (letters, up to 32 characters)")
+        if new == old:
+            return outcome.done("thozha_self", name=new, changed=False)
+        applied = False
+        cb = getattr(player, "apply_identity", None) if player is not None else None
+        if callable(cb):
+            try:
+                cb(new)
+                applied = True
+            except Exception:
+                applied = False
+        return outcome.done("thozha_self", name=new, previous=old, changed=True,
+                            applies=("now: UI updated; voice session reconnects after this reply "
+                                     "with the conversation kept; all chats and background "
+                                     "agents use it") if applied else "on the next connection")
     if op in ("list_voices", "voices"):
         return _voices()
     if op in ("agents", "tasks", "activity"):
@@ -216,18 +244,21 @@ TOOL = {
         "'mute yourself', 'dark mode', 'turn off clipboard suggestions', 'what agents are running', "
         "'what are you doing right now', 'is accessibility/screen capture allowed', 'what version'. "
         "Your voice is a Gemini prebuilt voice — NEVER change macOS Spoken Content for it. "
-        "operation: status | list_voices | agents | set_voice (value: feminine, masculine, a "
+        "'Change your name to X' / 'call yourself X' / 'go back to your original name' → "
+        "set_name (value: the new name, or 'default'). 'Who are you / who made you / what model "
+        "are you' → identity. "
+        "operation: status | identity | set_name | list_voices | agents | set_voice (value: feminine, masculine, a "
         "voice name, a style like 'warm', 'different', 'previous', 'default') | set_pace "
         "(slower/normal/faster) | set_language (auto/english/tamil/tanglish) | mute | unmute | "
         "set_appearance (system/light/dark) | set_clipboard_suggestions (on/off). Report the "
         "returned facts only."
     ),
-    "brief": "Thozha's own status/voice/language/mute/appearance/agents. Never macOS settings.",
+    "brief": "Assistant's own name/identity/status/voice/language/mute/appearance/agents. Never macOS settings.",
     "parameters": {
         "type": "OBJECT",
         "properties": {
             "operation": {"type": "STRING", "enum": [
-                "status", "list_voices", "agents", "set_voice", "set_pace", "set_language",
+                "status", "identity", "set_name", "list_voices", "agents", "set_voice", "set_pace", "set_language",
                 "mute", "unmute", "set_appearance", "set_clipboard_suggestions"]},
             "value": {"type": "STRING", "description": "Value for set_* operations."},
         },

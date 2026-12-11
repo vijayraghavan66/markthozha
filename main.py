@@ -413,7 +413,7 @@ def _load_system_prompt() -> str:
         return PROMPT_PATH.read_text(encoding="utf-8")
     except Exception:
         return (
-            "You are JARVIS, Tony Stark's AI assistant. "
+            "You are {assistant_name}, a personal desktop assistant. "
             "Be concise, direct, and always use the provided tools to complete tasks. "
             "Never simulate or guess results — always call the appropriate tool."
         )
@@ -696,11 +696,16 @@ class JarvisLive:
             _g = _lak().get("speech_gate") or {}
             self._speech_gate = SpeechGate(
                 enabled=bool(_g.get("enabled", True)),
-                ratio=float(_g.get("ratio", 2.8)),
+                ratio=float(_g.get("ratio", 2.0)),
                 min_rms=float(_g.get("min_rms", 180.0)))
         except Exception:
             from core.speech_gate import SpeechGate
             self._speech_gate = SpeechGate()
+        try:
+            from core.speech_gate import register_live
+            register_live(self._speech_gate)
+        except Exception:
+            pass
         self._task_event_cursor: dict[str, int] = {}
         self._task_event_cursor_path: Path | None = None
         self._task_event_wakeup: asyncio.Event | None = None
@@ -766,6 +771,7 @@ class JarvisLive:
         self.ui.on_remote_clicked = self._make_remote_key
         self.ui.on_interrupt      = self.interrupt
         self.ui.on_voice_change   = self._on_voice_change     # voice picker → rebuild session
+        self.ui.on_identity_change = self._on_identity_change  # rename → rebuild instruction
         self.ui.on_audio_device_change = self._on_audio_device_change
         self._reconnect_event: asyncio.Event | None = None
         self._reconnect_keep = True   # False → next rebuild drops the resumption handle
@@ -1598,6 +1604,12 @@ class JarvisLive:
         voice is a deliberate, rare act; losing it on a dropped packet was not."""
         self.request_reconnect(keep_context=False, reason="new voice")
 
+    def _on_identity_change(self):
+        """Name changed: the identity is baked into the system instruction, so
+        rebuild the session. Context is kept (resumption) — the new
+        instruction is applied on the rebuilt connection."""
+        self.request_reconnect(keep_context=True, reason="identity")
+
     def _on_audio_device_change(self):
         """Microphone or speaker changed. Both streams are opened inside the
         session TaskGroup, so they can only be re-opened by rebuilding it —
@@ -2134,11 +2146,13 @@ class JarvisLive:
 
         # Load customization from config
         try:
-            _cfg = json.loads(open(API_CONFIG_PATH, encoding="utf-8").read())
-            self._asst_name = (_cfg.get("assistant_name") or "JARVIS").strip()
-            _user_name = (_cfg.get("user_name") or "").strip()
+            from core import identity as _identity
+            _ident = _identity.snapshot()
+            self._asst_name = _ident["assistant_name"]
+            _user_name = _ident["user_name"]
         except Exception:
-            self._asst_name = "JARVIS"
+            from core.identity import DEFAULT_NAME as _dn
+            self._asst_name = _dn
             _user_name = ""
 
         memory     = load_memory()
@@ -2182,12 +2196,8 @@ class JarvisLive:
                       'language. Never an archaic or aristocratic form, and never '
                       'the form from a different language than the one you are '
                       'speaking in this sentence.')
-        identity_ctx = (
-            f"[IDENTITY]\n"
-            f"Your name is {self._asst_name}. "
-            f"Always refer to yourself as {self._asst_name}.\n"
-            f"{_addr}\n\n"
-        )
+        from core.identity import provenance_block as _prov
+        identity_ctx = _prov(self._asst_name) + f"{_addr}\n\n"
 
         # Everything the model is told about *itself* is derived here, not
         # written into prompt.txt: the name comes from config, the platform from
@@ -2293,7 +2303,17 @@ class JarvisLive:
             "report only what the tool verified. If a result says unverified, do not repeat the "
             "action; tell the user what is uncertain. For follow-ups ('the other one', 'go back', "
             "'continue', 'try a different approach') call desktop_agent with goal describing the "
-            "follow-up; it keeps the last app, target and objective.\n")
+            "follow-up; it keeps the last app, target and objective.\n"
+            "[DELEGATION]\nYou are the conversational front end. Do NOT do substantial work "
+            "yourself in speech. Any request to build, develop, write code, research in depth, "
+            "compare many sources, produce a report or document, or carry out a multi-stage "
+            "objective MUST be handed off with a tool in the same turn: background_tasks "
+            "(action=start; agent=general for multi-part objectives — it delegates to "
+            "researcher/coder/verifier child agents — or researcher for research) or dev_agent "
+            "for a coding project. Say one short sentence that it has started, then keep "
+            "talking normally; the result arrives by itself. Never claim work is running "
+            "unless the tool returned a task id or STARTED. Quick facts, chat and simple "
+            "one-step actions stay with you or a native tool.\n")
         if mem_str:
             parts.append(mem_str)
         if learned_guidance:

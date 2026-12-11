@@ -113,5 +113,51 @@ class ConversationNoiseTests(unittest.TestCase):
         self.assertEqual(st2.active(), cid)
 
 
+class QuietSpeechRegression(unittest.TestCase):
+    """The pre-5.4.1 average-based floor silenced speech 5-8 dB above the room."""
+
+    def _signal(self, snr_db, seed=0):
+        import numpy as np
+        rng = np.random.default_rng(seed)
+        R = 16000
+        x = rng.normal(0, 60, R * 8)
+        t = np.arange(R * 3) / R
+        amp = 60 * 10 ** (snr_db / 20) * np.sqrt(2)
+        x[R * 3:R * 6] += amp * np.sin(2 * np.pi * 180 * t) * (0.6 + 0.4 * np.sin(2 * np.pi * 3 * t))
+        return np.clip(x, -32768, 32767).astype(np.int16)
+
+    def test_quiet_speech_8db_passes(self):
+        from core.speech_gate import SpeechGate, evaluate
+        r = evaluate(self._signal(8), SpeechGate(min_rms=40))
+        self.assertGreater(r["loud_retained_pct"], 90)
+
+    def test_steady_noise_is_silenced(self):
+        import numpy as np
+        from core.speech_gate import SpeechGate, evaluate
+        noise = np.random.default_rng(3).normal(0, 60, 16000 * 8).astype(np.int16)
+        g = SpeechGate(min_rms=40)
+        evaluate(noise, g)
+        self.assertLess(g.stats.passed / g.stats.blocks, 0.05)
+
+    def test_live_settings_apply_and_clamp(self):
+        from core import speech_gate as sg
+        from unittest import mock
+        g = sg.SpeechGate()
+        sg.register_live(g)
+        try:
+            with mock.patch("memory.config_manager.update_config") as up, \
+                 mock.patch("memory.config_manager.load_api_keys", return_value={}):
+                sg.apply_settings(ratio=99)
+                self.assertEqual(g.ratio, 6.0)
+                sg.apply_settings(enabled=False)
+                self.assertFalse(g.enabled)
+                self.assertTrue(up.called)
+            m = sg.meter()
+            self.assertTrue(m["available"])
+            self.assertNotIn("text", m)
+        finally:
+            sg.register_live(None)
+
+
 if __name__ == "__main__":
     unittest.main()

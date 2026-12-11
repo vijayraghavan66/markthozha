@@ -721,15 +721,51 @@ _PHASES = {"improve": ["reading", "planning", "writing", "checking", "testing"],
            "build": ["planning", "writing", "checking"]}
 
 
+def _track_start(folder: Path, model: str, instruction: str, kind: str) -> str:
+    """Register this coding job in the shared task store so the island,
+    workspace and originating conversation see REAL activity. Returns the task
+    id, or '' if the engine is unavailable (the job still runs)."""
+    try:
+        from core.tasks import desktop
+        try:
+            from memory.conversations import store as _conv
+            cid = _conv().active()
+        except Exception:
+            cid = ""
+        eng = desktop.ensure()
+        t = eng.track_external(
+            f"{kind} '{folder.name}' with {model}: {instruction}"[:1500], agent="coder",
+            title=f"{'Build' if kind == 'build' else 'Improve'} {folder.name}",
+            conversation_id=cid, minutes=10)
+        return t["id"]
+    except Exception as exc:
+        print(f"[DevAgent] task tracking unavailable ({type(exc).__name__})")
+        return ""
+
+
+def _track(fn: str, *args, **kw) -> None:
+    tid = _JOB.get("task_id") if _JOB else ""
+    if not tid:
+        return
+    try:
+        from core.tasks import desktop
+        eng = desktop.engine()
+        if eng is not None:
+            getattr(eng, fn)(tid, *args, **kw)
+    except Exception:
+        pass
+
+
 def _new_job(folder: Path, model: str, instruction: str, player,
              kind: str = "improve") -> None:
     global _JOB, _player_ref
+    tid = _track_start(folder, model, instruction, kind)
     with _state_lock:
         _JOB = {"folder": folder.name, "path": str(folder), "model": model,
                 "kind": kind, "phases": _PHASES[kind],
                 "request": instruction, "status": "starting",
                 "started": time.time(), "finished": None, "summary": "",
-                "files": {}, "steps": [], "result": ""}
+                "files": {}, "steps": [], "result": "", "task_id": tid}
     _player_ref = player
     _publish()
 
@@ -770,9 +806,12 @@ def _log(player, msg: str) -> None:
     except UnicodeEncodeError:       # a console on a legacy code page
         pass
     with _state_lock:
-        if _JOB and _JOB.get("finished") is None:
+        live = bool(_JOB and _JOB.get("finished") is None)
+        if live:
             _JOB["steps"].append([round(time.time() - _JOB["started"], 1), msg])
             del _JOB["steps"][:-60]
+    if live:
+        _track("external_event", str(msg)[:200])
     _publish()
     if player:
         try:
@@ -1628,6 +1667,15 @@ def _run_job(job, name: str, who: str, speak=None, player=None) -> str:
         finally:
             _job_lock.release()
         _update(status, result=result, finished=time.time())
+        # Terminal state for the shared task store. Only an explicit acceptance
+        # status counts as done; "unverified"/"partial" deliverables are
+        # recorded as done-with-result whose text carries that limitation.
+        _track("external_finish",
+               "cancelled" if status == "cancelled"
+               else "failed" if status in ("failed", "nothing changed")
+               else "done",
+               result=f"[{status}] {result}"[:4000],
+               error=(result[:300] if status in ("failed", "nothing changed") else ""))
         if speak:
             speak(f"[DEV_AGENT_DONE] {result[:900]} | Tell the user briefly, in one "
                   f"or two sentences, what was done. Do not read file paths aloud.")

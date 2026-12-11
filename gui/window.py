@@ -128,6 +128,7 @@ class MainWindow(QMainWindow):
     _content_sig    = pyqtSignal(str, str)   # (title, text) — thread-safe content display
     _codejob_sig    = pyqtSignal(object)     # dev_agent job state — live coding panel
     _reconfig_sig   = pyqtSignal()           # trigger setup overlay from any thread
+    _identity_sig   = pyqtSignal(str)        # assistant renamed (any thread)
     _camera_sig     = pyqtSignal(bytes)      # show camera frame preview (small overlay)
     _cam_stream_sig = pyqtSignal(bool)       # True=start live stream, False=stop
     _cam_frame_sig  = pyqtSignal(bytes)      # live camera frame → HUD area
@@ -161,7 +162,8 @@ class MainWindow(QMainWindow):
 
         # Load customization from config
         _cfg = _read_full_config()
-        self._assistant_name: str = (_cfg.get("assistant_name") or "JARVIS").strip()
+        from core.identity import assistant_name as _an
+        self._assistant_name: str = _an(_cfg)
         _display = self._assistant_name.upper()
 
         # Apply the saved UI colour BEFORE panels/stylesheets are built
@@ -455,6 +457,7 @@ class MainWindow(QMainWindow):
         self._content_sig.connect(self._show_content)
         self._codejob_sig.connect(self._show_code_job)
         self._reconfig_sig.connect(self._show_setup)
+        self._identity_sig.connect(self._on_identity_sig)
         self._camera_sig.connect(self._show_camera_frame)
         self._confirm_sig.connect(self._show_confirm_banner)
         self._confirm_hide_sig.connect(self._hide_confirm_banner)
@@ -3266,7 +3269,7 @@ class MainWindow(QMainWindow):
                 pass
         cw = self.centralWidget()
         ov = CustomizeOverlay(
-            cfg.get("assistant_name", "JARVIS") or "JARVIS",
+            __import__("core.identity", fromlist=["x"]).assistant_name(cfg),
             cfg.get("user_name", ""),
             cfg.get("ui_color", "") or DEFAULT_UI_COLOR,
             cfg.get("voice_name", ""),
@@ -3283,10 +3286,32 @@ class MainWindow(QMainWindow):
         if apply_ui_accent(hex_color):
             retheme_all_widgets(old, current_palette())
 
+    def _on_identity_sig(self, name: str) -> None:
+        """Repaint name-bearing UI after a rename that was already persisted."""
+        from core.identity import normalise_name as _nn, DEFAULT_NAME as _dn
+        self._assistant_name = _nn(name) or _dn
+        display = self._assistant_name.upper()
+        try:
+            self.setWindowTitle(f"{display} — {APP_VERSION}")
+            self._title_lbl.setText(display)
+            self._log._ai_name_lc = self._assistant_name.lower()
+            self.hud._assistant_name = display
+        except Exception:
+            pass
+        ws = getattr(self, "workspace", None) or getattr(self, "_workspace", None)
+        fn = getattr(ws, "apply_identity", None)
+        if callable(fn):
+            fn(self._assistant_name)
+        try:
+            self._refresh_identity_rows()
+        except Exception:
+            pass
+
     def _apply_name_update(self, name: str, user_name: str, ui_color: str = "",
                            voice: str = ""):
         """Update all name/theme-dependent UI elements and persist to config."""
-        self._assistant_name = name.strip() or "JARVIS"
+        from core.identity import normalise_name as _nn, DEFAULT_NAME as _dn
+        self._assistant_name = _nn(name) or _dn
         display = self._assistant_name.upper()
         self.setWindowTitle(f"{display} — {APP_VERSION}")
         self._title_lbl.setText(display)
@@ -3327,6 +3352,9 @@ class MainWindow(QMainWindow):
 
         self._refresh_identity_rows()
 
+        ws = getattr(self, "workspace", None) or getattr(self, "_workspace", None)
+        if callable(getattr(ws, "apply_identity", None)):
+            ws.apply_identity(self._assistant_name)
         if voice_changed and self.on_voice_change:
             self.on_voice_change()
 
@@ -3848,7 +3876,8 @@ class MainWindow(QMainWindow):
             self._overlay.hide()
             self._overlay = None
         self._apply_state("LISTENING")
-        self._assistant_name = _read_full_config().get("assistant_name", "JARVIS") or "JARVIS"
+        from core.identity import assistant_name as _an
+        self._assistant_name = _an(_read_full_config())
         self._log.append_log(f"SYS: Initialised. OS={os_name.upper()}. {self._assistant_name} online.")
 
 

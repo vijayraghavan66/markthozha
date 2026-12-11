@@ -190,6 +190,20 @@ class JarvisUI:
     def on_voice_change(self, cb):
         self._win.on_voice_change = cb
 
+    on_identity_change = None   # set by main: rebuild the Live instruction
+
+    def apply_identity(self, name: str) -> None:
+        """Thread-safe: a new assistant name was persisted. Repaint every
+        name-bearing surface on the GUI thread, then rebuild the voice session so
+        the model's own instruction carries the new name."""
+        try:
+            self._win._identity_sig.emit(str(name or ""))
+        except Exception:
+            pass
+        cb = self.on_identity_change
+        if callable(cb):
+            cb()
+
     @property
     def on_audio_device_change(self):
         return self._win.on_audio_device_change

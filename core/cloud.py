@@ -920,7 +920,8 @@ def build_system_prompt(decls: list) -> str:
     from memory.memory_manager import format_memory_for_prompt, load_memory
 
     cfg = load_api_keys()
-    name = (cfg.get("assistant_name") or "JARVIS").strip() or "JARVIS"
+    from core.identity import assistant_name as _an
+    name = _an(cfg)
     user = (cfg.get("user_name") or "").strip()
     try:
         template = (BASE_DIR / "core" / "prompt.txt").read_text(encoding="utf-8")
@@ -1939,10 +1940,10 @@ _PROGRESS_GAP, _PROGRESS_MAX = 25, 6
 
 def _assistant_name() -> str:
     try:
-        from memory.config_manager import get_assistant_name
-        return get_assistant_name()
+        from core.identity import assistant_name
+        return assistant_name()
     except Exception:
-        return "JARVIS"
+        return "Thozha"
 
 
 def _ids(raw) -> set:

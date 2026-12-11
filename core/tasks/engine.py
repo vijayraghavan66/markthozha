@@ -110,12 +110,15 @@ def trim_turns(turns: list, limit: int = _CONTEXT_CHARS,
 def default_context() -> dict:
     """assistant_name, user_name, language. A context_fn may add `now`, a datetime
     in the user's clock, when that is not this machine's (a server on UTC)."""
-    ctx = {"assistant_name": "JARVIS", "user_name": "", "language": "",
+    from core.identity import DEFAULT_NAME as _dn
+    ctx = {"assistant_name": _dn, "user_name": "", "language": "",
            "reviewed_instructions": []}
     try:
         from memory.config_manager import load_api_keys
         cfg = load_api_keys()
-        ctx["assistant_name"] = (cfg.get("assistant_name") or "JARVIS").strip() or "JARVIS"
+        from core.identity import assistant_name as _an, owner_name as _on
+        ctx["assistant_name"] = _an(cfg)
+        ctx["owner_name"] = _on(cfg)
         ctx["user_name"] = (cfg.get("user_name") or "").strip()
     except Exception:
         pass
@@ -213,6 +216,11 @@ class TaskEngine:
         for t in self.store.all():
             if t.get("status") != "running":
                 continue
+            if t.get("origin") == "external":
+                # Its executor died with the previous process; never re-run it
+                # here and never leave it looking alive.
+                self._finish(t["id"], "failed", error="interrupted by an app restart")
+                continue
             attempts = int(t.get("attempts") or 0) + 1
             if attempts > MAX_ATTEMPTS:
                 self._finish(t["id"], "failed",
@@ -285,6 +293,45 @@ class TaskEngine:
         self._event(tid, "state", task_doc["status"])
         self._wake.set()
         return self.store.get(tid)
+
+    # ── externally executed work (e.g. the Codex dev_agent) ──────────────────
+    # Work that runs outside this scheduler still belongs in the task store, or
+    # the island, workspace and conversation never see it. These tasks are
+    # created `running` with origin "external"; the scheduler never dispatches
+    # them (it only picks queued work) and recovery fails them honestly.
+    def track_external(self, task: str, agent: str = "coder", title: str = "",
+                       conversation_id: str = "", minutes: int = 10) -> dict:
+        text = str(task or "").strip() or "external job"
+        tid = new_id()
+        now = self._clock()
+        doc = {
+            "id": tid, "agent": str(agent or "coder"), "title": _title(title or text),
+            "task": text, "origin": "external", "deliver": "silent", "status": "running",
+            "depends_on": [], "created": now, "started": now, "finished": 0.0,
+            "not_before": 0.0, "budget": {"minutes": int(minutes), "rounds": 1},
+            "used": {"rounds": 0, "seconds": 0.0}, "attempts": 1, "quota_until": 0.0,
+            "wrap_up": False, "coder_artifact_retry_count": 0,
+            "coder_artifact_retry_pending": False, "notes_in": [], "events": [],
+            "files": [], "result": "", "report": "", "error": "",
+            "conversation_id": str(conversation_id or ""),
+        }
+        self.store.create(doc)
+        self._event(tid, "state", "running")
+        return self.store.get(tid)
+
+    def external_event(self, tid: str, text: str, kind: str = "progress") -> None:
+        t = self.store.get(tid)
+        if t and t.get("origin") == "external" and t.get("status") == "running":
+            self._event(tid, kind, text)
+
+    def external_finish(self, tid: str, status: str, result: str = "", error: str = "") -> None:
+        t = self.store.get(tid)
+        if not t or t.get("origin") != "external" or t.get("status") != "running":
+            return
+        status = status if status in ("done", "failed", "cancelled") else "failed"
+        now = self._clock()
+        self.store.update(tid, used={"rounds": 0, "seconds": max(0.0, now - float(t.get("started") or now))})
+        self._finish(tid, status, result=str(result or "")[:_RESULT_CAP], error=str(error or "")[:300])
 
     def get(self, tid: str) -> dict | None:
         return self.store.get(tid)
@@ -728,7 +775,9 @@ class TaskEngine:
 
     def _system_prompt(self, task: dict, profile, has_web: bool) -> str:
         ctx = self._context_fn()
-        lines = [f"You are {ctx['assistant_name']}, working on a task in the background: the "
+        from core.identity import provenance_block as _prov
+        lines = [_prov(ctx['assistant_name'], ctx.get('owner_name') or None),
+                 f"You are {ctx['assistant_name']}, working on a task in the background: the "
                  f"same assistant the user talks to, doing a longer piece of work while the "
                  f"conversation carries on. The user will read or hear the result when you finish."]
         task_text = str(task.get("task") or "").casefold()

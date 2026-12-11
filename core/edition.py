@@ -19,10 +19,10 @@ def is_product() -> bool:
 
 def name() -> str:
     try:
-        from memory.config_manager import get_assistant_name
-        return get_assistant_name() or "Jarvis"
+        from core.identity import assistant_name
+        return assistant_name()
     except Exception:
-        return "Jarvis"
+        return "Thozha"
 
 
 def mark() -> str:

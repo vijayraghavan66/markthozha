@@ -132,8 +132,9 @@ def is_configured() -> bool:
 
 
 def get_assistant_name() -> str:
-    """Return the configured assistant name, or 'JARVIS' if not set."""
-    return load_api_keys().get("assistant_name", "JARVIS") or "JARVIS"
+    """Return the configured assistant name (authoritative: core.identity)."""
+    from core.identity import assistant_name
+    return assistant_name(load_api_keys())
 
 
 def get_user_name() -> str:
@@ -146,7 +147,8 @@ def save_assistant_config(assistant_name: str, user_name: str) -> None:
     """Persist assistant name and user name to config."""
     ensure_config_dir()
     data = _read_for_write()
-    data["assistant_name"] = assistant_name.strip() or "JARVIS"
+    from core.identity import normalise_name, DEFAULT_NAME
+    data["assistant_name"] = normalise_name(assistant_name) or DEFAULT_NAME
     data["user_name"] = user_name.strip()
     _write_config(data)
 

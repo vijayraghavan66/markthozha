@@ -116,6 +116,14 @@ def _clear(lay):
 
 # ── identity ───────────────────────────────────────────────────────────────
 
+def _assistant_display_name() -> str:
+    try:
+        from core.identity import assistant_name
+        return assistant_name()
+    except Exception:
+        return "Thozha"
+
+
 class Seed(QWidget):
     """Thozha's mark, shared with the island: amber core in a ring.  The ring
     swells only with the real audio level and sweeps only while the runtime
@@ -217,7 +225,7 @@ class Bubble(QFrame):
             head = QHBoxLayout()
             head.setSpacing(8)
             head.addWidget(Seed(16))
-            head.addWidget(_label("Thozha", "caption", "muted"))
+            head.addWidget(_label(_assistant_display_name(), "caption", "muted"))
             head.addStretch(1)
             self._copy = _button("Copy", "ghost", self._copy_text)
             self._copy.setStyleSheet(f"color:{P.text3}; font-size:11.5px;")
@@ -956,7 +964,7 @@ class HomePage(QWidget):
         except Exception:
             turns = []
         for t in turns[-4:]:
-            who = "You" if t.get("role") == "user" else "Thozha"
+            who = "You" if t.get("role") == "user" else _assistant_display_name()
             txt = t.get("text", "")
             body.addWidget(_label(f"{who}: {txt[:140]}{'…' if len(txt) > 140 else ''}",
                                   "small", "muted" if who == "You" else None, wrap=True))
@@ -1023,6 +1031,9 @@ class SettingsPage(QWidget):
         lay.addSpacing(12)
         lay.addWidget(_label("VOICE STUDIO", "eyebrow", "eyebrow"))
         lay.addWidget(VoiceStudio(ws))
+        lay.addSpacing(12)
+        lay.addWidget(_label("MICROPHONE", "eyebrow", "eyebrow"))
+        lay.addWidget(MicSettings(ws))
         section("Voice", [
             ("Audio devices", "Microphone and speaker Thozha uses.", "Choose…", g("_open_audio_devices")),
             ("Wake word", "Local, opt-in. Thozha only listens for the phrase.", "Toggle", g("_toggle_wake_word")),
@@ -1066,6 +1077,83 @@ def _export_diag(ws):
         subprocess.Popen(["open", "-R", str(path)])
     except Exception as exc:
         ws.win._log_sig.emit(f"ERR: Diagnostic export failed ({type(exc).__name__}).")
+
+
+class MicSettings(QFrame):
+    """Speech gate controls + a live, content-free meter of the REAL gate.
+    Sensitivity changes apply immediately to the running microphone path."""
+
+    def __init__(self, ws):
+        super().__init__()
+        self.setObjectName("card")
+        from PyQt6.QtWidgets import QSlider
+        from memory.config_manager import load_api_keys
+        g = dict((load_api_keys() or {}).get("speech_gate") or {})
+        v = QVBoxLayout(self)
+        v.setContentsMargins(16, 12, 16, 12)
+        v.setSpacing(8)
+        v.addWidget(_label("Noise filter sends only speech above the room's background to "
+                           "Gemini. Lower sensitivity passes quieter speech (and more noise).",
+                           "small", "muted", wrap=True))
+        row = QHBoxLayout()
+        row.addWidget(_label("Noise filter", "body_m"))
+        self.toggle = _button("", "btn", self._toggle)
+        self.toggle.setCheckable(True)
+        self.enabled = bool(g.get("enabled", True))
+        row.addStretch(1)
+        row.addWidget(self.toggle)
+        v.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(_label("Sensitivity", "body_m"))
+        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider.setRange(13, 60)          # ratio ×10: 1.3 … 6.0
+        self.slider.setValue(int(round(float(g.get("ratio", 2.0)) * 10)))
+        self.slider.setInvertedAppearance(True)   # right = more sensitive
+        self.val = _label("", "body")
+        self.slider.valueChanged.connect(lambda x: self.val.setText(f"×{x / 10:.1f}"))
+        self.slider.sliderReleased.connect(self._save)
+        self.val.setText(f"×{self.slider.value() / 10:.1f}")
+        row.addWidget(self.slider, 1)
+        row.addWidget(self.val)
+        v.addLayout(row)
+        self.meter = _label("Meter: microphone not running", "small", "muted", wrap=True)
+        v.addWidget(self.meter)
+        self._sync()
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start(400)
+
+    def _sync(self):
+        self.toggle.setChecked(self.enabled)
+        self.toggle.setText("On" if self.enabled else "Off")
+
+    def _toggle(self):
+        from core.speech_gate import apply_settings
+        self.enabled = not self.enabled
+        apply_settings(enabled=self.enabled)
+        self._sync()
+
+    def _save(self):
+        from core.speech_gate import apply_settings
+        apply_settings(ratio=self.slider.value() / 10)
+
+    def _tick(self):
+        if not self.isVisible():
+            return
+        try:
+            from core.speech_gate import meter
+            m = meter()
+        except Exception:
+            return
+        if not m.get("available"):
+            self.meter.setText("Meter: microphone not running")
+            return
+        state = "SPEECH" if m["open"] else "filtered"
+        passed = m["passed"] / max(1, m["blocks"]) * 100
+        self.meter.setText(
+            f"Level {m['last_dbfs']:.0f} dBFS · background {m['noise_floor_dbfs']:.0f} · "
+            f"threshold {m['threshold_dbfs']:.0f} · {state} · {passed:.0f}% sent · "
+            f"{m['onsets']} utterances · {m['clipped_blocks']} clipped")
 
 
 class GlowSettings(QFrame):
@@ -1285,6 +1373,12 @@ def _preview_voice(name: str) -> bool:
 # ── shell ──────────────────────────────────────────────────────────────────
 
 class Workspace(QWidget):
+    def apply_identity(self, name: str) -> None:
+        """Assistant renamed: update the wordmark; new bubbles read the name live."""
+        wm = getattr(self, "_wordmark", None)
+        if wm is not None and name:
+            wm.setText(name)
+
     NAV = (("home", "Home"), ("chat", "Conversation"), ("tasks", "Tasks"),
            ("learning", "Learning"), ("memory", "Memory"), ("settings", "Settings"))
 
@@ -1316,7 +1410,8 @@ class Workspace(QWidget):
         brand.setSpacing(10)
         self.seed = Seed(26)
         brand.addWidget(self.seed)
-        wm = _label("Thozha", "title")
+        wm = _label(_assistant_display_name(), "title")
+        self._wordmark = wm
         wm.setFont(D.font("title"))
         brand.addWidget(wm)
         brand.addStretch(1)

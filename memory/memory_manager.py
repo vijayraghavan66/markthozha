@@ -707,6 +707,16 @@ def pop_last_session() -> dict | None:
             entry = sessions.pop()
             memory["sessions"] = sessions
             save_memory(memory)
+            # Summaries written before the identity fix name the assistant by
+            # its inherited upstream name; never feed that back as fact.
+            if isinstance(entry, dict) and isinstance(entry.get("summary"), str):
+                import re as _re
+                try:
+                    from core.identity import assistant_name as _an
+                    _name = _an()
+                except Exception:
+                    _name = "Thozha"
+                entry["summary"] = _re.sub(r"(?i)\bj\.?a\.?r\.?v\.?i\.?s\b", _name, entry["summary"])
             return entry
         except Exception as e:
             print(f"[Memory] ⚠️ pop_last_session error ({type(e).__name__}).")

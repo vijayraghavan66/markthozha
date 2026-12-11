@@ -126,6 +126,8 @@ def _notify(event: str, task: dict | None, text: str) -> None:
     elif event == "done":
         _call("write_log", f"SYS: Background task finished — {title}")
         if deliver == "silent":
+            if task.get("origin") == "external":
+                _record_result(task, "done")
             return
         report = task.get("report") or ""
         # The panel title is the app's own English label; the task's title is the
