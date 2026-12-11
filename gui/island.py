@@ -26,7 +26,7 @@ import math
 import time
 
 from PyQt6.QtCore import Qt, QTimer, QRectF, QPointF, pyqtSignal
-from PyQt6.QtGui import (QColor, QPainter, QPainterPath, QFont, QFontMetrics,
+from PyQt6.QtGui import (QColor, QPen, QPainter, QPainterPath, QFont, QFontMetrics,
                          QGuiApplication, QCursor, QRegion, QLinearGradient)
 from PyQt6.QtWidgets import QWidget, QLineEdit
 
@@ -56,19 +56,61 @@ def _glow_config():
         c = load_api_keys() or {}
     except Exception:
         c = {}
-    named = {"pearl": QColor(236, 239, 246), "champagne": QColor(242, 226, 196),
-             "amber": QColor(255, 179, 64)}
-    col = named.get(str(c.get("island_glow", "champagne")).lower()) or QColor(str(c.get("island_glow")))
-    if not col.isValid():
-        col = named["champagne"]
+    name = str(c.get("island_glow", "pearl")).lower()
+    col = None if name == "off" else (GLOW_COLOURS.get(name) or QColor(name))
+    if col is not None and not col.isValid():
+        col = GLOW_COLOURS["pearl"]
     try:
         k = max(0.2, min(2.0, float(c.get("island_glow_intensity", 1.0))))
     except Exception:
         k = 1.0
-    return col, k
+    style = str(c.get("island_glow_style", "rim")).lower()
+    if style not in GLOW_STYLES:
+        style = "rim"
+    return col, k, style
 
 
-GLOW_COLOUR, GLOW_INTENSITY = _glow_config()
+GLOW_COLOURS = {"pearl": QColor(232, 236, 244), "champagne": QColor(240, 226, 200),
+                "white": QColor(255, 255, 255), "amber": QColor(255, 179, 64)}
+# Each style = list of (band width px beyond the contour, peak alpha).  Bands
+# are stroked around the WHOLE contour and clipped to outside the black
+# shape, so light is evenly distributed along the edge: no hotspot, no
+# ellipse, no spill onto the app below.
+GLOW_STYLES = {
+    "hairline": [(1.5, 0.55)],                                  # A: crisp, tight
+    "rim":      [(1.5, 0.30), (3.5, 0.16), (6.0, 0.07)],        # B: soft 6px falloff
+    "lip":      [(1.5, 0.34), (3.0, 0.16), (4.5, 0.06)],        # C: bottom + corners only
+}
+
+
+def paint_contour_glow(p: QPainter, path: QPainterPath, canvas: QRectF, g: float,
+                       style: str, col: QColor, k: float):
+    """Uniform light in the displayable pixels hugging the notch contour.
+    Layered strokes centred on the contour, clipped to outside the shape, so
+    the black surface itself is never lightened."""
+    if g <= 0.002 or col is None:
+        return
+    p.save()
+    outside = QPainterPath(); outside.addRect(canvas)
+    clip = outside.subtracted(path)
+    if style == "lip":
+        # only the lower edge and its corners: drop the top 55% of the shape
+        b = path.boundingRect()
+        keep = QPainterPath(); keep.addRect(QRectF(canvas.left(), b.top() + b.height() * 0.55,
+                                                  canvas.width(), canvas.height()))
+        clip = clip.intersected(keep)
+    p.setClipPath(clip)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    for width, alpha in reversed(GLOW_STYLES.get(style, GLOW_STYLES["rim"])):
+        c = QColor(col); c.setAlphaF(max(0.0, min(1.0, alpha * g * k)))
+        pen = QPen(c, width * 2.0)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        p.setPen(pen)
+        p.drawPath(path)
+    p.restore()
+
+
+GLOW_COLOUR, GLOW_INTENSITY, GLOW_STYLE = _glow_config()
 ACCENT = _accent_from_config()        # pearl silver unless the user picks a theme
 PEARL = QColor(236, 239, 246)
 TEXT = QColor(245, 245, 247)
@@ -710,8 +752,8 @@ class ThozhaIsland(QWidget):
         # no per-frame WindowServer reshapes) — everything else clicks through.
         cur = self._rect_for(self._w.value, self._h.value)
         tgt = self._rect_for(self._w.target, self._h.target)
-        pad = 64 if self._glow > 0.0 else 8
-        r = cur.united(tgt).adjusted(-pad, 0, pad, pad if self._glow > 0.0 else 6).toRect()
+        pad = 10                              # contour glow reaches <= 6px
+        r = cur.united(tgt).adjusted(-pad, 0, pad, pad).toRect()
         self.setMask(QRegion(r))
 
     def _sync_input(self, force: bool = False):
@@ -835,7 +877,7 @@ class ThozhaIsland(QWidget):
             return
         rest_h = self._rest_size()[1]
         grow = max(0.0, min(1.0, (r.height() - rest_h) / max(1.0, self._open_h() - rest_h)))
-        self._paint_shadow(p, r, grow)
+        # external drop shadow removed: it read as dark spill under the notch
         path = self._shape_path(r, self._rad.value)
         p.fillPath(path, QColor(0, 0, 0, 255))
         # No outline or stroke at any time.  The black surface must remain
@@ -863,31 +905,12 @@ class ThozhaIsland(QWidget):
         p.end()
 
     def _paint_glow(self, p: QPainter, path: QPainterPath, r: QRectF):
-        """Diffused light emanating from beneath/around the notch, driven by
-        REAL mic/playback amplitude.  Painted only in displayable pixels
-        outside the black shape (the shape is filled black on top), no
-        stroke, no outline.  Idle: nothing."""
-        g = self._glow
-        if g <= 0.002:
+        """Contour light driven by REAL mic/playback amplitude (see
+        paint_contour_glow).  Idle: nothing is drawn."""
+        if GLOW_COLOUR is None or self._glow <= 0.002:
             return
-        from PyQt6.QtGui import QRadialGradient
-        col = QColor(GLOW_COLOUR)
-        p.save()
-        outside = QPainterPath(); outside.addRect(QRectF(self.rect()))
-        p.setClipPath(outside.subtracted(path))
-        p.setPen(Qt.PenStyle.NoPen)
-        cx = r.center().x()
-        spread_x = r.width() / 2 + 34 + 26 * g
-        spread_y = r.height() + 18 + 14 * g
-        grad = QRadialGradient(QPointF(cx, r.height() * 0.35), 1.0)
-        for stop, a in ((0.0, 0.34), (0.45, 0.16), (0.75, 0.05), (1.0, 0.0)):
-            c = QColor(col); c.setAlphaF(min(1.0, a * g * GLOW_INTENSITY)); grad.setColorAt(stop, c)
-        p.translate(cx, r.height() * 0.35)
-        p.scale(spread_x, spread_y)
-        p.translate(-cx, -r.height() * 0.35)
-        p.setBrush(grad)
-        p.drawEllipse(QPointF(cx, r.height() * 0.35), 1.0, 1.0)
-        p.restore()
+        paint_contour_glow(p, path, QRectF(self.rect()), self._glow,
+                           GLOW_STYLE, GLOW_COLOUR, GLOW_INTENSITY)
 
     # ── identity: the Thozha "seed" ───────────────────────────────────────
 
