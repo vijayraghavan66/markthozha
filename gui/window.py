@@ -3551,8 +3551,11 @@ class MainWindow(QMainWindow):
             return
         try:
             from gui.island import ThozhaIsland
-            isl = ThozhaIsland(mode=mode)
+            isl = ThozhaIsland(mode=mode,
+                               hover_delay=float(cfg.get("island_hover_delay", 0.12)),
+                               collapse_grace=float(cfg.get("island_collapse_grace", 0.38)))
             isl.set_name(cfg.get("assistant_name", "Thozha") or "Thozha")
+            isl.open_task.connect(lambda _tid: self._island_open_workspace())
             isl.submit_text.connect(self._island_submit)
             isl.open_workspace.connect(self._island_open_workspace)
             isl.request_interrupt.connect(self._do_interrupt)
@@ -3567,6 +3570,15 @@ class MainWindow(QMainWindow):
             self._confirm_hide_sig.connect(isl.hide_approval)
             isl.show()
             self._island = isl
+            try:
+                from gui.island_summon import Summoner
+                self._summoner = Summoner(str(cfg.get("island_shortcut", "ctrl+alt+space")), self)
+                self._summoner.summoned.connect(isl.pin)
+                scope = self._summoner.start(with_menu_bar=bool(cfg.get("island_menu_bar", True)))
+                self._summoner.add_menu_action("Open workspace", self._island_open_workspace)
+                print(f"[Island] summon shortcut {cfg.get('island_shortcut', 'ctrl+alt+space')} ({scope})")
+            except Exception as exc:
+                print(f"[Island] summon unavailable ({type(exc).__name__}: {exc})")
         except Exception as exc:
             print(f"[Island] unavailable ({type(exc).__name__}: {exc})")
 
