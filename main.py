@@ -4162,6 +4162,45 @@ class JarvisLive:
             print(f"[JARVIS] Reconnecting in {delay}s...")
             await asyncio.sleep(delay)
 
+def _teardown_gui_on_main_thread(timeout: float = 3.0) -> None:
+    """Stop Qt timers, hide windows and the menu-bar icon ON THE MAIN THREAD.
+
+    Voice shutdown reaches _exit_process from the asyncio worker thread. Qt
+    objects are owned by the main thread, so their teardown is marshalled there
+    and awaited (bounded) instead of being left to interpreter exit. Suppressing
+    destroy-on-exit stays as a second line of defence only."""
+    import threading
+    try:
+        from PyQt6.QtCore import QTimer, QThread
+        from PyQt6.QtWidgets import QApplication
+        app = QApplication.instance()
+        if app is None:
+            return
+        done = threading.Event()
+
+        def _work():
+            try:
+                for w in list(app.topLevelWidgets()):
+                    try:
+                        w._really_quit = True
+                        for t in w.findChildren(QTimer):
+                            t.stop()
+                        w.hide()
+                    except Exception:
+                        pass
+                app.processEvents()
+            finally:
+                done.set()
+
+        if QThread.currentThread() == app.thread():
+            _work()
+        else:
+            QTimer.singleShot(0, app, _work)
+            done.wait(timeout)
+    except Exception:
+        pass
+
+
 def _exit_process(code: int = 0) -> None:
     """End the process on purpose, after the atexit handlers.
 
@@ -4179,6 +4218,12 @@ def _exit_process(code: int = 0) -> None:
     try:
         from PyQt6 import sip as _sip
         _sip.setdestroyonexit(False)
+    except Exception:
+        pass
+    _teardown_gui_on_main_thread()
+    try:
+        from core import temp_capture as _tc
+        _tc.cleanup_stale(0)
     except Exception:
         pass
     try:

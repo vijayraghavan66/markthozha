@@ -288,6 +288,46 @@ def _lands_on_self(x: int, y: int) -> bool:
         return False
 
 
+# Assistant-owned surfaces (island, workspace) can sit on top of the control a
+# physical click needs. The UI registers a pair of callables; before refusing a
+# click as "lands on myself" we ask the UI to step aside, re-check the topmost
+# window at the point, and restore afterwards. Never hides approval dialogs.
+_YIELD_HOOK: Optional[tuple] = None
+
+
+def set_self_yield(hide: Callable[[], None], restore: Callable[[], None]) -> None:
+    global _YIELD_HOOK
+    _YIELD_HOOK = (hide, restore)
+
+
+def _yield_if_covered(x: int, y: int) -> bool:
+    """True when the point is (now) free of assistant windows. Caller must call
+    _restore_self() after the press."""
+    if not _lands_on_self(x, y):
+        return True
+    if _YIELD_HOOK is None:
+        return False
+    try:
+        _YIELD_HOOK[0]()
+        for _ in range(8):
+            time.sleep(0.06)
+            if not _lands_on_self(x, y):
+                return True
+    except Exception:
+        pass
+    _restore_self()
+    return False
+
+
+def _restore_self() -> None:
+    if _YIELD_HOOK is not None:
+        try:
+            _YIELD_HOOK[1]()
+        except Exception:
+            pass
+
+
+
 def _self_has_keyboard() -> bool:
     try:
         from core import screenview
@@ -619,7 +659,7 @@ def click(target: Target, *, button: str = "left", clicks: int = 1,
     try:
         _move_to(point, observer=observer, action=action)
 
-        if _lands_on_self(point.x, point.y):
+        if not _yield_if_covered(point.x, point.y):
             return _fail(action, SELF_POINT, target=point.label,
                          origin=point.origin, point=(point.x, point.y))
 
@@ -643,7 +683,9 @@ def click(target: Target, *, button: str = "left", clicks: int = 1,
         finally:
             _release_keys(held)
         time.sleep(AFTER_CLICK_S)
+        _restore_self()
     except Exception as e:
+        _restore_self()
         _pointer_event(observer, "failed", action, point.x, point.y,
                        target=point.label, origin=point.origin)
         if type(e).__name__ == "FailSafeException":
@@ -750,7 +792,7 @@ def _element_point_click(target: Element, *, pid: int,
         actual = _occluding_process(Point(x, y, label=target.label, origin="element"))
     except Exception:
         actual = ""
-    if _lands_on_self(x, y):
+    if not _yield_if_covered(x, y):
         return _fail(action, SELF_POINT, target=target.label, origin="element")
     _pointer_event(observer, "intent", action, x, y, target=target.label,
                    origin="element", start=visual_origin)
@@ -765,7 +807,9 @@ def _element_point_click(target: Element, *, pid: int,
         time.sleep(0.05)
         Q.CGWarpMouseCursorPosition(back)
         Q.CGAssociateMouseAndMouseCursorPosition(True)
+        _restore_self()
     except Exception as exc:
+        _restore_self()
         _pointer_event(observer, "failed", action, x, y, target=target.label, origin="element")
         return _fail(action, f"the click could not be delivered ({type(exc).__name__})",
                      target=target.label, origin="element")

@@ -806,21 +806,8 @@ class ThozhaIsland(QWidget):
         grow = max(0.0, min(1.0, (r.height() - rest_h) / max(1.0, self._open_h() - rest_h)))
         self._paint_shadow(p, r, grow)
         path = self._shape_path(r, self._rad.value)
-        p.fillPath(path, QColor(0, 0, 0, 255 if self._notch else 238))
-        if grow > 0.02:
-            # material depth: a whisper of lift toward the lower edge and a
-            # 1px inner highlight on the rim — no outlines, no glow
-            g = QLinearGradient(0, rest_h, 0, r.bottom())
-            g.setColorAt(0, QColor(255, 255, 255, 0))
-            g.setColorAt(1, QColor(255, 255, 255, int(10 * grow)))
-            p.fillPath(path, g)
-            p.save()
-            p.setClipPath(path)
-            p.setPen(QColor(255, 255, 255, int(18 * grow)))
-            p.drawLine(QPointF(r.left() + self._rad.value, r.bottom() - 0.5),
-                       QPointF(r.right() - self._rad.value, r.bottom() - 0.5))
-            p.restore()
-        elif not self._notch:
+        p.fillPath(path, QColor(0, 0, 0, 255))
+        if not self._notch and grow <= 0.02:
             p.setPen(HAIR)
             p.drawPath(path)
 
@@ -853,45 +840,33 @@ class ThozhaIsland(QWidget):
         g = self._glow
         if g <= 0.004:
             return
-        from PyQt6.QtGui import QRadialGradient, QPen
-        col = PEARL if self.state != "done" or self._done_ok else ERR
-        if self.state == "done" and self._done_ok:
-            col = OK
-        p.save()
-        p.setClipPath(path)
-        # inner diffusion from the bottom edge
-        rad = QRadialGradient(QPointF(r.center().x(), r.bottom() + r.height() * 0.15),
-                              max(r.width(), r.height()) * 0.75)
-        c0 = QColor(col); c0.setAlphaF(min(1.0, 0.34 * g))
-        c1 = QColor(col); c1.setAlphaF(0.0)
-        rad.setColorAt(0.0, c0)
-        rad.setColorAt(1.0, c1)
-        p.fillPath(path, rad)
-        if self.state == "thinking" and not self._reduce:
-            x = r.left() + (r.width() + 120) * self._phase - 60
-            sheen = QLinearGradient(x - 60, 0, x + 60, 0)
-            sc = QColor(col); sc.setAlphaF(0.0)
-            sheen.setColorAt(0.0, sc)
-            sc2 = QColor(col); sc2.setAlphaF(0.16)
-            sheen.setColorAt(0.5, sc2)
-            sheen.setColorAt(1.0, sc)
-            p.fillPath(path, sheen)
-        p.restore()
-        # lit rim (outside + inside), fades toward the bezel
-        rim = QLinearGradient(0, 0, 0, r.bottom())
-        a = QColor(col); a.setAlphaF(0.0)
-        b = QColor(col); b.setAlphaF(min(1.0, 0.55 * g))
-        rim.setColorAt(0.0, a)
-        rim.setColorAt(0.55, a if self._notch else b)
-        rim.setColorAt(1.0, b)
-        for w, alpha in ((6.0, 0.10), (3.0, 0.22), (1.2, 0.9)):
-            pen = QPen(rim, w)
-            p.save()
-            p.setOpacity(alpha)
-            p.setPen(pen)
+        from PyQt6.QtGui import QPen
+        col = QColor(ERR if (self.state == "done" and not self._done_ok) else
+                     OK if self.state == "done" else PEARL)
+        # perimeter glow: layered strokes, widest/faintest outermost, drawn
+        # inside AND outside the edge; the black surface stays black.
+        for w, alpha in ((7.0, 0.07), (4.0, 0.14), (2.0, 0.28), (1.0, 0.55)):
+            c = QColor(col)
+            c.setAlphaF(min(1.0, alpha * g * 1.4))
+            p.setPen(QPen(c, w))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawPath(path)
-            p.restore()
+        # very faint diffusion hugging the inside edge only (not a slab)
+        p.save()
+        p.setClipPath(path)
+        c = QColor(col)
+        c.setAlphaF(0.10 * g)
+        p.setPen(QPen(c, 10.0))
+        p.drawPath(path)
+        if self.state == "thinking" and not self._reduce:
+            x = r.left() + (r.width() + 120) * self._phase - 60
+            sheen = QLinearGradient(x - 50, 0, x + 50, 0)
+            z = QColor(col); z.setAlphaF(0.0)
+            m = QColor(col); m.setAlphaF(0.30)
+            sheen.setColorAt(0.0, z); sheen.setColorAt(0.5, m); sheen.setColorAt(1.0, z)
+            p.setPen(QPen(sheen, 2.0))
+            p.drawPath(path)
+        p.restore()
 
     # ── identity: the Thozha "seed" ───────────────────────────────────────
 
@@ -940,11 +915,6 @@ class ThozhaIsland(QWidget):
         """Resting: a tiny seed in the left wing, status in the right.
         Discoverable, nothing to read, nothing animating."""
         cy = r.center().y() if not self._notch else self._top_inset() / 2
-        s = 0.62 + 0.18 * self._near
-        p.save()
-        p.setOpacity(0.7 + 0.3 * self._near)
-        self._paint_seed(p, QPointF(r.left() + SHOULDER / 2 + 3, cy), s)
-        p.restore()
         n = self._running_count()
         if n and self.state in ("working", "collapsed", "listening", "speaking", "thinking"):
             p.setFont(_font(11, QFont.Weight.DemiBold))
@@ -957,9 +927,6 @@ class ThozhaIsland(QWidget):
                 p.drawText(QRectF(r.right() - SHOULDER - 6, 0, SHOULDER, cy * 2),
                            Qt.AlignmentFlag.AlignCenter, str(n))
             return
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(self._status_colour())
-        p.drawEllipse(QPointF(r.right() - SHOULDER / 2 - 3, cy), 2.4, 2.4)
 
     def _paint_bars(self, p: QPainter, rect: QRectF, colour: QColor):
         p.setPen(Qt.PenStyle.NoPen)
@@ -976,20 +943,15 @@ class ThozhaIsland(QWidget):
 
     def _paint_compact(self, p: QPainter, r: QRectF):
         h = r.height() if self.state != "approval" else 30
-        self._paint_seed(p, QPointF(r.left() + 11, r.top() + h / 2), 0.8)
         right_w = 0.0
-        if self.state in ("listening", "speaking"):
-            right_w = 46
-            self._paint_bars(p, QRectF(r.right() - right_w, r.top() + h * 0.22, right_w, h * 0.56),
-                             ACCENT if self.state == "listening" else TEXT)
-        elif self._tasks and self.state != "working":
+        if self._tasks and self.state != "working":
             right_w = 26
             p.setFont(_font(11, QFont.Weight.DemiBold))
             p.setPen(ACCENT)
             p.drawText(QRectF(r.right() - right_w, r.top(), right_w, h),
                        Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
                        f"{len(self._tasks)}")
-        tr = QRectF(r.left() + 30, r.top(), r.width() - 30 - right_w - 10, h)
+        tr = QRectF(r.left() + 14, r.top(), r.width() - 14 - right_w - 10, h)
         p.setFont(_font(12.5, QFont.Weight.Medium))
         p.setPen(TEXT)
         fm = QFontMetrics(p.font())

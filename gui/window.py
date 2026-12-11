@@ -149,6 +149,7 @@ class MainWindow(QMainWindow):
     _learning_sig   = pyqtSignal()         # Learning Center requested from a worker
     _pointer_sig    = pyqtSignal(object)     # dispatched pointer events -> passive overlay
     _task_sig       = pyqtSignal(str, str, str, str)  # task id, status, title, stage -> island
+    _yield_sig      = pyqtSignal(bool)       # True: assistant surfaces step aside for a physical click
     _level_sig      = pyqtSignal(float)      # real mic/playback level -> island bars
     _transcript_sig = pyqtSignal(str, str)   # who, live partial transcript -> island
     _region_preview_sig = pyqtSignal(object, object)  # worker result -> local preview on Qt thread
@@ -3623,6 +3624,13 @@ class MainWindow(QMainWindow):
             self._confirm_hide_sig.connect(isl.hide_approval)
             isl.show()
             self._island = isl
+            self._yield_sig.connect(self._apply_self_yield)
+            try:
+                from core import screenact
+                screenact.set_self_yield(lambda: self._yield_sig.emit(True),
+                                         lambda: self._yield_sig.emit(False))
+            except Exception:
+                pass
             try:
                 from gui.island_summon import Summoner
                 self._summoner = Summoner(str(cfg.get("island_shortcut", "ctrl+alt+space")), self)
@@ -3680,6 +3688,25 @@ class MainWindow(QMainWindow):
             ws.show()
             ws.raise_()
             self._lock_screen.raise_()
+
+    def _apply_self_yield(self, hide: bool):
+        """Make Thozha's own surfaces transparent while a physical click needs
+        the screen beneath them (window stays alive; no rebuild). Pending
+        approval dialogs are never touched."""
+        for w in (getattr(self, "_island", None), self):
+            if w is None:
+                continue
+            try:
+                if hide:
+                    if not hasattr(w, "_yield_prev_op"):
+                        w._yield_prev_op = w.windowOpacity()
+                    w.setWindowOpacity(0.0)
+                else:
+                    w.setWindowOpacity(getattr(w, "_yield_prev_op", 1.0))
+                    if hasattr(w, "_yield_prev_op"):
+                        del w._yield_prev_op
+            except Exception:
+                pass
 
     def _island_submit(self, text: str):
         self._log.append_log(f"You: {text}")

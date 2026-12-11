@@ -657,6 +657,20 @@ def _screen_find(description: str) -> tuple[int, int] | None:
         _require_pyautogui()
         w, h  = pyautogui.size()
         img   = pyautogui.screenshot()
+        # Retina: the screenshot is in pixels, clicks are in points. Work in
+        # points so the model's answer is directly clickable.
+        if img.size != (w, h):
+            img = img.resize((w, h))
+        # Paint the assistant's own windows out: the model must never see (or
+        # pick) Thozha's island, workspace or overlays as a target.
+        try:
+            from PIL import ImageDraw
+            from core import screenview
+            d = ImageDraw.Draw(img)
+            for (rx, ry, rw, rh) in screenview.own_window_rects():
+                d.rectangle([rx, ry, rx + rw, ry + rh], fill=(0, 0, 0))
+        except Exception:
+            pass
         buf   = io.BytesIO()
         img.save(buf, format="PNG")
         image_bytes = buf.getvalue()
@@ -1074,6 +1088,17 @@ def _computer_control_dispatch(
             desc   = params.get("description", "")
             coords = _screen_find(desc)
             if coords:
+                # Fresh occlusion check: refuse (do not guess) if the topmost
+                # window at the point is another surface of the assistant.
+                try:
+                    from core import screenview
+                    top = screenview.window_pid_at(int(coords[0]), int(coords[1]))
+                    if top and screenview.is_own_pid(top):
+                        return (f"Screen click for '{desc}' NOT dispatched: a Thozha window "
+                                f"is on top of ({coords[0]}, {coords[1]}). Nothing was clicked; "
+                                f"move or close it, or use the desktop_agent tool.")
+                except Exception:
+                    pass
                 time.sleep(0.2)
                 result = _click(x=coords[0], y=coords[1], player=player)
                 return f"Screen click for '{desc}': {result}"
