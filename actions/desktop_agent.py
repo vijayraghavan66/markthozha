@@ -161,7 +161,7 @@ TOOL = {
         "menu in TextEdit'. No fixed list of apps or controls: it inspects the app's live "
         "Accessibility tree, navigates (with a text-only planner) and verifies the result. "
         "intent: find|point|highlight|explain = navigate there and show the control with the "
-        "ghost cursor WITHOUT clicking or changing it; open|click = activate a non-consequential "
+        "ghost cursor WITHOUT clicking or changing it; teach = step-by-step lesson: Thozha highlights each control and waits for the USER to click it, advancing only when the window actually changes (use for 'teach me / walk me through / show me how'); open|click = activate a non-consequential "
         "control; type = enter text in an editable field; do = a multi-step task. "
         "Put the application in 'app' as the user named it (e.g. 'System Settings'); omit it for "
         "the current window. Put the control/section the user described in 'target' in their "
@@ -177,7 +177,7 @@ TOOL = {
         "properties": {
             "goal": {"type": "STRING", "description": "The user's full request in plain English."},
             "intent": {"type": "STRING",
-                       "enum": ["find", "point", "highlight", "explain", "open", "click", "type", "do"],
+                       "enum": ["find", "point", "highlight", "explain", "teach", "open", "click", "type", "do"],
                        "description": "What the user wants done with the target."},
             "app": {"type": "STRING", "description": "Application as the user named it; empty = current window."},
             "target": {"type": "STRING", "description": "The control, section or setting described, in the user's words."},

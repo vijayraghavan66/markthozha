@@ -38,7 +38,7 @@ from typing import Callable, Optional
 
 from core import outcome, ui_observation as uio
 
-GUIDE_INTENTS = frozenset({"find", "point", "highlight", "explain"})
+GUIDE_INTENTS = frozenset({"find", "point", "highlight", "explain", "teach"})
 ACT_INTENTS = frozenset({"open", "click", "type", "do"})
 INTENTS = GUIDE_INTENTS | ACT_INTENTS
 MAX_STEPS = 8
@@ -85,10 +85,56 @@ class Context:
     history: list = field(default_factory=list)
 
 
-def _guide_event(phase: str, el, label: str = "") -> dict:
+TEACH_WAIT_SECONDS = 90.0
+
+
+def _guide_event(phase: str, el, label: str = "", step: str = "") -> dict:
     x, y = el.center
-    return {"phase": phase, "observed": True, "x": int(x), "y": int(y),
-            "rect": [int(v) for v in el.rect], "label": (label or el.label or "")[:48]}
+    event = {"phase": phase, "observed": True, "x": int(x), "y": int(y),
+             "rect": [int(v) for v in el.rect], "label": (label or el.label or "")[:48]}
+    if step:
+        event["step"] = step[:80]
+    return event
+
+
+def _beat(kind: str, el, label: str = "") -> dict:
+    """Cursor beat for intended/failed actions (never claims delivery)."""
+    x, y = el.center
+    return {"kind": kind, "x": int(x), "y": int(y), "rect": [int(v) for v in el.rect],
+            "label": (label or el.label or "")[:48]}
+
+
+def _await_user(ctx: Context, obs, el, step_text: str) -> Optional[str]:
+    """Teach mode: highlight ``el`` and wait until the USER changes the window.
+
+    Progress is only accepted when a changed Accessibility state is
+    independently observed. The highlight follows the control if it moves.
+    Returns the new window title, or None on timeout.
+    """
+    before = _signature(obs)
+    last_rect = tuple(el.rect)
+    ctx.guide(_guide_event("highlight", el, step=step_text))
+    started = time.monotonic()
+    while time.monotonic() - started < TEACH_WAIT_SECONDS:
+        ctx.check()
+        ctx.pause(0.4)
+        now_obs = uio.build(ctx.observe())
+        if not now_obs.usable:
+            continue
+        if _signature(now_obs) != before:
+            # Accept only if the target itself vanished, moved or was selected —
+            # or the window title changed (navigation actually happened).
+            for node in now_obs.nodes.values():
+                e = node.element
+                if (e.role, e.label) == (el.role, el.label) and tuple(e.rect) != last_rect \
+                        and not getattr(e, "selected", False) and now_obs.title == obs.title:
+                    last_rect = tuple(e.rect)   # it just moved: revalidate highlight
+                    ctx.guide(_guide_event("highlight", e, step=step_text))
+                    before = _signature(now_obs)
+                    break
+            else:
+                return now_obs.title or "changed"
+    return None
 
 
 def _fresh(ctx: Context, before_el):
@@ -196,7 +242,9 @@ def run(goal: str, *, intent: str, target: str, app: str, ctx: Context,
                 fresh, _ = _fresh(ctx, el)
                 if fresh is None:
                     continue    # window changed under us; re-observe
-                ctx.guide(_guide_event("point" if intent != "highlight" else "highlight", fresh))
+                step_text = (f"Step {len(steps_done) + 1}: here it is" if intent == "teach" else "")
+                ctx.guide(_guide_event("point" if intent not in {"highlight", "teach"} else "highlight",
+                                       fresh, step=step_text))
                 desc = uio.describe(obs, hit.eid)
                 where = desc.get("in") or obs.title
                 return outcome.done(
@@ -288,6 +336,16 @@ def run(goal: str, *, intent: str, target: str, app: str, ctx: Context,
         if step.action == "scroll":
             ctx.history.append(f"scroll requested on '{el.label[:30]}' (not supported without pointer; skipped)")
             continue
+        if intent == "teach":
+            n = len(steps_done) + 1
+            title = _await_user(ctx, obs, el, f"Step {n}: click {el.label[:40] or el.role}")
+            if title is None:
+                return outcome.failed("desktop_agent",
+                                      f"waited for you to click '{el.label[:40]}' but the window did not change",
+                                      app=app, steps=" > ".join(steps_done) or None, clicked=False)
+            steps_done.append(el.label[:40] or el.role)
+            ctx.history.append(f"user activated {el.role} '{el.label[:40]}' -> window now '{title}'")
+            continue
         # activate (navigation or requested action)
         result = _activate_and_verify(ctx, obs, step.eid, app, steps_done, intent, final=False)
         if outcome.is_problem(result):
@@ -307,11 +365,11 @@ def _activate_and_verify(ctx: Context, obs, eid: int, app: str, steps_done: list
     if fresh is None:
         return outcome.failed("desktop_agent", "the control moved or disappeared before activation",
                               app=app)
-    ctx.guide(_guide_event("point", fresh))
-    ctx.pause(0.35)          # let the owner see where we are going before pressing
+    ctx.guide(_beat("intent", fresh))
     ctx.check()
     act = ctx.activate(fresh)
     if not getattr(act, "ok", False):
+        ctx.guide(_beat("failed", fresh))
         return outcome.failed("desktop_agent",
                               f"Accessibility refused to activate '{el.label[:40]}': "
                               f"{str(getattr(act, 'error', ''))[:120]}", app=app)

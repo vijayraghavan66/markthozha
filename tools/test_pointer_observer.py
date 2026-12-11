@@ -102,7 +102,7 @@ with patch.object(overlay, "_display_mapping", return_value=(app.primaryScreen()
                                 "label": "never paint inserted text"})
     app.processEvents()
     check("typing visual appears without echoing its contents",
-          overlay.isVisible() and overlay._label == "Type" and overlay._frame_timer.isActive())
+          overlay.isVisible() and overlay._label == "Typing" and overlay._frame_timer.isActive())
     overlay.observe_dispatched({"phase": "clear"})
     app.processEvents()
     check("cancellation hides the overlay and stops its timer",
