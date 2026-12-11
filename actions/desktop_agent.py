@@ -74,6 +74,20 @@ def desktop_agent(parameters: dict, player=None) -> str:
     if screenview._OS != "mac":
         return outcome.failed("desktop_agent", "Accessibility-first desktop control is implemented for macOS")
 
+    # Files/folders: resolve by path and open like a double-click. Far more
+    # reliable than hunting desktop icons in the Accessibility tree.
+    if intent in {"open", "click", "do"} and target and app.lower() in {"", "finder", "desktop"}:
+        from core import file_open
+        hits = file_open.resolve(target)
+        if len(hits) == 1 and hits[0].suffix != ".app":
+            ok, detail, path = file_open.open_named(target)
+            if ok:
+                return outcome.done("desktop_agent", intent="open", app="Finder",
+                                    activated=str(path), detail=detail, verified=True)
+        elif len(hits) > 1:
+            return outcome.ask("desktop_agent", "Several items match: "
+                               + ", ".join(str(h) for h in hits[:5]) + ". Which one?")
+
     if app:
         pid, problem = _resolve_pid(app, player)
         if problem:
@@ -140,7 +154,7 @@ TOOL = {
     "name": "desktop_agent",
     "tier": "core",
     "description": (
-        "General computer interaction for ANY application, without screenshots. Use it whenever "
+        "General computer interaction for ANY application, without screenshots. To open a file or folder by name (Desktop/Documents/Downloads/home), call with intent=open and target=<name>; it opens it directly by path - never use screenshots/coordinates for that. Use it whenever "
         "the user wants to find, be shown/pointed to, highlight, have explained, open, click, or "
         "operate something inside an app or window - e.g. 'show me where to change the refresh "
         "rate', 'point me to Bluetooth in Settings', 'what's in this window', 'open the Format "

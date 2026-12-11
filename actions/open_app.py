@@ -386,6 +386,17 @@ def open_app(parameters=None, response=None, player=None,
             print(f"[open_app] {spoken!r} means {meant.name!r} on this system")
             spoken = meant.name
     listed = installed_apps.find(spoken)
+    if listed is None and _SYSTEM == "Darwin" and not appidentity.running(spoken, include_self=True):
+        # Not an app: maybe a file/folder the user named ("open newclassfile").
+        try:
+            from core import file_open
+            if len(file_open.resolve(spoken)) == 1:
+                ok, detail, path = file_open.open_named(spoken)
+                if ok:
+                    return outcome.done("open_app", app=spoken, opened_path=str(path),
+                                        detail=detail, verified=True)
+        except Exception:
+            pass
     if listed is not None and _SYSTEM == "Windows":
         # Its window on the taskbar, minimised or behind others, by the name
         # the system shows for it: a store app's window belongs to the frame
