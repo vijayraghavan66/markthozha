@@ -18,7 +18,10 @@ from PyQt6.QtCore import QObject, Qt, pyqtSignal
 from PyQt6.QtGui import QIcon
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 
-SOCKET_NAME = f"com.vijay.thozha3.{os.getuid() if hasattr(os, 'getuid') else 'user'}"
+# THOZHA_INSTANCE_SOCKET lets tests and side-by-side diagnostics run an
+# isolated instance without contacting (or being redirected to) the real app.
+SOCKET_NAME = os.environ.get("THOZHA_INSTANCE_SOCKET") or (
+    f"com.vijay.thozha3.{os.getuid() if hasattr(os, 'getuid') else 'user'}")
 PROJECT = Path(__file__).resolve().parent.parent
 ICON_PATH = PROJECT / "macos" / "Thozha.icns"
 LAUNCH_AGENT = Path.home() / "Library/LaunchAgents/com.vijay.thozha3.login.plist"

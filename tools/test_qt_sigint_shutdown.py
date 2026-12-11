@@ -21,6 +21,8 @@ import ui
 class DummyWindow(QWidget):
     def __init__(self, _face_path):
         super().__init__()
+    def show_workspace(self):
+        pass
 ui.MainWindow = DummyWindow
 instance = ui.JarvisUI("unused")
 QTimer.singleShot(100, lambda: os.kill(os.getpid(), signal.SIGINT))
@@ -29,7 +31,8 @@ print("QT_EXITED_CLEANLY")
 '''
         result = subprocess.run(
             [sys.executable, "-c", code], cwd=root,
-            env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "PYTHONPATH": str(root)},
+            env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "PYTHONPATH": str(root),
+                 "THOZHA_INSTANCE_SOCKET": f"thozha-test-sigint-{os.getpid()}"},
             capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr[-2000:])
         self.assertIn("QT_EXITED_CLEANLY", result.stdout)

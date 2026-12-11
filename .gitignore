@@ -60,3 +60,8 @@ screenshots/
 # Local repository mirrors, scratch clones and intermediate audit work.
 /work/
 /Thozha.app/
+
+# 5.1 conversation store and shared context (personal data)
+memory/conversations.json
+memory/global_context.json
+memory/*.bak

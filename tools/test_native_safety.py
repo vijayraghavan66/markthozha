@@ -137,8 +137,8 @@ class TransferConsentTests(unittest.TestCase):
         with patch.object(nd.sys, "platform", "darwin"), \
                 patch("core.screenview._OS", "mac"), \
                 patch("actions.computer_control._wait_for_explicit_target_foreground", return_value=42), \
-                patch("core.codex_computer_use.run_codex_cli_computer_use",
-                      side_effect=ComputerUseError(
+                patch("core.calculator_ax.execute",
+                      side_effect=__import__("core.calculator_ax", fromlist=["x"]).CalculatorError(
                           "Calculator opened, but Accessibility is unavailable; no button was pressed.")):
             result = computer_control({
                 "action": "computer_use", "target_app": "Calculator",
@@ -174,8 +174,9 @@ class TransferConsentTests(unittest.TestCase):
                 patch("core.confirm.pending_title", return_value="") as pending, \
                 patch("core.confirm.request", side_effect=AssertionError("local AX is not external")), \
                 patch("actions.computer_control._wait_for_explicit_target_foreground", return_value=42), \
+                patch("core.calculator_ax.execute", return_value="351") as run, \
                 patch("core.codex_computer_use.run_codex_cli_computer_use",
-                      return_value="Calculator verified 27 × 13 = 351.") as run:
+                      side_effect=AssertionError("local Calculator must not use Codex")):
             result = computer_control({
                 "action": "computer_use", "target_app": "Calculator",
                 "text": "Calculate 27 × 13",
@@ -192,8 +193,9 @@ class TransferConsentTests(unittest.TestCase):
                 patch("core.confirm.pending_title", return_value="") as pending, \
                 patch("core.confirm.request", side_effect=AssertionError("local AX is not external")), \
                 patch("actions.computer_control._wait_for_explicit_target_foreground", return_value=42), \
+                patch("core.calculator_ax.execute", return_value="351") as run, \
                 patch("core.codex_computer_use.run_codex_cli_computer_use",
-                      return_value="Calculator verified 27 × 13 = 351.") as run:
+                      side_effect=AssertionError("local Calculator must not use Codex")):
             result = computer_control({
                 "action": "computer_use",
                 "text": "Open Calculator and calculate 27 * 13",
@@ -201,9 +203,8 @@ class TransferConsentTests(unittest.TestCase):
         self.assertIn("351", result)
         pending.assert_not_called()
         run.assert_called_once()
-        self.assertEqual(run.call_args.args[0], "Open Calculator and calculate 27 * 13")
-        self.assertEqual(run.call_args.kwargs["target_app"], "Calculator")
-        self.assertEqual(run.call_args.kwargs["target_pid"], 42)
+        self.assertEqual((run.call_args.args[0].left, run.call_args.args[0].right), ("27", "13"))
+        self.assertEqual(run.call_args.kwargs["pid"], 42)
 
     def test_calculator_followup_uses_local_ax_when_calculator_is_frontmost(self):
         player = SimpleNamespace(on_interrupt=lambda: None,
@@ -215,16 +216,16 @@ class TransferConsentTests(unittest.TestCase):
                 patch("core.confirm.request", side_effect=AssertionError(
                     "a follow-up calculation in Calculator needs no screenshot consent")), \
                 patch("actions.computer_control._wait_for_explicit_target_foreground", return_value=42), \
+                patch("core.calculator_ax.execute", return_value="351") as run, \
                 patch("core.codex_computer_use.run_codex_cli_computer_use",
-                      return_value="Calculator verified 27 × 13 = 351.") as run:
+                      side_effect=AssertionError("local Calculator must not use Codex")):
             result = computer_control({
                 "action": "computer_use", "text": "Calculate 27 times 13",
             }, player=player)
 
         self.assertIn("351", result)
         run.assert_called_once()
-        self.assertEqual(run.call_args.kwargs["target_app"], "Calculator")
-        self.assertEqual(run.call_args.kwargs["target_pid"], 42)
+        self.assertEqual(run.call_args.kwargs["pid"], 42)
 
     def test_openai_route_still_uses_local_calculator_without_screen_consent(self):
         player = SimpleNamespace(on_interrupt=lambda: None,
@@ -234,8 +235,9 @@ class TransferConsentTests(unittest.TestCase):
                 patch("core.confirm.pending_title", return_value=""), \
                 patch("core.confirm.request", side_effect=AssertionError("no screenshot is needed")), \
                 patch("actions.computer_control._wait_for_explicit_target_foreground", return_value=42), \
+                patch("core.calculator_ax.execute", return_value="351") as run, \
                 patch("core.codex_computer_use.run_codex_cli_computer_use",
-                      return_value="Calculator verified 27 × 13 = 351.") as run, \
+                      side_effect=AssertionError("local Calculator must not use Codex")), \
                 patch("core.computer_use_openai.run_configured_computer_use",
                       side_effect=AssertionError("the local Calculator request must not use this API")):
             result = computer_control({
@@ -245,7 +247,7 @@ class TransferConsentTests(unittest.TestCase):
 
         self.assertIn("351", result)
         run.assert_called_once()
-        self.assertEqual(run.call_args.kwargs["target_app"], "Calculator")
+        self.assertEqual(run.call_args.kwargs["pid"], 42)
 
     def test_calculator_launch_is_not_misreported_when_ax_control_is_unavailable(self):
         player = SimpleNamespace(on_interrupt=lambda: None,
@@ -255,7 +257,7 @@ class TransferConsentTests(unittest.TestCase):
                 patch("core.confirm.request", side_effect=AssertionError("local Calculator should not share a screenshot")), \
                 patch("actions.computer_control._wait_for_explicit_target_foreground", return_value=0), \
                 patch("core.platform_support.macos_permissions", return_value={"accessibility": False}), \
-                patch("core.codex_computer_use.run_codex_cli_computer_use") as run:
+                patch("core.calculator_ax.execute") as run:
             result = computer_control({
                 "action": "computer_use", "text": "Open Calculator and calculate 27 * 13"},
                 player=player)
@@ -495,6 +497,17 @@ class InputRedactionTests(unittest.TestCase):
             computer_control({"action": "type", "text": secret})
         self.assertNotIn(secret, output.getvalue())
         self.assertIn("[arguments redacted]", output.getvalue())
+
+
+
+def setUpModule():
+    from tools import hermetic
+    hermetic.isolate()
+
+
+def tearDownModule():
+    from tools import hermetic
+    hermetic.restore()
 
 
 if __name__ == "__main__":

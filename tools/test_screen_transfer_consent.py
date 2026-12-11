@@ -107,5 +107,16 @@ class ScreenTransferConsentTests(unittest.TestCase):
         self.assertIn("camera frame", pending["detail"])
 
 
+
+def setUpModule():
+    from tools import hermetic
+    hermetic.isolate()
+
+
+def tearDownModule():
+    from tools import hermetic
+    hermetic.restore()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -167,5 +167,16 @@ class ComputerUseOpenAITests(unittest.TestCase):
         run.assert_not_called()
 
 
+
+def setUpModule():
+    from tools import hermetic
+    hermetic.isolate()
+
+
+def tearDownModule():
+    from tools import hermetic
+    hermetic.restore()
+
+
 if __name__ == "__main__":
     unittest.main()

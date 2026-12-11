@@ -937,9 +937,19 @@ def _computer_control_dispatch(
                 return opened
             target_pid = _wait_for_explicit_target_foreground(target_name)
             if not target_pid:
-                return outcome.failed("calculator_ax",
-                                      "Calculator did not expose an inspectable Accessibility window",
-                                      app=target_name)
+                reason = "Calculator did not expose an inspectable Accessibility window"
+                try:
+                    from core.platform_support import macos_permissions
+                    accessibility = macos_permissions().get("accessibility")
+                    if accessibility is False:
+                        reason = ("Calculator was opened, but macOS Accessibility permission is not "
+                                  "available to the running Thozha process. No Calculator control was pressed.")
+                    elif accessibility is None:
+                        reason = ("Calculator was opened, but Thozha could not verify Accessibility access "
+                                  "for the running process. No Calculator control was pressed.")
+                except Exception:
+                    pass
+                return outcome.failed("calculator_ax", reason, app=target_name)
 
             dispatched = []
             try:

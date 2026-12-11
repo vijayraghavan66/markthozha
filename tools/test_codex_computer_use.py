@@ -881,5 +881,16 @@ class CodexCLIComputerUseTests(unittest.TestCase):
         self.assertEqual(calls[0][1], {"app_name": "Calculator"})
 
 
+
+def setUpModule():
+    from tools import hermetic
+    hermetic.isolate()
+
+
+def tearDownModule():
+    from tools import hermetic
+    hermetic.restore()
+
+
 if __name__ == "__main__":
     unittest.main()
