@@ -1354,7 +1354,7 @@ def browser_control(
         from core import real_browser
         real_name = browser or _detect_default_browser()
         if real_browser.supported(real_name):
-            result = _real_browser_action(real_browser, action, params, real_name)
+            result = _real_browser_action(real_browser, action, params, real_name, player)
             if result is not None:
                 _log(player, result)
                 return result
@@ -1461,7 +1461,16 @@ def browser_control(
     return result
 
 
-def _real_browser_action(rb, action: str, params: dict, name: str):
+def _accessibility_click_in_browser(desc: str, app: str, player=None):
+    try:
+        from actions.desktop_agent import desktop_agent
+        return desktop_agent({"goal": f"click {desc} in {app}", "intent": "click",
+                              "target": desc, "app": app}, player=player)
+    except Exception as exc:  # never mask the original page-level result
+        return outcome.failed("browser_control", f"accessibility fallback failed: {exc}")
+
+
+def _real_browser_action(rb, action: str, params: dict, name: str, player=None):
     """Run one action in the user's own browser; None = not handled here."""
     if action in ("go_to", "new_tab"):
         url = str(params.get("url") or "").strip()
@@ -1481,7 +1490,16 @@ def _real_browser_action(rb, action: str, params: dict, name: str):
         return rb.simple(action, name)
     if action in ("click", "smart_click"):
         desc = params.get("description") or params.get("text") or params.get("selector") or ""
-        return rb.click(str(desc), name)
+        result = rb.click(str(desc), name)
+        if outcome.is_problem(result) and str(desc).strip():
+            # Browser chrome (infobars like "X started debugging this browser",
+            # permission bubbles, toolbar, tab strip) is not in the page DOM, and
+            # JS may be disabled. Click it the way the user would: through the
+            # browser window's Accessibility tree.
+            fallback = _accessibility_click_in_browser(str(desc), rb.app_name(name), player)
+            if fallback is not None and not outcome.is_problem(fallback):
+                return fallback
+        return result
     if action in ("type", "smart_type"):
         return rb.type_text(str(params.get("description") or params.get("selector") or ""),
                             str(params.get("text", "")),
@@ -1548,6 +1566,7 @@ TOOL = {
         "(youtube.com, instagram.com) and get to the rest with smart_click on "
         "what the page shows, or use action='search', or ask the user. A "
         "guessed path is never acceptable. "
+        "smart_click also reaches the browser's OWN controls outside the page (infobars such as 'started debugging this browser' with Cancel, permission prompts, toolbar buttons) via Accessibility; it never needs JavaScript for those. "
         "TO CLICK OR TYPE ON A PAGE, PREFER action='smart_click' or "
         "action='smart_type' with a 'description' of what the thing SAYS on "
         "screen - the visible label, in the page's own language. They search "
