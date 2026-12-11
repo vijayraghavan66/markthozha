@@ -18,6 +18,7 @@ _MODE_LABEL = {
     "ask_every_time": "Ask every time",
     "trusted": "Trusted assistant",
     "custom": "Custom permissions",
+    "full_access": "Full access (no prompts)",
 }
 
 
@@ -227,6 +228,8 @@ class PermissionsPanel(QDialog):
             caps = ", ".join(authorization.CAPABILITIES[c]
                               for c in sorted(self._settings["trusted_capabilities"]))
             self._trusted_summary.setText("Trusted assistant capabilities: " + caps)
+        elif mode == "full_access":
+            self._trusted_summary.setText("Every app, every capability and screen sharing with Gemini/Codex run without prompts. Still confirmed: sending messages, shutdown/restart, closing unsaved work, and the camera.")
         elif mode == "ask_every_time":
             self._trusted_summary.setText("Each classified action asks before dispatch. Sensitive actions always keep their dedicated confirmation.")
         else:

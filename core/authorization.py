@@ -12,7 +12,11 @@ import time
 from pathlib import Path
 from typing import Any
 
-MODES = ("ask_every_time", "trusted", "custom")
+MODES = ("ask_every_time", "trusted", "custom", "full_access")
+# Full access: every classified capability in every app/workspace, plus screen
+# sharing with Gemini/Codex, runs without a prompt. Still gated: sensitive
+# actions (sending messages), shutdown/restart/close-with-unsaved-work, and the
+# camera. macOS TCC and the Codex sandbox are unaffected.
 CAPABILITIES = {
     "application_launch": "Open applications",
     "window_switch": "Switch application windows",
@@ -151,7 +155,7 @@ def save_settings(settings: dict) -> dict:
         raise AuthorizationError("permission settings must be an object")
     mode = str(settings.get("mode") or "").strip().lower()
     if mode not in MODES:
-        raise AuthorizationError("choose Ask every time, Trusted assistant, or Custom")
+        raise AuthorizationError("choose Ask every time, Trusted assistant, Custom, or Full access")
     clean = _defaults()
     clean["mode"] = mode
     for field in ("trusted_capabilities", "custom_capabilities"):
@@ -265,6 +269,9 @@ def has_session_grant(capability: str, scope: dict | None = None) -> bool:
     settings = get_settings()
     if settings["mode"] == "ask_every_time":
         return False
+    if (settings["mode"] == "full_access" and cap == "screen_share"
+            and clean_scope.get("app") != "camera"):
+        return True
     with _LOCK:
         _prune_grants_locked()
         return any(row["capability"] == cap and row["scope"] == clean_scope
@@ -301,6 +308,8 @@ def is_allowed(capability: str, scope: dict | None = None, *, sensitive: bool = 
         return True
     if sensitive:
         return False
+    if settings["mode"] == "full_access":
+        return cap in CAPABILITIES
     if settings["mode"] == "trusted":
         if cap not in settings["trusted_capabilities"]:
             return False
