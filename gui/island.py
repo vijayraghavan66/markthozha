@@ -50,6 +50,25 @@ def _accent_from_config() -> QColor:
     return c if c.isValid() else named["pearl"]
 
 
+def _glow_config():
+    try:
+        from memory.config_manager import load_api_keys
+        c = load_api_keys() or {}
+    except Exception:
+        c = {}
+    named = {"pearl": QColor(236, 239, 246), "champagne": QColor(242, 226, 196),
+             "amber": QColor(255, 179, 64)}
+    col = named.get(str(c.get("island_glow", "champagne")).lower()) or QColor(str(c.get("island_glow")))
+    if not col.isValid():
+        col = named["champagne"]
+    try:
+        k = max(0.2, min(2.0, float(c.get("island_glow_intensity", 1.0))))
+    except Exception:
+        k = 1.0
+    return col, k
+
+
+GLOW_COLOUR, GLOW_INTENSITY = _glow_config()
 ACCENT = _accent_from_config()        # pearl silver unless the user picks a theme
 PEARL = QColor(236, 239, 246)
 TEXT = QColor(245, 245, 247)
@@ -306,7 +325,7 @@ class ThozhaIsland(QWidget):
         # Invisible interaction region: wider than the visible notch so hover
         # is discoverable, but the VISIBLE shape itself remains EXACTLY the
         # physical notch geometry.
-        w, h = self._notch[3], self._notch[4] if self._notch else (132.0, 30.0)
+        w, h = (self._notch[3], self._notch[4]) if self._notch else (132.0, 30.0)
         interact_w = w + 120      # 60 pt left + 60 pt right hover zone
         return self._rect_for(interact_w, h + 16).adjusted(-4, 0, 4, 4)
 
@@ -504,10 +523,9 @@ class ThozhaIsland(QWidget):
         Only states with something to read get a compact row."""
         rw, rh = self._rest_size()
         if self.state in ("collapsed", "listening", "speaking", "thinking"):
-            grow = {"listening": 10, "speaking": 16, "thinking": 6}.get(self.state, 0)
-            return rw + 14 * self._near + grow, rh + 2 * self._near
+            return rw, rh                # geometry never changes for voice/proximity
         if self.state == "working":
-            return rw + 70, rh           # "2 agents" sits in the right wing
+            return rw + 64, rh           # only while agents genuinely run
         w = COMPACT_W.get(self.state, 300)
         return max(w, rw + 40), rh + (34 if self.state != "approval" else 54)
 
@@ -655,7 +673,8 @@ class ThozhaIsland(QWidget):
         if self.state in ("listening", "speaking"):
             tgt = min(1.0, 0.18 + self._level * 1.6)
         elif self.state == "thinking":
-            tgt = 0.22
+            # gentle breathing of the same diffused light, no moving dot
+            tgt = 0.12 + (0.0 if self._reduce else 0.08 * math.sin(now * 2.2))
         else:
             tgt = 0.0
         tgt = max(tgt, self._flash)
@@ -691,7 +710,8 @@ class ThozhaIsland(QWidget):
         # no per-frame WindowServer reshapes) — everything else clicks through.
         cur = self._rect_for(self._w.value, self._h.value)
         tgt = self._rect_for(self._w.target, self._h.target)
-        r = cur.united(tgt).adjusted(-8, 0, 8, 6).toRect()
+        pad = 64 if self._glow > 0.0 else 8
+        r = cur.united(tgt).adjusted(-pad, 0, pad, pad if self._glow > 0.0 else 6).toRect()
         self.setMask(QRegion(r))
 
     def _sync_input(self, force: bool = False):
@@ -777,7 +797,10 @@ class ThozhaIsland(QWidget):
         # bezel flowing outward, not a box hung under the notch.
         rest_h = self._rest_size()[1]
         grow = max(0.0, min(1.0, (r.height() - rest_h) / 80.0))
-        f = 6.0 + 8.0 * grow
+        f = 14.0 * grow             # zero at rest: exactly the notch
+        if f < 0.5:
+            path.addRoundedRect(QRectF(r.left(), -rad, r.width(), r.height() + rad), rad, rad)
+            return path
         k = 0.5523                     # cubic circle constant → continuous corners
         L, R, B = r.left(), r.right(), r.bottom()
         path.moveTo(L - f, 0)
@@ -840,32 +863,31 @@ class ThozhaIsland(QWidget):
         p.end()
 
     def _paint_glow(self, p: QPainter, path: QPainterPath, r: QRectF):
-        """Whole-island illumination: a single soft perimeter glow driven by
-        REAL microphone/playback amplitude.  The black surface stays black.
-        Thinking adds a travelling sheen.  When idle, nothing is drawn."""
+        """Diffused light emanating from beneath/around the notch, driven by
+        REAL mic/playback amplitude.  Painted only in displayable pixels
+        outside the black shape (the shape is filled black on top), no
+        stroke, no outline.  Idle: nothing."""
         g = self._glow
         if g <= 0.002:
             return
-        from PyQt6.QtGui import QPen
-        col = PEARL
-        # One layered stroke that follows the actual edge, inside and outside.
-        # Alpha is very low so the black surface remains black.
-        for width, base_alpha in ((6.0, 0.045), (3.0, 0.09), (1.2, 0.18)):
-            c = QColor(col)
-            c.setAlphaF(min(1.0, base_alpha * g))
-            p.setPen(QPen(c, width))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawPath(path)
-        if self.state == "thinking" and not self._reduce:
-            # Slow travelling sheen only while actually thinking
-            x = r.left() + (r.width() + 80) * self._phase - 40
-            sheen = QLinearGradient(x - 40, 0, x + 40, 0)
-            z = QColor(col); z.setAlphaF(0.0)
-            m = QColor(col); m.setAlphaF(0.22)
-            sheen.setColorAt(0.0, z); sheen.setColorAt(0.5, m); sheen.setColorAt(1.0, z)
-            p.setPen(QPen(sheen, 1.4))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawPath(path)
+        from PyQt6.QtGui import QRadialGradient
+        col = QColor(GLOW_COLOUR)
+        p.save()
+        outside = QPainterPath(); outside.addRect(QRectF(self.rect()))
+        p.setClipPath(outside.subtracted(path))
+        p.setPen(Qt.PenStyle.NoPen)
+        cx = r.center().x()
+        spread_x = r.width() / 2 + 34 + 26 * g
+        spread_y = r.height() + 18 + 14 * g
+        grad = QRadialGradient(QPointF(cx, r.height() * 0.35), 1.0)
+        for stop, a in ((0.0, 0.34), (0.45, 0.16), (0.75, 0.05), (1.0, 0.0)):
+            c = QColor(col); c.setAlphaF(min(1.0, a * g * GLOW_INTENSITY)); grad.setColorAt(stop, c)
+        p.translate(cx, r.height() * 0.35)
+        p.scale(spread_x, spread_y)
+        p.translate(-cx, -r.height() * 0.35)
+        p.setBrush(grad)
+        p.drawEllipse(QPointF(cx, r.height() * 0.35), 1.0, 1.0)
+        p.restore()
 
     # ── identity: the Thozha "seed" ───────────────────────────────────────
 
