@@ -94,7 +94,9 @@ _SAFE_SCREENSHOT_ROOTS = (
 )
 
 def _safe_screenshot_path(requested: str | None) -> Path:
-    fallback = Path.home() / "Desktop" / "jarvis_screenshot.png"
+    import tempfile
+    fallback = Path(tempfile.gettempdir()) / "thozha_screens" / "screenshot.png"
+    fallback.parent.mkdir(parents=True, exist_ok=True)
     if not requested:
         return fallback
     try:

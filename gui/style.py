@@ -21,11 +21,14 @@ from PyQt6.QtGui import QColor, QFont, QPolygonF
 
 from gui.theme import C
 
-DISPLAY_FAMILIES = ["Bahnschrift", "Segoe UI", "SF Pro Display", "Helvetica Neue",
-                    "Noto Sans", "DejaVu Sans"]
-MONO_FAMILIES = ["Cascadia Mono", "Consolas", "SF Mono", "Menlo", "DejaVu Sans Mono",
+import platform as _pf
+_MAC = _pf.system() == "Darwin"
+# macOS: the system face (SF Pro via ".AppleSystemUIFont") for native typography.
+DISPLAY_FAMILIES = ([".AppleSystemUIFont", "SF Pro Text", "Helvetica Neue"] if _MAC else []) + [
+    "Bahnschrift", "Segoe UI", "SF Pro Display", "Helvetica Neue", "Noto Sans", "DejaVu Sans"]
+MONO_FAMILIES = (["SF Mono", "Menlo"] if _MAC else []) + ["Cascadia Mono", "Consolas", "SF Mono", "Menlo", "DejaVu Sans Mono",
                  "Courier New"]
-DISPLAY_CSS = ("'Bahnschrift', 'Segoe UI', 'SF Pro Display', 'Helvetica Neue', "
+DISPLAY_CSS = (("'.AppleSystemUIFont', 'SF Pro Text', " if _MAC else "") + "'Bahnschrift', 'Segoe UI', 'SF Pro Display', 'Helvetica Neue', "
                "'Noto Sans', 'DejaVu Sans', sans-serif")
 MONO_CSS = "'Cascadia Mono', 'Consolas', 'SF Mono', 'Menlo', 'DejaVu Sans Mono', monospace"
 
@@ -47,7 +50,7 @@ def hud_font(size: float, weight=None, italic: bool = False) -> QFont:
     New's letters are wide and light and the same size reads bigger."""
     f = QFont()
     f.setFamilies(DISPLAY_FAMILIES)
-    f.setPointSizeF(float(size) + 1.0)
+    f.setPointSizeF(float(size) + (1.5 if _MAC else 1.0))
     _apply_weight(f, weight)
     f.setItalic(bool(italic))
     return f
@@ -111,37 +114,36 @@ def btn_css(kind: str = "dim", align: str = "left") -> str:
     kind: "primary" (the main action), "dim" (ordinary), "on" / "off" (a switch),
     "choice" (one of two equal options — neither reads as disabled)."""
     pad = "padding: 0 10px;" if align == "left" else "padding: 0 6px;"
-    base = f"text-align: {align}; {pad} border-radius: 0px;"
+    base = f"text-align: {align}; {pad} border-radius: 8px; min-height: 26px;"
     if kind == "primary":
         return f"""
             QPushButton {{ background: {C.PRI_GHO}; color: {C.PRI};
-                border: 1px solid {C.PRI_DIM}; border-left: 3px solid {C.PRI}; {base} }}
+                border: 1px solid {C.PRI_DIM}; {base} }}
             QPushButton:hover {{ border-color: {C.PRI}; color: {C.WHITE}; }}
             QPushButton:disabled {{ color: {C.TEXT_DIM}; border-color: {C.BORDER}; }}"""
     if kind == "on":
         return f"""
             QPushButton {{ background: {C.PANEL2}; color: {C.GREEN};
-                border: 1px solid {C.GREEN_D}; border-left: 3px solid {C.GREEN}; {base} }}
+                border: 1px solid {C.GREEN_D}; {base} }}
             QPushButton:hover {{ border-color: {C.GREEN}; }}
             QPushButton:disabled {{ color: {C.TEXT_DIM}; border-color: {C.BORDER}; }}"""
     if kind == "choice":
         return f"""
             QPushButton {{ background: {C.PANEL2}; color: {C.PRI};
-                border: 1px solid {C.BORDER_A}; border-left: 3px solid {C.PRI_DIM}; {base} }}
+                border: 1px solid {C.BORDER_A}; {base} }}
             QPushButton:hover {{ color: {C.WHITE}; border-color: {C.BORDER_B}; }}"""
     # "dim" and "off"
     return f"""
         QPushButton {{ background: {C.PANEL}; color: {C.TEXT_MED if kind == 'dim' else C.TEXT_DIM};
-            border: 1px solid {C.BORDER}; border-left: 3px solid {C.BORDER_A}; {base} }}
-        QPushButton:hover {{ color: {C.PRI}; border-color: {C.BORDER_B};
-            border-left: 3px solid {C.PRI_DIM}; }}
+            border: 1px solid {C.BORDER}; {base} }}
+        QPushButton:hover {{ color: {C.PRI}; border-color: {C.BORDER_B}; background: {C.PANEL2}; }}
         QPushButton:disabled {{ color: {C.TEXT_DIM}; border-color: {C.BORDER}; }}"""
 
 
 def scroll_css() -> str:
     return f"""
         QScrollBar:vertical {{ background: transparent; width: 6px; border: none; margin: 2px 0; }}
-        QScrollBar::handle:vertical {{ background: {C.BORDER_B}; min-height: 20px; }}
+        QScrollBar::handle:vertical {{ background: {C.BORDER_B}; min-height: 24px; border-radius: 3px; }}
         QScrollBar::handle:vertical:hover {{ background: {C.PRI_DIM}; }}
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; border: none; }}
         QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
