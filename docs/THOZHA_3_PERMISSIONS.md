@@ -61,6 +61,13 @@ Screen Recording, and Microphone statuses are displayed read-only. Thozha never
 resets, grants, or tricks TCC. Opening an app uses Launch Services and does not
 need Accessibility; controlling its buttons does.
 
+On 2026-12-11, System Settings showed Thozha 3.0 and python3.12 enabled for
+Accessibility, but the running Thozha process logged `AXIsProcessTrusted` as
+unavailable. The app bundle is ad-hoc signed with a CDHash-based designated
+requirement, and this Mac has no valid code-signing identity installed. Do not
+toggle TCC again until the responsible signing identity is stabilized; the
+remaining step requires owner authorization for a local signing identity.
+
 Codex CLI still runs under its existing signed-in identity and host-built
 workspace-only/network-disabled configuration. Authorization modes do not
 change that sandbox or enable shell/browser tools inside screenshot planning.
