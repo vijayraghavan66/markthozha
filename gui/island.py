@@ -714,7 +714,7 @@ class ThozhaIsland(QWidget):
         if now < self._done_until:
             need = max(need, 150.0)
         if self._running_count():
-            need = max(need, 104.0)
+            need = max(need, 30.0)
         if self._conv == "thinking":
             need = max(need, 46.0)
         if self._offline:
@@ -1575,13 +1575,22 @@ class ThozhaIsland(QWidget):
                 p.drawArc(box, int(-self._phase * 360 * 16), 120 * 16)
             x += 19
         p.setPen(Qt.PenStyle.NoPen)
-        for tid in sorted(self._dot_a)[:4]:
+        if self._dot_a:
+            # one minimal agent mark; slow breathing only while real agents run
+            lvl = max(self._dot_a.values())
+            pulse = 1.0 if self._reduce else 0.75 + 0.25 * math.sin(self._phase * 2 * math.pi)
             c = QColor(PEARL)
-            c.setAlphaF(max(0.0, min(1.0, self._dot_a[tid])) * 0.95)
-            p.setBrush(c)
-            rad = 3.0 * (0.4 + 0.6 * min(1.0, self._dot_a[tid]))
-            p.drawEllipse(QPointF(x + 3, cy), rad, rad)
-            x += 11
+            c.setAlphaF(max(0.0, min(1.0, lvl)) * 0.95 * pulse)
+            pen = QPen(c, 1.5)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            p.setPen(pen)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(QPointF(x + 4, cy), 4.5, 4.5)
+            c2 = QColor(c)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(c2)
+            p.drawEllipse(QPointF(x + 4, cy), 1.8, 1.8)
+            x += 12
         if not self._dot_a and self._conv != "thinking":
             if now < self._done_until:
                 col = OK if self._done_ok else ERR
@@ -1606,9 +1615,7 @@ class ThozhaIsland(QWidget):
         elif now < self._done_until:
             text, col = self._line, (OK if self._done_ok else ERR)
         elif run:
-            n = len(run)
-            t0 = min(t.get("t0", now) for t in run)
-            text = f"{n} agent{'s' if n != 1 else ''} · {self._elapsed(t0)}"
+            pass  # collapsed state shows only the single agent mark
         elif self._conv == "thinking":
             text, col = "Thinking", TEXT_2
         elif self._offline:
