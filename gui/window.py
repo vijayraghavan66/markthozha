@@ -476,6 +476,8 @@ class MainWindow(QMainWindow):
         self._ghost_cursor.mapping_failed.connect(self._on_pointer_mapping_failed)
         self._island = None
         self._init_island()
+        self._workspace = None
+        self._init_workspace()
 
         # Camera preview overlay (child of central widget, positioned in resizeEvent)
         self._cam_preview = _CameraPreview(self.centralWidget())
@@ -491,6 +493,7 @@ class MainWindow(QMainWindow):
         # (core/inputlock) - Face Lock until it has seen the owner.
         from gui.lock_screen import LockScreen
         self._lock_screen = LockScreen(self.centralWidget())
+        self._lock_screen.raise_()
 
         self._overlay: SetupOverlay | None = None
         self._ready = self._check_config()
@@ -1234,6 +1237,9 @@ class MainWindow(QMainWindow):
         if hasattr(self, '_ctrl_drawer') and self._ctrl_drawer.isVisible():
             self._position_ctrl_drawer()
         self._fit_video()
+        ws = getattr(self, "_workspace", None)
+        if ws is not None:
+            ws.setGeometry(0, 0, cw.width(), cw.height())
         QTimer.singleShot(0, self._update_connectors)
 
     def _update_metrics(self):
@@ -3581,6 +3587,52 @@ class MainWindow(QMainWindow):
                 print(f"[Island] summon unavailable ({type(exc).__name__}: {exc})")
         except Exception as exc:
             print(f"[Island] unavailable ({type(exc).__name__}: {exc})")
+
+    # ── Thozha workspace (replaces the Mark dashboard; legacy kept below) ──
+    def _init_workspace(self):
+        cfg = _read_full_config()
+        try:
+            from gui.workspace import Workspace
+            ws = Workspace(self, self.centralWidget())
+        except Exception as exc:
+            print(f"[Workspace] unavailable, using classic dashboard ({type(exc).__name__}: {exc})")
+            return
+        self._workspace = ws
+        self._log_sig.connect(ws.on_log)
+        self._state_sig.connect(ws.set_state)
+        self._transcript_sig.connect(ws.live_transcript)
+        self._level_sig.connect(ws.set_level)
+        self._task_sig.connect(ws.on_task)
+        if self._island is not None:
+            self._island.open_task.connect(lambda _t: ws.go("tasks"))
+        sc = QShortcut(QKeySequence("Ctrl+Shift+D"), self)
+        sc.activated.connect(self._toggle_workspace)
+        summoner = getattr(self, "_summoner", None)
+        if summoner is not None:
+            try:
+                summoner.add_menu_action("Classic dashboard", self._toggle_workspace)
+            except Exception:
+                pass
+        cw = self.centralWidget()
+        ws.setGeometry(0, 0, cw.width(), cw.height())
+        if str(cfg.get("workspace_ui", "thozha")).lower() == "legacy":
+            ws.hide()
+        else:
+            ws.show()
+            ws.raise_()
+        self.setWindowTitle("Thozha")
+        self.setMinimumSize(720, 520)
+
+    def _toggle_workspace(self):
+        ws = self._workspace
+        if ws is None:
+            return
+        if ws.isVisible():
+            ws.hide()
+        else:
+            ws.show()
+            ws.raise_()
+            self._lock_screen.raise_()
 
     def _island_submit(self, text: str):
         self._log.append_log(f"You: {text}")
