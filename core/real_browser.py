@@ -208,6 +208,199 @@ def type_text(description: str, text: str, submit: bool = False,
                         verified=True)
 
 
+# ── Media (video/audio inside the page) ──────────────────────────────────────
+# Clicking a "Play button" by text is unreliable: YouTube's button is labelled
+# "Play (k)", overlays intercept clicks, and a DOM .click() on the wrong node
+# still "succeeds". The page's <video>/<audio> element is the ground truth, so
+# we drive it directly and VERIFY by reading `paused`/`currentTime` afterwards.
+
+_MEDIA_JS = r"""
+(async function(op, arg){
+  const all=[...document.querySelectorAll('video,audio')];
+  if(!all.length) return JSON.stringify({ok:false,why:'no video or audio element on this page'});
+  const area=m=>{const r=m.getBoundingClientRect();return r.width*r.height;};
+  const m=all.slice().sort((a,b)=>(!b.paused)-(!a.paused)||area(b)-area(a))[0];
+  const t0=m.currentTime; let err='';
+  try{
+    if(op==='play'||(op==='toggle'&&m.paused)) await m.play();
+    else if(op==='pause'||op==='toggle') m.pause();
+    else if(op==='mute') m.muted=true;
+    else if(op==='unmute') m.muted=false;
+    else if(op==='seek') m.currentTime=Math.max(0,m.currentTime+Number(arg||0));
+  }catch(e){err=String(e&&e.message||e);}
+  if(m.paused && (op==='play'||op==='toggle') && !err){
+    const b=document.querySelector('.ytp-play-button,[aria-label^="Play"],[title^="Play"]');
+    if(b){b.click();}
+  }
+  await new Promise(r=>setTimeout(r,700));
+  return JSON.stringify({ok:true,paused:m.paused,muted:m.muted,t0:t0,t1:m.currentTime,
+    duration:m.duration||0,err:err,title:document.title.slice(0,120)});
+})
+"""
+
+
+def _media_js_call(op: str, arg) -> str:
+    # `execute javascript` does not await promises; stash the result and poll.
+    return ("(function(){window.__thozhaMedia='PENDING';"
+            f"{_MEDIA_JS}({json.dumps(op)},{json.dumps(arg)})"
+            ".then(r=>window.__thozhaMedia=r,e=>window.__thozhaMedia="
+            "JSON.stringify({ok:false,why:String(e)}));return 'STARTED';})()")
+
+
+def media(op: str = "toggle", browser: str | None = None, arg=None) -> str:
+    """Play/pause/toggle/mute/unmute/seek the main media element; verified."""
+    import time
+    op = (op or "toggle").lower()
+    if op not in ("play", "pause", "toggle", "mute", "unmute", "seek"):
+        return outcome.failed("browser_control", f"unknown media op {op!r}")
+    ok, out = run_js(_media_js_call(op, arg), browser)
+    if not ok:
+        return _media_keyboard_fallback(op, browser, out)
+    res = None
+    for _ in range(20):
+        time.sleep(0.15)
+        ok, out = run_js("String(window.__thozhaMedia||'')", browser)
+        if ok and out and out != "PENDING":
+            try:
+                res = json.loads(out)
+            except ValueError:
+                res = None
+            break
+    if not res:
+        return outcome.failed("browser_control", "the page did not report its media state")
+    if not res.get("ok"):
+        return outcome.failed("browser_control", res.get("why", "no media"))
+    advancing = res["t1"] > res["t0"] + 0.05
+    if op in ("play",) or (op == "toggle" and not res["paused"]):
+        if res["paused"] or not advancing:
+            why = res.get("err") or "the video is still paused"
+            if "user" in why.lower() or "gesture" in why.lower() or "NotAllowed" in why:
+                return _media_keyboard_fallback("play", browser, why)
+            return outcome.failed("browser_control", f"play did not take effect: {why}",
+                                  title=res.get("title"))
+        return outcome.done("browser_control", media="playing", verified=True,
+                            position=round(res["t1"], 1), title=res.get("title"))
+    if op in ("pause", "toggle"):
+        if not res["paused"]:
+            return outcome.failed("browser_control", "pause did not take effect")
+        return outcome.done("browser_control", media="paused", verified=True,
+                            position=round(res["t1"], 1), title=res.get("title"))
+    if op in ("mute", "unmute"):
+        return outcome.done("browser_control", muted=res["muted"],
+                            verified=res["muted"] == (op == "mute"))
+    return outcome.done("browser_control", position=round(res["t1"], 1), verified=True)
+
+
+def _ax_media_button(app: str):
+    """Find the page's play/pause button in the browser's Accessibility tree.
+    Its label ("Play (k)" vs "Pause (k)") is the player's real state, so this
+    works - and verifies - even with page JavaScript disabled."""
+    try:
+        from AppKit import NSRunningApplication  # noqa: F401
+        from ApplicationServices import (AXUIElementCreateApplication,
+                                         AXUIElementCopyAttributeValue)
+        r = subprocess.run(["pgrep", "-x", app], capture_output=True, text=True)
+        pids = [int(x) for x in r.stdout.split()]
+    except Exception:
+        return None, ""
+    def attr(n, k):
+        err, v = AXUIElementCopyAttributeValue(n, k, None)
+        return v if err == 0 else None
+    best = [None, ""]
+    def walk(n, d=0, seen=[0]):
+        seen[0] += 1
+        if best[0] is not None or d > 45 or seen[0] > 20000:
+            return
+        if attr(n, "AXRole") == "AXButton":
+            lab = " ".join(str(attr(n, k) or "") for k in ("AXTitle", "AXDescription")).strip()
+            low = lab.lower()
+            if low.startswith(("play", "pause")) and len(low) < 40 and "playlist" not in low \
+                    and "speed" not in low:
+                best[0], best[1] = n, lab
+                return
+        for c in attr(n, "AXChildren") or []:
+            walk(c, d + 1)
+    for pid in pids[:1]:
+        walk(AXUIElementCreateApplication(pid))
+    return best[0], best[1]
+
+
+def _media_ax_state(label: str) -> str:
+    return "paused" if label.lower().startswith("play") else "playing"
+
+
+def _media_keyboard_fallback(op: str, browser: str | None, reason: str) -> str:
+    """No page JS (or autoplay blocked). Press the player's own play/pause
+    button through Accessibility and verify via its label; if no such button
+    is exposed, press the player's key and verify the same way."""
+    import time
+    if op not in ("play", "pause", "toggle"):
+        return reason if outcome.is_problem(reason) else outcome.failed("browser_control", reason)
+    app = app_name(browser)
+    node, label = _ax_media_button(app)
+    if node is None:
+        # Players auto-hide their controls while playing. Press the player's
+        # own key (as the user would), then the controls reappear and their
+        # label tells us the real state. Correct once if it toggled wrongly.
+        ok, url = _osa(f'tell application {_q(app)}\n'
+                       '  if (count of windows) = 0 then return ""\n'
+                       '  activate\n  return URL of active tab of front window\nend tell')
+        if not ok or not url:
+            return outcome.failed("browser_control", f"{app} has no window to control")
+        key = "k" if "youtube." in url else " "
+        for _ in range(2):
+            _osa('delay 0.3\ntell application "System Events" to keystroke ' + _q(key))
+            time.sleep(0.8)
+            n2, l2 = _ax_media_button(app)
+            if n2 is None:
+                break
+            state = _media_ax_state(l2)
+            if op == "toggle" or state == {"play": "playing", "pause": "paused"}[op]:
+                return outcome.done("browser_control", media=state, verified=True,
+                                    via="player key")
+        return outcome.failed("browser_control",
+                              "the active tab exposes no play/pause control and its page "
+                              "cannot be read (" + str(reason)[:160] + ")")
+    before = _media_ax_state(label)
+    want = {"play": "playing", "pause": "paused"}.get(op,
+                                                     "paused" if before == "playing" else "playing")
+    if before == want:
+        return outcome.done("browser_control", media=want, verified=True, already=True)
+    from ApplicationServices import AXUIElementPerformAction
+    AXUIElementPerformAction(node, "AXPress")
+    for _ in range(12):
+        time.sleep(0.25)
+        n2, l2 = _ax_media_button(app)
+        if n2 is not None and _media_ax_state(l2) == want:
+            return outcome.done("browser_control", media=want, verified=True,
+                                via="player button (Accessibility)")
+    # Button press did not register (some players ignore AXPress): use the key.
+    _osa(f'tell application {_q(app)} to activate')
+    _osa('delay 0.3\ntell application "System Events" to keystroke "k"')
+    time.sleep(0.8)
+    n3, l3 = _ax_media_button(app)
+    if n3 is not None and _media_ax_state(l3) == want:
+        return outcome.done("browser_control", media=want, verified=True, via="player key")
+    return outcome.failed("browser_control",
+                          f"pressed the player's control but it still shows {l3 or label!r}; "
+                          "the video did not change state")
+
+
+_PLAY_WORDS = ("play", "pause", "resume", "video player", "the video")
+
+
+def looks_like_media_click(desc: str) -> str | None:
+    d = (desc or "").strip().lower()
+    if not d or len(d) > 40:
+        return None
+    if d.startswith("pause") or d == "pause button":
+        return "pause"
+    if any(d.startswith(w) or d == w for w in ("play", "resume")) or d in (
+            "video player", "the video", "video", "player"):
+        return "play"
+    return None
+
+
 def scroll(direction: str = "down", amount: int = 600,
            browser: str | None = None) -> str:
     dy = amount if direction == "down" else -amount

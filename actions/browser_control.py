@@ -1238,7 +1238,7 @@ _ACTIONS = (
     "click", "smart_click", "type", "smart_type", "fill_form", "press",
     "scroll", "get_text", "get_url", "screenshot",
     "back", "forward", "reload",
-    "switch", "list_browsers", "close", "close_all",
+    "switch", "list_browsers", "close", "close_all", "list_tabs", "media",
 )
 
 
@@ -1490,6 +1490,12 @@ def _real_browser_action(rb, action: str, params: dict, name: str, player=None):
         return rb.simple(action, name)
     if action in ("click", "smart_click"):
         desc = params.get("description") or params.get("text") or params.get("selector") or ""
+        detect = getattr(rb, "looks_like_media_click", None)
+        media_op = detect(str(desc)) if detect else None
+        if media_op:
+            # "Play button" / "video player": drive the media element and
+            # verify it actually plays instead of trusting a DOM click.
+            return rb.media(media_op, name)
         result = rb.click(str(desc), name)
         if outcome.is_problem(result) and str(desc).strip():
             # Browser chrome (infobars like "X started debugging this browser",
@@ -1513,6 +1519,9 @@ def _real_browser_action(rb, action: str, params: dict, name: str, player=None):
                          int(params.get("amount", 600)), name)
     if action == "list_tabs":
         return rb.tabs(name)
+    if action == "media":
+        return rb.media(str(params.get("op") or params.get("key") or "toggle"), name,
+                        params.get("amount"))
     return None   # screenshot, fill_form, other keys → existing path
 
 
@@ -1567,6 +1576,7 @@ TOOL = {
         "what the page shows, or use action='search', or ask the user. A "
         "guessed path is never acceptable. "
         "smart_click also reaches the browser's OWN controls outside the page (infobars such as 'started debugging this browser' with Cancel, permission prompts, toolbar buttons) via Accessibility; it never needs JavaScript for those. "
+        "TO PLAY/PAUSE/MUTE A VIDEO ALREADY OPEN IN A TAB (YouTube etc.) use action='media' with op=play|pause|toggle|mute|unmute (or seek with amount=seconds): it drives the page's video element and VERIFIES it is playing; do not click 'Play button' and do not use the media_play_pause key for a browser tab. "
         "TO CLICK OR TYPE ON A PAGE, PREFER action='smart_click' or "
         "action='smart_type' with a 'description' of what the thing SAYS on "
         "screen - the visible label, in the page's own language. They search "
@@ -1594,7 +1604,7 @@ TOOL = {
         "properties": {
             "action": {
                 "type": "STRING",
-                "description": "go_to | search | click | type | scroll | fill_form | smart_click | smart_type | get_text | get_url | press | new_tab | close_tab | list_tabs | screenshot | back | forward | reload | switch | list_browsers | close | close_all"
+                "description": "go_to | search | click | type | scroll | fill_form | smart_click | smart_type | get_text | get_url | press | new_tab | close_tab | list_tabs | media | screenshot | back | forward | reload | switch | list_browsers | close | close_all"
             },
             "submit": {
                 "type": "BOOLEAN",
@@ -1635,6 +1645,10 @@ TOOL = {
             "amount": {
                 "type": "INTEGER",
                 "description": "Scroll amount in pixels (default: 500)"
+            },
+            "op": {
+                "type": "STRING",
+                "description": "For action='media': play | pause | toggle | mute | unmute | seek"
             },
             "key": {
                 "type": "STRING",
