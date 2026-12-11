@@ -117,6 +117,22 @@ PROMPT_PATH     = BASE_DIR / "core" / "prompt.txt"
 # stepped over and the assistant keeps talking instead of failing to start.
 LIVE_MODEL          = "models/gemini-3.1-flash-live-preview"
 CHANNELS            = 1
+
+def _transcription_config() -> dict:
+    """Speech-recognition language hints from the user's language preference.
+    Gemini Live accepts AudioTranscriptionConfig.language_codes (probed with
+    tools/probe_transcription.py); without it Tamil was often heard as
+    Hindi/English phonetics.  'auto' keeps the provider default."""
+    try:
+        from memory.config_manager import get_language_pref
+        pref = (get_language_pref() or "auto").lower()
+    except Exception:
+        pref = "auto"
+    # Tamil speech is routinely code-mixed with English, so "ta" hints both.
+    codes = {"en": ["en-IN", "en-US"], "ta": ["ta-IN", "en-IN"],
+             "ta-en": ["ta-IN", "en-IN"]}.get(pref)
+    return {"language_codes": codes} if codes else {}
+
 SEND_SAMPLE_RATE    = 16000 
 RECEIVE_SAMPLE_RATE = 24000
 CHUNK_SIZE          = 1024
@@ -2183,7 +2199,7 @@ class JarvisLive:
         cfg = dict(
             response_modalities=["AUDIO"],
             output_audio_transcription={},
-            input_audio_transcription={},
+            input_audio_transcription=_transcription_config(),
             system_instruction="\n".join(parts),
             # strip_meta drops this project's own `tier` / `brief` keys, which
             # exist for the local-engine tool budget and are not part of the

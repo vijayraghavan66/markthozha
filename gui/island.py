@@ -25,7 +25,7 @@ from __future__ import annotations
 import math
 import time
 
-from PyQt6.QtCore import Qt, QTimer, QRectF, QPointF, pyqtSignal
+from PyQt6.QtCore import Qt, QTimer, QRect, QRectF, QPointF, pyqtSignal
 from PyQt6.QtGui import (QColor, QPen, QPainter, QPainterPath, QFont, QFontMetrics,
                          QGuiApplication, QCursor, QRegion, QLinearGradient)
 from PyQt6.QtWidgets import QWidget, QLineEdit
@@ -129,7 +129,8 @@ VOICE_RELEASE_S = 1.0
 RESPONSE_HOLD_S = 2.0
 THINKING_STALE_S = 45.0
 COMPACT_W = {"done": 320, "approval": 420, "offline": 200}
-OPEN_W, OPEN_H = 520, 286
+OPEN_W, OPEN_H = 480, 286          # OPEN_H: legacy max; real height is content-aware
+OPEN_BODY_MIN, OPEN_BODY_MAX = 40, 176
 SHOULDER = 22                          # resting wings either side of the notch
 _BAR_COUNT = 9
 
@@ -219,6 +220,11 @@ class ThozhaIsland(QWidget):
         self._tasks: dict[str, dict] = {}
         self._view = "chat"                # expanded view: chat | activity
         self._glow = 0.0                   # whole-surface illumination 0..1
+        self._gcol, self._gk, self._gstyle = GLOW_COLOUR, GLOW_INTENSITY, GLOW_STYLE
+        self._preview_until = 0.0          # Appearance-settings live preview
+        self._open_target = 0.0            # content-aware open height (0 = unmeasured)
+        self._scroll = 0.0                 # reply scroll offset (px)
+        self._follow = True                # stick to the newest text while streaming
         self._flash = 0.0                  # completion flash
         self._floor = 0.02                 # adaptive mic noise floor
         self._voice_at = 0.0               # last time real speech energy was seen
@@ -262,10 +268,17 @@ class ThozhaIsland(QWidget):
         self._input.setAttribute(Qt.WidgetAttribute.WA_MacShowFocusRect, False)
         self._input.setStyleSheet(
             "QLineEdit{background:transparent;color:#f5f5f7;border:none;"
-            "padding:0 2px;font-size:13.5px;selection-background-color:#ffb340;"
+            "padding:0 2px;font-size:13px;selection-background-color:#5a5f6b;"
             "selection-color:#000;}")
         self._input.returnPressed.connect(self._send_input)
         self._input.hide()
+
+        # Content-aware height is re-measured on a short debounce, so streamed
+        # tokens never resize the panel per token — only per meaningful change.
+        self._measure_t = QTimer(self)
+        self._measure_t.setSingleShot(True)
+        self._measure_t.setInterval(220)
+        self._measure_t.timeout.connect(self._remeasure)
 
         app = QGuiApplication.instance()
         if app is not None:
@@ -375,9 +388,64 @@ class ThozhaIsland(QWidget):
         # the open panel plus a bridge back to the notch and a 14 pt margin
         return self._rect_for(OPEN_W, self._open_h()).adjusted(-14, 0, 14, 18)
 
+    # ── content-aware layout ───────────────────────────────────────────────
+    #   inset │ header 28 │ 12 │ body (clamped) │ [task row 42] │ 10 │ composer 38 │ 12
+    _HDR, _COMPOSER, _PAD = 28, 38, 18
+
     def _open_h(self) -> float:
-        # Fixed: background events never resize an open panel.
-        return OPEN_H + 46 + self._top_inset()
+        if self._open_target <= 0:
+            self._open_target = self._compute_open_h()
+        return self._open_target
+
+    def _reply_font(self) -> QFont:
+        return _font(14, QFont.Weight.Normal)
+
+    def _body_need(self) -> float:
+        w = OPEN_W - 2 * self._PAD
+        if self._view == "activity":
+            n = min(4, len(self._tasks))
+            return 54.0 if n == 0 else n * 40.0 - 6
+        if self.state == "approval":
+            return 120.0
+        if not (self._you or self._reply):
+            return 30.0
+        h = 0.0
+        if self._you:
+            h += 34
+        if self._reply:
+            fm = QFontMetrics(self._reply_font())
+            h += fm.boundingRect(QRect(0, 0, int(w), 100000),
+                                 int(Qt.TextFlag.TextWordWrap), self._reply).height() + 2
+        return h
+
+    def _compute_open_h(self) -> float:
+        body = max(OPEN_BODY_MIN, min(OPEN_BODY_MAX, self._body_need()))
+        tasks = 42 if (self._view == "chat" and self._tasks) else 0
+        return (self._top_inset() + 10 + self._HDR + 12 + body + tasks
+                + 10 + self._COMPOSER + 12)
+
+    def _schedule_measure(self):
+        self._measure_t.start()
+
+    def _remeasure(self):
+        new = self._compute_open_h()
+        cur = self._open_target
+        line = QFontMetrics(self._reply_font()).lineSpacing()
+        if cur > 0 and abs(new - cur) < line * 0.9:
+            return                           # sub-line change: don't move the panel
+        self._open_target = new
+        if self.hover.is_open:
+            self._h.k = 240.0                # soft, no overshoot for content resizes
+            self._h.set(new, 1.0)
+            self._update_mask()
+            self._kick()
+
+    # ── glow appearance (live-reloadable from Appearance settings) ─────────
+    def reload_glow(self, preview: bool = True):
+        self._gcol, self._gk, self._gstyle = _glow_config()
+        if preview:
+            self._preview_until = time.monotonic() + 1.6
+            self._kick()
 
     def _running_count(self) -> int:
         return sum(1 for t in self._tasks.values() if t.get("status") == "running")
@@ -452,10 +520,13 @@ class ThozhaIsland(QWidget):
         h, rest = head.strip().lower(), rest.strip()
         if h == "you":
             self._you = self._line = rest
+            self._reply = ""
         elif h in ("thozha", "jarvis", self._name_lc):
             self._reply = self._line = rest
         else:
             return
+        self._follow = True
+        self._schedule_measure()
         self.update()
 
     def live_transcript(self, who: str, text: str):
@@ -466,6 +537,7 @@ class ThozhaIsland(QWidget):
             self._you = text
         else:
             self._reply = text
+        self._schedule_measure()
         self.update()
 
     def on_task_event(self, task_id: str, status: str, title: str, stage: str):
@@ -531,6 +603,7 @@ class ThozhaIsland(QWidget):
         opening = self.hover.is_open
         if opening:
             self._open_drawn = True
+            self._open_target = self._compute_open_h()
             for s in (self._w, self._h, self._rad):
                 s.k = 300.0
             self._w.set(OPEN_W, 0.80)          # tiny overshoot on expand only
@@ -608,6 +681,7 @@ class ThozhaIsland(QWidget):
             for seg in ("seg_chat", "seg_act"):
                 if self._btn_rect(seg).contains(p):
                     self._view = "chat" if seg == "seg_chat" else "activity"
+                    self._remeasure()
                     self.update()
                     return
             for name in ("workspace", "pin", "stop", "mic"):
@@ -639,6 +713,23 @@ class ThozhaIsland(QWidget):
             self.request_interrupt.emit()
         elif name == "mic":
             self.request_mute.emit()
+
+    def wheelEvent(self, e):
+        if self.hover.is_open and self._view == "chat" and self._body_rect().contains(e.position()):
+            dy = e.pixelDelta().y() or e.angleDelta().y() / 3
+            self._scroll -= dy
+            self._follow = False
+            body = self._body_rect()
+            fm = QFontMetrics(self._reply_font())
+            rh = fm.boundingRect(QRect(0, 0, int(body.width()), 100000),
+                                 int(Qt.TextFlag.TextWordWrap), self._reply).height() if self._reply else 0
+            max_scroll = max(0.0, (34 if self._you else 0) + rh + 2 - body.height())
+            if self._scroll >= max_scroll - 2:
+                self._follow = True      # back at the bottom: follow new text again
+            self.update()
+            e.accept()
+            return
+        super().wheelEvent(e)
 
     def keyPressEvent(self, e):
         if e.key() == Qt.Key.Key_Escape:
@@ -713,12 +804,15 @@ class ThozhaIsland(QWidget):
             self._apply_state()
         # whole-surface illumination from REAL amplitude, smooth attack/release
         if self.state in ("listening", "speaking"):
-            tgt = min(1.0, 0.18 + self._level * 1.6)
+            # identical mapping for mic (you) and playback (Thozha): pure amplitude
+            tgt = min(1.0, self._level * 1.9)
         elif self.state == "thinking":
             # gentle breathing of the same diffused light, no moving dot
             tgt = 0.12 + (0.0 if self._reduce else 0.08 * math.sin(now * 2.2))
         else:
             tgt = 0.0
+        if now < self._preview_until:
+            tgt = max(tgt, 0.75)             # settings preview pulse
         tgt = max(tgt, self._flash)
         self._flash *= math.exp(-dt * 1.6)
         if self._flash < 0.02:
@@ -742,6 +836,7 @@ class ThozhaIsland(QWidget):
         if self.state == "thinking" and not self._reduce:
             phase = True
         if not (moving or phase or self._level > 0.01 or self._glow > 0.0
+                or now < self._preview_until
                 or self._flash > 0.0 or self._conv == "listening"
                 or any(b > 0.01 for b in self._bars)):
             self._timer.stop()                # idle: no redraws at all
@@ -760,9 +855,9 @@ class ThozhaIsland(QWidget):
         show = self.hover.is_open and (self._content.value > 0.6 or force)
         if show:
             r = self._composer_rect()
-            right = 6 + 34 + (40 if self._show_stop() else 0) + 8
-            self._input.setGeometry(int(r.left() + 18), int(r.top() + 8),
-                                    int(r.width() - 18 - right), int(r.height() - 16))
+            right = 5 + 28 + (32 if self._show_stop() else 0) + 8
+            self._input.setGeometry(int(r.left() + 16), int(r.top() + 6),
+                                    int(r.width() - 16 - right), int(r.height() - 12))
             if not self._input.isVisible():
                 self._input.show()
         elif self._input.isVisible():
@@ -777,23 +872,36 @@ class ThozhaIsland(QWidget):
     # ── layout (canvas coords; laid out against the FINAL open rect so text
     #    never reflows while the shape animates — clipping reveals it) ──────
 
+    def _seg_track(self) -> QRectF:
+        r = self._panel()
+        top = self._top_inset() + 10
+        return QRectF(r.left() + self._PAD, top + 2, 148, 24)
+
     def _btn_rect(self, which: str) -> QRectF:
         r = self._panel()
-        top = self._top_inset() + 14
+        top = self._top_inset() + 10
         if which in ("seg_chat", "seg_act"):
-            x = r.left() + 22 + 32 + 130
-            return QRectF(x + (0 if which == "seg_chat" else 66), top + 4, 64, 24)
+            t = self._seg_track().adjusted(2, 2, -2, -2)
+            half = t.width() / 2
+            return QRectF(t.left() + (0 if which == "seg_chat" else half), t.top(), half, t.height())
         if which in ("pin", "workspace"):
             idx = {"workspace": 0, "pin": 1}[which]
-            return QRectF(r.right() - 22 - 30 * (idx + 1) - 2 * idx, top + 1, 30, 30)
+            return QRectF(r.right() - self._PAD - 26 * (idx + 1) - 4 * idx, top + 1, 26, 26)
         c = self._composer_rect()
         if which == "mic":
-            return QRectF(c.right() - 6 - 34, c.top() + 6, 34, 34)
-        return QRectF(c.right() - 6 - 34 - 6 - 34, c.top() + 6, 34, 34)   # stop
+            return QRectF(c.right() - 5 - 28, c.top() + 5, 28, 28)
+        return QRectF(c.right() - 5 - 28 - 4 - 28, c.top() + 5, 28, 28)   # stop
 
     def _composer_rect(self) -> QRectF:
         r = self._panel()
-        return QRectF(r.left() + 18, r.bottom() - 18 - 46, r.width() - 36, 46)
+        return QRectF(r.left() + 14, r.bottom() - 12 - self._COMPOSER,
+                      r.width() - 28, self._COMPOSER)
+
+    def _body_rect(self) -> QRectF:
+        r = self._panel()
+        top = self._top_inset() + 10 + self._HDR + 12
+        bottom = self._composer_rect().top() - 10 - (42 if (self._view == "chat" and self._tasks) else 0)
+        return QRectF(r.left() + self._PAD, top, r.width() - 2 * self._PAD, max(0.0, bottom - top))
 
     def _task_rects(self):
         r = self._panel()
@@ -801,13 +909,11 @@ class ThozhaIsland(QWidget):
         out = []
         if self._view == "activity":
             ids = list(self._tasks)[:4]
-            top = self._top_inset() + 62
-            return [(tid, QRectF(r.left() + 18, top + 40 * i, r.width() - 36, 34))
+            top = self._body_rect().top()
+            return [(tid, QRectF(r.left() + 14, top + 40 * i, r.width() - 28, 34))
                     for i, tid in enumerate(ids)]
-        n = min(1, len(self._tasks))
-        for i, tid in enumerate(list(self._tasks)[:1]):
-            y = c.top() - 12 - 38 * (n - i)
-            out.append((tid, QRectF(r.left() + 18, y, r.width() - 36, 34)))
+        for tid in list(self._tasks)[:1]:
+            out.append((tid, QRectF(r.left() + 14, c.top() - 10 - 34, r.width() - 28, 34)))
         return out
 
     def _show_stop(self) -> bool:
@@ -907,10 +1013,10 @@ class ThozhaIsland(QWidget):
     def _paint_glow(self, p: QPainter, path: QPainterPath, r: QRectF):
         """Contour light driven by REAL mic/playback amplitude (see
         paint_contour_glow).  Idle: nothing is drawn."""
-        if GLOW_COLOUR is None or self._glow <= 0.002:
+        if self._gcol is None or self._glow <= 0.002:
             return
         paint_contour_glow(p, path, QRectF(self.rect()), self._glow,
-                           GLOW_STYLE, GLOW_COLOUR, GLOW_INTENSITY)
+                           self._gstyle, self._gcol, self._gk)
 
     # ── identity: the Thozha "seed" ───────────────────────────────────────
 
@@ -1040,7 +1146,7 @@ class ThozhaIsland(QWidget):
         hot = self._hot(r)
         p.setPen(Qt.PenStyle.NoPen)
         if active:
-            p.setBrush(QColor(255, 179, 64, 40))
+            p.setBrush(QColor(255, 255, 255, 36))
         elif hot:
             p.setBrush(FILL_HI)
         else:
@@ -1079,99 +1185,116 @@ class ThozhaIsland(QWidget):
                 p.drawLine(QPointF(c.x() - 6, c.y() - 7), QPointF(c.x() + 6, c.y() + 7))
 
     def _paint_open(self, p: QPainter):
+        """Compact composition: [Chat|Activity] ·········· pin  workspace
+        body (content-sized, scrolls) · optional task row · pill composer.
+        No brand mark and no permanent status text: status only appears
+        when it is information (muted, reconnecting, waiting for you)."""
         r = self._panel()
-        pad = 22
-        top = self._top_inset() + 14
-        # ── header: seed · name · live status ............ pin  workspace
-        self._paint_seed(p, QPointF(r.left() + pad + 11, top + 16), 1.0)
-        p.setFont(_font(15, QFont.Weight.DemiBold))
-        p.setPen(TEXT)
-        name = (self._name_lc or "thozha").capitalize()
-        p.drawText(QRectF(r.left() + pad + 32, top + 1, 200, 18), Qt.AlignmentFlag.AlignVCenter, name)
-        p.setFont(_font(11.5, QFont.Weight.Normal))
-        p.setPen(TEXT_2 if not (self._offline or self._muted) else ERR)
-        p.drawText(QRectF(r.left() + pad + 32, top + 18, 300, 16), Qt.AlignmentFlag.AlignVCenter,
-                   self._header_status())
+        top = self._top_inset() + 10
+        # segmented control: one quiet track, selected thumb
+        track = self._seg_track()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(255, 255, 255, 16))
+        p.drawRoundedRect(track, 12, 12)
+        n_run = self._running_count()
         for seg, label in (("seg_chat", "Chat"), ("seg_act", "Activity")):
             sr = self._btn_rect(seg)
             sel = (self._view == "chat") == (seg == "seg_chat")
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(FILL_HI if sel else (FILL if self._hot(sr) else Qt.BrushStyle.NoBrush))
-            p.drawRoundedRect(sr, 12, 12)
+            if sel:
+                p.setBrush(QColor(255, 255, 255, 40))
+                p.drawRoundedRect(sr, 10, 10)
             p.setFont(_font(11.5, QFont.Weight.DemiBold if sel else QFont.Weight.Medium))
-            p.setPen(TEXT if sel else TEXT_3)
-            n = self._running_count()
-            txt = label + (f" {n}" if seg == "seg_act" and n else "")
+            p.setPen(TEXT if sel else (TEXT_2 if self._hot(sr) else TEXT_3))
+            txt = label + (f"  {n_run}" if seg == "seg_act" and n_run else "")
             p.drawText(sr, Qt.AlignmentFlag.AlignCenter, txt)
-        self._paint_icon_btn(p, self._btn_rect("pin"), "pin", self.hover.pinned)
-        self._paint_icon_btn(p, self._btn_rect("workspace"), "workspace")
+            p.setPen(Qt.PenStyle.NoPen)
+        # status only when it means something
+        status = None
+        if self._offline:
+            status = ("Reconnecting", ERR)
+        elif self._muted:
+            status = ("Mic muted", ERR)
+        elif not self._mic_ok:
+            status = ("No microphone", ERR)
+        elif self.state == "approval":
+            status = ("Waiting for you", ACCENT)
+        if status:
+            p.setFont(_font(11, QFont.Weight.Medium))
+            p.setPen(status[1])
+            p.drawText(QRectF(track.right() + 12, track.top(), 160, track.height()),
+                       Qt.AlignmentFlag.AlignVCenter, status[0])
+        if self._hot(QRectF(r.left(), r.top(), r.width(), top + 34)) or self.hover.pinned:
+            self._paint_icon_btn(p, self._btn_rect("pin"), "pin", self.hover.pinned)
+            self._paint_icon_btn(p, self._btn_rect("workspace"), "workspace")
 
+        body = self._body_rect()
         tasks = self._task_rects()
-        body_bottom = ((tasks[0][1].top() if tasks and self._view == "chat"
-                        else self._composer_rect().top()) - 14)
-        body = QRectF(r.left() + pad, top + 50, r.width() - 2 * pad, body_bottom - top - 50)
         y = body.top()
-
+        p.save()
+        p.setClipRect(body.adjusted(0, -2, 0, 2))
         if self._view == "activity":
             if not self._tasks:
-                p.setFont(_font(13.5, QFont.Weight.Medium))
+                p.setFont(_font(13, QFont.Weight.Medium))
                 p.setPen(TEXT_2)
-                p.drawText(QRectF(body.left(), y + 8, body.width(), 22), 0, "Nothing running")
-                p.setFont(_font(12, QFont.Weight.Normal))
+                p.drawText(QRectF(body.left(), y + 2, body.width(), 20), 0, "Nothing running")
+                p.setFont(_font(11.5, QFont.Weight.Normal))
                 p.setPen(TEXT_3)
-                p.drawText(QRectF(body.left(), y + 32, body.width(), 40), Qt.TextFlag.TextWordWrap,
-                           "Background research, coding and verification agents appear here "
-                           "while they actually run.")
+                p.drawText(QRectF(body.left(), y + 24, body.width(), 30), Qt.TextFlag.TextWordWrap,
+                           "Agents appear here only while they actually run.")
         elif self.state == "approval":
-            p.setFont(_font(10.5, QFont.Weight.DemiBold))
-            p.setPen(ACCENT)
-            p.drawText(QRectF(body.left(), y, body.width(), 14), 0, "WAITING FOR YOU")
-            p.setFont(_font(15, QFont.Weight.Medium))
+            p.setFont(_font(14, QFont.Weight.Medium))
             p.setPen(TEXT)
-            p.drawText(QRectF(body.left(), y + 20, body.width(), 42),
+            p.drawText(QRectF(body.left(), y, body.width(), 40),
                        Qt.TextFlag.TextWordWrap, self._line[:140])
             p.setFont(_font(12, QFont.Weight.Normal))
             p.setPen(TEXT_2)
-            p.drawText(QRectF(body.left(), y + 66, body.width(), body.bottom() - y - 66),
+            p.drawText(QRectF(body.left(), y + 44, body.width(), body.bottom() - y - 44),
                        Qt.TextFlag.TextWordWrap,
                        (self._approval_detail[:260] + "\nDecide in the Thozha window — "
                         "nothing has been approved."))
         elif not (self._you or self._reply):
-            p.setFont(_font(20, QFont.Weight.DemiBold))
-            p.setPen(TEXT)
-            p.drawText(QRectF(body.left(), y + 2, body.width(), 28), 0, "What can I do for you?")
-            p.setFont(_font(12.5, QFont.Weight.Normal))
-            p.setPen(TEXT_3)
-            p.drawText(QRectF(body.left(), y + 36, body.width(), 40), Qt.TextFlag.TextWordWrap,
-                       "Talk, or type below.")
+            p.setFont(_font(15, QFont.Weight.Medium))
+            p.setPen(TEXT_2)
+            p.drawText(QRectF(body.left(), y + 4, body.width(), 22), 0, "Ask me anything.")
         else:
+            flags = int(Qt.TextFlag.TextWordWrap)
+            rf = self._reply_font()
+            fm = QFontMetrics(rf)
+            reply_h = (fm.boundingRect(QRect(0, 0, int(body.width()), 100000), flags,
+                                       self._reply).height() + 2) if self._reply else 0
+            content_h = (34 if self._you else 0) + reply_h
+            max_scroll = max(0.0, content_h - body.height())
+            if self._follow:
+                self._scroll = max_scroll
+            self._scroll = max(0.0, min(max_scroll, self._scroll))
+            y = body.top() - self._scroll
             if self._you:
-                # your words: right-aligned quiet bubble
                 p.setFont(_font(12.5, QFont.Weight.Normal))
-                fm = QFontMetrics(p.font())
-                txt = fm.elidedText(self._you, Qt.TextElideMode.ElideLeft, int(body.width() * 0.72))
-                bw = fm.horizontalAdvance(txt) + 24
-                br = QRectF(body.right() - bw, y, bw, 26)
+                fy = QFontMetrics(p.font())
+                txt = fy.elidedText(self._you, Qt.TextElideMode.ElideLeft, int(body.width() * 0.78))
+                bw = fy.horizontalAdvance(txt) + 22
+                br = QRectF(body.right() - bw, y, bw, 24)
                 p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QColor(255, 255, 255, 22))
-                p.drawRoundedRect(br, 13, 13)
+                p.setBrush(QColor(255, 255, 255, 24))
+                p.drawRoundedRect(br, 12, 12)
                 p.setPen(TEXT)
                 p.drawText(br, Qt.AlignmentFlag.AlignCenter, txt)
-                y += 38
+                y += 34
             if self._reply:
-                p.setFont(_font(14.5, QFont.Weight.Normal))
+                p.setFont(rf)
                 p.setPen(TEXT)
-                fm = QFontMetrics(p.font())
-                h = body.bottom() - y
-                lines = max(1, int(h // fm.lineSpacing()))
-                text = self._reply
-                rr = QRectF(body.left(), y, body.width(), lines * fm.lineSpacing())
-                flags = int(Qt.TextFlag.TextWordWrap)
-                if fm.boundingRect(rr.toRect(), flags, text).height() > rr.height():
-                    while text and fm.boundingRect(rr.toRect(), flags, "…" + text).height() > rr.height():
-                        text = text[max(1, len(text) // 12):]
-                    text = "…" + text.lstrip()
-                p.drawText(rr, flags, text)
+                p.drawText(QRectF(body.left(), y, body.width(), reply_h + 4), flags, self._reply)
+            p.restore()
+            p.save()
+            # soft fade where text scrolls under the edges (no borders)
+            for edge, show in ((body.top(), self._scroll > 1), (body.bottom(), self._scroll < max_scroll - 1)):
+                if show:
+                    g = QLinearGradient(0, edge, 0, edge + (14 if edge == body.top() else -14))
+                    g.setColorAt(0, QColor(0, 0, 0, 255))
+                    g.setColorAt(1, QColor(0, 0, 0, 0))
+                    p.fillRect(QRectF(body.left(), min(edge, edge - 14) if edge != body.top() else edge,
+                                      body.width(), 14), g)
+        p.restore()
 
         # ── live activities: one quiet line per running task
         for tid, tr in tasks:
@@ -1196,7 +1319,7 @@ class ThozhaIsland(QWidget):
             p.setPen(TEXT)
             fm = QFontMetrics(p.font())
             title = t.get("title", "Task")
-            tw = min(fm.horizontalAdvance(title), int(tr.width() * 0.5))
+            tw = min(fm.horizontalAdvance(title) + 6, int(tr.width() * 0.55))
             p.drawText(QRectF(tr.left() + 32, tr.top(), tw, tr.height()),
                        Qt.AlignmentFlag.AlignVCenter,
                        fm.elidedText(title, Qt.TextElideMode.ElideRight, tw))
@@ -1215,12 +1338,8 @@ class ThozhaIsland(QWidget):
         c = self._composer_rect()
         focus = self._input.hasFocus()
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(255, 255, 255, 30 if focus else 18))
+        p.setBrush(QColor(255, 255, 255, 28 if focus else 18))
         p.drawRoundedRect(c, c.height() / 2, c.height() / 2)
-        if focus:
-            p.setPen(QColor(255, 179, 64, 110))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRoundedRect(c.adjusted(0.5, 0.5, -0.5, -0.5), c.height() / 2, c.height() / 2)
         self._paint_icon_btn(p, self._btn_rect("mic"), "mic", self._conv == "listening")
         if self._show_stop():
             self._paint_icon_btn(p, self._btn_rect("stop"), "stop")

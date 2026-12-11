@@ -827,3 +827,18 @@ def get_ui_look() -> dict:
 
 def save_ui_look(look: dict) -> None:
     _save_flag("ui_look", {k: look[k] for k in UI_LOOK_DEFAULTS if k in look})
+
+
+@_locked
+def save_island_glow(colour: str = None, intensity: float = None, style: str = None) -> None:
+    """Persist the notch glow appearance (colour: pearl|champagne|white|off|#hex,
+    intensity 0.2–2, style hairline|rim|lip)."""
+    ensure_config_dir()
+    data = _read_for_write()
+    if colour is not None:
+        data["island_glow"] = str(colour)
+    if intensity is not None:
+        data["island_glow_intensity"] = max(0.2, min(2.0, float(intensity)))
+    if style is not None:
+        data["island_glow_style"] = str(style)
+    _write_config(data)

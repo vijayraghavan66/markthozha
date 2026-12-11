@@ -878,6 +878,9 @@ class SettingsPage(QWidget):
              g("_open_customize")),
         ])
         lay.addSpacing(12)
+        lay.addWidget(_label("NOTCH GLOW", "eyebrow", "eyebrow"))
+        lay.addWidget(GlowSettings(ws))
+        lay.addSpacing(12)
         lay.addWidget(_label("VOICE STUDIO", "eyebrow", "eyebrow"))
         lay.addWidget(VoiceStudio(ws))
         section("Voice", [
@@ -923,6 +926,75 @@ def _export_diag(ws):
         subprocess.Popen(["open", "-R", str(path)])
     except Exception as exc:
         ws.win._log_sig.emit(f"ERR: Diagnostic export failed ({type(exc).__name__}).")
+
+
+class GlowSettings(QFrame):
+    """Notch glow: style, colour, intensity. Each change is saved and the live
+    island pulses once so you can see it immediately."""
+
+    STYLES = (("rim", "Rim"), ("hairline", "Hairline"), ("lip", "Lip"))
+    COLOURS = (("pearl", "Pearl"), ("champagne", "Champagne"), ("white", "White"), ("off", "Off"))
+
+    def __init__(self, ws):
+        super().__init__()
+        self.ws = ws
+        self.setObjectName("card")
+        from memory.config_manager import load_api_keys
+        c = load_api_keys() or {}
+        self.style = str(c.get("island_glow_style", "rim"))
+        self.colour = str(c.get("island_glow", "pearl"))
+        v = QVBoxLayout(self)
+        v.setContentsMargins(16, 12, 16, 12)
+        v.setSpacing(10)
+        self.btns = {}
+        for key, opts in (("style", self.STYLES), ("colour", self.COLOURS)):
+            row = QHBoxLayout()
+            row.setSpacing(6)
+            row.addWidget(_label("Style" if key == "style" else "Colour", "body_m"))
+            row.addSpacing(8)
+            for val, text in opts:
+                b = _button(text, "btn", lambda _=False, k=key, x=val: self._pick(k, x))
+                b.setCheckable(True)
+                self.btns[(key, val)] = b
+                row.addWidget(b)
+            row.addStretch(1)
+            v.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(_label("Intensity", "body_m"))
+        from PyQt6.QtWidgets import QSlider
+        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider.setRange(20, 200)
+        try:
+            self.slider.setValue(int(float(c.get("island_glow_intensity", 0.7)) * 100))
+        except Exception:
+            self.slider.setValue(70)
+        self.val = _label("", "body")
+        self.slider.valueChanged.connect(lambda x: self.val.setText(f"{x / 100:.2f}"))
+        self.slider.sliderReleased.connect(self._save)
+        self.val.setText(f"{self.slider.value() / 100:.2f}")
+        row.addWidget(self.slider, 1)
+        row.addWidget(self.val)
+        v.addLayout(row)
+        self._sync()
+
+    def _sync(self):
+        for (k, x), b in self.btns.items():
+            b.setChecked((self.style if k == "style" else self.colour) == x)
+
+    def _pick(self, key, val):
+        if key == "style":
+            self.style = val
+        else:
+            self.colour = val
+        self._sync()
+        self._save()
+
+    def _save(self):
+        from memory.config_manager import save_island_glow
+        save_island_glow(self.colour, self.slider.value() / 100, self.style)
+        isl = getattr(self.ws.win, "_island", None)
+        if isl is not None:
+            isl.reload_glow(preview=True)
 
 
 class VoiceStudio(QFrame):
