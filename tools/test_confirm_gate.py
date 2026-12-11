@@ -2,13 +2,17 @@
 from __future__ import annotations
 
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from core import confirm
 
 
 class ConfirmationGateTests(unittest.TestCase):
     def setUp(self):
+        # Confirmation outcomes in unit tests must not pollute the owner's
+        # persistent Permissions-panel audit history.
+        self._decision_patcher = patch.object(confirm, "_record_decision")
+        self._decision_patcher.start()
         with confirm._lock:
             confirm._pending = None
         confirm.bind(lambda *_: None, lambda: None, lambda *_: None)
@@ -17,6 +21,7 @@ class ConfirmationGateTests(unittest.TestCase):
         with confirm._lock:
             confirm._pending = None
         confirm.bind(None, None, None)
+        self._decision_patcher.stop()
 
     def test_second_request_does_not_replace_or_queue_behind_first(self):
         first_cancel = Mock()

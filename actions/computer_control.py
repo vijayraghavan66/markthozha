@@ -1043,12 +1043,15 @@ TOOL = {
         "For simple local operations, use the matching direct action: open_app to launch, "
         "window_control to switch, and action='type' for a safe focused text field. On macOS, "
         "type first uses AXSelectedText on the focused control, without keyboard injection; "
-        "the frontmost Calculator also handles a bare calculation locally. Do not use "
-        "computer_use just to launch, switch, type into a known focused field, or calculate. "
+        "the frontmost Calculator also handles a bare calculation locally. For follow-up "
+        "arithmetic after opening Calculator, pass target_app='Calculator'; exact products "
+        "use the local AX workflow even if the HUD has focus. Do not use the screenshot "
+        "planner just to launch, switch, or type into a known focused field. "
         "Screenshot-coordinate mouse actions fail closed unless Physical Pointer Fallback is "
         "enabled in Controls. "
-        "Use computer_use only when the task genuinely needs visual perception or multi-step "
-        "planning. It requests approval before sending a screenshot to the signed-in Codex CLI. "
+        "Use computer_use for an exact Calculator product or when the task genuinely needs "
+        "visual perception/multi-step planning. Exact Calculator products are local and do "
+        "not share a screenshot; other visual plans request approval before sending one to Codex. "
         "For an explicitly requested Codex CLI screenshot-driven visual session, call "
             "action='computer_use' with the complete task in 'text'. It uses the "
         "existing signed-in Codex CLI (no API key); screenshots are sent to the Codex "
@@ -1074,7 +1077,7 @@ TOOL = {
     # Used in place of `description` only when a small model is on a tool
     # budget - Gemini still gets the full text. See providers/schema.py.
     "brief": (
-        "Controls the computer. Use direct local actions for simple work: open_app to launch, window_control to switch, and action='type' to insert text into a safe focused control through AX when available. A calculation in the frontmost Calculator uses local AX. Use action='computer_use' only when visual perception or multi-step screen planning is needed; it requests screenshot-sharing approval. The ghost cursor reports real dispatched actions without moving the physical pointer."
+        "Controls the computer. Use open_app to launch, window_control to switch, and action='type' to insert text into a safe focused control through AX when available. For arithmetic, call action='computer_use' with target_app='Calculator'; exact products use local AX without screenshot consent. Other computer_use tasks require visual perception/planning and request screenshot-sharing approval. The ghost cursor reports real dispatched actions without moving the physical pointer."
     ),
     "parameters": {
         "type": "OBJECT",
