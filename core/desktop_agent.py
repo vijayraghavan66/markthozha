@@ -373,14 +373,17 @@ def _activate_and_verify(ctx: Context, obs, eid: int, app: str, steps_done: list
         return outcome.failed("desktop_agent",
                               f"Accessibility refused to activate '{el.label[:40]}': "
                               f"{str(getattr(act, 'error', ''))[:120]}", app=app)
-    before = _signature(obs)
-    after_obs = None
-    for _ in range(12):
+    # Verify against the *target* control, not the whole window: editors and
+    # chat apps stream text continuously, so "the window changed" was true even
+    # when the click did nothing (VS Code "Accept changes", 2026-12-11).
+    after_obs, effect = None, ""
+    for _ in range(15):
         ctx.pause(0.1)
         after_obs = uio.build(ctx.observe())
-        if after_obs.usable and _signature(after_obs) != before:
+        effect = uio.target_effect(obs, after_obs, fresh)
+        if effect:
             break
-    changed = bool(after_obs and after_obs.usable and _signature(after_obs) != before)
+    changed = bool(effect)
     if not final:
         if not changed:
             return outcome.unverified("desktop_agent", "the window did not change after activation",
@@ -389,10 +392,12 @@ def _activate_and_verify(ctx: Context, obs, eid: int, app: str, steps_done: list
     path = " > ".join(steps_done + [el.label[:40]])
     if changed:
         return outcome.done("desktop_agent", intent=intent, app=app, activated=el.label,
-                            role=el.role, path=path, window=after_obs.title, verified=True)
+                            role=el.role, path=path, window=after_obs.title, verified=True,
+                            evidence=effect)
     return outcome.unverified("desktop_agent",
-                              f"'{el.label[:40]}' was activated through Accessibility, but the "
-                              "window did not visibly change", app=app, activated=el.label)
+                              f"'{el.label[:40]}' was pressed through Accessibility, but the "
+                              "control itself did not change, so it probably had no effect",
+                              app=app, activated=el.label)
 
 
 def _type_and_verify(ctx: Context, obs, eid: int, text: str, app: str) -> str:

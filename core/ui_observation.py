@@ -354,12 +354,52 @@ def resolve(obs: Observation, query: str, *, roles: Optional[set[str]] = None,
     if not strong:
         return None, ranked
     top = strong[0]
-    rivals = [m for m in strong[1:] if top.score - m.score < 0.05
-              and obs.nodes[m.eid].element.label.casefold()
-              != obs.nodes[top.eid].element.label.casefold()]
-    if rivals:
+    close = [m for m in strong[1:] if top.score - m.score < 0.05]
+    if not close:
+        return top, ranked
+    top_label = obs.nodes[top.eid].element.label.casefold()
+    if any(obs.nodes[m.eid].element.label.casefold() != top_label for m in close):
         return None, strong
-    return top, ranked
+    # Several controls share the exact same name (e.g. a toolbar "Accept
+    # changes" plus one per file). Picking by element order clicked an
+    # arbitrary copy. Only pick when one is clearly the primary control
+    # (at least twice the area of every other copy); otherwise it's ambiguous.
+    twins = [top] + close
+    by_area = sorted(twins, key=lambda m: -obs.nodes[m.eid].element.area)
+    first, second = (obs.nodes[by_area[0].eid].element, obs.nodes[by_area[1].eid].element)
+    if first.area >= 2 * max(second.area, 1):
+        return by_area[0], ranked
+    return None, twins
+
+
+def target_effect(before: Observation, after: Observation, el: Element) -> str:
+    """What observably happened to *this* control after activating it.
+
+    Whole-window change is not evidence: live apps (editors streaming text,
+    chats, clocks) change constantly. Returns '' when nothing about the target
+    itself changed.
+    """
+    if not after.usable:
+        return ""
+    same = [n.element for n in after.nodes.values()
+            if n.element.role == el.role and n.element.label == el.label]
+    exact = [e for e in same if e.rect == el.rect]
+    if not exact:
+        return "the control went away" if not same else "the control moved"
+    now = exact[0]
+    if now.checked != el.checked:
+        return "its on/off state changed"
+    if bool(now.selected) != bool(el.selected):
+        return "it became selected" if now.selected else "it was deselected"
+    if now.enabled != el.enabled:
+        return "it became disabled" if not now.enabled else "it became enabled"
+    before_twins = sum(1 for n in before.nodes.values()
+                       if n.element.role == el.role and n.element.label == el.label)
+    if len(same) < before_twins:
+        return "matching controls were removed"
+    if after.title != before.title:
+        return "the window changed"
+    return ""
 
 
 def is_consequential(el: Element) -> bool:
