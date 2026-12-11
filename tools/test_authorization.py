@@ -111,6 +111,43 @@ class AuthorizationPolicyTests(unittest.TestCase):
             self.assertFalse(authorization.authorization_required(requirement))
             self.assertNotEqual(requirement["capability"], "screen_share")
 
+    def test_bare_calculation_uses_frontmost_calculator_for_local_ax(self):
+        with self._config(), patch("core.authorization.frontmost_app_name",
+                                   return_value="Calculator"):
+            requirement = authorization.action_requirement("computer_control", {
+                "action": "computer_use", "text": "Calculate 27 times 13"})
+            self.assertEqual(requirement["capability"], "calculator_ax")
+            self.assertEqual(requirement["scope"], {"app": "Calculator"})
+            self.assertFalse(authorization.authorization_required(requirement))
+
+    def test_bare_calculation_does_not_borrow_another_foreground_app(self):
+        with patch("core.authorization.frontmost_app_name", return_value="TextEdit"):
+            requirement = authorization.action_requirement("computer_control", {
+                "action": "computer_use", "text": "Calculate 27 times 13"})
+        self.assertIsNone(requirement)
+
+    def test_trusted_focused_text_edit_type_does_not_request_confirmation(self):
+        from core import native_desktop
+
+        record = ActionRecord(name="computer_control", handler=computer_control, valid=True)
+        registry = ActionRegistry({"computer_control": record}, logger=lambda _msg: None)
+        player = SimpleNamespace(on_interrupt=lambda: None,
+                                 show_pointer_event=lambda *_args: None)
+        with self._config(), patch.object(native_desktop.sys, "platform", "linux"), \
+                patch("core.authorization.frontmost_app_name", return_value="TextEdit"), \
+                patch("actions.computer_control._get_os", return_value="mac"), \
+                patch("core.screenview.look", return_value=SimpleNamespace(
+                    pid=4242, source="ax", degraded=False)), \
+                patch("core.screenact.accessibility_type_text",
+                      return_value=SimpleNamespace(ok=True, error="")) as ax_type, \
+                patch("core.confirm.request",
+                      side_effect=AssertionError("trusted TextEdit action needs no prompt")):
+            result = registry.run("computer_control", {
+                "action": "type", "text": "Harmless sample sentence"}, {"player": player})
+        self.assertIn("native Accessibility", result)
+        self.assertEqual(ax_type.call_args.args, ("Harmless sample sentence",))
+        self.assertEqual(ax_type.call_args.kwargs["pid"], 4242)
+
     def test_sensitive_message_never_uses_trusted_auto_allow(self):
         pending = {}
         record = ActionRecord(name="send_message", handler=Mock(return_value="sent"), valid=True)

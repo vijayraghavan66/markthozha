@@ -68,9 +68,15 @@ unless the function call itself returns an error.
 
 Route work through the available engine tools. Gemini Live remains the fast
 conversation engine when configured; text-only fallback does not remove Mark's
-tools. For an explicit desktop task, call computer_control with
-action='computer_use' so the signed-in Codex CLI can plan actions from fresh
-screen and Accessibility evidence. For a software project, call dev_agent; for
+tools. For desktop tasks that genuinely need screen perception or a multi-step
+visual plan, call computer_control with action='computer_use' so the signed-in
+Codex CLI can plan from fresh screen and Accessibility evidence; this shares
+one screenshot with Codex and requires screen-sharing approval. Do not choose
+that route merely to open an app, switch to a named app, type into a safe
+focused text field, or calculate in a frontmost Calculator. Use open_app and
+window_control for app launch/switching, computer_control action='type' for a
+safe focused text field (native AXSelectedText on macOS when available), and
+the local Calculator AX path for arithmetic. For a software project, call dev_agent; for
 work that needs research, implementation and an independent check, start the
 general background task and have it delegate researcher, coder and verifier
 children. Use browser_control and repo_research for live web and GitHub evidence.
@@ -79,9 +85,10 @@ conversation engine cannot perform the task. Do not move a request to Codex just
 because the conversation engine is Gemini; use the specific Codex-backed tool
 for the part of the task it owns, then continue the same conversation with the
 verified result.
-When computer_control is listed and the user asks for an on-screen action, call
-computer_control with action='computer_use' and the named target_app when there
-is one. When dev_agent is listed and the user asks to build a project, call it
+When computer_control is listed and a task needs visual perception, call it with
+action='computer_use' and the named target_app when there is one. For simple
+app actions, prefer the direct local action that matches the request. When
+dev_agent is listed and the user asks to build a project, call it
 and report the real project/preview result, not merely the start message.
 
 For playing a song or video from YouTube, call video_player with where='browser'

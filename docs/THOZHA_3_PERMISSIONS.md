@@ -15,13 +15,28 @@ services access to screenshots by default.
   and scrolling are automatically allowed only in the approved application
   list (fresh installs include Calculator and TextEdit). Project edits and
   builds are scoped to approved personal workspaces (`~/Desktop/JarvisProjects`
-  by default). The local Calculator path requires the actual OS Accessibility
-  permission to press controls.
+  by default). A bare calculation follows the local Calculator AX path only
+  when Calculator is the verified foreground app; another app cannot borrow
+  that grant. Typing into a safe focused field uses macOS AXSelectedText before
+  considering keyboard fallback, so ordinary TextEdit entry needs neither
+  keyboard injection nor screenshot sharing. Both still require OS Accessibility.
 - **Custom permissions** allows the owner to choose capabilities, applications,
   and workspace folders. A missing grant returns to a one-action confirmation.
 
 High-impact messages and irreversible/system changes keep explicit
 confirmations. Public research never receives personal memory by default.
+
+## Ordinary command routing
+
+In Trusted mode, `open_app`, named window switching, public repo research, and
+starting bounded background work are allowed by their scoped capability. When
+the owner has opened Calculator and it is the verified foreground app, a bare
+follow-up such as “Calculate 27 times 13” is classified as local Calculator AX;
+it does not ask to share a screenshot. A bare calculation while another app is
+foreground does not borrow Calculator's grant. For TextEdit, `computer_control`
+`type` uses AXSelectedText on a safe focused field on macOS, with no keyboard
+fallback or image transfer. Screenshot-driven Codex/Gemini perception remains
+a separate external-transfer decision because it sends screen content out.
 
 ## Temporary screen sharing
 
@@ -29,8 +44,10 @@ The Permissions panel can grant a session-scoped, provider/purpose/app-specific
 screen-sharing permission. It expires after the selected time and can be
 revoked immediately. Ask Every Time mode ignores temporary grants. Camera
 sharing remains per-use. Without a session grant, the existing HUD confirmation
-precedes capture and external transfer. A Calculator request handled by the
-local AX fast path needs no screenshot transfer.
+precedes capture and external transfer. Calculator requests handled by local AX
+need no screenshot transfer. Direct local actions should be used for simple app
+work; visual Codex planning is reserved for tasks that need screen perception or
+multi-step visual reasoning.
 
 ## Physical input and OS privacy
 

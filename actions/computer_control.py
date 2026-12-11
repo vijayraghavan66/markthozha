@@ -209,12 +209,35 @@ def _keyboard_fallback_enabled() -> bool:
     except Exception:
         return False
 
-def _type(text: str, interval: float = 0.03) -> str:
+def _type(text: str, interval: float = 0.03, player=None) -> str:
+    value = str(text)
+    if _get_os() == "mac":
+        # Prefer the focused control's native AXSelectedText operation. It is
+        # local to the frontmost app, refuses secure/unfocused controls, and
+        # does not require keyboard fallback or screenshot sharing.
+        try:
+            from core import screenact, screenview
+            view = screenview.look(budget_s=0.9, allow_ocr=False)
+            if view.pid and view.source == "ax" and not view.degraded:
+                act = screenact.accessibility_type_text(
+                    value, pid=view.pid, observer=_pointer_observer(player))
+                if act.ok:
+                    return f"Typed {len(value)} characters through native Accessibility."
+                if not _keyboard_fallback_enabled():
+                    return f"Typing refused: {act.error}"
+            elif not _keyboard_fallback_enabled():
+                reason = "the frontmost app did not expose an Accessibility tree"
+                if view.reason:
+                    reason = str(view.reason).strip()[:240]
+                return f"Typing refused: {reason}; no text was entered."
+        except Exception as exc:
+            if not _keyboard_fallback_enabled():
+                return f"Typing refused: native Accessibility failed ({type(exc).__name__}); no text was entered."
     if not _keyboard_fallback_enabled():
-        return "Typing refused: keyboard injection is off; enable Keyboard Fallback in Controls."
+        return "Typing refused: no safe focused Accessibility text field was available; no text was entered."
     from core import screenact
-    act = screenact.type_text(str(text))
-    return f"Typed {len(str(text))} characters." if act.ok else f"Typing refused: {act.error}"
+    act = screenact.type_text(value)
+    return f"Typed {len(value)} characters." if act.ok else f"Typing refused: {act.error}"
 
 
 def _smart_type(text: str, clear_first: bool = True) -> str:
@@ -729,15 +752,25 @@ def _computer_control_dispatch(
                 from core.screenview import _OS as _screen_os
                 goal = str(params.get("text") or params.get("description")
                            or params.get("task") or "")
+                foreground_app = ""
+                if not target_name:
+                    try:
+                        from core.authorization import frontmost_app_name
+                        foreground_app = frontmost_app_name().casefold()
+                    except Exception:
+                        pass
                 local_calculator = (
                     _screen_os == "mac"
                     and ((target_name == "calculator" and parse_product(goal) is not None)
-                         or (not target_name and parse_calculator_task(goal) is not None))
+                         or (not target_name and (
+                             parse_calculator_task(goal) is not None
+                             or (foreground_app == "calculator" and parse_product(goal) is not None)
+                         )))
                 )
                 if local_calculator and not target_name:
-                    # The request itself explicitly names Calculator, so keep
-                    # the deterministic AX path even when the model omitted
-                    # target_app from its function arguments.
+                    # An explicit Calculator phrase or the verified foreground
+                    # Calculator keeps a follow-up calculation on the local AX
+                    # path even when the model omitted target_app.
                     params["target_app"] = "Calculator"
                     params["text"] = goal
             except Exception:
@@ -857,7 +890,7 @@ def _computer_control_dispatch(
                     str(goal), **run_kwargs)
 
         if action == "type":
-            return _type(params.get("text", ""))
+            return _type(params.get("text", ""), player=player)
 
         if action == "smart_type":
             return _smart_type(
@@ -1007,8 +1040,15 @@ TOOL = {
         "Computer control includes typing, hotkeys, screen inspection, and closing applications. "
         "On macOS, exact Accessibility controls are activated with AXPress and the passive ghost "
         "cursor reports the successful action without moving the user's physical pointer. "
+        "For simple local operations, use the matching direct action: open_app to launch, "
+        "window_control to switch, and action='type' for a safe focused text field. On macOS, "
+        "type first uses AXSelectedText on the focused control, without keyboard injection; "
+        "the frontmost Calculator also handles a bare calculation locally. Do not use "
+        "computer_use just to launch, switch, type into a known focused field, or calculate. "
         "Screenshot-coordinate mouse actions fail closed unless Physical Pointer Fallback is "
         "enabled in Controls. "
+        "Use computer_use only when the task genuinely needs visual perception or multi-step "
+        "planning. It requests approval before sending a screenshot to the signed-in Codex CLI. "
         "For an explicitly requested Codex CLI screenshot-driven visual session, call "
             "action='computer_use' with the complete task in 'text'. It uses the "
         "existing signed-in Codex CLI (no API key); screenshots are sent to the Codex "
@@ -1034,7 +1074,7 @@ TOOL = {
     # Used in place of `description` only when a small model is on a tool
     # budget - Gemini still gets the full text. See providers/schema.py.
     "brief": (
-        "Controls the computer. For a visual multi-step task use action='computer_use' with target_app and the complete task: signed-in Codex CLI plans from screenshots, while Mark revalidates Accessibility targets and dispatches AXPress. The separate ghost cursor shows the action without moving the physical mouse. Screenshot-coordinate pointer fallback is off unless enabled in Controls. Use open_app to open an app."
+        "Controls the computer. Use direct local actions for simple work: open_app to launch, window_control to switch, and action='type' to insert text into a safe focused control through AX when available. A calculation in the frontmost Calculator uses local AX. Use action='computer_use' only when visual perception or multi-step screen planning is needed; it requests screenshot-sharing approval. The ghost cursor reports real dispatched actions without moving the physical pointer."
     ),
     "parameters": {
         "type": "OBJECT",

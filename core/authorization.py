@@ -327,7 +327,8 @@ def _scope_allowed(capability: str, scope: dict, apps: list[str],
     return True
 
 
-def _frontmost_app_name() -> str:
+def frontmost_app_name() -> str:
+    """Read the foreground application name without touching desktop input."""
     try:
         from AppKit import NSWorkspace
         app = NSWorkspace.sharedWorkspace().frontmostApplication()
@@ -403,7 +404,7 @@ def action_requirement(name: str, parameters: dict | None = None) -> dict | None
                          "focus_search", "new_tab", "close_tab", "save", "paste", "cut",
                          "undo", "redo", "select_all", "enter", "escape"}
         if action in desktop_input:
-            app = p.get("app") or _frontmost_app_name()
+            app = p.get("app") or frontmost_app_name()
             return {"capability": "native_accessibility", "scope": ({"app": app} if app else {}),
                     "title": "Control application",
                     "detail": f"Run the requested computer action in {app or 'the foreground app'}.",
@@ -412,7 +413,7 @@ def action_requirement(name: str, parameters: dict | None = None) -> dict | None
         action = str(p.get("action") or "").lower()
         if action in {"list", "volume", "close_others"}:
             return None  # read-only, reversible sound, or existing bulk-close confirmation
-        app = p.get("app") or _frontmost_app_name()
+        app = p.get("app") or frontmost_app_name()
         return {"capability": "window_switch", "scope": ({"app": app} if app else {}),
                 "sensitive": False, "title": "Manage application window",
                 "detail": f"Run the requested reversible window action in {app or 'the foreground app'}."}
@@ -426,7 +427,8 @@ def action_requirement(name: str, parameters: dict | None = None) -> dict | None
                 try:
                     from core.calculator_ax import parse_calculator_task, parse_product
                     explicit_target = str(p.get("target_app") or p.get("app_name") or "").casefold()
-                    if explicit_target == "calculator" and parse_product(goal):
+                    resolved_target = explicit_target or frontmost_app_name().casefold()
+                    if resolved_target == "calculator" and parse_product(goal):
                         return {"capability": "calculator_ax", "scope": {"app": "Calculator"},
                                 "sensitive": False, "title": "Operate Calculator locally",
                                 "detail": "Use Calculator's verified local Accessibility controls; no screenshot transfer."}
@@ -440,14 +442,14 @@ def action_requirement(name: str, parameters: dict | None = None) -> dict | None
         if action in {"close_app", "close_application", "quit_app"}:
             return None  # preserve app-specific close/unsaved-work gate
         if action in {"scroll"}:
-            app = p.get("target_app") or _frontmost_app_name()
+            app = p.get("target_app") or frontmost_app_name()
             return {"capability": "app_scroll", "scope": ({"app": app} if app else {}),
                     "sensitive": False, "title": "Scroll in application",
                     "detail": f"Scroll within {app or 'the foreground app'} using native control."}
         if action in {"type", "smart_type", "click", "left_click", "double_click",
                       "right_click", "hotkey", "press", "move", "drag", "paste",
                       "clear_field", "focus_window"}:
-            app = p.get("target_app") or p.get("app_name") or _frontmost_app_name()
+            app = p.get("target_app") or p.get("app_name") or frontmost_app_name()
             return {"capability": "native_accessibility", "scope": ({"app": app} if app else {}),
                     "sensitive": False, "title": "Control application",
                     "detail": f"Run the requested native action in {app or 'the foreground app'}."}

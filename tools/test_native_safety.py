@@ -205,6 +205,27 @@ class TransferConsentTests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["target_app"], "Calculator")
         self.assertEqual(run.call_args.kwargs["target_pid"], 42)
 
+    def test_calculator_followup_uses_local_ax_when_calculator_is_frontmost(self):
+        player = SimpleNamespace(on_interrupt=lambda: None,
+                                 run_tool=lambda *_args: "status=done action=open_app verified=true")
+        with patch.object(nd.sys, "platform", "darwin"), \
+                patch("core.screenview._OS", "mac"), \
+                patch("core.authorization.frontmost_app_name", return_value="Calculator"), \
+                patch("core.confirm.pending_title", return_value=""), \
+                patch("core.confirm.request", side_effect=AssertionError(
+                    "a follow-up calculation in Calculator needs no screenshot consent")), \
+                patch("actions.computer_control._wait_for_explicit_target_foreground", return_value=42), \
+                patch("core.codex_computer_use.run_codex_cli_computer_use",
+                      return_value="Calculator verified 27 × 13 = 351.") as run:
+            result = computer_control({
+                "action": "computer_use", "text": "Calculate 27 times 13",
+            }, player=player)
+
+        self.assertIn("351", result)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.kwargs["target_app"], "Calculator")
+        self.assertEqual(run.call_args.kwargs["target_pid"], 42)
+
     def test_openai_route_still_uses_local_calculator_without_screen_consent(self):
         player = SimpleNamespace(on_interrupt=lambda: None,
                                  run_tool=lambda *_args: "status=done action=open_app verified=true")
@@ -407,6 +428,51 @@ class TransferConsentTests(unittest.TestCase):
 
 
 class InputRedactionTests(unittest.TestCase):
+    def test_type_prefers_focused_ax_text_without_keyboard_fallback(self):
+        player = SimpleNamespace(show_pointer_event=lambda *_args: None)
+        with patch.object(nd.sys, "platform", "linux"), \
+                patch("actions.computer_control._get_os", return_value="mac"), \
+                patch("actions.computer_control._keyboard_fallback_enabled", return_value=False), \
+                patch("core.screenview.look", return_value=SimpleNamespace(
+                    pid=4242, source="ax", degraded=False)), \
+                patch("core.screenact.accessibility_type_text",
+                      return_value=SimpleNamespace(ok=True, error="")) as ax_type, \
+                patch("core.screenact.type_text",
+                      side_effect=AssertionError("keyboard fallback must remain off")):
+            result = computer_control({"action": "type", "text": "Harmless sample"}, player=player)
+
+        self.assertIn("native Accessibility", result)
+        self.assertEqual(ax_type.call_args.args, ("Harmless sample",))
+        self.assertEqual(ax_type.call_args.kwargs["pid"], 4242)
+
+    def test_type_refuses_cleanly_when_ax_has_no_safe_focused_text_target(self):
+        with patch.object(nd.sys, "platform", "linux"), \
+                patch("actions.computer_control._get_os", return_value="mac"), \
+                patch("actions.computer_control._keyboard_fallback_enabled", return_value=False), \
+                patch("core.screenview.look", return_value=SimpleNamespace(
+                    pid=4242, source="ax", degraded=False)), \
+                patch("core.screenact.accessibility_type_text",
+                      return_value=SimpleNamespace(ok=False, error="no focused text control")), \
+                patch("core.screenact.type_text",
+                      side_effect=AssertionError("keyboard fallback must remain off")):
+            result = computer_control({"action": "type", "text": "Harmless sample"})
+
+        self.assertIn("no focused text control", result)
+
+    def test_type_reports_accessibility_denial_without_enabling_keyboard_fallback(self):
+        with patch.object(nd.sys, "platform", "linux"), \
+                patch("actions.computer_control._get_os", return_value="mac"), \
+                patch("actions.computer_control._keyboard_fallback_enabled", return_value=False), \
+                patch("core.screenview.look", return_value=SimpleNamespace(
+                    pid=4242, source="none", degraded=True,
+                    reason="macOS Accessibility permission is not granted")), \
+                patch("core.screenact.type_text",
+                      side_effect=AssertionError("do not inject keys")):
+            result = computer_control({"action": "type", "text": "Harmless sample"})
+
+        self.assertIn("Accessibility permission is not granted", result)
+        self.assertIn("no text was entered", result)
+
     def test_typed_text_is_neither_logged_nor_echoed(self):
         secret = "SENTINEL_PRIVATE_TEXT_83d4"
         output = io.StringIO()
