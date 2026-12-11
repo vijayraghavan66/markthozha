@@ -690,6 +690,17 @@ class JarvisLive:
         except Exception:
             self._history_conversation_id = uuid.uuid4().hex
         self._carry_reason = ""
+        try:
+            from core.speech_gate import SpeechGate
+            from memory.config_manager import load_api_keys as _lak
+            _g = _lak().get("speech_gate") or {}
+            self._speech_gate = SpeechGate(
+                enabled=bool(_g.get("enabled", True)),
+                ratio=float(_g.get("ratio", 2.8)),
+                min_rms=float(_g.get("min_rms", 180.0)))
+        except Exception:
+            from core.speech_gate import SpeechGate
+            self._speech_gate = SpeechGate()
         self._task_event_cursor: dict[str, int] = {}
         self._task_event_cursor_path: Path | None = None
         self._task_event_wakeup: asyncio.Event | None = None
@@ -2040,6 +2051,37 @@ class JarvisLive:
                 pass
         self.ui.write_log("SYS: Interrupted — listening...")
 
+    def audio_diagnostics(self) -> dict:
+        """Structured, content-free audio pipeline snapshot (no audio, no text)."""
+        g = getattr(self, "_speech_gate", None)
+        out = {"send_rate": SEND_SAMPLE_RATE, "receive_rate": RECEIVE_SAMPLE_RATE,
+               "block": CHUNK_SIZE, "channels": CHANNELS,
+               "transcription": _transcription_config(),
+               "gate_enabled": bool(g and g.enabled),
+               "implausible_transcripts": int(getattr(self, "_implausible_count", 0))}
+        if g is not None:
+            out.update(g.stats.as_dict())
+        return out
+
+    def _note_transcript_quality(self, txt: str) -> None:
+        """Count transcripts in scripts the user doesn't speak (diagnostic only;
+        the text still reaches the model unchanged)."""
+        try:
+            from core.speech_gate import transcript_plausible
+            from memory.config_manager import get_language_pref
+            if not transcript_plausible(txt, get_language_pref()):
+                self._implausible_count = getattr(self, "_implausible_count", 0) + 1
+                try:
+                    from core.diagnostics import event
+                    d = self.audio_diagnostics()
+                    event("voice", "transcript_implausible", status="warn",
+                          chars=len(txt), noise_floor_dbfs=d.get("noise_floor_dbfs"),
+                          last_dbfs=d.get("last_dbfs"), onsets=d.get("onsets"))
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
     def _try_voice_barge_in(self, indata) -> bool:
         """Queue one voice interruption after EchoGuard's sustained evidence."""
         try:
@@ -2772,6 +2814,10 @@ class JarvisLive:
                     return
             elif self._echo._hist:
                 self._echo.reset()
+                try:
+                    self._speech_gate.reset()   # don't carry our own echo in pre-roll
+                except Exception:
+                    pass
 
             # ── Push-to-talk ─────────────────────────────────────────────────
             # When it is on the microphone is closed by default and the chord
@@ -2781,11 +2827,19 @@ class JarvisLive:
                 return
             
             if not self.ui.muted and not self._phone_active:
-                data = indata.tobytes()
-                loop.call_soon_threadsafe(
-                    self.out_queue.put_nowait,
-                    {"data": data, "mime_type": "audio/pcm"}
-                )
+                # 5.4 speech gate: room noise is replaced with same-length
+                # digital silence so Live's recogniser never receives noise to
+                # "transcribe" as Spanish/Korean/Hindi. Real speech (with a
+                # short pre-roll) passes unchanged.
+                try:
+                    chunks = self._speech_gate.process(indata)
+                except Exception:
+                    chunks = [indata.tobytes()]
+                for data in chunks:
+                    loop.call_soon_threadsafe(
+                        self.out_queue.put_nowait,
+                        {"data": data, "mime_type": "audio/pcm"}
+                    )
                 # Feed the live mic level to the HUD so the waveform reacts to
                 # the user's actual voice while listening. Purely cosmetic — any
                 # failure here must never disturb the mic.
@@ -3115,6 +3169,7 @@ class JarvisLive:
                                     self._arm_stall()
                                 in_buf.append(txt)
                                 self._last_user_speech = time.monotonic()
+                                self._note_transcript_quality(txt)
                                 try:
                                     self.ui.live_transcript("you", " ".join(in_buf)[-400:])
                                 except Exception:

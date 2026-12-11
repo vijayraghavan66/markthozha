@@ -56,3 +56,19 @@ Not started in 5.1: objective-completion evidence in `desktop_agent`, HeyClicky 
 2. Start a background task in chat A, switch to chat B, wait for completion — the result appears in A, not B.
 3. Approve an instruction in Learning, then revoke it, mid-session — log shows "Learning notes updated live".
 4. Voice glow for both speakers; Activity click under a real task.
+
+## Strategy update — desktop first (after 58e8da6)
+Android, LAN/remote access and smart-home work are **paused**. Source, APK, pairing and conversation-sync endpoints are kept as they are.
+
+### 5.4 Voice reliability, in progress
+- Implemented: `core/speech_gate.py`. An adaptive noise-floor gate with attack, hangover and pre-roll. Non-speech mic blocks reach Gemini Live as digital silence of the same length, so its recogniser no longer receives room noise to mis-transcribe.
+- Implemented: transcripts in unexpected scripts (Hangul, Devanagari, Spanish punctuation) are counted in structured diagnostics. The text is not shown and is never dropped.
+- Implemented: `tools/audio_diagnostics.py` measures the real mic: noise floor, speech level, SNR, clipping and gate behaviour.
+- Pending: user acceptance with Vijay's real voice in Tamil, English and Tanglish, plus tuning of the gate settings in `speech_gate` in api_keys.json.
+
+### 5.1 Conversation reliability
+- Root cause: about 96 chats were migrated from the old per-process history. Each earlier app launch or session minted a new id, and noise transcripts became titles.
+- New conversations now come only from New, the companion, or the first run. Reconnecting keeps the id, and a restart restores the active chat (tested).
+- Noise and one-word lines no longer set titles.
+- Clean up… lists chats that look like noise and archives them in bulk. Archiving can be undone, nothing is deleted, and the active chat is never archived.
+- The sidebar no longer scrolls sideways; long titles are cut short with "…".

@@ -38,6 +38,20 @@ def _title_from(text: str) -> str:
     return (words[:MAX_TITLE - 1] + "…") if len(words) > MAX_TITLE else words
 
 
+def _title_worthy(text: str) -> bool:
+    """A first user line good enough to title a chat: plausible script for the
+    user's languages and at least two words (filters 'Leah', '응.', noise)."""
+    t = " ".join(str(text or "").split())
+    if len(t.split()) < 2:
+        return False
+    try:
+        from core.speech_gate import transcript_plausible
+        from memory.config_manager import get_language_pref
+        return transcript_plausible(t, get_language_pref())
+    except Exception:
+        return True
+
+
 class ConversationStore:
     def __init__(self, path: Path | str | None = None, history=None):
         self.path = Path(path) if path is not None else STORE_PATH
@@ -197,9 +211,59 @@ class ConversationStore:
                     "created": time.strftime("%Y-%m-%dT%H:%M:%S"), "archived": False}
             row["updated_ts"] = _now()
             row["updated"] = time.strftime("%Y-%m-%dT%H:%M:%S")
-            if role == "user" and row.get("auto_title") and text.strip():
+            if role == "user" and row.get("auto_title") and _title_worthy(text):
                 row["title"], row["auto_title"] = _title_from(text), False
+            row["turns"] = int(row.get("turns") or 0) + 1
             self._save(data)
+
+    # ── cleanup (never deletes; archives only) ──────────────────────────────
+    def cleanup_candidates(self) -> list[dict[str, Any]]:
+        """Active conversations that look like noise: implausible-script title
+        (Hangul/Devanagari/Spanish for a Tamil/English speaker), or very short
+        with few user turns. Returned for review; nothing is changed."""
+        from core.speech_gate import transcript_plausible
+        try:
+            from memory.config_manager import get_language_pref
+            pref = get_language_pref()
+        except Exception:
+            pref = "auto"
+        try:
+            counts: dict[str, int] = {}
+            for g in self._hist().conversations():
+                counts[g["conversation_id"]] = int(g.get("message_count") or 0)
+        except Exception:
+            counts = {}
+        out = []
+        with _lock:
+            data = self._load()
+            active = data.get("active")
+        for r in data["conversations"].values():
+            if r.get("archived") or r["id"] == active:
+                continue
+            title = r.get("title") or ""
+            reason = ""
+            if not transcript_plausible(title, pref):
+                reason = "unrecognised language"
+            elif len(title.split()) <= 1 and counts.get(r["id"], 0) <= 2:
+                reason = "very short"
+            if reason:
+                out.append({"id": r["id"], "title": title, "reason": reason})
+        return out
+
+    def archive_many(self, ids) -> int:
+        """Bulk archive (reversible via restore). Never archives the active chat."""
+        n = 0
+        with _lock:
+            data = self._load()
+            active = data.get("active")
+            for cid in ids:
+                row = data["conversations"].get(str(cid))
+                if row and not row.get("archived") and cid != active:
+                    row["archived"] = True
+                    n += 1
+            if n:
+                self._save(data)
+        return n
 
     def archive(self, cid: str, archived: bool = True) -> bool:
         switched_to = ""

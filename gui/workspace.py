@@ -370,11 +370,40 @@ class ConversationRail(QWidget):
         self.view.itemClicked.connect(self._clicked)
         self.view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.view.customContextMenuRequested.connect(self._menu)
+        # Titles elide instead of scrolling sideways.
+        self.view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.view.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.view.setWordWrap(False)
+        self.view.setUniformItemSizes(True)
         lay.addWidget(self.view, 1)
+        bottom = QHBoxLayout()
         self.show_archived = _button("Archived", "btn", self._toggle_archived,
                                      "Show archived chats")
         self.show_archived.setCheckable(True)
-        lay.addWidget(self.show_archived)
+        bottom.addWidget(self.show_archived)
+        self.cleanup_btn = _button("Clean up…", "btn", self._cleanup,
+                                   "Review and archive noise conversations")
+        bottom.addWidget(self.cleanup_btn)
+        lay.addLayout(bottom)
+
+    def _cleanup(self):
+        """Review noise-looking chats and archive them (reversible, no deletion)."""
+        from PyQt6.QtWidgets import QMessageBox
+        from memory.conversations import store
+        st = store()
+        cands = st.cleanup_candidates()
+        if not cands:
+            QMessageBox.information(self, "Clean up", "No noise conversations found.")
+            return
+        sample = "\n".join(f"• {c['title'][:40]} ({c['reason']})" for c in cands[:12])
+        more = f"\n…and {len(cands) - 12} more" if len(cands) > 12 else ""
+        if QMessageBox.question(
+                self, "Archive noise conversations",
+                f"Archive {len(cands)} conversations that look like mis-heard noise?\n"
+                f"They can be restored from Archived; nothing is deleted.\n\n{sample}{more}"
+        ) == QMessageBox.StandardButton.Yes:
+            st.archive_many([c["id"] for c in cands])
+            self.refresh()
 
     def _toggle_archived(self):
         self.refresh()
@@ -392,6 +421,7 @@ class ConversationRail(QWidget):
             it = QListWidgetItem(("● " if r["id"] == active else "") + (r.get("title") or "Conversation"))
             it.setData(Qt.ItemDataRole.UserRole, r["id"])
             it.setToolTip(r.get("title") or "")
+            it.setSizeHint(QSize(0, 30))
             self.view.addItem(it)
 
     def _clicked(self, item):
