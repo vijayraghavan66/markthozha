@@ -1160,7 +1160,7 @@ class ThozhaIsland(QWidget):
                 "failed": "Failed", "cancelled": "Cancelled"}.get(s, s)
 
     @staticmethod
-    def _status_colour(row: dict) -> QColor:
+    def _row_colour(row: dict) -> QColor:
         return {"running": ACCENT, "done": OK, "failed": ERR}.get(row["status"], TEXT_3)
 
     def _role_name(self, row: dict) -> str:
@@ -1171,7 +1171,7 @@ class ThozhaIsland(QWidget):
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(FILL_HI if hot else FILL)
         p.drawRoundedRect(tr, 10, 10)
-        col = self._status_colour(row)
+        col = self._row_colour(row)
         box = QRectF(tr.left() + 11, tr.center().y() - 5.5, 11, 11)
         if row["status"] == "running" and not self._reduce:
             pen = QPen(col, 1.6)
@@ -1254,7 +1254,7 @@ class ThozhaIsland(QWidget):
             p.drawText(cr, Qt.AlignmentFlag.AlignCenter, "Tap to confirm" if armed else "Cancel")
         # status line
         p.setFont(_font(12, QFont.Weight.Medium))
-        p.setPen(self._status_colour(row))
+        p.setPen(self._row_colour(row))
         line_y = body.top() + 26
         st = self._status_text(row)
         p.drawText(QRectF(body.left(), line_y, 80, 16), 0, st)
