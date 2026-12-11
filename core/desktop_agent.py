@@ -306,9 +306,7 @@ def run(goal: str, *, intent: str, target: str, app: str, ctx: Context,
                 app=app, visual_fallback="computer_control action=computer_use")
         if step.action == "done":
             if intent in ACT_INTENTS:
-                return outcome.done("desktop_agent", intent=intent, app=obs.app or app,
-                                    result=step.message[:300], steps=" > ".join(steps_done) or None,
-                                    verified=bool(steps_done))
+                return _verify_completion(ctx, obs, step, app, steps_done, intent)
             return outcome.failed("desktop_agent", step.message or f"'{target}' was not located",
                                   app=app)
         el = obs.nodes[step.eid].element
@@ -356,6 +354,41 @@ def run(goal: str, *, intent: str, target: str, app: str, ctx: Context,
     return outcome.failed("desktop_agent",
                           f"could not reach '{target or goal[:60]}' within the step limit",
                           app=app, steps=" > ".join(steps_done) or None)
+
+
+def _verify_completion(ctx: Context, obs, step: Step, app: str, steps_done: list,
+                       intent: str) -> str:
+    """Independent final-objective check for a planner "done".
+
+    Successful intermediate steps are not proof that the objective was met
+    (the old ``verified=bool(steps_done)`` defect). "done" is verified only
+    when the planner names an evidence element from the snapshot it was shown
+    and that same element is still present, unchanged in identity, in a fresh
+    observation taken after the claim.
+    """
+    path = " > ".join(steps_done) or None
+    claim = step.message[:300]
+    if step.eid is None or step.eid not in obs.nodes:
+        return outcome.unverified("desktop_agent",
+                                  "the planner reported completion but cited no visible evidence",
+                                  intent=intent, app=obs.app or app, steps=path, claim=claim or None)
+    ev = obs.nodes[step.eid].element
+    try:
+        fresh_obs = uio.build(ctx.observe())
+    except Exception as exc:
+        return outcome.unverified("desktop_agent",
+                                  f"the window could not be re-observed ({type(exc).__name__})",
+                                  intent=intent, app=obs.app or app, steps=path, claim=claim or None)
+    still = any(n.element.role == ev.role and n.element.label == ev.label
+                and str(n.element.checked) == str(ev.checked)
+                for n in fresh_obs.nodes.values()) if fresh_obs.usable else False
+    if not still:
+        return outcome.unverified("desktop_agent",
+                                  "the evidence the planner cited is no longer visible",
+                                  intent=intent, app=obs.app or app, steps=path, claim=claim or None)
+    return outcome.done("desktop_agent", intent=intent, app=obs.app or app, result=claim,
+                        steps=path, evidence=f"{ev.role} '{(ev.label or '')[:60]}'",
+                        verified=True)
 
 
 def _activate_and_verify(ctx: Context, obs, eid: int, app: str, steps_done: list,
@@ -432,7 +465,10 @@ def _planner_prompt(goal: str, state: dict, history: list) -> str:
         "or sidebar entry that contains it); the host highlights it WITHOUT clicking. If "
         "the control is inside a section that is not open yet, `activate` that section.\n"
         "- type: enter `text` into editable element `id` (only if the user asked to type).\n"
-        "- done: the objective is satisfied (for open/click/do intents).\n"
+        "- done: the objective is satisfied (for open/click/do intents). Set `id` to the "
+        "element in THIS snapshot whose label or state proves the whole objective is "
+        "complete (evidence), and say what it shows in `message`; use null if nothing "
+        "visible proves it. Completed intermediate steps are not proof.\n"
         "- fail: no plausible route exists; explain in `message`.\n"
         "- need_visual: the snapshot lacks the information and only pixels could help.\n"
         "Rules: never change a setting while the intent is find/point/highlight/explain; "

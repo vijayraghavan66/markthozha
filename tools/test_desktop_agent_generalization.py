@@ -194,5 +194,34 @@ class AgentLoop(unittest.TestCase):
         self.assertIn("characters=5", result)
 
 
+
+class ObjectiveVerification(unittest.TestCase):
+    """Intermediate successful steps are not proof the objective was achieved."""
+
+    def test_done_without_evidence_is_unverified_even_after_steps(self):
+        app = FakeApp(PAGES, "Typography")
+        plan = scripted(agent.Step("activate", 3), agent.Step("done", None, message="all set"))
+        result = agent.run("open sync settings and finish", intent="do", target="",
+                           app="Quillbook", ctx=app.ctx(plan))
+        self.assertIn("status=unverified", result, result)
+        self.assertNotIn("status=done", result)
+
+    def test_done_with_fresh_visible_evidence_is_verified(self):
+        app = FakeApp(PAGES, "Typography")
+        plan = scripted(agent.Step("activate", 3),
+                        agent.Step("done", 21, message="backup frequency shows Hour"))
+        result = agent.run("open sync settings", intent="do", target="",
+                           app="Quillbook", ctx=app.ctx(plan))
+        self.assertIn("status=done", result, result)
+        self.assertIn("verified=true", result)
+        self.assertIn("Hour", result)
+
+    def test_done_citing_element_not_in_snapshot_is_unverified(self):
+        app = FakeApp(PAGES, "Typography")
+        plan = scripted(agent.Step("done", 999, message="done"))
+        result = agent.run("x", intent="do", target="", app="Q", ctx=app.ctx(plan))
+        self.assertIn("status=unverified", result, result)
+
+
 if __name__ == "__main__":
     unittest.main()
