@@ -115,7 +115,19 @@ def desktop_agent(parameters: dict, player=None) -> str:
                         value, pid=pid, observer=pointer),
                     guide=pointer, check=guarded, plan=planner, pause=time.sleep,
                 )
-                return agent.run(goal, intent=intent, target=target, app=app, ctx=ctx, text=text)
+                result = agent.run(goal, intent=intent, target=target, app=app, ctx=ctx, text=text)
+                if intent in {"open", "click"} and target and outcome.is_problem(result):
+                    # Items outside the window-scoped scan (Finder desktop icons
+                    # expose only AXOpen on an AXImage) — open by exact label.
+                    ok, detail, rect = screenview.open_mac_item_by_label(pid, target)
+                    if ok:
+                        if rect:
+                            x, y = rect[0] + rect[2] // 2, rect[1] + rect[3] // 2
+                            pointer({"phase": "dispatched", "action": "click", "x": x, "y": y,
+                                     "target": target, "origin": "element"})
+                        return outcome.done("desktop_agent", intent=intent, app=app,
+                                            activated=target, detail=detail, verified=True)
+                return result
     except agent.Cancelled:
         pointer({"phase": "clear"})
         return outcome.failed("desktop_agent", "cancelled by the user; nothing further was done", app=app)

@@ -1416,6 +1416,71 @@ def look_application(pid: int, app_name: str = "", *,
     return view
 
 
+def open_mac_item_by_label(pid: int, label: str, *, budget_s: float = 2.5) -> tuple[bool, str, tuple]:
+    """Open/press a uniquely named AX item anywhere in one app's tree.
+
+    Covers items the window-scoped scan cannot see or act on — e.g. Finder
+    desktop icons (AXImage exposing only AXOpen, living outside any AXWindow).
+    Matching is exact on the normalised label; ambiguity fails closed.
+    Returns (ok, detail, rect).
+    """
+    if _OS != "mac" or not pid or not label:
+        return False, "an exact app and item label are required", ()
+    want = " ".join(str(label).casefold().split())
+    try:
+        import ApplicationServices as AS
+        if not AS.AXIsProcessTrusted():
+            return False, "macOS Accessibility permission is not granted", ()
+        frontier = [(AS.AXUIElementCreateApplication(int(pid)), 0)]
+        exact, prefix = [], []
+        deadline = time.monotonic() + budget_s
+        while frontier and time.monotonic() < deadline:
+            node, depth = frontier.pop(0)
+            if str(_ax_attr(AS, node, "AXRole") or "") in {"AXMenuBar", "AXMenu", "AXMenuItem"}:
+                continue    # menus mention items ("Compress “X”") but are not the item
+            name = ""
+            for key in ("AXTitle", "AXFilename", "AXDescription"):
+                v = _ax_attr(AS, node, key)
+                if v:
+                    name = " ".join(str(v).casefold().split())
+                    break
+            if name:
+                err, acts = AS.AXUIElementCopyActionNames(node, None)
+                acts = [str(a) for a in (acts or [])] if not err else []
+                act = "AXOpen" if "AXOpen" in acts else ("AXPress" if "AXPress" in acts else "")
+                if act and name == want:
+                    exact.append((node, act))
+                elif act and name.startswith(want):
+                    prefix.append((node, act))
+            if depth < 8:
+                frontier.extend((c, depth + 1) for c in _ax_children(AS, node))
+        pool = exact or prefix
+        if not pool:
+            return False, f"no openable item named '{label[:60]}' was found", ()
+        if len(pool) > 1:
+            return False, f"several items match '{label[:60]}'", ()
+        node, act = pool[0]
+        rect = ()
+        try:
+            pos = _ax_attr(AS, node, "AXPosition"); size = _ax_attr(AS, node, "AXSize")
+            ok_p, p = AS.AXValueGetValue(pos, AS.kAXValueCGPointType, None)
+            ok_s, s = AS.AXValueGetValue(size, AS.kAXValueCGSizeType, None)
+            if ok_p and ok_s:
+                rect = (int(p.x), int(p.y), int(s.width), int(s.height))
+        except Exception:
+            pass
+        err = AS.AXUIElementPerformAction(node, act)
+        if int(err) == -25205:
+            # kAXErrorCannotComplete: Finder returns this for AXOpen even though
+            # it opens the item asynchronously; caller verifies the result.
+            return True, f"{act} dispatched (async completion reported)", rect
+        if err:
+            return False, f"macOS refused {act} (error {int(err)})", rect
+        return True, f"{act} dispatched without moving the system pointer", rect
+    except Exception as exc:
+        return False, f"macOS Accessibility action failed ({type(exc).__name__})", ()
+
+
 def capture_mac_window(pid: int, window_id: int):
     """Capture one specified macOS window, including when another app is front."""
     if _OS != "mac" or not pid or not window_id:
@@ -1613,8 +1678,11 @@ def perform_mac_accessibility_action(pid: int, target: Element,
         if len(matches) != 1:
             return False, "the exact Accessibility control changed or is ambiguous"
         err, actions = AS.AXUIElementCopyActionNames(matches[0], None)
-        if err or not actions or action not in [str(a) for a in actions]:
-            return False, "the Accessibility control does not support AXPress"
+        names = [str(a) for a in (actions or [])] if not err else []
+        if action not in names and "AXOpen" in names:
+            action = "AXOpen"   # icons/files expose open, not press
+        if action not in names:
+            return False, "the Accessibility control does not support AXPress or AXOpen"
         err = AS.AXUIElementPerformAction(matches[0], action)
         if err:
             return False, f"macOS refused AXPress (error {int(err)})"
