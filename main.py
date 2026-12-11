@@ -176,6 +176,8 @@ _TAIL_MARGIN = 0.25
 # while turning an unbounded hang into a blip.
 _STALL_LIMIT = 30.0
 _TASK_EVENT_ACK_TIMEOUT = 35.0
+_PENDING_TEXT_TTL = 90.0
+_MAX_PENDING_TEXT_COMMANDS = 4
 
 _VIS_WIN = 1024        # ~43 ms analysis window at 24 kHz: enough for formants
 _VIS_HOP = 480         # 20 ms between frames, i.e. 50 shapes a second
@@ -650,6 +652,8 @@ class JarvisLive:
         self._task_event_last_log: dict[str, float] = {}
         self._asst_name     = "JARVI    S"   # updated each session from config
         self.session              = None
+        self._pending_text_lock   = threading.Lock()
+        self._pending_text_commands: list[tuple[float, str, bool]] = []
         self.audio_in_queue       = None
         self.out_queue            = None
         self._loop                     = None
@@ -1586,8 +1590,128 @@ class JarvisLive:
             print(f"[Dashboard] Disabled ({type(exc).__name__}); details redacted.")
             return False
 
+    def _queue_typed_command(self, text: str, *, history_saved: bool = False) -> bool:
+        """Hold typed work briefly during a Live reconnect instead of dropping it."""
+        now = time.monotonic()
+        dropped = 0
+        with self._pending_text_lock:
+            keep = [row for row in self._pending_text_commands
+                    if now - row[0] <= _PENDING_TEXT_TTL]
+            dropped = len(self._pending_text_commands) - len(keep)
+            self._pending_text_commands = keep
+            if len(keep) >= _MAX_PENDING_TEXT_COMMANDS:
+                queued = False
+            else:
+                self._pending_text_commands.append(
+                    (now, str(text)[:12_000], bool(history_saved)))
+                queued = True
+        if dropped:
+            self.ui.write_log(
+                f"ERR: {dropped} typed command(s) expired while Gemini was reconnecting; resend them.")
+        if queued:
+            self.ui.write_log(
+                "SYS: Gemini is reconnecting; this typed command is queued for up to 90 seconds.")
+        else:
+            self.ui.write_log(
+                "ERR: Typed command queue is full; this command was not sent. Resend when Gemini is online.")
+        return queued
+
+    def _requeue_typed_commands(self, commands: list[tuple[float, str, bool]]) -> None:
+        now = time.monotonic()
+        expired = 0
+        with self._pending_text_lock:
+            merged = self._pending_text_commands + commands
+            merged.sort(key=lambda row: row[0])
+            keep = [row for row in merged if now - row[0] <= _PENDING_TEXT_TTL]
+            expired = len(merged) - len(keep)
+            overflow = max(0, len(keep) - _MAX_PENDING_TEXT_COMMANDS)
+            self._pending_text_commands = keep[:_MAX_PENDING_TEXT_COMMANDS]
+        if expired or overflow:
+            self.ui.write_log(
+                f"ERR: {expired + overflow} queued typed command(s) expired or exceeded the reconnect queue; resend them.")
+
+    async def _send_typed_command(self, text: str, session) -> tuple[bool, bool]:
+        """Send once to the owning session; never retry an uncertain write."""
+        if session is not self.session:
+            self._queue_typed_command(text)
+            return False, False
+        await asyncio.to_thread(self._append_history, "user", text)
+        history_saved = True
+        if self._engine is not None:
+            try:
+                if await self._engine.handle_fast_workflow_text(text):
+                    return True, False
+            except Exception as exc:
+                self.ui.write_log(f"SYS: Workflow fast path unavailable ({type(exc).__name__}).")
+        if session is not self.session:
+            self._queue_typed_command(text, history_saved=history_saved)
+            return False, False
+        if self._turn_done_event is not None:
+            self._turn_done_event.clear()
+        await session.send_client_content(
+            turns={"role": "user", "parts": [{"text": text}]},
+            turn_complete=True,
+        )
+        return True, True
+
+    async def _flush_pending_typed_commands(self, session) -> None:
+        """Replay short-lived typed commands only when a fresh session owns them."""
+        with self._pending_text_lock:
+            commands = self._pending_text_commands
+            self._pending_text_commands = []
+        if not commands:
+            return
+        for index, (queued_at, text, history_saved) in enumerate(commands):
+            if time.monotonic() - queued_at > _PENDING_TEXT_TTL:
+                self.ui.write_log(
+                    "ERR: A typed command expired while Gemini was reconnecting; please resend it.")
+                continue
+            if session is not self.session:
+                self._requeue_typed_commands(commands[index:])
+                return
+            try:
+                if history_saved:
+                    if self._turn_done_event is not None:
+                        self._turn_done_event.clear()
+                    await session.send_client_content(
+                        turns={"role": "user", "parts": [{"text": text}]},
+                        turn_complete=True,
+                    )
+                    waits_for_turn = True
+                else:
+                    sent, waits_for_turn = await self._send_typed_command(text, session)
+                    if not sent:
+                        self._requeue_typed_commands(commands[index + 1:])
+                        return
+            except Exception as exc:
+                # The current send may have reached the server before the error.
+                # Do not retry that item and risk a duplicate action.
+                self.ui.write_log(
+                    f"ERR: Could not confirm delivery of a queued text command ({type(exc).__name__}); "
+                    "resend it if there was no response.")
+                self._requeue_typed_commands(commands[index + 1:])
+                return
+            self.ui.write_log("SYS: Sent a typed command queued during reconnect.")
+            if waits_for_turn and index < len(commands) - 1:
+                if self._turn_done_event is None:
+                    self._requeue_typed_commands(commands[index + 1:])
+                    self.ui.write_log(
+                        "SYS: Waiting for the active turn before sending more queued commands.")
+                    return
+                remaining = _PENDING_TEXT_TTL - (time.monotonic() - commands[index + 1][0])
+                try:
+                    await asyncio.wait_for(
+                        self._turn_done_event.wait(),
+                        timeout=max(0.1, min(_STALL_LIMIT, remaining)))
+                except asyncio.TimeoutError:
+                    self._requeue_typed_commands(commands[index + 1:])
+                    self.ui.write_log(
+                        "SYS: The current reply did not finish; later queued commands were held to avoid overlapping turns.")
+                    return
+
     def _on_text_command(self, text: str):
-        if not self._loop or not self.session:
+        text = str(text or "").strip()
+        if not text:
             return
         # Typed input is real user activity too. If the mic is disabled, the
         # proactive timer used to see no recent speech and could inject an
@@ -1599,20 +1723,28 @@ class JarvisLive:
         if self._wake_enabled and not self._awake:
             self.ui.write_log("SYS: I'm asleep — say 'Hey Jarvis' or tap WAKE NOW first.")
             return
-        async def send_text():
-            await asyncio.to_thread(self._append_history, "user", text)
-            if self._engine is not None:
-                try:
-                    if await self._engine.handle_fast_workflow_text(text):
-                        return
-                except Exception as exc:
-                    self.ui.write_log(f"SYS: Workflow fast path unavailable ({type(exc).__name__}).")
-            await self.session.send_client_content(
-                turns={"role": "user", "parts": [{"text": text}]},
-                turn_complete=True
-            )
+        loop = self._loop
+        if (loop is None or getattr(loop, "is_closed", lambda: False)()
+                or not getattr(loop, "is_running", lambda: True)()):
+            self._queue_typed_command(text)
+            return
+        session = self.session
+        if session is None:
+            self._queue_typed_command(text)
+            return
 
-        asyncio.run_coroutine_threadsafe(send_text(), self._loop)
+        future = asyncio.run_coroutine_threadsafe(
+            self._send_typed_command(text, session), loop)
+
+        def report_send_failure(done):
+            try:
+                done.result()
+            except Exception as exc:
+                self.ui.write_log(
+                    f"ERR: Typed command was not confirmed as delivered ({type(exc).__name__}); "
+                    "resend it if no response arrives.")
+
+        future.add_done_callback(report_send_failure)
 
     def _append_history(self, role: str, text: str) -> None:
         try:
@@ -3671,6 +3803,8 @@ class JarvisLive:
                     tg.create_task(self._send_realtime())
                     tg.create_task(self._listen_audio())
                     tg.create_task(self._receive_audio())
+                    tg.create_task(self._flush_pending_typed_commands(session),
+                                   name="pending-typed-commands")
                     tg.create_task(self._play_audio())
                     tg.create_task(self._run_system_monitor())
                     if self._routines is None:
