@@ -959,23 +959,40 @@ class GlowSettings(QFrame):
                 row.addWidget(b)
             row.addStretch(1)
             v.addLayout(row)
-        row = QHBoxLayout()
-        row.addWidget(_label("Intensity", "body_m"))
         from PyQt6.QtWidgets import QSlider
-        self.slider = QSlider(Qt.Orientation.Horizontal)
-        self.slider.setRange(20, 200)
-        try:
-            self.slider.setValue(int(float(c.get("island_glow_intensity", 0.7)) * 100))
-        except Exception:
-            self.slider.setValue(70)
-        self.val = _label("", "body")
-        self.slider.valueChanged.connect(lambda x: self.val.setText(f"{x / 100:.2f}"))
-        self.slider.sliderReleased.connect(self._save)
-        self.val.setText(f"{self.slider.value() / 100:.2f}")
-        row.addWidget(self.slider, 1)
-        row.addWidget(self.val)
-        v.addLayout(row)
+        self.sliders = {}
+        self.vals = {}
+        specs = (
+            ("intensity", "Intensity", 20, 200, 70,
+             lambda: float(c.get("island_glow_intensity", 0.7)) * 100, 100, "{:.2f}"),
+            ("spread", "Spread", 4, 24, 12,
+             lambda: float(c.get("island_glow_spread", 12.0)), 1, "{:.0f} pt"),
+            ("softness", "Softness", 0, 100, 60,
+             lambda: float(c.get("island_glow_softness", 0.6)) * 100, 100, "{:.2f}"),
+        )
+        for key, label, lo, hi, dflt, read, div, fmt in specs:
+            row = QHBoxLayout()
+            row.addWidget(_label(label, "body_m"))
+            sl = QSlider(Qt.Orientation.Horizontal)
+            sl.setRange(lo, hi)
+            try:
+                sl.setValue(int(round(read())))
+            except Exception:
+                sl.setValue(dflt)
+            val = _label("", "body")
+            sl.valueChanged.connect(
+                lambda x, k=key, d=div, f=fmt: self._show(k, x, d, f))
+            sl.sliderReleased.connect(self._save)
+            self.sliders[key], self.vals[key] = sl, (val, div, fmt)
+            self._show(key, sl.value(), div, fmt)
+            row.addWidget(sl, 1)
+            row.addWidget(val)
+            v.addLayout(row)
         self._sync()
+
+    def _show(self, key, x, div, fmt):
+        val, _d, _f = self.vals[key]
+        val.setText(fmt.format(x / div))
 
     def _sync(self):
         for (k, x), b in self.btns.items():
@@ -991,7 +1008,9 @@ class GlowSettings(QFrame):
 
     def _save(self):
         from memory.config_manager import save_island_glow
-        save_island_glow(self.colour, self.slider.value() / 100, self.style)
+        save_island_glow(self.colour, self.sliders["intensity"].value() / 100, self.style,
+                         spread=float(self.sliders["spread"].value()),
+                         softness=self.sliders["softness"].value() / 100)
         isl = getattr(self.ws.win, "_island", None)
         if isl is not None:
             isl.reload_glow(preview=True)

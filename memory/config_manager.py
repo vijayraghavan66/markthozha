@@ -830,7 +830,8 @@ def save_ui_look(look: dict) -> None:
 
 
 @_locked
-def save_island_glow(colour: str = None, intensity: float = None, style: str = None) -> None:
+def save_island_glow(colour: str = None, intensity: float = None, style: str = None,
+                     spread: float = None, softness: float = None) -> None:
     """Persist the notch glow appearance (colour: pearl|champagne|white|off|#hex,
     intensity 0.2–2, style hairline|rim|lip)."""
     ensure_config_dir()
@@ -841,4 +842,8 @@ def save_island_glow(colour: str = None, intensity: float = None, style: str = N
         data["island_glow_intensity"] = max(0.2, min(2.0, float(intensity)))
     if style is not None:
         data["island_glow_style"] = str(style)
+    if spread is not None:
+        data["island_glow_spread"] = max(4.0, min(24.0, float(spread)))
+    if softness is not None:
+        data["island_glow_softness"] = max(0.0, min(1.0, float(softness)))
     _write_config(data)
