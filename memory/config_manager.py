@@ -408,7 +408,18 @@ def get_screen_pointer_fallback_enabled() -> bool:
     Native Accessibility actions and the passive ghost cursor remain available
     with this off. It is deliberately off for fresh installs.
     """
+    if _full_access():
+        return True
     return bool(load_api_keys().get("screen_pointer_fallback_enabled", False))
+
+
+def _full_access() -> bool:
+    """Full access mode means the owner granted real input everywhere."""
+    try:
+        from core.authorization import full_access_enabled
+        return bool(full_access_enabled())
+    except Exception:
+        return False
 
 
 def save_screen_pointer_fallback_enabled(enabled: bool) -> None:
@@ -417,6 +428,8 @@ def save_screen_pointer_fallback_enabled(enabled: bool) -> None:
 
 def get_keyboard_fallback_enabled() -> bool:
     """Whether fallback key/Unicode events may be injected into the foreground app."""
+    if _full_access():
+        return True
     return bool(load_api_keys().get("keyboard_fallback_enabled", False))
 
 

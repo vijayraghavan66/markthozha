@@ -701,6 +701,12 @@ def accessibility_click(target: Element, *, pid: int,
     except Exception as exc:
         return _fail(action, f"native Accessibility activation failed ({type(exc).__name__})",
                      target=target.label, origin="element")
+    if not succeeded and "does not support" in str(detail):
+        # Web content (Chromium/Dia/Arc links and tabs) often exposes no press
+        # action. Deliver a real click at the AX-verified centre, then restore
+        # the user's pointer.
+        return _element_point_click(target, pid=int(pid), observer=observer,
+                                    visual_origin=visual_origin, why=str(detail))
     if not succeeded:
         return _fail(action, detail, target=target.label, origin="element")
     x, y = target.center
@@ -710,6 +716,64 @@ def accessibility_click(target: Element, *, pid: int,
                    target=target.label, origin="element", start=visual_origin)
     return Act(ok=True, action=action, target=target.label, origin="element",
                point=(x, y), detail="AXPress dispatched without moving the system pointer")
+
+
+def _element_point_click(target: Element, *, pid: int,
+                         observer: Optional[PointerObserver] = None,
+                         visual_origin=None, why: str = "") -> Act:
+    """Real click at an Accessibility-verified element centre.
+
+    Used only when the element exists in the live AX tree (so the point is not
+    guessed) but exposes no AXPress/AXOpen. Requires the physical-pointer
+    permission, which Full access grants. The user's pointer is restored.
+    """
+    action = "click"
+    try:
+        from memory.config_manager import get_screen_pointer_fallback_enabled
+        allowed = get_screen_pointer_fallback_enabled()
+    except Exception:
+        allowed = False
+    if not allowed:
+        return _fail(action, f"{why}; a real pointer click would be needed, enable Full access "
+                     "or Physical Pointer Fallback", target=target.label, origin="element")
+    x, y = target.center
+    if not _on_screen(x, y):
+        return _fail(action, "that control is off the screen", target=target.label, origin="element")
+    try:
+        from core import screenview
+        if screenview.foreground_pid() != int(pid):
+            from AppKit import NSRunningApplication
+            app = NSRunningApplication.runningApplicationWithProcessIdentifier_(int(pid))
+            if app is not None:
+                app.activateWithOptions_(1 << 1)
+                time.sleep(0.25)
+        actual = _occluding_process(Point(x, y, label=target.label, origin="element"))
+    except Exception:
+        actual = ""
+    if _lands_on_self(x, y):
+        return _fail(action, SELF_POINT, target=target.label, origin="element")
+    _pointer_event(observer, "intent", action, x, y, target=target.label,
+                   origin="element", start=visual_origin)
+    try:
+        import Quartz as Q
+        back = Q.CGEventGetLocation(Q.CGEventCreate(None))
+        src = Q.CGEventSourceCreate(Q.kCGEventSourceStateHIDSystemState)
+        for kind in (Q.kCGEventMouseMoved, Q.kCGEventLeftMouseDown, Q.kCGEventLeftMouseUp):
+            ev = Q.CGEventCreateMouseEvent(src, kind, (x, y), Q.kCGMouseButtonLeft)
+            Q.CGEventPost(Q.kCGHIDEventTap, ev)
+            time.sleep(0.03)
+        time.sleep(0.05)
+        Q.CGWarpMouseCursorPosition(back)
+        Q.CGAssociateMouseAndMouseCursorPosition(True)
+    except Exception as exc:
+        _pointer_event(observer, "failed", action, x, y, target=target.label, origin="element")
+        return _fail(action, f"the click could not be delivered ({type(exc).__name__})",
+                     target=target.label, origin="element")
+    _pointer_event(observer, "dispatched", action, x, y, target=target.label, origin="element")
+    warnings = []
+    return Act(ok=True, action=action, target=target.label, origin="element", point=(x, y),
+               warnings=warnings, detail="real click at the Accessibility-verified control; "
+               "pointer restored")
 
 
 def accessibility_type_text(text: str, *, pid: int, target: Optional[Element] = None,

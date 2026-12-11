@@ -265,6 +265,11 @@ class Match:
     reason: str
 
 
+def _wordy(name: str) -> bool:
+    """A real word-label of its own (e.g. 'Unpin chat'), not a value like '1.5×'."""
+    return bool(re.search(r"[^\W\d_]{2,}", name or ""))
+
+
 def match(obs: Observation, query: str, *, roles: Optional[set[str]] = None,
           limit: int = 5) -> list[Match]:
     """Generic semantic match of a described control against the live tree.
@@ -305,6 +310,11 @@ def match(obs: Observation, query: str, *, roles: Optional[set[str]] = None,
                 score = 0.75 * recall + 0.2 * precision
                 if phrase and phrase in joined:
                     score = max(score, 0.85)
+            if (name is node.labelled_by and el.role in {"button", "link"} and _wordy(el.name)
+                    and not set(tokens(el.name)) & set(wanted)):
+                # A control with its own unrelated name (e.g. "Unpin chat") only
+                # borrowed this caption from a neighbour; it is not the target.
+                score -= 0.15
             if score > best:
                 best, why = score, f"label '{name[:40]}'"
         ident = set(_ident_tokens(el.identifier))
@@ -313,7 +323,12 @@ def match(obs: Observation, query: str, *, roles: Optional[set[str]] = None,
         if best <= 0:
             continue
         target = eid
-        if el.role == "text" and node.label_for is not None:
+        labelled = obs.nodes[node.label_for].element if node.label_for is not None else None
+        if (el.role == "text" and labelled is not None
+                and (labelled.role not in {"button", "link"} or not _wordy(labelled.name)
+                     or set(tokens(labelled.name)) & set(wanted))):
+            # Only redirect a caption to a control that has no name of its own or
+            # shares it; a neighbouring "Unpin chat" button is not this item.
             target = node.label_for
             why += " (labels its control)"
             best += 0.02

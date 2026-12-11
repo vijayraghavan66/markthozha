@@ -154,7 +154,7 @@ TOOL = {
     "name": "desktop_agent",
     "tier": "core",
     "description": (
-        "General computer interaction for ANY application, without screenshots. To open a file or folder by name (Desktop/Documents/Downloads/home), call with intent=open and target=<name>; it opens it directly by path - never use screenshots/coordinates for that. Use it whenever "
+        "General computer interaction for ANY application, without screenshots. Works inside browsers too (Dia, Chrome, Arc tabs, pinned chats, links) - use it to click page/sidebar items when JavaScript-from-Apple-Events is off. To open a file or folder by name (Desktop/Documents/Downloads/home), call with intent=open and target=<name>; it opens it directly by path - never use screenshots/coordinates for that. Use it whenever "
         "the user wants to find, be shown/pointed to, highlight, have explained, open, click, or "
         "operate something inside an app or window - e.g. 'show me where to change the refresh "
         "rate', 'point me to Bluetooth in Settings', 'what's in this window', 'open the Format "
