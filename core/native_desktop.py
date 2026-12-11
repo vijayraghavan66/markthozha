@@ -160,12 +160,17 @@ def checkpoint() -> None:
 
 @contextmanager
 def owner_lease(*, cancel_event: threading.Event | None = None,
-                timeout: float = 600.0, verify_context: bool = True):
+                timeout: float = 600.0, verify_context: bool = True,
+                include_motion: bool = True):
     """Own desktop input for one bounded operation, including nested dispatches.
 
     The HID counters describe physical input only. Any change interrupts the
     owner before it can issue its next action. A lease is non-blocking so two
     automation tasks can never queue and unexpectedly take over later.
+
+    ``include_motion=False`` is for pointer-free Accessibility work (AXPress,
+    AXSelectedText): those never use the physical cursor, so merely moving the
+    mouse must not cancel them. Human key presses, clicks and scrolls still do.
     """
     inherited = getattr(_lease_state, "check", None)
     if inherited is not None:
@@ -187,7 +192,7 @@ def owner_lease(*, cancel_event: threading.Event | None = None,
         if verify_context and sys.platform == "darwin":
             require_desktop(input_action=True)
             from core.desktop_session import hardware_activity
-            counters = hardware_activity()
+            counters = hardware_activity() if include_motion else hardware_activity(include_motion=False)
 
         def check():
             nonlocal counters
@@ -198,7 +203,7 @@ def owner_lease(*, cancel_event: threading.Event | None = None,
             if verify_context and sys.platform == "darwin":
                 require_desktop(input_action=True)
                 from core.desktop_session import hardware_activity
-                current = hardware_activity()
+                current = hardware_activity() if include_motion else hardware_activity(include_motion=False)
                 if counters is not None and current != counters:
                     raise _Stop(Status.CANCELLED,
                                 "Human keyboard or pointer activity interrupted the request.")

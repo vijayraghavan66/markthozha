@@ -147,7 +147,10 @@ def _validate(step: Step, obs: uio.Observation, intent: str, target_eid: Optiona
 
 
 def _signature(obs: uio.Observation) -> tuple:
-    return tuple(sorted((n.element.role, n.element.label, n.element.rect)
+    # Include toggle/selection state so pressing Bold, a checkbox or a tab
+    # counts as a change even when no element moves or appears.
+    return tuple(sorted((n.element.role, n.element.label, n.element.rect,
+                         str(n.element.checked), bool(getattr(n.element, "selected", False)))
                         for n in obs.nodes.values()))[:400]
 
 

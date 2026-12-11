@@ -91,7 +91,9 @@ def desktop_agent(parameters: dict, player=None) -> str:
 
     try:
         with _user_interrupt_event(player) as cancelled:
-            with owner_lease(cancel_event=cancelled, timeout=agent.MAX_SECONDS) as check:
+            # Pointer-free AX actions only: mouse motion must not cancel them.
+            with owner_lease(cancel_event=cancelled, timeout=agent.MAX_SECONDS,
+                             include_motion=False) as check:
                 def guarded():
                     if cancelled.is_set():
                         raise agent.Cancelled("cancelled by the user")
@@ -119,7 +121,7 @@ def desktop_agent(parameters: dict, player=None) -> str:
         return outcome.failed("desktop_agent", "cancelled by the user; nothing further was done", app=app)
     except Exception as exc:
         pointer({"phase": "clear"})
-        return outcome.failed("desktop_agent", f"stopped ({type(exc).__name__})", app=app)
+        return outcome.failed("desktop_agent", f"stopped ({type(exc).__name__}: {str(exc)[:160]})", app=app)
 
 
 TOOL = {

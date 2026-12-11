@@ -2056,7 +2056,10 @@ def _with_desktop_owner(fn):
     def owned(*args, **kwargs):
         try:
             from core.native_desktop import owner_lease
-            with owner_lease(timeout=60.0) as check:
+            # AXPress / AXSelectedText never touch the physical pointer, so
+            # mouse motion must not cancel them (keys/clicks/scrolls still do).
+            pointer_free = fn.__name__ in {"accessibility_click", "accessibility_type_text"}
+            with owner_lease(timeout=60.0, include_motion=not pointer_free) as check:
                 check()
                 result = fn(*args, **kwargs)
                 check()
