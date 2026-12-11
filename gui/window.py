@@ -148,6 +148,7 @@ class MainWindow(QMainWindow):
     _review_sig     = pyqtSignal(str, str, object, object)  # document review payload
     _learning_sig   = pyqtSignal()         # Learning Center requested from a worker
     _pointer_sig    = pyqtSignal(object)     # dispatched pointer events -> passive overlay
+    _snap_sig       = pyqtSignal(object)     # authoritative task snapshot -> island
     _task_sig       = pyqtSignal(str, str, str, str)  # task id, status, title, stage -> island
     _yield_sig      = pyqtSignal(bool)       # True: assistant surfaces step aside for a physical click
     _level_sig      = pyqtSignal(float)      # real mic/playback level -> island bars
@@ -3617,7 +3618,10 @@ class MainWindow(QMainWindow):
             self._log_sig.connect(isl.on_log)
             self._state_sig.connect(isl.set_state)
             self._mic_availability_sig.connect(lambda ok, _n: isl.set_mic(ok))
-            self._task_sig.connect(isl.on_task_event)
+            self._snap_sig.connect(isl.apply_snapshot)
+            self._pointer_sig.connect(isl.on_action)
+            isl.cancel_task.connect(self._island_cancel_task)
+            self._start_snapshot_feed(isl)
             self._transcript_sig.connect(isl.live_transcript)
             self._level_sig.connect(isl.set_level)
             self._confirm_sig.connect(isl.show_approval)
@@ -3707,6 +3711,42 @@ class MainWindow(QMainWindow):
                         del w._yield_prev_op
             except Exception:
                 pass
+
+    def _start_snapshot_feed(self, isl):
+        """Poll the task store (the engine's own source of truth) off the Qt
+        thread and hand the island a bounded snapshot.  Adaptive: 1 s while
+        anything is active, 3 s when idle."""
+        def loop():
+            from core.tasks import desktop
+            from core.tasks.snapshot import island_snapshot
+            delay = 1.0
+            while not getattr(self, "_really_quit", False):
+                try:
+                    eng = desktop.engine()
+                    if eng is not None:
+                        rows = island_snapshot(eng, isl.snapshot_detail())
+                        self._snap_sig.emit(rows)
+                        delay = 1.0 if any(r["status"] in ("running", "queued", "waiting")
+                                           for r in rows) else 3.0
+                except Exception:
+                    delay = 3.0
+                time.sleep(delay)
+        threading.Thread(target=loop, daemon=True, name="island-snapshot").start()
+
+    def _island_cancel_task(self, tid: str):
+        """User tapped Cancel twice in the island.  Re-validate against the
+        engine: only a real, still-active task is cancelled."""
+        try:
+            from core.tasks import desktop
+            eng = desktop.engine()
+            t = eng.get(tid) if eng else None
+            if t and t.get("status") in ("queued", "scheduled", "running", "waiting_quota",
+                                         "waiting_children", "waiting_dependency"):
+                ok = eng.cancel(tid)
+                self._log.append_log(f"SYS: Cancel requested for '{t.get('title','task')}'"
+                                     + ("" if ok else " (could not cancel)"))
+        except Exception as exc:
+            self._log.append_log(f"ERR: Cancel failed ({type(exc).__name__})")
 
     def _island_submit(self, text: str):
         self._log.append_log(f"You: {text}")
