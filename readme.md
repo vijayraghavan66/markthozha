@@ -1,4 +1,4 @@
-# THOZHA 3.0
+# THOZHA 4.0
 
 Personal-assistant development branch based on Mark LVIII. It keeps Mark's
 voice and HUD as the starting point while adding verified capabilities in

@@ -1,4 +1,4 @@
-# Thozha 3.0 local setup
+# Thozha 4.0 local setup
 
 This is the personal, non-commercial Mark-based branch. Keep it separate from
 the existing Thozha Revenue Mode checkout.
@@ -16,10 +16,13 @@ codex login
 ```
 
 The branch-local `.venv` keeps dependencies out of the original Mark LVIII
-environment. On macOS, `./run.sh` opens the local `Thozha 3.0.app` bundle; if
-needed, it builds the small native launcher with Xcode's `clang` and ad-hoc
-signs it using bundle ID `com.vijay.thozha3`. This keeps the TCC identity stable
-across launches. Use `./run.sh --console` only for development; that runs under
+environment. On macOS, `./run.sh` opens the local `Thozha 4.0.app` bundle; if
+needed, it builds the small native launcher with Xcode's `clang` and signs it
+with the dedicated CA:FALSE Thozha code-signing identity in the login Keychain.
+Its designated requirement uses bundle ID `com.vijay.thozha3` and remains stable
+across rebuilds. The 4.0 display name intentionally reuses this same bundle ID
+and signing identity so macOS permissions survive the version label change.
+Use `./run.sh --console` only for development; that runs under
 the Python identity and has different macOS permission records. The launcher
 does not bundle Python, so it still needs the repository `.venv`.
 
@@ -50,7 +53,7 @@ base-model load was under 1 second; the first model download took longer.
 The app uses an always-listening pipeline while unmuted; push-to-talk is off by
 default. Use F4 or the on-screen mic button to mute, and Escape to stop the
 current response. Enable **Microphone**, **Accessibility**, and **Screen & System
-Audio Recording** for **Thozha 3.0** in System Settings → Privacy & Security.
+Audio Recording** for **Thozha 4.0** in System Settings → Privacy & Security.
 Screen capture and desktop input stay unavailable until their switches are on
 and the app is restarted. The microphone switch is on in the current user
 settings; live speech still needs verification in the running app. The app's
@@ -58,7 +61,7 @@ TCC diagnostics are read-only and do not reset or bypass permission decisions.
 
 If macOS asks for an administrator password to modify the privacy list, enter
 it directly in System Settings. Do not enter it into Thozha or a chat. Use
-`Thozha 3.0.app` rather than `--console` for acceptance so the permission
+`Thozha 4.0.app` rather than `--console` for acceptance so the permission
 belongs to the stable app bundle instead of Python 3.12.
 
 Codex CLI `computer_use` is a separate visual action. It captures a fresh

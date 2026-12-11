@@ -33,7 +33,7 @@ class ShutdownConfirmationTests(unittest.TestCase):
 
         self.assertEqual(response.response["result"], "[CONFIRMATION_PENDING]")
         self.assertEqual(pending["title"], "Close Thozha")
-        self.assertIn("closes the Thozha 3.0 app", pending["detail"])
+        self.assertIn("closes the Thozha 4.0 app", pending["detail"])
         exit_process.assert_not_called()
 
 

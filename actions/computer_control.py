@@ -240,6 +240,57 @@ def _type(text: str, interval: float = 0.03, player=None) -> str:
     return f"Typed {len(value)} characters." if act.ok else f"Typing refused: {act.error}"
 
 
+def _type_into_named_app(text: str, app_name: str, player=None) -> str:
+    """Type into one explicitly named app through its own focused AX control."""
+    value = str(text or "")
+    name = " ".join(str(app_name or "").split())
+    if not value or not name:
+        return outcome.failed("native_type", "text and a target app are required")
+    if _get_os() != "mac":
+        return _type(value, player=player)
+    dispatch = getattr(player, "run_tool", None) if player is not None else None
+    if not callable(dispatch):
+        return outcome.failed("native_type", "the application dispatcher is unavailable",
+                              app=name)
+    opened = dispatch("open_app", {"app_name": name})
+    if outcome.is_problem(opened):
+        return opened
+    pid = _wait_for_explicit_target_foreground(name)
+    if not pid:
+        return outcome.failed("native_type", f"{name} did not expose an inspectable window",
+                              app=name)
+    try:
+        from core import screenact, screenview
+        before = screenview.look_application(pid, name, budget_s=0.9, allow_ocr=False)
+        if before.source != "ax" or before.degraded or before.pid != pid:
+            return outcome.failed("native_type", "the target Accessibility view is unavailable",
+                                  app=name)
+        focused_edit = any(
+            element.focused and element.role in {"edit", "textbox", "text"}
+            and not element.protected for element in before.elements
+        )
+        if not focused_edit:
+            return outcome.failed("native_type", "the target app has no safe focused text field",
+                                  app=name)
+        act = screenact.accessibility_type_text(
+            value, pid=pid, observer=_pointer_observer(player))
+        if not act.ok:
+            return outcome.failed("native_type", act.error or "Accessibility rejected the text",
+                                  app=name)
+        after = screenview.look_application(pid, name, budget_s=0.9, allow_ocr=False)
+        visible = "\n".join(str(element.value or "") for element in after.elements
+                            if element.role in {"edit", "textbox", "text"}
+                            and not element.protected)
+        if after.source == "ax" and not after.degraded and value in visible:
+            return outcome.done("native_type", app=name, characters=len(value), verified=True)
+        return outcome.unverified(
+            "native_type", "AX text insertion was dispatched, but the updated text was not exposed for verification",
+            app=name, characters=len(value))
+    except Exception as exc:
+        return outcome.failed("native_type", f"Accessibility typing stopped ({type(exc).__name__})",
+                              app=name)
+
+
 def _smart_type(text: str, clear_first: bool = True) -> str:
     if not _keyboard_fallback_enabled():
         return "Typing refused: keyboard injection is off; enable Keyboard Fallback in Controls."
@@ -834,7 +885,66 @@ def _computer_control_dispatch(
                 authorization_scope={"capability": "screen_share", "scope": transfer_scope},
             )
 
-        if action == "computer_use" or (action == "openai_computer_use" and local_calculator):
+        if local_calculator:
+            # Exact Calculator multiplication is a local AX workflow. It needs
+            # neither a screenshot nor a Codex/API request; every real key is
+            # pressed through Calculator's Accessibility tree and independently
+            # checked against the resulting display. The observer emits only
+            # the passive ghost cursor for successfully dispatched AXPresses.
+            from core.calculator_ax import CalculatorError, execute as execute_product, parse_product
+            from core import screenview
+            from core.native_desktop import owner_lease
+
+            product = parse_product(
+                params.get("text") or params.get("description") or params.get("task") or "")
+            if product is None:
+                return outcome.failed("calculator_ax", "the request was not one exact multiplication")
+            target_name = "Calculator"
+            dispatch = getattr(player, "run_tool", None) if player is not None else None
+            if not callable(dispatch):
+                return outcome.failed("calculator_ax", "the application dispatcher is unavailable",
+                                      app=target_name)
+            opened = dispatch("open_app", {"app_name": target_name})
+            if outcome.is_problem(opened):
+                return opened
+            target_pid = _wait_for_explicit_target_foreground(target_name)
+            if not target_pid:
+                return outcome.failed("calculator_ax",
+                                      "Calculator did not expose an inspectable Accessibility window",
+                                      app=target_name)
+
+            dispatched = []
+            try:
+                with _user_interrupt_event(player) as cancel_event:
+                    with owner_lease(cancel_event=cancel_event) as check:
+                        result = execute_product(
+                            product,
+                            pid=target_pid,
+                            observe=lambda: screenview.look_application(
+                                target_pid, target_name, budget_s=0.7),
+                            check=check,
+                            pause=time.sleep,
+                            observer=_pointer_observer(player),
+                            dispatched=dispatched.append,
+                        )
+            except CalculatorError as exc:
+                detail = ("The operation stopped after partial Calculator input; "
+                          "the displayed result was not verified.") if dispatched else str(exc)
+                return outcome.failed("calculator_ax", detail, app=target_name,
+                                      actions_dispatched=len(dispatched))
+            except Exception as exc:
+                detail = ("The operation stopped after partial Calculator input; "
+                          "the displayed result was not verified.") if dispatched else (
+                              f"The Calculator action could not start ({type(exc).__name__}).")
+                return outcome.failed("calculator_ax", detail, app=target_name,
+                                      actions_dispatched=len(dispatched))
+            return outcome.done(
+                "calculator_ax", app=target_name,
+                expression=f"{product.left}×{product.right}", result=result,
+                verified=True,
+            )
+
+        if action == "computer_use":
             from core.codex_computer_use import run_codex_cli_computer_use
             goal = params.get("text") or params.get("description") or ""
             target_app = str(params.get("target_app") or params.get("app_name") or "").strip()
@@ -890,6 +1000,9 @@ def _computer_control_dispatch(
                     str(goal), **run_kwargs)
 
         if action == "type":
+            target_app = str(params.get("target_app") or "").strip()
+            if target_app:
+                return _type_into_named_app(params.get("text", ""), target_app, player=player)
             return _type(params.get("text", ""), player=player)
 
         if action == "smart_type":
@@ -1041,7 +1154,9 @@ TOOL = {
         "On macOS, exact Accessibility controls are activated with AXPress and the passive ghost "
         "cursor reports the successful action without moving the user's physical pointer. "
         "For simple local operations, use the matching direct action: open_app to launch, "
-        "window_control to switch, and action='type' for a safe focused text field. On macOS, "
+        "window_control to switch, and action='type' for a safe focused text field. Set "
+        "target_app when the focused field belongs to a named app; Mark opens it and types "
+        "through that app's own Accessibility tree. On macOS, "
         "type first uses AXSelectedText on the focused control, without keyboard injection; "
         "the frontmost Calculator also handles a bare calculation locally. For follow-up "
         "arithmetic after opening Calculator, pass target_app='Calculator'; exact products "
@@ -1077,7 +1192,7 @@ TOOL = {
     # Used in place of `description` only when a small model is on a tool
     # budget - Gemini still gets the full text. See providers/schema.py.
     "brief": (
-        "Controls the computer. Use open_app to launch, window_control to switch, and action='type' to insert text into a safe focused control through AX when available. For arithmetic, call action='computer_use' with target_app='Calculator'; exact products use local AX without screenshot consent. Other computer_use tasks require visual perception/planning and request screenshot-sharing approval. The ghost cursor reports real dispatched actions without moving the physical pointer."
+        "Controls the computer. Use open_app to launch, window_control to switch, and action='type' with target_app for a safe focused field in a named app. For arithmetic, call action='computer_use' with target_app='Calculator'; exact products use local AX without screenshot consent. Other computer_use tasks require visual perception/planning and request screenshot-sharing approval. The ghost cursor reports real dispatched actions without moving the physical pointer."
     ),
     "parameters": {
         "type": "OBJECT",
@@ -1103,9 +1218,9 @@ TOOL = {
             "target_app": {
                 "type": "STRING",
                 "description": (
-                    "For computer_use only: optional exact application to bring forward "
-                    "before the screenshot loop, e.g. Calculator. The tool opens/focuses "
-                    "it through Mark's verified app action before capturing the screen."
+                    "Optional exact target application. For type, use this to open/focus the "
+                    "named app and insert text into its focused safe field through Accessibility. "
+                    "For computer_use, this scopes the visual task to the named app."
                 )
             },
             "confirmed": {

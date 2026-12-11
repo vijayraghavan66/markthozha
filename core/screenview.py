@@ -2108,7 +2108,7 @@ def capture(monitor: Optional[dict] = None) -> tuple[Any, dict, float]:
         if permission is not True:
             cause = ("denied" if permission is False else "not verified")
             raise PermissionError(
-                f"macOS Screen Recording permission is {cause} for Thozha 3.0; "
+                f"macOS Screen Recording permission is {cause} for Thozha 4.0; "
                 "enable it in System Settings > Privacy & Security > Screen & "
                 "System Audio Recording, then restart the app"
             )

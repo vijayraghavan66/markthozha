@@ -44,6 +44,17 @@ def _plain_product(goal: str) -> Product | None:
 def parse_calculator_task(goal: str) -> Product | None:
     """Parse bounded arithmetic only when the request explicitly names Calculator."""
     text = str(goal or "").strip()
+    # Gemini often appends the named app after the operation. Treat that as an
+    # explicit Calculator request too, while keeping the arithmetic itself a
+    # full-string match so compound instructions are not swallowed.
+    suffix = re.fullmatch(
+        r"(.+?)\s+(?:in|using)\s+(?:the\s+)?calculator(?:\s+app)?[?.!]*",
+        text, re.ASCII | re.IGNORECASE,
+    )
+    if suffix:
+        product = _plain_product(suffix.group(1).strip())
+        if product is not None:
+            return product
     prefixes = (
         r"(?:please\s+)?(?:open|launch|start)\s+(?:the\s+)?calculator(?:\s+app)?\s*(?:,?\s*(?:and\s*)?)",
         r"(?:please\s+)?(?:in|using)\s+(?:the\s+)?calculator(?:\s+app)?\s*,?\s*",

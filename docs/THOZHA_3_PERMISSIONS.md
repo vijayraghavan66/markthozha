@@ -1,4 +1,4 @@
-# Thozha 3.0 permissions
+# Thozha 4.0 permissions
 
 The Permissions panel is available from Setup. It controls Thozha's own
 low-risk authorization policy. It does not change macOS TCC, disable the
@@ -61,12 +61,17 @@ Screen Recording, and Microphone statuses are displayed read-only. Thozha never
 resets, grants, or tricks TCC. Opening an app uses Launch Services and does not
 need Accessibility; controlling its buttons does.
 
-On 2026-12-11, System Settings showed Thozha 3.0 and python3.12 enabled for
-Accessibility, but the running Thozha process logged `AXIsProcessTrusted` as
-unavailable. The app bundle is ad-hoc signed with a CDHash-based designated
-requirement, and this Mac has no valid code-signing identity installed. Do not
-toggle TCC again until the responsible signing identity is stabilized; the
-remaining step requires owner authorization for a local signing identity.
+On 2026-12-11, the ad-hoc launcher signature produced a CDHash-based designated
+requirement. System Settings showed the old Thozha grant as enabled, while the
+newly signed process returned false for Accessibility and Screen Recording.
+The fix created one CA:FALSE signing leaf in the login Keychain, trusted only
+for code signing there, then rebuilt the app with a stable designated
+requirement (`identifier com.vijay.thozha3` plus the dedicated certificate).
+Only Thozha's stale Accessibility and ScreenCapture approvals were reset and
+re-added. The latest live startup health now reports Gemini Live connected,
+Accessibility available, microphone available and screen capture available.
+The app's Python child remains `org.python.python`; the native launcher is
+`com.vijay.thozha3` and both are verified separately at runtime.
 
 Codex CLI still runs under its existing signed-in identity and host-built
 workspace-only/network-disabled configuration. Authorization modes do not

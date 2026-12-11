@@ -115,6 +115,39 @@ def macos_permissions() -> dict[str, bool | None]:
     return result
 
 
+def request_missing_macos_permissions() -> list[str]:
+    """Ask macOS to show its native grant UI for currently denied capabilities.
+
+    This only requests that macOS present its own permission flow. It never
+    toggles a setting, edits the TCC database, or grants access on the user's
+    behalf. Call once from the app's startup path, after showing health status.
+    """
+    if platform.system() != "Darwin":
+        return []
+    requested: list[str] = []
+    state = macos_permissions()
+    if state.get("accessibility") is False:
+        try:
+            import ApplicationServices as AS
+            prompt = getattr(AS, "AXIsProcessTrustedWithOptions", None)
+            option = getattr(AS, "kAXTrustedCheckOptionPrompt", None)
+            if callable(prompt) and option is not None:
+                prompt({option: True})
+                requested.append("Accessibility")
+        except Exception:
+            pass
+    if state.get("screen_recording") is False:
+        try:
+            import Quartz
+            request = getattr(Quartz, "CGRequestScreenCaptureAccess", None)
+            if callable(request):
+                request()
+                requested.append("Screen Recording")
+        except Exception:
+            pass
+    return requested
+
+
 def _linux_session() -> str:
     """'wayland', 'x11', or '' when there is no graphical session at all."""
     session = (os.environ.get("XDG_SESSION_TYPE") or "").strip().lower()
@@ -149,7 +182,7 @@ def detect() -> Support:
             support.notes.append(
                 "macOS Accessibility permission is not available for native control. "
                 "This does not block opening applications. To click or type in another app, "
-                "enable Thozha 3.0 in System Settings > Privacy & Security > Accessibility, "
+                "enable Thozha 4.0 in System Settings > Privacy & Security > Accessibility, "
                 "then restart it."
             )
         elif permissions["accessibility"] is None:
@@ -178,7 +211,7 @@ def detect() -> Support:
             support.can_capture_microphone = False
             support.notes.append(
                 "macOS Microphone permission is denied or restricted for "
-                "Thozha 3.0. "
+                "Thozha 4.0. "
                 "Enable it in System Settings > Privacy & Security > Microphone, "
                 "then restart the app."
             )

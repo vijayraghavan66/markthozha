@@ -652,6 +652,8 @@ class JarvisLive:
         self._task_event_last_log: dict[str, float] = {}
         self._asst_name     = "JARVI    S"   # updated each session from config
         self.session              = None
+        self._last_user_request_text = ""
+        self._last_user_request_at = 0.0
         self._pending_text_lock   = threading.Lock()
         self._pending_text_commands: list[tuple[float, str, bool]] = []
         self.audio_in_queue       = None
@@ -1717,6 +1719,8 @@ class JarvisLive:
         # proactive timer used to see no recent speech and could inject an
         # unsolicited check-in while the person was actively typing.
         self._last_user_speech = time.monotonic()
+        self._last_user_request_text = text
+        self._last_user_request_at = self._last_user_speech
         # Respect wake-word sleep: a typed command must not be answered while
         # asleep either (the sleep gate is not just for the mic). Wake first with
         # "Hey Jarvis" or the WAKE NOW button.
@@ -2169,6 +2173,24 @@ class JarvisLive:
         name = fc.name
         args = dict(fc.args or {})
 
+        # Gemini can omit target_app after correctly understanding a request
+        # such as “type this sentence in TextEdit”. Recover that explicit target
+        # from the same recent user request so typing is sent through the target
+        # app's AX tree instead of whichever window receives focus from the HUD.
+        if (name == "computer_control"
+                and str(args.get("action") or "").lower() in {"type", "smart_type"}
+                and not str(args.get("target_app") or "").strip()):
+            request_at = float(getattr(self, "_last_user_request_at", 0.0) or 0.0)
+            if request_at and time.monotonic() - request_at <= 30.0:
+                try:
+                    from core.computer_intent import explicit_text_target
+                    inferred_app = explicit_text_target(
+                        getattr(self, "_last_user_request_text", ""))
+                    if inferred_app:
+                        args["target_app"] = inferred_app
+                except Exception:
+                    pass
+
         if not _authorization_approved and name in {"save_memory", "manage_monitor", "undo"}:
             from core import authorization, confirm, outcome
             requirement = authorization.action_requirement(name, args)
@@ -2230,7 +2252,26 @@ class JarvisLive:
         result = "Done."
 
         try:
-            if name == "recall_memory":
+            # Gemini occasionally chooses the visual Codex tool even though
+            # the request is just "Open Calculator". Correct only this exact,
+            # one-step form locally so it does not prompt to share a screenshot
+            # or fail because visual permissions are unavailable. The normal
+            # open_app action registry still applies its authorization policy
+            # and verifies that the requested app actually opens.
+            simple_launch = None
+            if name == "computer_control" and str(args.get("action") or "").lower() in {
+                    "computer_use", "openai_computer_use"}:
+                from core.computer_intent import simple_app_launch
+                simple_launch = simple_app_launch(
+                    args.get("text") or args.get("description") or args.get("task") or "")
+            if simple_launch:
+                launch_ctx = {"player": self.ui, "speak": self.speak,
+                              "response": None, "session_memory": None}
+                result = await loop.run_in_executor(
+                    None, lambda: self._action_registry.run(
+                        "open_app", {"app_name": simple_launch}, launch_ctx))
+                result = result or "Done."
+            elif name == "recall_memory":
                 # Local file search: no network, no second model. Kept out of
                 # the executor deliberately — it is a dictionary scan over a few
                 # hundred short strings, and a thread hop would cost more than
@@ -2340,7 +2381,7 @@ class JarvisLive:
                 result = confirm_gate.request(
                     key="shutdown_jarvis",
                     title="Close Thozha",
-                    detail=("This ends the current live session and closes the Thozha 3.0 app. "
+                    detail=("This ends the current live session and closes the Thozha 4.0 app. "
                             "Confirm only if you explicitly asked to exit."),
                     run=_shutdown_after_confirmation,
                     on_cancel=lambda: self.ui.write_log(
@@ -2468,7 +2509,7 @@ class JarvisLive:
         if _platform.system() == "Darwin":
             mic_permission = self._microphone_permission()
             if mic_permission is False:
-                note = ("macOS Microphone permission is denied or restricted for Thozha 3.0. "
+                note = ("macOS Microphone permission is denied or restricted for Thozha 4.0. "
                         "Enable it in System Settings > Privacy & Security > Microphone, then restart.")
                 self.ui.set_mic_available(False, note)
                 self.ui.write_log(f"ERR: {note} Audio capture stopped.")
@@ -2600,7 +2641,7 @@ class JarvisLive:
         except Exception as e:
             if mic_permission is None:
                 note = ("The microphone stream could not open while macOS authorization status was unknown. "
-                        "Check Thozha 3.0 in System Settings > Privacy & Security > Microphone.")
+                        "Check Thozha 4.0 in System Settings > Privacy & Security > Microphone.")
                 self.ui.set_mic_available(False, note)
                 self.ui.write_log(f"ERR: {note}")
             print(f"[JARVIS] ❌ Microphone error ({type(e).__name__}); details redacted.")
@@ -3787,6 +3828,26 @@ class JarvisLive:
                         self._platform_notes_shown = True
                         try:
                             from core import platform_support
+                            permission_state = platform_support.macos_permissions()
+                            def _permission_label(value, pending="checking"):
+                                return ("available" if value is True else
+                                        "unavailable" if value is False else pending)
+                            provider_label = ("Gemini Live" if self._engine_caps is None
+                                              else "configured conversation engine")
+                            self.ui.write_log(
+                                "SYS: Startup health — " + provider_label + " connected; "
+                                + "Accessibility " + _permission_label(
+                                    permission_state.get("accessibility")) + "; "
+                                + "microphone " + _permission_label(
+                                    permission_state.get("microphone"), "checking live stream") + "; "
+                                + "screen capture " + _permission_label(
+                                    permission_state.get("screen_recording")) + ".")
+                            prompted = platform_support.request_missing_macos_permissions()
+                            if prompted:
+                                self.ui.write_log(
+                                    "SYS: macOS opened its permission flow for "
+                                    + " and ".join(prompted)
+                                    + ". Access remains off until you approve it in System Settings.")
                             for _line in platform_support.describe_for_user(
                                     platform_support.detect()):
                                 self.ui.write_log(_line)
@@ -3994,7 +4055,7 @@ def _exit_process(code: int = 0) -> None:
 
 
 def _instance_lock_path(home=None, platform=None, env=None) -> Path:
-    """One per-user lock for Thozha 3.0, separate from Mark LVIII."""
+    """A cross-version per-user lock, separate from Mark LVIII."""
     home = Path(home or Path.home())
     platform = platform or sys.platform
     env = os.environ if env is None else env
@@ -4037,7 +4098,7 @@ def main():
     global _INSTANCE_LOCK
     instance_lock = _acquire_instance_lock()
     if instance_lock is None:
-        print("[Thozha 3.0] Another Thozha 3.0 instance is already running; not opening a duplicate.",
+        print("[Thozha 4.0] Another Thozha instance is already running; not opening a duplicate.",
               file=sys.stderr)
         return
     _INSTANCE_LOCK = instance_lock

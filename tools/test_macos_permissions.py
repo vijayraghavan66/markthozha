@@ -18,6 +18,8 @@ def _preflight_modules(*, accessibility=None, screen_recording=None,
         ax = types.ModuleType("ApplicationServices")
         if accessibility is not None:
             ax.AXIsProcessTrusted = lambda: accessibility
+            ax.kAXTrustedCheckOptionPrompt = "AXTrustedCheckOptionPrompt"
+            ax.AXIsProcessTrustedWithOptions = lambda _options: accessibility
         modules["ApplicationServices"] = ax
     else:
         modules["ApplicationServices"] = types.ModuleType("ApplicationServices")
@@ -25,6 +27,7 @@ def _preflight_modules(*, accessibility=None, screen_recording=None,
         quartz = types.ModuleType("Quartz")
         if screen_recording is not None:
             quartz.CGPreflightScreenCaptureAccess = lambda: screen_recording
+            quartz.CGRequestScreenCaptureAccess = lambda: False
         modules["Quartz"] = quartz
     else:
         modules["Quartz"] = types.ModuleType("Quartz")
@@ -44,6 +47,19 @@ def _preflight_modules(*, accessibility=None, screen_recording=None,
 
 
 class MacPermissionTests(unittest.TestCase):
+    def test_missing_permissions_only_request_native_os_flows(self):
+        calls = []
+        modules = _preflight_modules(accessibility=False, screen_recording=False)
+        modules["ApplicationServices"].AXIsProcessTrustedWithOptions = lambda options: calls.append(
+            ("accessibility", options)) or False
+        modules["Quartz"].CGRequestScreenCaptureAccess = lambda: calls.append(
+            ("screen_recording",)) or False
+        with patch.object(platform_support.platform, "system", return_value="Darwin"), \
+                patch.dict(sys.modules, modules):
+            requested = platform_support.request_missing_macos_permissions()
+        self.assertEqual(requested, ["Accessibility", "Screen Recording"])
+        self.assertEqual([call[0] for call in calls], ["accessibility", "screen_recording"])
+
     def test_macos_preflight_reports_both_permissions_granted(self):
         with patch.object(platform_support.platform, "system", return_value="Darwin"), \
                 patch.dict(sys.modules, _preflight_modules(accessibility=True, screen_recording=True,

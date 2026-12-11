@@ -16,7 +16,7 @@ int main(int argc, const char *argv[]) {
 
         if (![[NSFileManager defaultManager] isExecutableFileAtPath:python] ||
             ![[NSFileManager defaultManager] fileExistsAtPath:entry]) {
-            NSLog(@"Thozha 3.0 needs its project .venv and main.py beside the app bundle.");
+            NSLog(@"Thozha 4.0 needs its project .venv and main.py beside the app bundle.");
             return 127;
         }
 
@@ -25,7 +25,7 @@ int main(int argc, const char *argv[]) {
                                   withIntermediateDirectories:YES
                                                    attributes:@{NSFilePosixPermissions:@0700}
                                                         error:nil];
-        NSString *logPath = [logDir stringByAppendingPathComponent:@"Thozha-3.0.log"];
+        NSString *logPath = [logDir stringByAppendingPathComponent:@"Thozha-4.0.log"];
         [[NSFileManager defaultManager] createFileAtPath:logPath
                                                 contents:nil
                                               attributes:@{NSFilePosixPermissions:@0600}];

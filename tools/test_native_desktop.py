@@ -70,6 +70,12 @@ class CalculatorTests(unittest.TestCase):
         self.assertEqual((inferred.left, inferred.right), ("27", "13"))
         self.assertIsNone(calc.parse_calculator_task("Calculate 27 * 13"))
 
+    def test_parser_accepts_gemini_app_suffix_without_swallowing_compound_tasks(self):
+        product = calc.parse_calculator_task("Calculate 27 * 13 in Calculator")
+        self.assertEqual((product.left, product.right, product.result), ("27", "13", "351"))
+        self.assertIsNone(calc.parse_calculator_task(
+            "Calculate 27 * 13 in Calculator and paste it"))
+
 
 class DesktopTests(unittest.TestCase):
     def test_stale_frame_does_not_dispatch_and_clears_overlay(self):
