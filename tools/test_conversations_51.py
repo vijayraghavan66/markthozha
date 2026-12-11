@@ -263,5 +263,45 @@ class IslandConversationTests(unittest.TestCase):
         self.assertEqual(new, [1])
 
 
+
+class InstructionConflictAndHistory(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        from core.workflows import WorkflowStore
+        self.clock = [1000.0]
+        self.wf = WorkflowStore(Path(self.tmp.name) / "workflows.json", clock=lambda: self.clock[0])
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _approve(self, trig, text):
+        row = self.wf.create_skill_draft(trig, trig, "instructional", [],
+                                         {"origin": "conversation", "source": "owner"},
+                                         instructions=text, instruction_kind="behavioral_guideline")
+        self.clock[0] += 10
+        return self.wf.review(row["id"], True)
+
+    def test_newer_instruction_listed_first_for_conflicts(self):
+        self._approve("long", "Give detailed long answers.")
+        self._approve("short", "Keep answers very short.")
+        rows = self.wf.reviewed_instructions()
+        self.assertEqual(rows[0]["instruction"], "Keep answers very short.")
+        self.assertIn("version", rows[0])
+
+    def test_edit_creates_version_history_and_reapproval(self):
+        row = self._approve("tone", "Be formal.")
+        self.wf.update_draft(row["id"], instructions="Be casual.")
+        current = self.wf.get(row["id"])
+        self.assertEqual(current["version"], 2)
+        # An edited instruction is not active until re-reviewed.
+        self.assertNotIn("Be casual.", [r["instruction"] for r in self.wf.reviewed_instructions()])
+        self.wf.review(row["id"], True)
+        self.assertIn("Be casual.", [r["instruction"] for r in self.wf.reviewed_instructions()])
+        with mock.patch("core.paths.memory_dir", lambda: Path(self.tmp.name)):
+            from memory import global_context as gc
+            hist = gc.instruction_history(row["id"])
+        self.assertEqual([h["instruction"] for h in hist][-2:], ["Be formal.", "Be casual."])
+
+
 if __name__ == "__main__":
     unittest.main()

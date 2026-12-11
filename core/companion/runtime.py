@@ -121,9 +121,12 @@ def start_companion_runtime(*, enabled: bool = False, data_root: str | Path | No
         projects_root,
         is_still_authorized=lambda device: authority.has_scope(device, "development"),
     )
+    from core.companion.conversations import CompanionConversationAdapter
+    conversation_adapter = (CompanionConversationAdapter(task_adapter=task_adapter)
+                            if data_root is None else None)
     server = start_companion_http_server(
         authority, task_adapter, enabled=True, host=host, port=port,
-        development_adapter=development_adapter)
+        development_adapter=development_adapter, conversation_adapter=conversation_adapter)
     if server is None:
         development_adapter.shutdown(wait=1.0)
         raise RuntimeError("the companion server did not start")

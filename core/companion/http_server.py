@@ -19,6 +19,8 @@ from urllib.parse import parse_qs, urlsplit
 from core.companion.pairing import PairingError
 from core.companion.development import CompanionDevelopmentError
 from core.tasks.companion import CompanionTaskError, CompanionTaskExpired, CompanionTaskPending
+from core.companion.conversations import (CompanionConversationError,
+                                          CompanionConversationNotFound)
 
 
 _MAX_BODY_BYTES = 8192
@@ -88,7 +90,7 @@ def _development_task(task: dict) -> dict:
     return projected
 
 
-def _handler(authority, task_adapter, development_adapter=None):
+def _handler(authority, task_adapter, development_adapter=None, conversation_adapter=None):
     class CompanionHandler(BaseHTTPRequestHandler):
         server_version = "ThozhaCompanion/1"
         sys_version = ""
@@ -155,6 +157,72 @@ def _handler(authority, task_adapter, development_adapter=None):
                 self._error(401, "paired device authentication is required")
             return principal
 
+        def _conversation_ready(self, principal) -> bool:
+            if conversation_adapter is None:
+                self._error(503, "conversation sync is unavailable")
+                return False
+            if "assistant" not in principal.scopes:
+                self._error(403, "this paired device has no assistant capability")
+                return False
+            return True
+
+        def _conversation_get(self, principal, parts, query_text):
+            if not self._conversation_ready(principal):
+                return None
+            try:
+                query = parse_qs(query_text, strict_parsing=True) if query_text else {}
+                if parts == ["v1", "jarvis", "context", "instructions"] and not query:
+                    return self._send(200, conversation_adapter.instructions())
+                if parts == ["v1", "jarvis", "conversations"]:
+                    if set(query) - {"archived"}:
+                        return self._error(400, "unsupported conversation query parameter")
+                    archived = (query.get("archived") or ["false"])[0] == "true"
+                    return self._send(200, conversation_adapter.list(archived=archived))
+                if len(parts) == 5 and parts[4] == "messages":
+                    if set(query) - {"after", "limit"}:
+                        return self._error(400, "unsupported message query parameter")
+                    after = (query.get("after") or [""])[0]
+                    if after and not _ID32.fullmatch(after):
+                        return self._error(400, "message cursor is invalid")
+                    try:
+                        limit = int((query.get("limit") or ["50"])[0])
+                    except ValueError:
+                        return self._error(400, "limit must be a number")
+                    return self._send(200, conversation_adapter.messages(parts[3], after=after, limit=limit))
+                return self._error(404, "route not found")
+            except CompanionConversationNotFound:
+                return self._error(404, "conversation not found")
+            except CompanionConversationError as exc:
+                return self._error(400, str(exc))
+
+        def _conversation_post(self, principal, parts, query_text):
+            if query_text:
+                return self._error(400, "unsupported query parameter")
+            if not self._conversation_ready(principal):
+                return None
+            data = self._json()
+            try:
+                if parts == ["v1", "jarvis", "conversations"]:
+                    if set(data) - {"title", "idempotency_key"} or "idempotency_key" not in data:
+                        return self._error(400, "conversation request fields are invalid")
+                    if not _string_fields(data, set(data)) or not _IDEMPOTENCY_KEY.fullmatch(data["idempotency_key"]):
+                        return self._error(400, "conversation request fields have invalid types")
+                    return self._send(201, conversation_adapter.create(
+                        principal.device_id, data["idempotency_key"], data.get("title", "")))
+                if len(parts) == 5 and parts[4] == "messages":
+                    if set(data) != {"text", "idempotency_key"} or not _string_fields(data, set(data)):
+                        return self._error(400, "message request fields are invalid")
+                    if not _IDEMPOTENCY_KEY.fullmatch(data["idempotency_key"]):
+                        return self._error(400, "idempotency key is invalid")
+                    result = conversation_adapter.send(
+                        principal.device_id, parts[3], data["idempotency_key"], data["text"])
+                    return self._send(202, result)
+                return self._error(404, "route not found")
+            except CompanionConversationNotFound:
+                return self._error(404, "conversation not found")
+            except CompanionConversationError as exc:
+                return self._error(400, str(exc))
+
         @staticmethod
         def _segments(path: str) -> list[str]:
             if "%" in path or "\\" in path:
@@ -193,6 +261,8 @@ def _handler(authority, task_adapter, development_adapter=None):
                         "uptime": f"{uptime // 3600:02d}:{(uptime % 3600) // 60:02d}:{uptime % 60:02d}",
                         "checked_at": checked,
                     })
+                if parts[:3] == ["v1", "jarvis", "conversations"] or parts[:3] == ["v1", "jarvis", "context"]:
+                    return self._conversation_get(principal, parts, target.query)
                 if parts == ["v1", "jarvis", "tasks"]:
                     query = parse_qs(target.query, strict_parsing=True) if target.query else {}
                     if set(query) - {"state", "limit"}:
@@ -282,6 +352,8 @@ def _handler(authority, task_adapter, development_adapter=None):
                 principal = self._require_principal()
                 if principal is None:
                     return
+                if parts[:3] == ["v1", "jarvis", "conversations"]:
+                    return self._conversation_post(principal, parts, target.query)
                 if parts == ["v1", "jarvis", "link", "tasks"]:
                     if target.query not in ("", "mode=async"):
                         return self._error(400, "unsupported task mode")
@@ -388,7 +460,7 @@ class RunningCompanionServer:
 
 
 def start_companion_http_server(authority, task_adapter, *, enabled: bool = False,
-                                development_adapter=None,
+                                development_adapter=None, conversation_adapter=None,
                                 host: str = "127.0.0.1", port: int = 8765,
                                 request_timeout: float = 5.0) -> RunningCompanionServer | None:
     """Start only after an explicit opt-in; never bind to a non-loopback host."""
@@ -406,7 +478,8 @@ def start_companion_http_server(authority, task_adapter, *, enabled: bool = Fals
             or not 0.1 <= float(request_timeout) <= 30.0):
         raise ValueError("companion request timeout must be 0.1 to 30 seconds")
     server = HTTPServer(("127.0.0.1", int(port)),
-                        _handler(authority, task_adapter, development_adapter))
+                        _handler(authority, task_adapter, development_adapter,
+                                 conversation_adapter))
     server.request_timeout = float(request_timeout)
     server.timeout = 1.0
     return RunningCompanionServer(server)

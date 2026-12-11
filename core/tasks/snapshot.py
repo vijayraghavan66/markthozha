@@ -56,6 +56,7 @@ def island_snapshot(engine, detail_id: str = "", now: float | None = None) -> li
             "stage": _clip(last.get("text"), 90),
             "started": float(t.get("started") or 0),
             "finished": finished,
+            "conversation_id": str(t.get("conversation_id") or ""),
             "depends_on": list(t.get("depends_on") or [])[:3],
             "children": [str(c) for c in (t.get("children") or [])][:8],
             "events": [{"t": float(e.get("t") or 0), "kind": str(e.get("kind") or ""),

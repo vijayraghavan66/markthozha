@@ -1214,6 +1214,9 @@ class ThozhaIsland(QWidget):
         title = self._role_name(row) if child else row["title"]
         stage = row["stage"] if child else (
             f"{len(self._children(row['id']))} agents" if self._children(row["id"]) else row["stage"])
+        owner = self._owner_label(row) if not child else ""
+        if owner:
+            stage = f"{owner} · {stage}" if stage else owner
         p.setFont(_font(12.5, QFont.Weight.Medium))
         p.setPen(TEXT)
         fm = QFontMetrics(p.font())
@@ -1242,6 +1245,16 @@ class ThozhaIsland(QWidget):
         if self._view == "convos":
             self._remeasure()
         self.update()
+
+    def _owner_label(self, row: dict) -> str:
+        """Chat that owns a task, shown only when it isn't the active chat."""
+        cid = str(row.get("conversation_id") or "")
+        if not cid:
+            return ""
+        for c in getattr(self, "_convos", []) or []:
+            if c.get("id") == cid:
+                return "" if c.get("active") else f"↳ {c.get('title') or 'Other chat'}"
+        return "↳ Other chat"
 
     def clear_conversation_view(self):
         self._you = self._reply = self._line = ""

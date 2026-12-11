@@ -265,7 +265,12 @@ class WorkflowStore:
         char_limit = max(0, min(int(max_chars), 6000))
         out, used = [], 0
         with self._lock:
-            for row in self._load()["workflows"]:
+            # Most recently reviewed first: when two owner instructions
+            # conflict, the newer decision wins (and survives the size cap).
+            rows = sorted(self._load()["workflows"], key=lambda r: -float(
+                ((r.get("approval_manifest") or {}).get("reviewed_at") or 0)
+                if isinstance(r.get("approval_manifest"), dict) else 0))
+            for row in rows:
                 provenance = row.get("provenance")
                 provenance = provenance if isinstance(provenance, dict) else {}
                 manifest = row.get("approval_manifest")
@@ -287,7 +292,8 @@ class WorkflowStore:
                 cost = len(instruction) + len(str(row.get("name") or ""))
                 if len(out) >= limit or used + cost > char_limit:
                     break
-                out.append({"name": row["name"], "kind": kind, "instruction": instruction})
+                out.append({"name": row["name"], "kind": kind, "instruction": instruction,
+                            "id": row.get("id", ""), "version": int(row.get("version", 1))})
                 used += cost
         return out
 

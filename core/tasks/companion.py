@@ -200,24 +200,32 @@ class CompanionTaskAdapter:
             "report_available": bool(task.get("report")),
             "events": events,
             "latest_event_seq": last_sequence,
+            "conversation_id": str(task.get("conversation_id") or ""),
         }
         if idempotent_replay is not None:
             projected["idempotent_replay"] = bool(idempotent_replay)
         return projected
 
     def submit(self, device_id: str, idempotency_key: str, objective: str,
-               agent: str = "general") -> dict:
+               agent: str = "general", conversation_id: str = "") -> dict:
         # Keep one-process retries serialized through both reservation and task
         # creation. The SQLite reservation also protects against another app
         # process starting the same key while this process is working.
         with self._lock:
-            return self._submit_locked(device_id, idempotency_key, objective, agent)
+            return self._submit_locked(device_id, idempotency_key, objective, agent,
+                                       conversation_id)
 
     def _submit_locked(self, device_id: str, idempotency_key: str, objective: str,
-                       agent: str = "general") -> dict:
+                       agent: str = "general", conversation_id: str = "") -> dict:
         device, key, text, profile = self._validate(
             device_id, idempotency_key, objective, agent)
-        canonical_request = f"{profile}\n{text}".encode("utf-8")
+        conversation_id = str(conversation_id or "")
+        if conversation_id and not re.fullmatch(r"[0-9a-f]{32}", conversation_id):
+            raise CompanionTaskError("conversation identity is invalid")
+        # Pre-5.2 requests hash exactly as before; a conversation joins the hash
+        # so one key cannot be replayed into a different chat.
+        canonical_request = (f"{profile}\n{text}" + (f"\nconversation:{conversation_id}"
+                                                     if conversation_id else "")).encode("utf-8")
         request_hash = hashlib.sha256(canonical_request).hexdigest()
         now = time.time()
 
@@ -280,7 +288,8 @@ class CompanionTaskAdapter:
                 deliver="panel",
                 origin="companion",
                 title=text,
-                extra={"companion_request": metadata},
+                extra={"companion_request": metadata,
+                       **({"conversation_id": conversation_id} if conversation_id else {})},
             )
         except Exception:
             with self._connection() as db:
