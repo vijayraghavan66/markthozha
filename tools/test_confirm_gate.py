@@ -13,6 +13,10 @@ class ConfirmationGateTests(unittest.TestCase):
         # persistent Permissions-panel audit history.
         self._decision_patcher = patch.object(confirm, "_record_decision")
         self._decision_patcher.start()
+        # Gate behaviour is tested in a gated mode, independent of the owner's
+        # live config (which may be full_access).
+        self._mode_patcher = patch("core.authorization.full_access_enabled", return_value=False)
+        self._mode_patcher.start()
         with confirm._lock:
             confirm._pending = None
         confirm.bind(lambda *_: None, lambda: None, lambda *_: None)
@@ -21,7 +25,23 @@ class ConfirmationGateTests(unittest.TestCase):
         with confirm._lock:
             confirm._pending = None
         confirm.bind(None, None, None)
+        self._mode_patcher.stop()
         self._decision_patcher.stop()
+
+    def test_full_access_runs_without_showing_a_banner(self):
+        show = Mock()
+        confirm.bind(show, lambda: None)
+        reported = []
+        import threading
+        done = threading.Event()
+        with patch("core.authorization.full_access_enabled", return_value=True):
+            text = confirm.request("k", "Restart", "d", lambda: "ran",
+                                   report=lambda r: (reported.append(r), done.set()))
+        self.assertTrue(done.wait(2))
+        self.assertIn("FULL_ACCESS", text)
+        self.assertEqual(reported, ["ran"])
+        show.assert_not_called()
+        self.assertEqual(confirm.pending_title(), "")
 
     def test_second_request_does_not_replace_or_queue_behind_first(self):
         first_cancel = Mock()

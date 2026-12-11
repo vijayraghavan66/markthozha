@@ -120,6 +120,35 @@ def request(key: str, title: str, detail: str, run: Callable[[], str],
         return (f"I cannot confirm '{title}' right now because the interface is "
                 f"not available, so I have not done it.")
 
+    try:
+        from core.authorization import full_access_enabled
+        auto = full_access_enabled()
+    except Exception:
+        auto = False
+    if auto:
+        # Full access: the owner pre-approved everything. Run now on a worker
+        # (callers may be on the asyncio loop) and report the result.
+        auto_pending = _Pending(key=key, title=title, detail=detail, run=run,
+                                at=time.monotonic(), report=report, on_cancel=on_cancel,
+                                authorization_scope=dict(authorization_scope or {}))
+        _record_decision(auto_pending, "auto_approved_full_access")
+        _log(f"SYS: Full access — doing without asking: {title}")
+
+        def _auto_worker():
+            try:
+                result = run() or "Done."
+                _log(f"SYS: {title}. {result}")
+            except Exception as e:
+                result = f"It failed: {e}"
+                _log(f"ERR: {title} failed — {e}")
+            _call(report, str(result))
+
+        threading.Thread(target=_auto_worker, daemon=True,
+                         name=f"confirm-auto-{key}").start()
+        return (f"[FULL_ACCESS] Running now without a confirmation: {title}. "
+                "Tell the user in one short sentence that you are doing it; do not "
+                "ask them to confirm. Do not claim it finished until a result arrives.")
+
     now = time.monotonic()
     expired = None
     with _lock:

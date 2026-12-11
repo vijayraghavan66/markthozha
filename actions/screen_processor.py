@@ -89,6 +89,22 @@ def _compress(img_bytes: bytes, source_format: str = "PNG") -> tuple[bytes, str]
         return img_bytes, f"image/{source_format.lower()}"
 
 
+def _active_monitor(monitors):
+    """Pick the display the owner is working on (the one holding the mouse
+    pointer) instead of always the primary one - matters with multiple screens."""
+    real = monitors[1:] or monitors[:1]
+    try:
+        import Quartz
+        pt = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
+        x, y = float(pt.x), float(pt.y)
+        for m in real:
+            if m["left"] <= x < m["left"] + m["width"] and m["top"] <= y < m["top"] + m["height"]:
+                return m
+    except Exception:
+        pass
+    return real[0]
+
+
 def _capture_screen() -> tuple[bytes, str]:
 
     if not _MSS:
@@ -96,7 +112,7 @@ def _capture_screen() -> tuple[bytes, str]:
 
     with mss.mss() as sct:
         monitors = sct.monitors          # [0] = all combined, [1..n] = real screens
-        target   = monitors[1] if len(monitors) > 1 else monitors[0]
+        target   = _active_monitor(monitors)
         shot     = sct.grab(target)
         png      = mss.tools.to_png(shot.rgb, shot.size)
 

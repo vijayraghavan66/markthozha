@@ -19,6 +19,21 @@ class AuthorizationPolicyTests(unittest.TestCase):
         return patch("memory.config_manager.load_api_keys",
                      return_value={"authorization_policy": policy})
 
+    def test_full_access_allows_everything_and_announces_sharing(self):
+        notices = []
+        authorization.bind_share_notice(notices.append)
+        try:
+            with self._config("full_access"), patch("memory.config_manager.update_config"):
+                self.assertTrue(authorization.is_allowed(
+                    "external_communication", {"app": "WhatsApp"}, sensitive=True))
+                self.assertTrue(authorization.is_allowed("native_accessibility", {"app": "Chrome"}))
+                cam = {"provider": "gemini_live", "purpose": "screen_process", "app": "camera"}
+                self.assertTrue(authorization.has_session_grant("screen_share", cam))
+                authorization.record_decision("screen_share", cam, "session_grant_used")
+            self.assertEqual(notices, ["Shared a camera frame with Gemini"])
+        finally:
+            authorization.bind_share_notice(None)
+
     def test_trusted_mode_allows_safe_actions_but_scopes_native_control(self):
         with self._config():
             self.assertTrue(authorization.is_allowed("application_launch", {"app": "Calculator"}))

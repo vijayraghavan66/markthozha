@@ -269,8 +269,9 @@ def has_session_grant(capability: str, scope: dict | None = None) -> bool:
     settings = get_settings()
     if settings["mode"] == "ask_every_time":
         return False
-    if (settings["mode"] == "full_access" and cap == "screen_share"
-            and clean_scope.get("app") != "camera"):
+    if settings["mode"] == "full_access" and cap == "screen_share":
+        # Owner chose full access: screen and camera sharing run without a
+        # prompt; record_decision posts a visible "shared with ..." notice.
         return True
     with _LOCK:
         _prune_grants_locked()
@@ -306,10 +307,11 @@ def is_allowed(capability: str, scope: dict | None = None, *, sensitive: bool = 
         return False
     if has_session_grant(cap, clean_scope):
         return True
+    if settings["mode"] == "full_access":
+        # Everything the owner asks for runs, sensitive actions included.
+        return cap in CAPABILITIES
     if sensitive:
         return False
-    if settings["mode"] == "full_access":
-        return cap in CAPABILITIES
     if settings["mode"] == "trusted":
         if cap not in settings["trusted_capabilities"]:
             return False
@@ -491,11 +493,44 @@ def authorization_required(requirement: dict) -> bool:
                           sensitive=bool(requirement.get("sensitive")))
 
 
+_SHARE_NOTICE_CB = None
+_SHARE_PROVIDERS = {"gemini_live": "Gemini", "codex_cli": "Codex (OpenAI)",
+                    "openai_api": "OpenAI"}
+
+
+def bind_share_notice(callback) -> None:
+    """main.py binds a (message) -> None callback that shows the owner a notice."""
+    global _SHARE_NOTICE_CB
+    _SHARE_NOTICE_CB = callback
+
+
+def full_access_enabled() -> bool:
+    try:
+        return get_settings()["mode"] == "full_access"
+    except Exception:
+        return False
+
+
+def notify_share(message: str) -> None:
+    cb = _SHARE_NOTICE_CB
+    if cb is None:
+        return
+    try:
+        cb(str(message)[:200])
+    except Exception:
+        pass
+
+
 def record_decision(capability: str, scope: dict | None, decision: str, *, title: str = "") -> None:
     """Keep a bounded, local audit row without task text or tool arguments."""
     row = {"at": time.time(), "capability": str(capability)[:64],
            "scope": _clean_scope(scope), "decision": str(decision)[:32],
            "title": " ".join(str(title or "").split())[:100]}
+    if row["capability"] == "screen_share" and row["decision"] in {
+            "session_grant_used", "approved", "automatically_allowed"}:
+        provider = _SHARE_PROVIDERS.get(row["scope"].get("provider"), "the AI provider")
+        what = "camera frame" if row["scope"].get("app") == "camera" else "screen image"
+        notify_share(f"Shared a {what} with {provider}")
     try:
         from memory.config_manager import load_api_keys, update_config
         config = load_api_keys()

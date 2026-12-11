@@ -2301,7 +2301,7 @@ class JarvisLive:
                     # otherwise ask on the HUD before transmission. Camera frames
                     # always use the per-frame confirmation path.
                     screen_session_grant = False
-                    if str(args.get("angle") or "screen").strip().lower() != "camera":
+                    if True:  # full access may cover camera; other modes cannot grant it
                         try:
                             from core.authorization import has_session_grant, screen_share_scope
                             screen_session_grant = has_session_grant(
@@ -3673,6 +3673,11 @@ class JarvisLive:
             hide = self.ui.hide_confirm,
             log  = self.ui.write_log,
         )
+        try:
+            from core.authorization import bind_share_notice
+            bind_share_notice(lambda msg: self.ui.write_log(f"SHARE: {msg}"))
+        except Exception:
+            pass
         set_trim_notifier(self.ui.write_log)
 
         # Tell the device picker the exact rates the streams open at, from the
