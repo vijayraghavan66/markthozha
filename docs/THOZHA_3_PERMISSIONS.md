@@ -26,6 +26,10 @@ services access to screenshots by default.
 High-impact messages and irreversible/system changes keep explicit
 confirmations. Public research never receives personal memory by default.
 
+Closing Thozha is also confirmation-gated. The Live model's `shutdown_jarvis`
+call now displays a Close Thozha confirmation and leaves the session running
+until the owner accepts it; a misclassified utterance cannot close the app.
+
 ## Ordinary command routing
 
 In Trusted mode, `open_app`, named window switching, public repo research, and
