@@ -33,7 +33,7 @@ def _plain_product(goal: str) -> Product | None:
     # Keep a full-string match: a longer task such as “calculate and paste it”
     # must not be collapsed into an arithmetic request.
     pattern = re.compile(
-        r"(?:calculate\s+|compute\s+|what is\s+)?"
+        r"(?:(?:calculate|compute|do|solve)\s+|what is\s+)?"
         + _PRODUCT_EXPRESSION + r"$",
         re.ASCII | re.IGNORECASE,
     )

@@ -77,7 +77,7 @@ type into a safe focused text field. Use open_app and window_control for app
 launch/switching, and computer_control action='type' for a safe focused text
 field (native AXSelectedText on macOS when available). Set target_app when that
 field belongs to a named app; Mark opens it and types through its own AX field.
-For Calculator math,
+For Calculator math, including commands like “open Calculator and do 45*13”,
 call computer_control action='computer_use' with target_app='Calculator'; the
 bounded exact product route uses local AX and sends no screenshot. For a software project, call dev_agent; for
 work that needs research, implementation and an independent check, start the

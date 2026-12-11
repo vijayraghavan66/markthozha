@@ -76,6 +76,10 @@ class CalculatorTests(unittest.TestCase):
         self.assertIsNone(calc.parse_calculator_task(
             "Calculate 27 * 13 in Calculator and paste it"))
 
+    def test_parser_accepts_open_calculator_and_do_multiplication(self):
+        product = calc.parse_calculator_task("Open Calculator and do 45*13")
+        self.assertEqual((product.left, product.right, product.result), ("45", "13", "585"))
+
 
 class DesktopTests(unittest.TestCase):
     def test_stale_frame_does_not_dispatch_and_clears_overlay(self):

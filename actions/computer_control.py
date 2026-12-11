@@ -1164,9 +1164,11 @@ TOOL = {
         "planner just to launch, switch, or type into a known focused field. "
         "Screenshot-coordinate mouse actions fail closed unless Physical Pointer Fallback is "
         "enabled in Controls. "
-        "Use computer_use for an exact Calculator product or when the task genuinely needs "
-        "visual perception/multi-step planning. Exact Calculator products are local and do "
-        "not share a screenshot; other visual plans request approval before sending one to Codex. "
+        "For an exact Calculator multiplication (including 'do 45*13'), call computer_use "
+        "with target_app='Calculator'. Mark executes bounded products locally through AX; "
+        "they do not need screenshot sharing. Use computer_use for other tasks only when "
+        "they genuinely need visual perception/multi-step planning. Other visual plans do "
+        "request approval before sending a screenshot to Codex. "
         "For an explicitly requested Codex CLI screenshot-driven visual session, call "
             "action='computer_use' with the complete task in 'text'. It uses the "
         "existing signed-in Codex CLI (no API key); screenshots are sent to the Codex "
@@ -1192,7 +1194,7 @@ TOOL = {
     # Used in place of `description` only when a small model is on a tool
     # budget - Gemini still gets the full text. See providers/schema.py.
     "brief": (
-        "Controls the computer. Use open_app to launch, window_control to switch, and action='type' with target_app for a safe focused field in a named app. For arithmetic, call action='computer_use' with target_app='Calculator'; exact products use local AX without screenshot consent. Other computer_use tasks require visual perception/planning and request screenshot-sharing approval. The ghost cursor reports real dispatched actions without moving the physical pointer."
+        "Controls the computer. Use open_app to launch, window_control to switch, and action='type' with target_app for a safe focused field in a named app. For arithmetic, call action='computer_use' with target_app='Calculator'; exact products (including 'do 45*13') use local AX without screenshot consent. Other computer_use tasks require visual perception/planning and request screenshot-sharing approval. The ghost cursor reports real dispatched actions without moving the physical pointer."
     ),
     "parameters": {
         "type": "OBJECT",
