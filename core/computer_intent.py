@@ -43,3 +43,11 @@ def explicit_text_target(task: str) -> str | None:
     if not name or _COMPOUND.search(name):
         return None
     return name
+
+
+def is_local_brightness_lookup(task: str) -> bool:
+    """Recognize a settings-location question that needs no image sharing."""
+    text = " ".join(str(task or "").casefold().split())
+    if "brightness" not in text or "system settings" not in text:
+        return False
+    return any(word in text for word in ("locate", "find", "where", "show", "open"))

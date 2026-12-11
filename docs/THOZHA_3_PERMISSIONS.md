@@ -73,6 +73,12 @@ Accessibility available, microphone available and screen capture available.
 The app's Python child remains `org.python.python`; the native launcher is
 `com.vijay.thozha3` and both are verified separately at runtime.
 
+An enabled macOS Screen Recording grant allows local capture, but it is not a
+blanket approval to upload screenshots to Gemini or Codex. Known settings
+lookups such as “locate brightness in System Settings” now use the local AX
+tree and open Displays directly, so they do not need an external screenshot or
+share prompt. Actual visual questions still ask before sending screen content.
+
 Codex CLI still runs under its existing signed-in identity and host-built
 workspace-only/network-disabled configuration. Authorization modes do not
 change that sandbox or enable shell/browser tools inside screenshot planning.

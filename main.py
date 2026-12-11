@@ -66,6 +66,7 @@ from memory.conversation_history import append_turn as _append_history_turn
 # (screen_process, close_camera, save_memory, manage_monitor, shutdown_jarvis,
 # system_status).
 from core import inputlock, outcome
+from core.computer_intent import is_local_brightness_lookup
 from core.live_session import (
     ToolCallDeduper, contains_assistant_output, goaway_wait_seconds,
 )
@@ -2287,6 +2288,15 @@ class JarvisLive:
                 else:
                     result = await loop.run_in_executor(None, undo_stack.undo_last)
 
+            elif (name == "screen_process"
+                  and str(args.get("angle") or "screen").strip().lower() != "camera"
+                  and is_local_brightness_lookup(args.get("text", ""))):
+                # System Settings already exposes its panel and brightness
+                # slider through local AX. Resolve this known lookup there;
+                # a screenshot upload to Gemini is unnecessary.
+                result = await loop.run_in_executor(
+                    None, self._locate_brightness_setting_locally)
+
             elif name == "screen_process":
                 import time as _t_mod
                 _now = _t_mod.monotonic()
@@ -3658,6 +3668,39 @@ class JarvisLive:
                     "check the activity log.")
         self.ui.write_log(f"ERR: Workflow stopped after a failed step — {row['name']}.")
         return f"{row['name']} stopped after a step failed. Check the activity log."
+
+    def _locate_brightness_setting_locally(self) -> str:
+        """Find the Displays brightness control locally through Accessibility."""
+        from core import local_settings, outcome, screenact, screenview
+        from core.native_desktop import owner_lease
+        from actions.computer_control import _wait_for_explicit_target_foreground
+
+        app_name = "System Settings"
+        opened = self._run_tool_for_plugin("open_app", {"app_name": app_name})
+        if outcome.is_problem(opened):
+            return opened
+        pid = _wait_for_explicit_target_foreground(app_name, timeout=3.0)
+        if not pid:
+            return outcome.failed("locate_setting",
+                                  "System Settings did not expose an Accessibility window",
+                                  app=app_name)
+        observer = getattr(self.ui, "show_pointer_event", None)
+        try:
+            with owner_lease(timeout=8.0) as check:
+                return local_settings.locate_brightness(
+                    pid=pid,
+                    observe=lambda: screenview.look_application(
+                        pid, app_name, budget_s=0.8, allow_ocr=False),
+                    click=lambda element: screenact.accessibility_click(
+                        element, pid=pid, observer=observer, allow_background=True),
+                    check=check,
+                    pause=time.sleep,
+                    timeout=4.0,
+                )
+        except Exception as exc:
+            return outcome.failed("locate_setting",
+                                  f"Local Accessibility lookup stopped ({type(exc).__name__})",
+                                  app=app_name)
 
     async def run(self):
         self._loop = asyncio.get_event_loop()
