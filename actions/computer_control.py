@@ -1166,9 +1166,11 @@ TOOL = {
         "enabled in Controls. "
         "For an exact Calculator multiplication (including 'do 45*13'), call computer_use "
         "with target_app='Calculator'. Mark executes bounded products locally through AX; "
-        "they do not need screenshot sharing. Use computer_use for other tasks only when "
-        "they genuinely need visual perception/multi-step planning. Other visual plans do "
-        "request approval before sending a screenshot to Codex. "
+        "they do not need screenshot sharing. To find, point to, explain, open or operate "
+        "controls in any app, use the desktop_agent tool instead: it works from the "
+        "Accessibility tree without screenshots. Use computer_use only as the visual "
+        "fallback when desktop_agent reports Accessibility was insufficient; it requests "
+        "approval before sending a screenshot to Codex. "
         "For an explicitly requested Codex CLI screenshot-driven visual session, call "
             "action='computer_use' with the complete task in 'text'. It uses the "
         "existing signed-in Codex CLI (no API key); screenshots are sent to the Codex "
@@ -1194,7 +1196,7 @@ TOOL = {
     # Used in place of `description` only when a small model is on a tool
     # budget - Gemini still gets the full text. See providers/schema.py.
     "brief": (
-        "Controls the computer. Use open_app to launch, window_control to switch, and action='type' with target_app for a safe focused field in a named app. For arithmetic, call action='computer_use' with target_app='Calculator'; exact products (including 'do 45*13') use local AX without screenshot consent. Other computer_use tasks require visual perception/planning and request screenshot-sharing approval. The ghost cursor reports real dispatched actions without moving the physical pointer."
+        "Controls the computer. Use open_app to launch, window_control to switch, and action='type' with target_app for a safe focused field in a named app. For arithmetic, call action='computer_use' with target_app='Calculator'; exact products (including 'do 45*13') use local AX without screenshot consent. To find, point to, explain or operate controls in any app use desktop_agent (Accessibility, no screenshot); computer_use is the consented visual fallback. Native AXPress and the ghost cursor work without moving the physical mouse."
     ),
     "parameters": {
         "type": "OBJECT",

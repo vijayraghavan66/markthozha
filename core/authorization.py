@@ -29,12 +29,14 @@ CAPABILITIES = {
     "undo": "Undo a recent reversible assistant action",
     "reversible_settings": "Change reversible settings such as volume, brightness, or appearance",
     "external_communication": "Send a message or communication",
+    "semantic_navigation": "Find, point to and explain controls in any app (no setting changes)",
 }
 TRUSTED_DEFAULT_CAPABILITIES = frozenset({
     "application_launch", "window_switch", "calculator_ax",
     "native_accessibility", "app_scroll", "public_web_research",
     "public_repo_research", "background_subagents", "workspace_edit",
     "build_verify", "memory_write", "monitor_management", "undo", "reversible_settings",
+    "semantic_navigation",
 })
 APP_SCOPED = frozenset({"window_switch", "calculator_ax", "native_accessibility", "app_scroll"})
 WORKSPACE_SCOPED = frozenset({"workspace_edit", "build_verify"})
@@ -453,6 +455,18 @@ def action_requirement(name: str, parameters: dict | None = None) -> dict | None
             return {"capability": "native_accessibility", "scope": ({"app": app} if app else {}),
                     "sensitive": False, "title": "Control application",
                     "detail": f"Run the requested native action in {app or 'the foreground app'}."}
+    if tool == "desktop_agent":
+        intent = str(p.get("intent") or "do").lower()
+        app = p.get("app") or frontmost_app_name()
+        if intent in {"find", "point", "highlight", "explain"}:
+            # Local observation plus non-consequential navigation only; the
+            # agent's validator refuses value changes and consequential labels.
+            return {"capability": "semantic_navigation", "scope": {}, "sensitive": False,
+                    "title": "Show a control",
+                    "detail": f"Navigate {app or 'the current app'} and point to the requested control without changing it."}
+        return {"capability": "native_accessibility", "scope": ({"app": app} if app else {}),
+                "sensitive": False, "title": "Operate application",
+                "detail": f"Use Accessibility controls in {app or 'the current app'} for the requested task."}
     if tool == "send_message":
         recipient = str(p.get("receiver") or "the selected recipient")[:120]
         platform_name = str(p.get("platform") or "messaging app")[:80]

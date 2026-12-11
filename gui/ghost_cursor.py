@@ -28,11 +28,19 @@ from PyQt6.QtWidgets import QWidget
 
 _ALLOWED_PHASES = {"move", "hover", "drag_move", "down", "up", "click",
                    "right_click", "double_click", "scroll", "type"}
+# Guidance phases are OBSERVATIONS of a verified Accessibility target, not
+# input. They require ``observed=True`` (never ``delivered``) and are drawn as
+# a pointer plus target outline with no click ripple, so pointing can never
+# be mistaken for a click.
+_GUIDANCE_PHASES = {"point", "highlight", "explain"}
 _ACTION_NAMES = {"move": "Move", "hover": "Point", "click": "Click",
                  "right_click": "Right-click", "double_click": "Double-click",
                  "scroll": "Scroll", "type": "Type", "drag_move": "Drag",
-                 "down": "Press", "up": "Release"}
-_CURSOR_HOLD_SECONDS = 2.5
+                 "down": "Press", "up": "Release",
+                 "point": "Here", "highlight": "Look here", "explain": "This is"}
+_CURSOR_HOLD_SECONDS = 3.5
+_GUIDANCE_HOLD_SECONDS = 7.0
+_MOVE_SECONDS = 0.55
 _PLATFORM = {"Windows": "windows", "Darwin": "mac", "Linux": "linux"}.get(
     platform.system(), "unsupported")
 
@@ -56,6 +64,8 @@ class PointerEvent:
     button: str = ""
     from_x: Optional[int] = None
     from_y: Optional[int] = None
+    rect: Optional[tuple[int, int, int, int]] = None
+    guidance: bool = False
 
 
 def map_mouse_to_qt_local(
@@ -186,7 +196,10 @@ class GhostCursorOverlay(QWidget):
         self._from = QPointF()
         self._to = QPointF()
         self._move_started = 0.0
-        self._move_duration = 0.14
+        self._move_duration = _MOVE_SECONDS
+        self._hold = _CURSOR_HOLD_SECONDS
+        self._target_rect: Optional[QRectF] = None
+        self._guidance = False
         self._last_event = 0.0
         self._label = ""
         self._button = ""
@@ -206,6 +219,9 @@ class GhostCursorOverlay(QWidget):
         """Queue an already-dispatched pointer event from any worker thread."""
         if isinstance(event, Mapping) and event.get("phase") == "clear":
             self._incoming.emit(None)
+            return
+        if isinstance(event, Mapping) and event.get("phase") in _GUIDANCE_PHASES:
+            self.observe_guidance(event)
             return
         try:
             if isinstance(event, PointerEvent):
@@ -231,6 +247,30 @@ class GhostCursorOverlay(QWidget):
         record = PointerEvent(record.phase, record.x, record.y, True,
                               record.label[:48], record.origin[:20], record.button[:12],
                               record.from_x, record.from_y)
+        self._incoming.emit(record)
+
+    def observe_guidance(self, event: Mapping) -> None:
+        """Queue a pointing/highlight event for a verified, NOT activated target."""
+        try:
+            phase = str(event.get("phase") or "")
+            if phase not in _GUIDANCE_PHASES or event.get("observed") is not True:
+                return
+            if event.get("delivered"):
+                return  # guidance never claims dispatched input
+            rect = event.get("rect")
+            rect_t = None
+            if isinstance(rect, (list, tuple)) and len(rect) == 4:
+                rect_t = tuple(int(v) for v in rect)
+                if rect_t[2] <= 0 or rect_t[3] <= 0 or rect_t[2] > 4000 or rect_t[3] > 4000:
+                    rect_t = None
+            record = PointerEvent(
+                phase=phase, x=int(event["x"]), y=int(event["y"]), delivered=False,
+                label=str(event.get("label") or "")[:48], origin="guidance",
+                from_x=(int(event["from_x"]) if event.get("from_x") is not None else None),
+                from_y=(int(event["from_y"]) if event.get("from_y") is not None else None),
+                rect=rect_t, guidance=True)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return
         self._incoming.emit(record)
 
     def _display_mapping(self, x: int, y: int):
@@ -311,7 +351,19 @@ class GhostCursorOverlay(QWidget):
             from ctypes import c_void_p
             view = objc.objc_object(c_void_p=c_void_p(int(self.winId())))
             window = view.window()
-            if window is None or not window.ignoresMouseEvents():
+            if window is None:
+                return
+            # Float above normal app windows (System Settings, TextEdit...) on
+            # every Space, stay click-through, and never become key/main.
+            window.setIgnoresMouseEvents_(True)
+            try:
+                window.setLevel_(25)  # NSStatusWindowLevel
+                # canJoinAllSpaces | stationary | ignoresCycle | fullScreenAuxiliary
+                window.setCollectionBehavior_((1 << 0) | (1 << 4) | (1 << 6) | (1 << 8))
+                window.setHidesOnDeactivate_(False)
+            except Exception:
+                pass
+            if not window.ignoresMouseEvents():
                 return
             window_id = int(window.windowNumber())
             if window_id > 0:
@@ -326,6 +378,8 @@ class GhostCursorOverlay(QWidget):
         self._screen = None
         self._trail.clear()
         self._ripple_started = 0.0
+        self._target_rect = None
+        self._guidance = False
         self.hide()
         if self._passive_window_id is not None:
             from core import screenview
@@ -401,10 +455,18 @@ class GhostCursorOverlay(QWidget):
             self._position = QPointF(*local)
             self._trail.clear()
         self._to = QPointF(*local)
+        self._guidance = bool(event.guidance)
+        self._hold = _GUIDANCE_HOLD_SECONDS if event.guidance else _CURSOR_HOLD_SECONDS
+        self._target_rect = None
+        if event.rect is not None:
+            rx, ry, rw, rh = event.rect
+            # The rect is in the same desktop space as (x, y); translate by the
+            # already-validated point offset.
+            self._target_rect = QRectF(local[0] - (event.x - rx), local[1] - (event.y - ry), rw, rh)
         self._screen = screen
         self._move_started = now
         self._last_event = now
-        action = _ACTION_NAMES[event.phase]
+        action = _ACTION_NAMES.get(event.phase, "Point")
         # Never show typed contents or an editable control's value.
         target = "" if event.phase == "type" else " ".join(event.label.split())
         self._label = f"{action} · {target}" if target else action
@@ -430,7 +492,7 @@ class GhostCursorOverlay(QWidget):
             self._from.y() + (self._to.y() - self._from.y()) * eased,
         )
         self._trail = [(x, y, t) for x, y, t in self._trail if now - t < 0.45]
-        if now - self._last_event > _CURSOR_HOLD_SECONDS:
+        if now - self._last_event > self._hold:
             self._clear()
         else:
             self.update()
@@ -450,6 +512,16 @@ class GhostCursorOverlay(QWidget):
             p.drawLine(QPointF(x, y), self._position)
 
         point = self._position
+        if self._target_rect is not None:
+            arrived = (now - self._move_started) >= self._move_duration * 0.8
+            pulse = 0.5 + 0.5 * math.sin((now - self._move_started) * 5.0)
+            glow = QColor(255, 196, 64)
+            glow.setAlphaF((0.55 + 0.35 * pulse) if arrived else 0.25)
+            p.setPen(QPen(glow, 3.0))
+            fill = QColor(255, 196, 64)
+            fill.setAlphaF(0.10 + 0.08 * pulse if arrived else 0.04)
+            p.setBrush(fill)
+            p.drawRoundedRect(self._target_rect.adjusted(-5, -4, 5, 4), 7, 7)
         if now - self._ripple_started < 0.65:
             age = (now - self._ripple_started) / 0.65
             ripple = QColor(170, 190, 255)
