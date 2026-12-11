@@ -18,7 +18,8 @@ from datetime import datetime
 from PyQt6.QtCore import Qt, QTimer, QRectF, QPointF, pyqtSignal, QSize
 from PyQt6.QtGui import QColor, QPainter, QPen, QFont, QTextOption, QKeyEvent
 from PyQt6.QtWidgets import (
-    QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
+    QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QPlainTextEdit, QPushButton,
     QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
@@ -70,6 +71,10 @@ def _css(P: D.Palette) -> str:
     QLineEdit#search {{ background:{P.field}; border:1px solid {P.hair}; border-radius:8px;
         padding:0 10px; min-height:30px; color:{P.text}; font-size:13px; }}
     QLineEdit#search:focus {{ border-color:{P.accent}; }}
+    QWidget#rail {{ border-right:1px solid {P.hair}; }}
+    QListWidget#convlist {{ background:transparent; border:none; outline:none; }}
+    QListWidget#convlist::item {{ padding:7px 8px; border-radius:7px; color:{P.text}; }}
+    QListWidget#convlist::item:selected {{ background:{P.field}; }}
     """
 
 
@@ -338,12 +343,105 @@ def QFontMetricsHeight(edit: QPlainTextEdit) -> float:
     return QFontMetricsF(edit.font()).lineSpacing()
 
 
+class ConversationRail(QWidget):
+    """Conversation list: search, new, switch, rename, archive, delete, restore."""
+
+    def __init__(self, ws: "Workspace"):
+        super().__init__()
+        self.ws = ws
+        self.setObjectName("rail")
+        self.setFixedWidth(232)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 20, 8, 12)
+        lay.setSpacing(8)
+        top = QHBoxLayout()
+        top.addWidget(_label("Chats", "section"))
+        top.addStretch(1)
+        self.new_btn = _button("New", "btn", lambda: ws.new_conversation(), "Start a new chat")
+        top.addWidget(self.new_btn)
+        lay.addLayout(top)
+        self.search = QLineEdit()
+        self.search.setObjectName("search")
+        self.search.setPlaceholderText("Search chats")
+        self.search.textChanged.connect(lambda _t: self.refresh())
+        lay.addWidget(self.search)
+        self.view = QListWidget()
+        self.view.setObjectName("convlist")
+        self.view.itemClicked.connect(self._clicked)
+        self.view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.view.customContextMenuRequested.connect(self._menu)
+        lay.addWidget(self.view, 1)
+        self.show_archived = _button("Archived", "btn", self._toggle_archived,
+                                     "Show archived chats")
+        self.show_archived.setCheckable(True)
+        lay.addWidget(self.show_archived)
+
+    def _toggle_archived(self):
+        self.refresh()
+
+    def refresh(self):
+        try:
+            from memory.conversations import store
+            st = store()
+            active = st.active()
+            rows = st.list(archived=self.show_archived.isChecked(), query=self.search.text())
+        except Exception:
+            return
+        self.view.clear()
+        for r in rows:
+            it = QListWidgetItem(("● " if r["id"] == active else "") + (r.get("title") or "Conversation"))
+            it.setData(Qt.ItemDataRole.UserRole, r["id"])
+            it.setToolTip(r.get("title") or "")
+            self.view.addItem(it)
+
+    def _clicked(self, item):
+        cid = item.data(Qt.ItemDataRole.UserRole)
+        if self.show_archived.isChecked():
+            from memory.conversations import store
+            store().archive(cid, False)
+            self.show_archived.setChecked(False)
+        self.ws.switch_conversation(cid)
+
+    def _menu(self, pos):
+        item = self.view.itemAt(pos)
+        if item is None:
+            return
+        cid = item.data(Qt.ItemDataRole.UserRole)
+        from PyQt6.QtWidgets import QInputDialog, QMenu, QMessageBox
+        from memory.conversations import store
+        m = QMenu(self)
+        a_ren = m.addAction("Rename…")
+        a_arc = m.addAction("Restore" if self.show_archived.isChecked() else "Archive")
+        a_del = m.addAction("Delete…")
+        act = m.exec(self.view.mapToGlobal(pos))
+        if act is a_ren:
+            cur = (store().get(cid) or {}).get("title", "")
+            text, ok = QInputDialog.getText(self, "Rename chat", "Title", text=cur)
+            if ok and text.strip():
+                store().rename(cid, text)
+        elif act is a_arc:
+            store().archive(cid, not self.show_archived.isChecked())
+        elif act is a_del:
+            if QMessageBox.question(self, "Delete chat",
+                                    "Delete this chat and all of its messages? This cannot be undone."
+                                    ) == QMessageBox.StandardButton.Yes:
+                store().delete(cid)
+        self.ws.after_conversation_change()
+
+
 class ConversationPage(QWidget):
     def __init__(self, ws: "Workspace"):
         super().__init__()
         self.ws = ws
         P = ws.P
-        outer = QVBoxLayout(self)
+        frame = QHBoxLayout(self)
+        frame.setContentsMargins(0, 0, 0, 0)
+        frame.setSpacing(0)
+        self.rail = ConversationRail(ws)
+        frame.addWidget(self.rail)
+        main = QWidget()
+        frame.addWidget(main, 1)
+        outer = QVBoxLayout(main)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
         self.scroll = QScrollArea()
@@ -427,6 +525,18 @@ class ConversationPage(QWidget):
             self._activity = ActivityRow(self.ws.P)
             self._insert(self._activity)
         self._activity.add(line)
+
+    def reset(self):
+        """Empty the thread (conversation switch) without rebuilding the page."""
+        while self.list.count() > 1:
+            item = self.list.takeAt(1)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+        self._live.clear()
+        self._activity = None
+        self._last = None
+        self._empty.show()
 
     def load_history(self, rows: list[dict]):
         for r in rows:
@@ -1217,11 +1327,7 @@ class Workspace(QWidget):
         self._poll.setInterval(1500)
         self._poll.timeout.connect(self._refresh_current)
         self._poll.start()
-        try:
-            from memory.conversation_history import list_turns
-            self.chat.load_history(list_turns(limit=24))
-        except Exception:
-            pass
+        self._load_active_conversation()
         self.go("chat")
         self._update_status()
 
@@ -1242,6 +1348,33 @@ class Workspace(QWidget):
         w = self.stack.currentWidget()
         if w in (self.tasks, self.home) and hasattr(w, "refresh"):
             w.refresh()
+
+    # conversations (5.1) — the store is the single authority
+    def _load_active_conversation(self):
+        try:
+            from memory.conversations import store
+            st = store()
+            self.chat.reset()
+            self.chat.load_history(st.turns(st.active(), limit=40))
+        except Exception:
+            pass
+        self.chat.rail.refresh()
+
+    def new_conversation(self):
+        from memory.conversations import store
+        store().create()          # store listeners rebuild the voice session
+        self.after_conversation_change()
+
+    def switch_conversation(self, cid: str):
+        from memory.conversations import store
+        store().switch(cid)
+        self.after_conversation_change()
+
+    def after_conversation_change(self):
+        self._load_active_conversation()
+        f = getattr(self.win, "_refresh_island_conversations", None)
+        if f:
+            f()
 
     # actions into the existing window
     def _submit(self, text: str):

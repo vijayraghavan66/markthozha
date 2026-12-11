@@ -98,6 +98,24 @@ def _queue_live_event(event: str, task: dict) -> bool:
         return False
 
 
+def _record_result(task: dict, status: str) -> None:
+    """File a top-level task's outcome into the conversation that started it,
+    even when another conversation is active now."""
+    cid = str(task.get("conversation_id") or "")
+    if not cid or task.get("parent_task_id"):
+        return
+    try:
+        from memory.conversation_history import append_turn
+        from memory.conversations import store
+        head = "Background task finished" if status == "done" else "Background task failed"
+        detail = (task.get("result") if status == "done" else task.get("error")) or ""
+        text = f"[{head}: {task.get('title') or ''}]\n{str(detail).strip()[:3000]}"
+        append_turn(cid, "assistant", text, source="task")
+        store().touch(cid)
+    except Exception as exc:
+        print(f"[Tasks] could not file result into its conversation ({type(exc).__name__})")
+
+
 def _notify(event: str, task: dict | None, text: str) -> None:
     if not task:
         return
@@ -116,6 +134,7 @@ def _notify(event: str, task: dict | None, text: str) -> None:
         if report:
             body += f"\n\n— Full report: {report}"
         _call("show_content", "BACKGROUND TASK", body[:4000])
+        _record_result(task, "done")
         if deliver == "voice":
             if _queue_live_event(event, task):
                 return
@@ -128,6 +147,7 @@ def _notify(event: str, task: dict | None, text: str) -> None:
                   "Do not call any tool for this.\n"
                   + outcome.untrusted("task-result", (task.get("result") or "")[:3000]))
     elif event == "failed":
+        _record_result(task, "failed")
         _call("write_log", f"ERR: Background task failed — {title}: {(task.get('error') or '')[:160]}")
         if deliver != "silent":
             if _queue_live_event(event, task):

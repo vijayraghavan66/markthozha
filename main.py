@@ -530,7 +530,10 @@ TOOL_DECLARATIONS = [
     {
         "name": "save_memory",
         "description": (
-            "Save an important personal fact about the user to long-term memory. "
+            "Save an important personal fact or preference about the user to long-term memory, "
+            "which every conversation shares. 'Remember that I prefer X' is a preference: save it. "
+            "'From now on always do X' is a standing instruction: save it under preferences too, "
+            "and it is followed in every chat and by background agents. "
             "Call this silently whenever the user STATES something about themselves "
             "or their life worth remembering: name, age, city, job, preferences, hobbies, "
             "relationships, projects, or future plans. A question they ask or a task they "
@@ -558,6 +561,23 @@ TOOL_DECLARATIONS = [
                 "value": {"type": "STRING", "description": "Concise value in English (e.g. Fatih, pizza, older sister)"},
             },
             "required": ["category", "key", "value"]
+        }
+    },
+    {
+        "name": "forget_memory",
+        "description": (
+            "Remove a fact or preference from long-term memory when the user says to forget "
+            "it ('forget that I prefer…', 'stop remembering…'). Memory is shared by every "
+            "conversation, so this takes effect everywhere. Use recall_memory first if you "
+            "are unsure of the exact key."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "category": {"type": "STRING", "description": "Category the key is stored under"},
+                "key": {"type": "STRING", "description": "The snake_case key to remove"},
+            },
+            "required": ["key"]
         }
     },
     {
@@ -660,7 +680,16 @@ class JarvisLive:
         self.ui             = ui
         # Stable across socket reconnects, fresh for each app process. The
         # archive contains only completed text transcripts, never audio.
-        self._history_conversation_id = uuid.uuid4().hex
+        # 5.1: the active conversation is persistent and shared with the
+        # island/workspace switcher; a switch rebuilds the voice session with
+        # only that conversation's turns as context (no cross-chat bleed).
+        try:
+            from memory.conversations import store as _conv_store
+            self._history_conversation_id = _conv_store().active()
+            _conv_store().on_change(self.switch_conversation)
+        except Exception:
+            self._history_conversation_id = uuid.uuid4().hex
+        self._carry_reason = ""
         self._task_event_cursor: dict[str, int] = {}
         self._task_event_cursor_path: Path | None = None
         self._task_event_wakeup: asyncio.Event | None = None
@@ -1296,7 +1325,16 @@ class JarvisLive:
         from core.workflows import WorkflowStore
         from core.paths import memory_dir
         rows = WorkflowStore(memory_dir() / "workflows.json").reviewed_instructions()
-        return {r["name"]: f"[{r['kind']}] {r['instruction']}" for r in rows}
+        snap = {r["name"]: f"[{r['kind']}] {r['instruction']}" for r in rows}
+        # Global preference memories travel with instructions, so a preference
+        # saved in another chat (or edited in the workspace) reaches this one.
+        try:
+            from memory.global_context import shared_preferences
+            for key, value in shared_preferences():
+                snap[f"preference: {key}"] = f"[preference] {value}"
+        except Exception:
+            pass
+        return snap
 
     async def _watch_reviewed_instructions(self, session) -> None:
         """Make approvals and revocations effective in the *current* session.
@@ -1840,9 +1878,37 @@ class JarvisLive:
 
         future.add_done_callback(report_send_failure)
 
+    def switch_conversation(self, conversation_id: str) -> None:
+        """Thread-safe: make `conversation_id` the live context.
+
+        Background tasks are untouched — they carry their own conversation id
+        and file results there. The Live session is rebuilt fresh (no
+        resumption handle, which would restore the *previous* chat) and seeded
+        with this conversation's own recent turns only."""
+        cid = str(conversation_id or "")
+        if not cid or cid == self._history_conversation_id:
+            return
+        self._history_conversation_id = cid
+        try:
+            from memory.conversations import store
+            turns = store().turns(cid, limit=12)
+        except Exception:
+            turns = []
+        name = getattr(self, "_asst_name", "Thozha") or "Thozha"
+        self._session_log = [("User: " if t["role"] == "user" else f"{name}: ") + t["text"]
+                             for t in turns]
+        self._carry_turns = list(self._session_log) or None
+        self._carry_reason = "conversation"
+        self.request_reconnect(keep_context=False, reason="conversation switch")
+
     def _append_history(self, role: str, text: str) -> None:
         try:
             _append_history_turn(self._history_conversation_id, role, text)
+            try:
+                from memory.conversations import store
+                store().touch(self._history_conversation_id, role, text)
+            except Exception:
+                pass
         except Exception as exc:
             from memory.conversation_history import HistoryCapacityError
             if isinstance(exc, HistoryCapacityError):
@@ -2317,7 +2383,7 @@ class JarvisLive:
                 except Exception:
                     pass
 
-        if not _authorization_approved and name in {"save_memory", "manage_monitor", "undo"}:
+        if not _authorization_approved and name in {"save_memory", "forget_memory", "manage_monitor", "undo"}:
             from core import authorization, confirm, outcome
             requirement = authorization.action_requirement(name, args)
             if requirement and authorization.authorization_required(requirement):
@@ -2397,6 +2463,10 @@ class JarvisLive:
                     None, lambda: self._action_registry.run(
                         "open_app", {"app_name": simple_launch}, launch_ctx))
                 result = result or "Done."
+            elif name == "forget_memory":
+                from memory.memory_manager import forget_anywhere as _forget
+                result = await asyncio.to_thread(
+                    _forget, str(args.get("key") or ""), str(args.get("category") or ""))
             elif name == "recall_memory":
                 # Local file search: no network, no second model. Kept out of
                 # the executor deliberately — it is a dictionary scan over a few
@@ -3925,9 +3995,14 @@ class JarvisLive:
                     carry = getattr(self, "_carry_turns", None)
                     if carry:
                         self._carry_turns = None
-                        note = ("[CONTEXT CARRIED OVER] Your voice/language was just changed, so this "
-                                "is a new voice session. Recent conversation for continuity "
-                                "(do not reply to this note):\n" + "\n".join(t[:300] for t in carry))
+                        why = ("The user switched to a different conversation; everything said "
+                               "before this note in other chats does not belong to it."
+                               if self._carry_reason == "conversation" else
+                               "Your voice/language was just changed, so this is a new voice session.")
+                        self._carry_reason = ""
+                        note = (f"[CONTEXT CARRIED OVER] {why} Recent turns of THIS conversation "
+                                "for continuity (do not reply to this note):\n"
+                                + "\n".join(t[:300] for t in carry))
                         try:
                             await session.send_client_content(
                                 turns={"role": "user", "parts": [{"text": note}]},

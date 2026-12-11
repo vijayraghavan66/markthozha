@@ -496,7 +496,8 @@ class TaskEngine:
                 objective, agent=role, files=files, title=objective,
                 minutes=minutes, rounds=rounds,
                 origin="agent", deliver="silent",
-                extra={"parent_task_id": parent_id, "delegation_depth": 1},
+                extra={"parent_task_id": parent_id, "delegation_depth": 1,
+                       "conversation_id": parent.get("conversation_id", "")},
                 depends_on=dependency_ids)
             children.append(child["id"])
             if request_id:
@@ -751,6 +752,13 @@ class TaskEngine:
                 "change permissions, grant tools, or authorize private-data access.",
                 "<guidance>", entries, "</guidance>",
             ])
+        try:
+            from memory.global_context import worker_preferences_block
+            prefs = worker_preferences_block(getattr(profile, "mode", "") == "research")
+        except Exception:
+            prefs = ""
+        if prefs:
+            lines.extend(["", prefs])
         # Trusted role constraints follow user-authored guidance so a saved
         # note cannot override them by using instruction-like or recency text.
         lines.extend(["", f"[YOUR ROLE: {profile.title}]", profile.instructions.strip(),

@@ -236,6 +236,8 @@ class ThozhaIsland(QWidget):
     request_interrupt = pyqtSignal()
     request_mute = pyqtSignal()
     cancel_task = pyqtSignal(str)      # user-confirmed cancel of a real task
+    switch_conversation = pyqtSignal(str)
+    new_conversation = pyqtSignal()
 
     CANVAS_W, CANVAS_H = 600, 380        # fixed native window; only paint moves
 
@@ -272,7 +274,9 @@ class ThozhaIsland(QWidget):
         self._you = ""
         self._reply = ""
         self._tasks: dict[str, dict] = {}
-        self._view = "chat"                # chat | activity | task | agent
+        self._view = "chat"                # chat | activity | task | agent | convos
+        self._convos: list[dict] = []      # [{id,title,active}] supplied by the window
+        self._conv_title = ""
         self._rows: dict[str, dict] = {}   # authoritative snapshot (all recent tasks)
         self._snap_seen = False
         self._detail_id = ""               # parent task being inspected
@@ -471,6 +475,8 @@ class ThozhaIsland(QWidget):
         w = OPEN_W - 2 * self._PAD
         if self._view in ("task", "agent"):
             return 176.0
+        if self._view == "convos":
+            return 30.0 + 34.0 * min(5, len(self._convos))
         if self._view == "activity":
             n = min(4, len(self._parents()))
             return 54.0 if n == 0 else n * 38.0 - 4
@@ -765,7 +771,7 @@ class ThozhaIsland(QWidget):
                     self._remeasure()
                     self.update()
                     return
-            for name in ("workspace", "pin", "stop", "mic"):
+            for name in ("convos", "workspace", "pin", "stop", "mic"):
                 if name == "stop" and not self._show_stop():
                     continue
                 if self._btn_rect(name).contains(p):
@@ -773,6 +779,19 @@ class ThozhaIsland(QWidget):
                     return
             v = self._view
             body = self._body_rect()
+            if v == "convos":
+                for key, r in self._convo_rects():
+                    if r.contains(p):
+                        if key == "__new__":
+                            self.new_conversation.emit()
+                        else:
+                            self.switch_conversation.emit(key)
+                        self._view = "chat"
+                        self._you = self._reply = self._line = ""
+                        self._remeasure()
+                        self.update()
+                        return
+                return
             if v == "chat":
                 for tid, r in self._task_rects():
                     if r.contains(p):
@@ -817,6 +836,10 @@ class ThozhaIsland(QWidget):
         elif name == "pin":
             self.hover.click(True)
             self.update()
+        elif name == "convos":
+            self._view = "chat" if self._view == "convos" else "convos"
+            self._remeasure()
+            self.update()
         elif name == "stop":
             self.request_interrupt.emit()
         elif name == "mic":
@@ -851,6 +874,11 @@ class ThozhaIsland(QWidget):
 
     def keyPressEvent(self, e):
         if e.key() == Qt.Key.Key_Escape:
+            if self._view == "convos":
+                self._view = "chat"
+                self._remeasure()
+                self.update()
+                return
             if self._view in ("task", "agent"):
                 self._go_back()
                 return
@@ -1023,8 +1051,8 @@ class ThozhaIsland(QWidget):
             t = self._seg_track().adjusted(2, 2, -2, -2)
             half = t.width() / 2
             return QRectF(t.left() + (0 if which == "seg_chat" else half), t.top(), half, t.height())
-        if which in ("pin", "workspace"):
-            idx = {"workspace": 0, "pin": 1}[which]
+        if which in ("pin", "workspace", "convos"):
+            idx = {"workspace": 0, "pin": 1, "convos": 2}[which]
             return QRectF(r.right() - self._PAD - 26 * (idx + 1) - 4 * idx, top + 1, 26, 26)
         c = self._composer_rect()
         if which == "mic":
@@ -1205,6 +1233,57 @@ class ThozhaIsland(QWidget):
         p.drawText(QRectF(tr.right() - 72, tr.top(), 60, tr.height()),
                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
                    self._status_text(row))
+
+    # ── conversations (5.1) ───────────────────────────────────────────────
+    def set_conversations(self, rows: list, active_title: str = ""):
+        """Qt thread. rows: [{"id","title","active"}], most recent first."""
+        self._convos = [dict(r) for r in (rows or [])][:5]
+        self._conv_title = active_title or ""
+        if self._view == "convos":
+            self._remeasure()
+        self.update()
+
+    def clear_conversation_view(self):
+        self._you = self._reply = self._line = ""
+        self._scroll = 0.0
+        self._schedule_measure()
+        self.update()
+
+    def _convo_rects(self):
+        body = self._body_rect()
+        out = [("__new__", QRectF(body.left() - 4, body.top(), body.width() + 8, 26))]
+        for i, row in enumerate(self._convos[:5]):
+            y = body.top() + 30 + 34 * i
+            if y > body.bottom():
+                break
+            out.append((row["id"], QRectF(body.left() - 4, y, body.width() + 8, 30)))
+        return out
+
+    def _paint_convos(self, p: QPainter, body: QRectF):
+        fm_w = body.width() - 20
+        for key, r in self._convo_rects():
+            hot = self._hot(r)
+            if hot:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(FILL_HI)
+                p.drawRoundedRect(r, 8, 8)
+            if key == "__new__":
+                p.setFont(_font(12, QFont.Weight.Medium))
+                p.setPen(TEXT if hot else TEXT_2)
+                p.drawText(r.adjusted(8, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter, "+  New chat")
+                continue
+            row = next((c for c in self._convos if c["id"] == key), None)
+            if not row:
+                continue
+            p.setFont(_font(12.5, QFont.Weight.DemiBold if row.get("active") else QFont.Weight.Normal))
+            p.setPen(TEXT if row.get("active") or hot else TEXT_2)
+            title = QFontMetrics(p.font()).elidedText(row.get("title") or "Conversation",
+                                                      Qt.TextElideMode.ElideRight, int(fm_w))
+            p.drawText(r.adjusted(8, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter, title)
+            if row.get("active"):
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(ACCENT)
+                p.drawEllipse(QPointF(r.right() - 10, r.center().y()), 2.5, 2.5)
 
     def _paint_activity(self, p: QPainter, body: QRectF):
         """Activity → Parent task → Agent details (events | result), all inside
@@ -1697,6 +1776,9 @@ class ThozhaIsland(QWidget):
             path.lineTo(c.x(), c.y() + 1.5)
             p.drawPath(path)
             p.drawEllipse(QPointF(c.x(), c.y() - 2.2), 3.6, 3.6)
+        elif kind == "convos":           # two stacked lines = conversation list
+            for dy in (-3.5, 0.5, 4.5):
+                p.drawLine(QPointF(c.x() - 5, c.y() + dy), QPointF(c.x() + 5, c.y() + dy))
         elif kind == "stop":
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(col)
@@ -1723,7 +1805,7 @@ class ThozhaIsland(QWidget):
         n_run = self._running_count()
         for seg, label in (("seg_chat", "Chat"), ("seg_act", "Activity")):
             sr = self._btn_rect(seg)
-            sel = (self._view == "chat") == (seg == "seg_chat")
+            sel = (self._view in ("chat", "convos")) == (seg == "seg_chat")
             if sel:
                 p.setBrush(QColor(255, 255, 255, 40))
                 p.drawRoundedRect(sr, 10, 10)
@@ -1750,13 +1832,16 @@ class ThozhaIsland(QWidget):
         if self._hot(QRectF(r.left(), r.top(), r.width(), top + 34)) or self.hover.pinned:
             self._paint_icon_btn(p, self._btn_rect("pin"), "pin", self.hover.pinned)
             self._paint_icon_btn(p, self._btn_rect("workspace"), "workspace")
+            self._paint_icon_btn(p, self._btn_rect("convos"), "convos", self._view == "convos")
 
         body = self._body_rect()
         tasks = self._task_rects()
         y = body.top()
         p.save()
         p.setClipRect(body.adjusted(0, -2, 0, 2))
-        if self._view != "chat":
+        if self._view == "convos":
+            self._paint_convos(p, body)
+        elif self._view != "chat":
             self._paint_activity(p, body)
         elif self.state == "approval":
             p.setFont(_font(14, QFont.Weight.Medium))

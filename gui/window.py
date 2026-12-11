@@ -3621,6 +3621,11 @@ class MainWindow(QMainWindow):
             self._snap_sig.connect(isl.apply_snapshot)
             self._pointer_sig.connect(isl.on_action)
             isl.cancel_task.connect(self._island_cancel_task)
+            isl.switch_conversation.connect(self._island_switch_conversation)
+            # A fresh chat is auto-titled from its first line; keep the list current.
+            self._log_sig.connect(lambda t: t.startswith("You:") and
+                                  QTimer.singleShot(300, self._refresh_island_conversations))
+            isl.new_conversation.connect(self._island_new_conversation)
             self._start_snapshot_feed(isl)
             self._transcript_sig.connect(isl.live_transcript)
             self._level_sig.connect(isl.set_level)
@@ -3628,6 +3633,7 @@ class MainWindow(QMainWindow):
             self._confirm_hide_sig.connect(isl.hide_approval)
             isl.show()
             self._island = isl
+            self._refresh_island_conversations()
             self._yield_sig.connect(self._apply_self_yield)
             try:
                 from core import screenact
@@ -3646,6 +3652,40 @@ class MainWindow(QMainWindow):
                 print(f"[Island] summon unavailable ({type(exc).__name__}: {exc})")
         except Exception as exc:
             print(f"[Island] unavailable ({type(exc).__name__}: {exc})")
+
+    # ── conversations (5.1): one store shared by island, workspace, voice ──
+    def _refresh_island_conversations(self):
+        isl = getattr(self, "_island", None)
+        if isl is None:
+            return
+        try:
+            from memory.conversations import store
+            st = store()
+            active = st.active()
+            rows = [{"id": r["id"], "title": r.get("title", ""), "active": r["id"] == active}
+                    for r in st.list()[:5]]
+            isl.set_conversations(rows, (st.get(active) or {}).get("title", ""))
+        except Exception as exc:
+            print(f"[Conversations] island refresh failed ({type(exc).__name__})")
+
+    def _after_island_conversation_change(self):
+        isl = getattr(self, "_island", None)
+        if isl is not None:
+            isl.clear_conversation_view()
+        ws = getattr(self, "_workspace", None)
+        if ws is not None:
+            ws._load_active_conversation()
+        self._refresh_island_conversations()
+
+    def _island_switch_conversation(self, cid: str):
+        from memory.conversations import store
+        store().switch(cid)
+        self._after_island_conversation_change()
+
+    def _island_new_conversation(self):
+        from memory.conversations import store
+        store().create()
+        self._after_island_conversation_change()
 
     # ── Thozha workspace (replaces the Mark dashboard; legacy kept below) ──
     def _init_workspace(self):

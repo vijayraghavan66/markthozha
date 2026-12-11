@@ -62,8 +62,14 @@ def background_tasks(parameters: dict, player=None) -> str:
                 return outcome.failed("background_tasks", str(e))
         files = [a["file_path"]] if a.get("file_path") else None
         try:
+            try:
+                from memory.conversations import store as _conv
+                conv_id = _conv().active()
+            except Exception:
+                conv_id = ""
             t = eng.start(task, agent=a.get("agent") or "general", minutes=a.get("minutes"),
-                          deliver=a.get("deliver") or "voice", not_before=not_before, files=files)
+                          deliver=a.get("deliver") or "voice", not_before=not_before, files=files,
+                          extra={"conversation_id": conv_id})
         except ValueError as e:
             return outcome.failed("background_tasks", str(e))
         starts = time.strftime("%Y-%m-%d %H:%M", time.localtime(not_before)) if not_before else "now"

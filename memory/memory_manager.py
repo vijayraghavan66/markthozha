@@ -528,6 +528,23 @@ def forget(key: str, category: str = "notes") -> str:
 forget_memory = forget
 
 
+def forget_anywhere(key: str, category: str = "") -> str:
+    """Forget `key` from `category`, or from whichever category holds it."""
+    key = str(key or "").strip()
+    if not key:
+        return "Nothing to forget: no key given"
+    if category:
+        res = forget(key, category)
+        if not res.startswith("Not found"):
+            return res
+    with _lock:
+        memory = load_memory()
+        for cat, entries in memory.items():
+            if isinstance(entries, dict) and key in entries:
+                return forget(key, cat)
+    return f"Not found: {key}"
+
+
 def edit_memory(key: str, value: str, category: str = "notes") -> str:
     """Owner-facing edit API; uses the same bounded, dated update path as remember."""
     valid = {"identity", "preferences", "projects", "relationships", "wishes", "notes"}
