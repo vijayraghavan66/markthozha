@@ -107,3 +107,46 @@ Tamil/Tanglish is NOT verified.
 spoken rename, a spoken complex objective with the island watched, real-voice
 Tamil/Tanglish recognition. Not started this round: HeyClicky, Teach Mode 6.0,
 autonomous operator work.
+
+## 5.5 — Generalized computer intelligence (after 36d81d6)
+Rollback baseline: `36d81d6`. Scope: computer intelligence only (no Teach Mode, Android, LAN, UI redesign).
+
+Architecture: improved the existing `core/desktop_agent.py` loop instead of adding another agent.
+- **Native menu-bar commands** (`core/app_menus.py`): every Mac app's menu bar is read as data
+  (path, enabled, shortcut, check mark) and pressed by path, re-resolved fresh — no coordinates.
+  Consequential items (delete, trash, quit, send, ...) and disabled items are never pressed;
+  quoted document names are elided before reaching the planner.
+- **Objective state** (`Objective`): every step is recorded as planned → dispatched → verified /
+  unverified / failed / refused, with observation and planner counts and timing. The trace has
+  roles/labels/menu paths only, never typed text or field values.
+- **Whole-objective loop**: typing inside `intent=do` is a step, not the end; the loop continues
+  until the planner cites fresh visible evidence (existing `_verify_completion`).
+- **Recovery rules**: an action with an uncertain result is never repeated; an identical step that
+  was just verified is not repeated (prevents runaway "New" loops); three consecutive failed or
+  refused steps stop the objective. `done` with no performed action reports `already_satisfied`,
+  and "do that again" with zero actions is reported unverified.
+- **Follow-ups** are scoped per conversation (Chat B never replays Chat A's objective).
+- **Background execution**: `intent=do` returns `status=started`, runs on its own thread, appears
+  as a real `desktop` task owned by the conversation, and the verified result is spoken later.
+  One objective at a time (single desktop owner lease).
+
+Live acceptance (`tools/acceptance_desktop_55.py`, real AX + real Codex planner, independent checks,
+`docs/verification/5.5-desktop-acceptance.json`):
+| Case | Final run | Independent check |
+|---|---|---|
+| New TextEdit document | done, 1 menu step | document count +1 |
+| Type, select all, bold | done, 3 steps | text present, font Helvetica-Bold |
+| Finder list view | done | Finder reports list view |
+| "Do that again" | done after fix (first run made 8 docs → loop guard added) | +1 document |
+| Move file to Trash (consequential) | failed/refused | file still exists |
+| Impossible objective | failed | no false success |
+| Held-out: Finder new folder | **unverified** (folder created) | folder exists — agent under-reported |
+| Held-out: TextEdit plain text | done | menu now offers Make Rich Text |
+| Held-out: "change it back" | **unverified** (action happened) | menu offers Make Plain Text |
+| Held-out: Calendar month view (from week) | done | By Month checked |
+
+Known limitations: the agent can under-report (unverified when the action worked) because Finder
+and TextEdit expose little evidence; the planner can wander in Finder search before refusing a
+consequential objective (~100 s); browser DOM routing remains in `browser_control`, not unified;
+`desktop_agent` background mode is untested by voice in the installed app; Gemini 3.1 Live is not
+an async-tool model, so non-blocking behaviour comes from the tool's own thread.

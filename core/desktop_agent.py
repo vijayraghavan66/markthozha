@@ -49,12 +49,14 @@ PLAN_SCHEMA = {
     "type": "object",
     "properties": {
         "action": {"type": "string",
-                   "enum": ["activate", "point", "type", "scroll", "done", "fail", "need_visual"]},
+                   "enum": ["activate", "point", "type", "menu", "scroll", "done", "fail",
+                            "need_visual"]},
         "id": {"type": ["integer", "null"]},
+        "menu_id": {"type": ["integer", "null"]},
         "text": {"type": "string", "maxLength": 500},
         "message": {"type": "string", "maxLength": 400},
     },
-    "required": ["action", "id", "text", "message"],
+    "required": ["action", "id", "menu_id", "text", "message"],
     "additionalProperties": False,
 }
 
@@ -69,6 +71,56 @@ class Step:
     eid: Optional[int] = None
     text: str = ""
     message: str = ""
+    menu_id: Optional[int] = None
+
+
+# Outcome states for one executed step. "dispatched" means the OS accepted the
+# request; only "verified" means an independent fresh observation confirmed it.
+PLANNED, DISPATCHED, VERIFIED, UNVERIFIED, FAILED, REFUSED, CANCELLED = (
+    "planned", "dispatched", "verified", "unverified", "failed", "refused", "cancelled")
+
+
+@dataclass
+class Objective:
+    """Structured state of one objective: what was tried and what was proven.
+
+    Records roles/labels of controls and menu paths only — never field values,
+    typed text or screenshots — so it is safe for diagnostics.
+    """
+    goal: str
+    intent: str
+    app: str
+    started: float = field(default_factory=time.monotonic)
+    steps: list = field(default_factory=list)
+    observations: int = 0
+    plans: int = 0
+    uncertain: set = field(default_factory=set)   # never re-press these blindly
+
+    def add(self, action: str, target: str, status: str, detail: str = "") -> dict:
+        row = {"n": len(self.steps) + 1, "action": action, "target": target[:60],
+               "status": status, "t_ms": int((time.monotonic() - self.started) * 1000)}
+        if detail:
+            row["detail"] = detail[:120]
+        self.steps.append(row)
+        return row
+
+    def mark(self, row: dict, status: str, detail: str = "") -> None:
+        row["status"] = status
+        if detail:
+            row["detail"] = detail[:120]
+
+    def compact(self) -> str:
+        return " | ".join(f"{r['n']}:{r['action']} {r['target']}={r['status']}"
+                          for r in self.steps)[:600] or None
+
+    def path(self) -> Optional[str]:
+        done = [r["target"] for r in self.steps
+                if r["status"] == VERIFIED and r["action"] in {"activate", "menu", "type"}]
+        return " > ".join(done) or None
+
+    def facts(self) -> dict:
+        return {"trace": self.compact(), "observations": self.observations,
+                "plans": self.plans, "elapsed_ms": int((time.monotonic() - self.started) * 1000)}
 
 
 @dataclass
@@ -83,6 +135,10 @@ class Context:
     pause: Callable[[float], None] = time.sleep
     log: Callable[[str], None] = lambda _m: None
     history: list = field(default_factory=list)
+    # Native menu-bar commands of the same exact process (core.app_menus).
+    menus: Optional[Callable[[], list]] = None
+    press_menu: Optional[Callable[[tuple], tuple]] = None
+    objective: Optional[Objective] = None
 
 
 TEACH_WAIT_SECONDS = 90.0
@@ -157,7 +213,7 @@ def _fresh(ctx: Context, before_el):
 
 def _validate(step: Step, obs: uio.Observation, intent: str, target_eid: Optional[int]) -> str:
     """Return '' when the step is allowed, else a refusal reason."""
-    if step.action in {"done", "fail", "need_visual"}:
+    if step.action in {"done", "fail", "need_visual", "menu"}:
         return ""
     if step.eid is None or step.eid not in obs.nodes:
         return "the planner referred to a control that is not in the current window"
@@ -200,9 +256,89 @@ def _signature(obs: uio.Observation) -> tuple:
                         for n in obs.nodes.values()))[:400]
 
 
+def _just_did(obj: Objective, action: str, target: str) -> bool:
+    last = next((r for r in reversed(obj.steps) if r["status"] != REFUSED), None)
+    return bool(last and last["status"] == VERIFIED and last["action"] == action
+                and last["target"] == target[:60])
+
+
+def _consecutive_problems(obj: Objective) -> int:
+    n = 0
+    for row in reversed(obj.steps):
+        if row["status"] in {FAILED, UNVERIFIED, REFUSED}:
+            n += 1
+        else:
+            break
+    return n
+
+
+def _menu_list(ctx: Context) -> list:
+    if ctx.menus is None:
+        return []
+    try:
+        return list(ctx.menus() or [])
+    except Exception:
+        return []
+
+
+def _run_menu(ctx: Context, obj: Objective, obs, step: Step, intent: str, menus: list) -> str:
+    """Execute one menu command chosen from a fresh menu list; verify its effect.
+
+    Returns '' when the effect was observed (verified), otherwise a reason that
+    the caller records in history. An unverified command is never re-pressed.
+    """
+    from core import app_menus
+    cmd = app_menus.find(menus, step.menu_id)
+    if cmd is not None and _just_did(obj, "menu", cmd.label):
+        obj.add("menu", cmd.label, REFUSED, "identical to the previous verified step")
+        return (f"'{cmd.label[:60]}' was just performed and verified; it is not repeated. "
+                "If the objective is complete, answer done with evidence")
+    if cmd is None:
+        return "the planner referred to a menu command that is not in the current menu bar"
+    if intent not in ACT_INTENTS:
+        return "menu commands change the application; the request only asked to be shown"
+    if not cmd.enabled:
+        return f"menu command '{cmd.label[:60]}' is disabled right now"
+    if app_menus.is_consequential(cmd):
+        return f"menu command '{cmd.label[:60]}' could be consequential; ask the user first"
+    if cmd.path in obj.uncertain:
+        return (f"'{cmd.label[:60]}' was already pressed with an uncertain result; "
+                "not repeating it blindly")
+    if ctx.press_menu is None:
+        return "menu commands are unavailable for this application"
+    if _just_did(obj, "menu", cmd.label):
+        obj.add("menu", cmd.label, REFUSED, "identical to the previous verified step")
+        return (f"'{cmd.label[:60]}' was just performed and verified; it is not repeated. "
+                "If the objective is complete, answer done with evidence")
+    row = obj.add("menu", cmd.label, PLANNED)
+    ctx.check()
+    ok, detail = ctx.press_menu(cmd.path)
+    if not ok:
+        obj.mark(row, FAILED, detail)
+        return f"menu command '{cmd.label[:60]}' failed: {detail[:100]}"
+    obj.mark(row, DISPATCHED)
+    before_sig, before_title, before_check = _signature(obs), obs.title, cmd.checked
+    for _ in range(15):
+        ctx.pause(0.1)
+        after = uio.build(ctx.observe())
+        obj.observations += 1
+        if after.usable and (_signature(after) != before_sig or after.title != before_title):
+            obj.mark(row, VERIFIED, "the window changed")
+            return ""
+    # Toggle-style commands change only their own check mark.
+    fresh = [c for c in _menu_list(ctx) if c.path == cmd.path]
+    if fresh and fresh[0].checked != before_check:
+        obj.mark(row, VERIFIED, "its check mark changed")
+        return ""
+    obj.uncertain.add(cmd.path)
+    obj.mark(row, UNVERIFIED, "no observable change")
+    return f"'{cmd.label[:60]}' was dispatched but nothing observably changed"
+
+
 def run(goal: str, *, intent: str, target: str, app: str, ctx: Context,
         text: str = "", deadline_s: float = MAX_SECONDS) -> str:
     intent = intent if intent in INTENTS else "do"
+    obj = ctx.objective = ctx.objective or Objective(goal=goal, intent=intent, app=app)
     started = time.monotonic()
     guided = None
     steps_done: list[str] = []
@@ -214,6 +350,7 @@ def run(goal: str, *, intent: str, target: str, app: str, ctx: Context,
             break
         view = ctx.observe()
         obs = uio.build(view)
+        obj.observations += 1
         if not obs.usable:
             return outcome.failed(
                 "desktop_agent",
@@ -263,6 +400,22 @@ def run(goal: str, *, intent: str, target: str, app: str, ctx: Context,
             if intent == "type" and el.role == "edit":
                 return _type_and_verify(ctx, obs, hit.eid, text, app)
 
+        # 1b. The described target may be a menu-bar command of this app
+        # (exact title match only; fuzzy guesses go to the planner).
+        if hit is None and target and intent in {"open", "click"} and ctx.menus is not None:
+            menus = _menu_list(ctx)
+            want = uio._norm(target)
+            exact = [i for i, c in enumerate(menus)
+                     if c.enabled and uio._norm(c.title.rstrip("….")) == want]
+            if len(exact) == 1:
+                problem = _run_menu(ctx, obj, obs, Step("menu", menu_id=exact[0]), intent, menus)
+                if not problem:
+                    return outcome.done("desktop_agent", intent=intent, app=obs.app or app,
+                                        activated=menus[exact[0]].label, verified=True,
+                                        evidence=obj.steps[-1].get("detail"), **obj.facts())
+                return (outcome.unverified if "dispatched" in problem else outcome.failed)(
+                    "desktop_agent", problem, app=app, **obj.facts())
+
         if intent == "explain" and not target:
             return outcome.done("desktop_agent", intent="explain", verified=True,
                                 observation=json.dumps(uio.summary(obs), ensure_ascii=False)[:2500])
@@ -276,8 +429,13 @@ def run(goal: str, *, intent: str, target: str, app: str, ctx: Context,
                                   "and no semantic planner is available",
                                   app=app)
         payload = uio.planner_payload(obs, focus=[c.eid for c in (uio.match(obs, target) if target else [])])
+        menus = _menu_list(ctx) if intent in ACT_INTENTS else []
+        if menus:
+            from core import app_menus
+            payload = dict(payload, menu_commands=app_menus.payload(menus))
         if looping:
             ctx.history.append("NOTE: the last step did not change the window; choose a different step or stop.")
+        obj.plans += 1
         try:
             step = ctx.plan(goal, {"intent": intent, "target": target, "app": app,
                                    "window": payload}, list(ctx.history))
@@ -297,13 +455,28 @@ def run(goal: str, *, intent: str, target: str, app: str, ctx: Context,
             continue
         if step.action == "fail":
             return outcome.failed("desktop_agent", step.message or "the planner could not find a route",
-                                  app=app, steps=" > ".join(steps_done) or None)
+                                  app=app, steps=" > ".join(steps_done) or None, **obj.facts())
         if step.action == "need_visual":
             return outcome.failed(
                 "desktop_agent",
                 "the Accessibility tree does not describe this well enough "
                 f"({step.message[:160]}). Visual interpretation needs screenshot consent.",
                 app=app, visual_fallback="computer_control action=computer_use")
+        if step.action == "menu":
+            problem = _run_menu(ctx, obj, obs, step, intent, menus)
+            if problem and _consecutive_problems(obj) >= 3:
+                return outcome.failed("desktop_agent", "three steps in a row failed or were "
+                                      "refused; stopped instead of retrying", app=app,
+                                      **obj.facts())
+            if problem:
+                ctx.history.append(f"MENU not verified: {problem}")
+                if len([h for h in ctx.history if h.startswith("MENU not verified")]) >= 3:
+                    return outcome.unverified("desktop_agent", problem, app=app, **obj.facts())
+            else:
+                label = obj.steps[-1]["target"]
+                steps_done.append(label)
+                ctx.history.append(f"menu '{label}' verified: {obj.steps[-1].get('detail', '')}")
+            continue
         if step.action == "done":
             if intent in ACT_INTENTS:
                 return _verify_completion(ctx, obs, step, app, steps_done, intent)
@@ -330,7 +503,37 @@ def run(goal: str, *, intent: str, target: str, app: str, ctx: Context,
                                 pointed=True, clicked=False, settings_changed=False,
                                 verified=True, note=step.message[:200] or None)
         if step.action == "type":
-            return _type_and_verify(ctx, obs, step.eid, step.text or text, app)
+            value = step.text or text
+            if intent != "do":
+                return _type_and_verify(ctx, obs, step.eid, value, app)
+            # Multi-step objective: typing is one step, not the end.
+            tkey = ("type", el.role, el.label)
+            if tkey in obj.uncertain:
+                ctx.history.append(f"REFUSED repeat typing into '{el.label[:40]}': it already "
+                                   "failed or was uncertain; choose another route or stop")
+                if _consecutive_problems(obj) >= 3:
+                    return outcome.failed("desktop_agent", "repeated steps kept failing; stopped "
+                                          "instead of retrying", app=app, **obj.facts())
+                continue
+            row = obj.add("type", el.role if el.role == "edit" else (el.name or el.role), PLANNED)
+            typed = _type_and_verify(ctx, obs, step.eid, value, app)
+            status = (VERIFIED if typed.startswith("status=done") else
+                      UNVERIFIED if "status=unverified" in typed else FAILED)
+            obj.mark(row, status, f"{len(value)} characters")
+            if status != VERIFIED:
+                obj.uncertain.add(tkey)
+            if _consecutive_problems(obj) >= 3:
+                return outcome.failed("desktop_agent", "three steps in a row failed; stopped "
+                                      "instead of retrying", app=app, **obj.facts())
+            if status == FAILED:
+                ctx.history.append(f"FAILED type into '{el.label[:40]}': {typed[:120]}")
+            else:
+                # Never echo the typed text into history (it may be private).
+                ctx.history.append(f"typed {len(value)} characters into {el.role} "
+                                   f"id={el.eid} ({status})")
+                if status == VERIFIED:
+                    steps_done.append(f"typed into {el.role}")
+            continue
         if step.action == "scroll":
             ctx.history.append(f"scroll requested on '{el.label[:30]}' (not supported without pointer; skipped)")
             continue
@@ -345,15 +548,36 @@ def run(goal: str, *, intent: str, target: str, app: str, ctx: Context,
             ctx.history.append(f"user activated {el.role} '{el.label[:40]}' -> window now '{title}'")
             continue
         # activate (navigation or requested action)
+        key = ("ax", el.role, el.label)
+        if key in obj.uncertain:
+            ctx.history.append(f"REFUSED repeat of '{el.label[:40]}': its last press had an "
+                               "uncertain result; choose a different route or stop")
+            continue
+        if _just_did(obj, "activate", el.label or el.role):
+            obj.add("activate", el.label or el.role, REFUSED, "identical to previous step")
+            ctx.history.append(f"REFUSED repeat of '{el.label[:40]}': just performed and verified")
+            if _consecutive_problems(obj) >= 3:
+                return outcome.failed("desktop_agent", "the planner kept repeating a completed "
+                                      "step; stopped", app=app, **obj.facts())
+            continue
+        row = obj.add("activate", el.label or el.role, PLANNED)
         result = _activate_and_verify(ctx, obs, step.eid, app, steps_done, intent, final=False)
         if outcome.is_problem(result):
+            status = UNVERIFIED if "status=unverified" in result else FAILED
+            obj.mark(row, status, result.split("reason=", 1)[-1][:100])
+            if status == UNVERIFIED:
+                obj.uncertain.add(key)
             ctx.history.append(f"FAILED activate '{el.label[:40]}': {result[:120]}")
+            if _consecutive_problems(obj) >= 3:
+                return outcome.failed("desktop_agent", "three steps in a row failed; stopped "
+                                      "instead of retrying", app=app, **obj.facts())
             continue
+        obj.mark(row, VERIFIED, f"window now '{str(result)[:40]}'")
         steps_done.append(el.label[:40] or el.role)
         ctx.history.append(f"activated {el.role} '{el.label[:40]}' -> window now '{result}'")
     return outcome.failed("desktop_agent",
                           f"could not reach '{target or goal[:60]}' within the step limit",
-                          app=app, steps=" > ".join(steps_done) or None)
+                          app=app, steps=" > ".join(steps_done) or None, **obj.facts())
 
 
 def _verify_completion(ctx: Context, obs, step: Step, app: str, steps_done: list,
@@ -386,9 +610,16 @@ def _verify_completion(ctx: Context, obs, step: Step, app: str, steps_done: list
         return outcome.unverified("desktop_agent",
                                   "the evidence the planner cited is no longer visible",
                                   intent=intent, app=obs.app or app, steps=path, claim=claim or None)
+    facts = ctx.objective.facts() if ctx.objective else {}
+    if ctx.objective is not None and not any(
+            r["status"] == VERIFIED for r in ctx.objective.steps):
+        # Nothing was changed: the state was already as requested. Say so
+        # instead of implying an action was performed.
+        facts["already_satisfied"] = True
+        facts["actions_performed"] = 0
     return outcome.done("desktop_agent", intent=intent, app=obs.app or app, result=claim,
                         steps=path, evidence=f"{ev.role} '{(ev.label or '')[:60]}'",
-                        verified=True)
+                        verified=True, **facts)
 
 
 def _activate_and_verify(ctx: Context, obs, eid: int, app: str, steps_done: list,
@@ -465,12 +696,17 @@ def _planner_prompt(goal: str, state: dict, history: list) -> str:
         "or sidebar entry that contains it); the host highlights it WITHOUT clicking. If "
         "the control is inside a section that is not open yet, `activate` that section.\n"
         "- type: enter `text` into editable element `id` (only if the user asked to type).\n"
+        "- menu: run the application's menu-bar command `menu_id` from `menu_commands` "
+        "(e.g. a File/Edit/Format/View command). Prefer this native command over hunting "
+        "for an equivalent button. Set `id` to null.\n"
         "- done: the objective is satisfied (for open/click/do intents). Set `id` to the "
         "element in THIS snapshot whose label or state proves the whole objective is "
         "complete (evidence), and say what it shows in `message`; use null if nothing "
         "visible proves it. Completed intermediate steps are not proof.\n"
         "- fail: no plausible route exists; explain in `message`.\n"
         "- need_visual: the snapshot lacks the information and only pixels could help.\n"
+        "Work toward the WHOLE objective step by step: after each step you get a fresh "
+        "snapshot; keep going until the final state is visible, then answer done.\n"
         "Rules: never change a setting while the intent is find/point/highlight/explain; "
         "point at it instead. Never activate anything consequential (delete, send, buy, "
         "sign out, reset, turn off). Use your general knowledge of where software usually "
@@ -539,8 +775,10 @@ def codex_text_planner(cancel_event=None, owner_check=None) -> Callable[[str, di
                 raise RuntimeError("planner returned no plan")
             data = json.loads(output.read_text(encoding="utf-8"))
         eid = data.get("id")
+        mid = data.get("menu_id")
         return Step(action=str(data.get("action") or "fail"),
                     eid=int(eid) if isinstance(eid, int) else None,
-                    text=str(data.get("text") or ""), message=str(data.get("message") or ""))
+                    text=str(data.get("text") or ""), message=str(data.get("message") or ""),
+                    menu_id=int(mid) if isinstance(mid, int) else None)
 
     return plan

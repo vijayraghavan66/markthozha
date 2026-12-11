@@ -40,7 +40,7 @@ POINTABLE_ROLES = NAVIGABLE_ROLES | STATEFUL_ROLES | {"text", "image", "group"}
 # Labels whose activation is consequential regardless of application.
 _CONSEQUENTIAL = re.compile(
     r"\b(delete|remove|erase|uninstall|format|reset|restore|sign\s*out|log\s*out|"
-    r"quit|shut\s*down|restart|purchase|buy|pay|send|submit|transfer|empty\s+trash|"
+    r"quit|shut\s*down|restart|purchase|buy|pay|send|submit|transfer|empty\s+trash|trash|bin|overwrite|replace\s+all|"
     r"discard|revoke|unpair|forget|disconnect|turn\s+off|disable)\b",
     re.IGNORECASE,
 )
