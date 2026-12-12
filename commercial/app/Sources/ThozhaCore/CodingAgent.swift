@@ -418,12 +418,48 @@ public final class CodingAgent: @unchecked Sendable {
         """
     }
 
+    /// Directories that agent-run commands must never read, even if a profile is widened.
+    static var deniedCredentialRoots: [String] {
+        [AppPaths.default().root.resolvingSymlinksInPath().path]
+    }
+    static var deniedCredentialFiles: [String] {
+        [AppPaths.default().root.resolvingSymlinksInPath().appendingPathComponent(DevelopmentSecretStore.fileName).path]
+    }
+
+    static func tomlString(_ s: String) -> String {
+        "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+    }
+
+    static func codexFilesystemProfile(workspace: URL, writes: Bool,
+                                       deniedRoots: [String] = deniedCredentialRoots,
+                                       deniedFiles: [String] = deniedCredentialFiles) -> String {
+        let ws = workspace.resolvingSymlinksInPath().path
+        var entries = ["\":minimal\"=\"read\"", "\(tomlString(ws))=\(writes ? "\"write\"" : "\"read\"")"]
+        for d in deniedRoots where !ws.hasPrefix(d + "/") { entries.append("\(tomlString(d))=\"none\"") }
+        for f in deniedFiles { entries.append("\(tomlString(f))=\"none\"") }
+        return "permissions.thozha_agent.filesystem={" + entries.joined(separator: ",") + "}"
+    }
+
+    /// Codex enforces the deny-profile in its OS sandbox. Claude Code's tool allowlist is not an
+    /// OS boundary (`Bash(python3:*)` can read any user file), so it is refused while a plaintext
+    /// development credential file exists, rather than claiming isolation it cannot enforce.
+    static func credentialIsolationBlock(_ tool: CLITool, credentialFiles: [String] = deniedCredentialFiles) -> String? {
+        guard tool == .claude else { return nil }
+        guard credentialFiles.contains(where: { FileManager.default.fileExists(atPath: $0) }) else { return nil }
+        return "Claude Code is disabled while development credential storage is active: it cannot be OS-sandboxed away from the plaintext key file. Use Codex, or move keys back to Keychain."
+    }
+
     static func args(_ tool: CLITool, operation: CodingOperation, workspace: URL) -> [String] {
         switch tool {
         case .codex:
+            // Named permissions profile (Codex ≥0.17x): commands Codex runs may read only the
+            // minimal system roots plus the workspace, never $HOME (credential file, ~/.ssh, CLI
+            // auth), and have no network. The credential directory is also denied explicitly.
             return ["exec", "--json", "--skip-git-repo-check", "--color", "never",
-                    "-s", operation.writes ? "workspace-write" : "read-only",
-                    "-c", "approval_policy=\"never\"", "-c", "sandbox_workspace_write.network_access=false",
+                    "-c", "approval_policy=\"never\"",
+                    "-c", "default_permissions=\"thozha_agent\"",
+                    "-c", codexFilesystemProfile(workspace: workspace, writes: operation.writes),
+                    "-c", "permissions.thozha_agent.network.enabled=false",
                     "-C", workspace.path, "-"]
         case .claude:
             return ["-p", "--output-format", "stream-json", "--verbose",
@@ -511,6 +547,8 @@ public final class CodingAgent: @unchecked Sendable {
         case .cli(let tool):
             guard let path = CLIRunner.locate(tool) else {
                 tasks.setState(id, .failed, result: "\(providerName) is not installed. \(tool.installHint)"); return tasks.get(id) }
+            if let block = Self.credentialIsolationBlock(tool) {
+                tasks.setState(id, .failed, result: block); return tasks.get(id) }
             let out = await stream(path: path, args: Self.args(tool, operation: operation, workspace: r.workspace),
                                    stdin: prompt, cwd: r.workspace, taskID: id, handle: handle)
             if !out.lastMessage.isEmpty { summary = out.lastMessage }

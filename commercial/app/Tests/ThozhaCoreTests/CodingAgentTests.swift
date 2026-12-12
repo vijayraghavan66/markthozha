@@ -47,8 +47,9 @@ final class CodingAgentTests: XCTestCase {
 
     func testCodexArgsUseWorkspaceSandbox() {
         let a = CodingAgent.args(.codex, operation: .fix, workspace: URL(fileURLWithPath: "/tmp/p"))
-        XCTAssertTrue(a.contains("workspace-write")); XCTAssertTrue(a.contains("--json")); XCTAssertTrue(a.contains("/tmp/p"))
-        XCTAssertTrue(CodingAgent.args(.codex, operation: .inspect, workspace: URL(fileURLWithPath: "/tmp/p")).contains("read-only"))
+        XCTAssertTrue(a.contains { $0.contains("\"=\"write\"") }); XCTAssertTrue(a.contains("--json")); XCTAssertTrue(a.contains("/tmp/p"))
+        let ro = CodingAgent.args(.codex, operation: .inspect, workspace: URL(fileURLWithPath: "/tmp/p"))
+        XCTAssertFalse(ro.contains { $0.contains("=\"write\"") }); XCTAssertTrue(ro.contains("permissions.thozha_agent.network.enabled=false"))
     }
 
     func testGroundingFreshness() {
