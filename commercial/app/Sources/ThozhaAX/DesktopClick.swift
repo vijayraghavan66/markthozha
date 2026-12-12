@@ -80,9 +80,38 @@ public enum DesktopClick {
 
     /// Coordinate click for visual grounding. The point must lie on a display, belong to the
     /// expected app (fresh AX hit-test, never Thozha's own windows), and lie inside that app's window.
-    public static func click(at p: CGPoint, app: String) async -> (ok: Bool, hit: String) {
+    /// Pure freshness rule for a visually grounded target: same process, same window, window has
+    /// not moved/resized beyond `tolerance` points, and the point still lies inside it.
+    public static func groundingFresh(capturedPID: pid_t, livePID: pid_t?, captured: CGRect, live: CGRect?, point: CGPoint,
+                                      tolerance: CGFloat = 4) -> String? {
+        guard let livePID, livePID == capturedPID else { return "the app restarted or changed since the screenshot" }
+        guard let live else { return "the window closed or went off-screen since the screenshot" }
+        if abs(live.minX - captured.minX) > tolerance || abs(live.minY - captured.minY) > tolerance
+            || abs(live.width - captured.width) > tolerance || abs(live.height - captured.height) > tolerance {
+            return "the window moved or resized since the screenshot"
+        }
+        return live.contains(point) ? nil : "the point is outside the window"
+    }
+
+    /// Hit-test without clicking: who owns the point and what accessible element is there.
+    public static func hitTest(_ p: CGPoint) -> (pid: pid_t, role: String, label: String, frame: CGRect?)? {
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(p.x), Float(p.y), &hit) == .success, let h = hit else { return nil }
+        var hp: pid_t = 0; AXUIElementGetPid(h, &hp)
+        let role: String = AXEnvironment.attr(h, kAXRoleAttribute) ?? ""
+        let label: String = AXEnvironment.attr(h, kAXTitleAttribute) ?? AXEnvironment.attr(h, kAXDescriptionAttribute) ?? ""
+        var pos: CFTypeRef?, size: CFTypeRef?; var o = CGPoint.zero, s = CGSize.zero
+        var frame: CGRect?
+        if AXUIElementCopyAttributeValue(h, kAXPositionAttribute as CFString, &pos) == .success,
+           AXUIElementCopyAttributeValue(h, kAXSizeAttribute as CFString, &size) == .success,
+           AXValueGetValue(pos as! AXValue, .cgPoint, &o), AXValueGetValue(size as! AXValue, .cgSize, &s) { frame = CGRect(origin: o, size: s) }
+        return (hp, role.replacingOccurrences(of: "AX", with: ""), label, frame)
+    }
+
+    public static func click(at p: CGPoint, app: String, isCancelled: () -> Bool = { false }) async -> (ok: Bool, hit: String) {
         guard let ra = AXEnvironment.app(named: app) else { return (false, "app not running") }
         if !AXEnvironment.isFrontmost(ra) { ra.activate(); try? await Task.sleep(nanoseconds: 220_000_000) }
+        if isCancelled() { return (false, "cancelled before clicking") }
         var count: UInt32 = 0; var ids = [CGDirectDisplayID](repeating: 0, count: 8)
         guard CGGetDisplaysWithPoint(p, 8, &ids, &count) == .success, count > 0 else { return (false, "point is off-screen") }
         var hit: AXUIElement?
@@ -92,6 +121,7 @@ public enum DesktopClick {
         guard hp == ra.processIdentifier else { return (false, "point is covered by another app") }
         let role: String = AXEnvironment.attr(h, kAXRoleAttribute) ?? ""
         let label: String = AXEnvironment.attr(h, kAXTitleAttribute) ?? AXEnvironment.attr(h, kAXDescriptionAttribute) ?? AXEnvironment.attr(h, kAXValueAttribute).map { "\($0 as String)" } ?? ""
+        if isCancelled() { return (false, "cancelled before clicking") }
         let src = CGEventSource(stateID: .hidSystemState)
         guard let d = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: p, mouseButton: .left),
               let u = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left) else { return (false, "event") }

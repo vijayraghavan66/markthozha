@@ -356,12 +356,33 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
     /// Function declaration letting voice hand work to the same executors as text.
     public static let delegateTool: [String: Any] = [
         "name": "delegate",
-        "description": "Hand an action to Thozha's executors. Use for operating Mac apps (computer), web pages (browser), substantial background work like building or researching (agents), teaching step by step (guide), pointing at a control (show), or explaining an on-screen control without operating it (explain). Returns immediately; work continues in the background.",
+        "description": "Hand an action to Thozha's executors: multi-step work inside a Mac app such as typing, menus, saving (computer), reading or operating web page content (browser), in-depth research or non-code documents (agents), teaching step by step (guide), pointing at a control (show), or explaining an on-screen control without operating it (explain). Software/coding work goes to coding_agent, not here. Returns the task_id and state; work continues in the background.",
         "parameters": ["type": "OBJECT", "properties": [
             "route": ["type": "STRING", "enum": ["computer", "browser", "agents", "guide", "show", "explain"]],
             "objective": ["type": "STRING", "description": "Self-contained task, follow-ups resolved"],
             "app": ["type": "STRING"], "url": ["type": "STRING"]],
             "required": ["route", "objective"]],
+    ]
+
+    /// Dedicated development executor (real CLI/API coding agent in a project folder).
+    public static let codingAgentTool: [String: Any] = [
+        "name": "coding_agent",
+        "description": "Start Thozha's real coding agent, which writes and runs code inside a project folder and verifies the files afterwards. Use for ANY software request: build an app/website/script/project, fix a bug, add a feature, improve or explain an existing project — even if the user does not mention an agent. New projects get a fresh folder automatically; existing projects use the folder the user selected (Thozha asks if none). Returns at once with status running and a task_id; keep talking, the result is announced later. Never say it finished until announced.",
+        "parameters": ["type": "OBJECT", "properties": [
+            "objective": ["type": "STRING", "description": "Complete, self-contained requirements, follow-ups resolved from the conversation"],
+            "operation": ["type": "STRING", "enum": ["build", "improve", "fix", "feature", "inspect"]],
+            "use_selected_project": ["type": "BOOLEAN", "description": "True when the user refers to an existing/selected/same project rather than a new one"]],
+            "required": ["objective", "operation"]],
+    ]
+
+    /// Real task lifecycle queries and control.
+    public static let taskControlTool: [String: Any] = [
+        "name": "task_control",
+        "description": "Inspect or control background work from this conversation using actual task state: status (\"what is the coding agent doing\", \"what happened\", \"why didn't it work\"), cancel (\"stop that\"), resume (\"continue the previous task\"), preview (open the built website locally), select_project (let the user pick an existing project folder). Answer only from the returned state.",
+        "parameters": ["type": "OBJECT", "properties": [
+            "action": ["type": "STRING", "enum": ["status", "cancel", "resume", "preview", "select_project"]],
+            "task_id": ["type": "STRING", "description": "Omit to use the most recent task in this conversation"]],
+            "required": ["action"]],
     ]
 
     /// Lets the live model answer "Can you see my screen?" from real permission state.

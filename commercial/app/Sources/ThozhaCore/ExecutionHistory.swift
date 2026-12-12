@@ -40,6 +40,21 @@ public final class ExecutionHistory: @unchecked Sendable {
         byConversation[conversation] = list
     }
 
+    /// Direct click/show outcomes and coding tasks also count as executed work for follow-ups.
+    /// Only semantic descriptions are stored — never coordinates, window IDs or pids.
+    public func recordClick(_ conversation: String, objective: String, app: String, outcome: String) {
+        append(conversation, ExecutedObjective(objective: String(objective.prefix(200)), app: app,
+                                               status: String(outcome.prefix(160)), steps: ""))
+    }
+
+    private func append(_ conversation: String, _ item: ExecutedObjective) {
+        lock.lock(); defer { lock.unlock() }
+        var list = byConversation[conversation, default: []]
+        list.append(item)
+        if list.count > limit { list.removeFirst(list.count - limit) }
+        byConversation[conversation] = list
+    }
+
     public func recent(_ conversation: String) -> [ExecutedObjective] {
         lock.lock(); defer { lock.unlock() }; return byConversation[conversation] ?? []
     }

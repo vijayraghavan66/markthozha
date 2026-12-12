@@ -518,6 +518,20 @@ final class AppModel: ObservableObject {
             if runLocal(i.objective, conversation: conv) { break }
             startObjective(i.objective, app: i.app ?? lastApp, conversation: conv)
         case .agents: startAgents(objective: i.objective, conversation: conv)
+        case .coding:
+            let r = startCoding(i.objective, operation: nil, useSelectedProject: nil, conversation: conv)
+            if r["status"] as? String != "running" {
+                conversations.append(Message(role: .assistant, text: "Coding agent didn't start: \(r["error"] as? String ?? "")"), to: conv)
+            }
+        case .task:
+            let l = i.objective.lowercased()
+            let action = l.range(of: #"\b(stop|cancel|niruthu|abort)\b"#, options: .regularExpression) != nil ? "cancel"
+                : l.range(of: #"\b(continue|resume|thodar)\b"#, options: .regularExpression) != nil ? "resume"
+                : l.contains("preview") ? "preview" : "status"
+            let r = taskControl(action, taskID: nil, conversation: conv)
+            let t = r["task"] as? [String: Any]
+            conversations.append(Message(role: .assistant, text: t.map { "Task \($0["state"] ?? ""): \($0["objective"] ?? "") — \(($0["recent_events"] as? [String])?.last ?? "")" }
+                                         ?? "\(action): \(r["status"] ?? "") \(r["note"] as? String ?? "")"), to: conv)
         case .browser:
             if runLocal(i.objective, conversation: conv) { break }
             // A plain "open/go to <url>" needs no page fetch or model call.
@@ -932,8 +946,8 @@ final class AppModel: ObservableObject {
         // A resumed provider session already owns its prior context. Only seed
         // history when creating a new session, avoiding duplicate conversation.
         let history = resume == nil ? (conversations.get(currentID)?.messages.suffix(10) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n") : ""
-        cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. " + VoicePersona.instruction(config) + " If the user asks to change your voice, language or speaking style, call the set_voice tool. For operating apps, web pages, background work, teaching or pointing, call the delegate tool and keep talking; never claim a delegated task is finished. For follow-ups like 'do that again with 52' or 'now save it', write a self-contained objective using the executed objectives below. You are running on the user's Mac and can observe it: before answering what is open, which website or tab is showing, or whether something (e.g. ChatGPT) is open, call observe_computer and answer only from its result. For switching to an existing tab, opening a URL, going back or closing a tab, call the browser tool (it verifies the result). To click, press or select one visible control, or to point at one, call click_control (it verifies the click). For typing or multi-step work inside an app or web page, call delegate with route computer. To switch to a tab that is already open, call browser with action focus_tab (never open_url). If asked whether you can see the screen, call screen_status and answer from its result. If asked what is on the screen or to look at something, call look_at_screen. If the user explicitly asks you to remember something, call remember (they review it before it is saved). Answer ordinary conversation yourself without tools.\n" + memory.contextBlock(forAgent: false) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)") + "\n" + executionHistory.contextBlock(currentID)
-        cfg.tools = [LiveSession.observeComputerTool, LiveSession.browserTool, LiveSession.delegateTool, LiveSession.setVoiceTool, LiveSession.screenStatusTool, LiveSession.lookAtScreenTool, LiveSession.clickControlTool, LiveSession.rememberTool]
+        cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. " + VoicePersona.instruction(config) + " If the user asks to change your voice, language or speaking style, call the set_voice tool. For any software request (build an app, website, script or project; fix a bug; add a feature; explain a project) call coding_agent directly — the user never needs to say 'agent'. For 'what is it doing', 'what happened', 'stop that', 'continue the previous task' or 'show me the site', call task_control and answer only from its result. For multi-step app work, web page content, research, teaching or pointing, call the delegate tool and keep talking; never claim a background task is finished before it is announced. For follow-ups like 'do that again with 52' or 'now save it', write a self-contained objective using the executed objectives below. You are running on the user's Mac and can observe it: before answering what is open, which website or tab is showing, or whether something (e.g. ChatGPT) is open, call observe_computer and answer only from its result. For switching to an existing tab, opening a URL, going back or closing a tab, call the browser tool (it verifies the result). To click, press or select one visible control, or to point at one, call click_control (it verifies the click). For typing or multi-step work inside an app or web page, call delegate with route computer. To switch to a tab that is already open, call browser with action focus_tab (never open_url). If asked whether you can see the screen, call screen_status and answer from its result. If asked what is on the screen or to look at something, call look_at_screen. If the user explicitly asks you to remember something, call remember (they review it before it is saved). Answer ordinary conversation yourself without tools.\n" + memory.contextBlock(forAgent: false) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)") + "\n" + executionHistory.contextBlock(currentID)
+        cfg.tools = [LiveSession.observeComputerTool, LiveSession.browserTool, LiveSession.delegateTool, LiveSession.codingAgentTool, LiveSession.taskControlTool, LiveSession.setVoiceTool, LiveSession.screenStatusTool, LiveSession.lookAtScreenTool, LiveSession.clickControlTool, LiveSession.rememberTool]
         let generation = UUID(); voiceGeneration = generation
         let s = LiveSession(key: key, config: cfg, resume: resume)
         s.onEvent = { [weak self] e in
@@ -1041,6 +1055,17 @@ final class AppModel: ObservableObject {
                 guard self.voiceGeneration == generation else { return }
                 self.live?.respondTool(id: id, name: name, result: r)
             }
+        case .toolCall(let id, let name, let args) where name == "coding_agent":
+            flushTurn(conv)
+            let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
+            let objective = (o["objective"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let r = objective.isEmpty ? ["status": "rejected", "error": "objective required"]
+                : startCoding(objective, operation: o["operation"] as? String, useSelectedProject: o["use_selected_project"] as? Bool, conversation: conv)
+            live?.respondTool(id: id, name: name, result: r)
+        case .toolCall(let id, let name, let args) where name == "task_control":
+            flushTurn(conv)
+            let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
+            live?.respondTool(id: id, name: name, result: taskControl(o["action"] as? String ?? "status", taskID: o["task_id"] as? String, conversation: conv))
         case .toolCall(let id, let name, _) where name == "screen_status":
             live?.respondTool(id: id, name: name, result: ScreenVision.capabilities(visionAvailable: visionAvailable).toolResult)
         case .toolCall(let id, let name, let args) where name == "look_at_screen":
@@ -1073,8 +1098,14 @@ final class AppModel: ObservableObject {
                 live?.respondTool(id: id, name: name, result: ["status": "rejected", "note": "No valid executable objective"])
                 return
             }
+            // Report the real task the dispatch created (if any), not a generic "submitted".
+            let before = Set(tasks.all.map(\.id))
             dispatch(i, conversation: conv)
-            live?.respondTool(id: id, name: name, result: ["status": "submitted", "note": "Request handed to Preview. Do not claim it started or succeeded; check Activity or chat for actual status."])
+            let created = tasks.all.filter { !before.contains($0.id) && $0.parentID == nil }.last
+            var r: [String: Any] = ["status": created?.state.rawValue ?? "handled_locally_or_awaiting_input",
+                                    "note": "Do not claim success; the verified result is announced when it finishes. Use task_control status to check."]
+            if let created { r["task_id"] = created.id; r["role"] = created.role }
+            live?.respondTool(id: id, name: name, result: r)
         case .closed(let why):
             guard voiceOn else { return }
             let resume = voiceChange == nil && reconnects == 0 ? live?.resumptionHandle : nil
@@ -1229,6 +1260,9 @@ final class AppModel: ObservableObject {
 
     func cancel(_ id: String) {
         tasks.setState(id, .cancelled)
+        // Reach the real executor: kill the coding CLI's process group.
+        CodingRegistry.shared.handles[id]?.cancel()
+        for c in tasks.children(of: id) { CodingRegistry.shared.handles[c.id]?.cancel() }
         for c in tasks.children(of: id) where !c.state.isTerminal { tasks.setState(c.id, .cancelled) }
     }
 

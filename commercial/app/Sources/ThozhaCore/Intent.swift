@@ -4,7 +4,7 @@ import Foundation
 /// One model call either answers conversationally or hands the request to the
 /// right executor. Memory requests are classified locally (no model call).
 public enum Route: String, Codable, Sendable, CaseIterable {
-    case chat, computer, browser, agents, guide, show, explain
+    case chat, computer, browser, agents, guide, show, explain, coding, task
 }
 
 public struct RoutedIntent: Codable, Equatable, Sendable {
@@ -26,12 +26,14 @@ public struct IntentRouter: Sendable {
         """
         \(identity)
         You route the user's latest message. Reply with JSON only:
-        {"route":"chat|computer|browser|agents|guide|show|explain","reply":"text for the user","objective":"self-contained task","app":"exact running app name or null","url":"https://… or null"}
+        {"route":"chat|computer|browser|coding|agents|task|guide|show|explain","reply":"text for the user","objective":"self-contained task","app":"exact running app name or null","url":"https://… or null"}
         Routes:
         - chat: conversation, questions, explanations you can answer directly. Put the full answer in reply.
         - computer: the user wants you to operate a Mac app (click, type, menus, change settings in an app). Thozha does it.
         - browser: open/search/read a web page or operate a website.
-        - agents: substantial background work (build/write code or documents, in-depth research, multi-part deliverables).
+        - coding: build a software project/app/website/script, fix a bug, add a feature, improve or explain code in a project. A real coding agent edits files in a project folder.
+        - task: ask about, stop, cancel, continue or preview running/previous background work ("what is the coding agent doing", "stop that", "continue").
+        - agents: in-depth research, documents, multi-part non-code deliverables.
         - guide: the user wants to be taught step by step how to do something themselves.
         - show: the user wants you to point at where something is without doing it.
         - explain: the user asks what an on-screen control does; point to it and explain without operating it.

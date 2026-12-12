@@ -11,7 +11,7 @@ let env = ProcessInfo.processInfo.environment
 let secrets = MemorySecretStore()
 if let k = env["THOZHA_GEMINI_KEY"] { try? secrets.set(k, for: "gemini") }
 if let k = env["THOZHA_OPENAI_KEY"] { try? secrets.set(k, for: "openai") }
-let offlineModes: Set<String> = ["skills", "browserctl", "guidedetect", "offline", "axprobe", "axfixture", "browserfetch", "awareness", "diaprobe", "scrollclick"]
+let offlineModes: Set<String> = ["skills", "browserctl", "guidedetect", "offline", "axprobe", "axfixture", "browserfetch", "awareness", "diaprobe", "scrollclick", "coding"]
 let requestedMode = CommandLine.arguments.dropFirst().first ?? "all"
 struct NoKey: ReasoningProvider { let name = "none"; func complete(system: String, user: String, effort: String) async throws -> ModelReply { throw ProviderError.missingKey("any") } }
 let cliBase: ReasoningProvider? = env["THOZHA_USE_CODEX"] == "1" ? CLIReasoningProvider(tool: .codex) : nil
@@ -429,6 +429,7 @@ Task {
     if mode == "team-desktop" { report["team_desktop"] = await teamDesktop(provider: provider, root: tmp.root) }
     if mode == "team-agents" { report["team_agents"] = await teamAgents(provider: provider, paths: tmp) }
     if mode == "axfixture" { await axFixture() }
+    if mode == "coding" { report["coding"] = await codingAcceptance(paths: tmp) }
     if mode == "browserfetch" {
         do {
             let page = try await BrowserReader.fetch(URL(string: "https://example.com/")!)

@@ -69,6 +69,19 @@ enum ScreenVision {
     /// One window of one (non-sensitive) app, for visual grounding. Returns the JPEG and the
     /// window's global frame in points (top-left origin), so model boxes map back to the screen.
     static func captureWindow(app: String) async throws -> (Data, bounds: CGRect) {
+        let r = try await captureWindowIdentified(app: app); return (r.0, r.bounds)
+    }
+
+    /// Current global frame of a window by ID, or nil if it is gone/off-screen.
+    static func liveFrame(windowID: CGWindowID) -> CGRect? {
+        guard let info = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]],
+              let w = info.first, let b = w[kCGWindowBounds as String] as? [String: CGFloat],
+              (w[kCGWindowIsOnscreen as String] as? Bool) ?? true else { return nil }
+        return CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
+    }
+
+    /// Same as captureWindow, plus the window identity and owning pid for freshness checks.
+    static func captureWindowIdentified(app: String) async throws -> (Data, bounds: CGRect, windowID: CGWindowID, pid: pid_t) {
         guard CGPreflightScreenCaptureAccess() else { throw VisionError.permission }
         guard !ObservationPolicy.isSensitiveApp(app) else { throw VisionError.sensitive(app) }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
@@ -83,6 +96,6 @@ enum ScreenVision {
         cfg.showsCursor = false
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
         guard let data = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.75]) else { throw VisionError.encode }
-        return (data, w.frame)
+        return (data, w.frame, w.windowID, w.owningApplication?.processID ?? 0)
     }
 }
