@@ -242,7 +242,9 @@ extension AppModel {
                 let h = DesktopClick.hitTest(p)
                 if stale == nil {
                     if h == nil || h!.pid != cap.pid { stale = "the located point is now covered by another window" }
-                    else if !DesktopClick.hitMatches(target: target, groundedLabel: hit.label, hitLabel: h!.label, hitRole: h!.role) {
+                    else if !DesktopClick.hitMatches(target: target, groundedLabel: hit.label, hitLabel: h!.label, hitRole: h!.role)
+                              && !(h!.label.isEmpty && DesktopClick.geometryMatches(hitFrame: h!.frame, hitRole: h!.role,
+                                                                                    grounded: DesktopClick.frameRect(box: hit.box, in: cap.bounds))) {
                         stale = "the control under the point (“\(h!.label.prefix(30))”) doesn't match “\(hit.label.prefix(30))”"
                     }
                 }

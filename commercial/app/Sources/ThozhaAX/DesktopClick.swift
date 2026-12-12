@@ -69,6 +69,19 @@ public enum DesktopClick {
     }
 
     /// Does the element under a visually grounded point plausibly identify the intended target?
+    /// Unlabeled hit (e.g. a canvas or custom view): identity by geometry. The element under the
+    /// point must be a tight container of the visually grounded box — not a page/web area/scroll
+    /// view that merely contains it.
+    public static func geometryMatches(hitFrame: CGRect?, hitRole: String, grounded: CGRect) -> Bool {
+        guard let f = hitFrame, f.width > 0, grounded.width > 0 else { return false }
+        if ["webarea", "scrollarea", "window", "application", "splitgroup", "textarea", "statictext"].contains(hitRole.lowercased()) { return false }
+        let inter = f.intersection(grounded)
+        guard !inter.isNull else { return false }
+        let coverOfBox = (inter.width * inter.height) / (grounded.width * grounded.height)
+        let tightness = (grounded.width * grounded.height) / (f.width * f.height)
+        return coverOfBox >= 0.6 && tightness >= 0.2
+    }
+
     public static func hitMatches(target: String, groundedLabel: String, hitLabel: String, hitRole: String) -> Bool {
         let h = norm(hitLabel)
         if h.isEmpty { return ["button", "link", "image", "checkbox", "radiobutton", "tab", "cell", "menubutton", "popupbutton"].contains(hitRole.lowercased()) }
@@ -161,6 +174,10 @@ public enum DesktopClick {
         CGPoint(x: bounds.minX + (box[1] + box[3]) / 2 / 1000 * bounds.width,
                 y: bounds.minY + (box[0] + box[2]) / 2 / 1000 * bounds.height)
     }
+    public static func frameRect(box: [Double], in bounds: CGRect) -> CGRect {
+        let f = frame(box: box, in: bounds); return CGRect(x: f[0], y: f[1], width: f[2], height: f[3])
+    }
+
     public static func frame(box: [Double], in bounds: CGRect) -> [Double] {
         [bounds.minX + box[1] / 1000 * bounds.width, bounds.minY + box[0] / 1000 * bounds.height,
          (box[3] - box[1]) / 1000 * bounds.width, (box[2] - box[0]) / 1000 * bounds.height]

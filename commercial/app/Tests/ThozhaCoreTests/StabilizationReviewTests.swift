@@ -143,3 +143,15 @@ final class SwapOnApprovalApp: DesktopEnvironment, @unchecked Sendable {
     }
     func perform(_ s: PlanStep, on el: UIElement?, in o: Observation) async throws -> Bool { presses.append(s.target); return true }
 }
+
+import ThozhaAX
+final class GeometryIdentityTests: XCTestCase {
+    func testUnlabeledHitNeedsTightGeometry() {
+        let box = CGRect(x: 100, y: 100, width: 260, height: 70)
+        XCTAssertTrue(DesktopClick.geometryMatches(hitFrame: CGRect(x: 98, y: 98, width: 264, height: 74), hitRole: "Group", grounded: box))
+        XCTAssertFalse(DesktopClick.geometryMatches(hitFrame: CGRect(x: 0, y: 0, width: 1400, height: 900), hitRole: "Group", grounded: box))
+        XCTAssertFalse(DesktopClick.geometryMatches(hitFrame: CGRect(x: 98, y: 98, width: 264, height: 74), hitRole: "WebArea", grounded: box))
+        XCTAssertFalse(DesktopClick.geometryMatches(hitFrame: CGRect(x: 600, y: 100, width: 260, height: 70), hitRole: "Group", grounded: box))
+        XCTAssertFalse(DesktopClick.geometryMatches(hitFrame: nil, hitRole: "Group", grounded: box))
+    }
+}

@@ -171,6 +171,16 @@ enum SelfTest {
         let t0 = Date()
         do { _ = try await GeminiProvider(secrets: model.secrets).complete(system: "Reply OK", user: "ping", effort: "minimal"); r["minimal_effort_call"] = ["ok": true, "ms": Int(Date().timeIntervalSince(t0) * 1000)] }
         catch { r["minimal_effort_call"] = ["ok": false, "error": Redactor.redact("\(error)").prefix(200).description] }
+        // Latency investigation (the ~48 s request): repeat identical calls and vary thinking effort
+        // to separate connection setup, model latency and the forced Gemini-3 thinking budget.
+        var lat: [[String: Any]] = []
+        for (i, eff) in ["minimal", "minimal", "minimal", "low", "medium"].enumerated() {
+            let s0 = Date()
+            do { _ = try await GeminiProvider(secrets: model.secrets).complete(system: "Reply OK", user: "ping \(i)", effort: eff)
+                 lat.append(["effort": eff, "ms": Int(Date().timeIntervalSince(s0) * 1000), "ok": true]) }
+            catch { lat.append(["effort": eff, "ms": Int(Date().timeIntervalSince(s0) * 1000), "ok": false, "error": Redactor.redact("\(error)").prefix(120).description]) }
+        }
+        r["gemini_latency"] = ["model": GeminiProvider.defaultModel, "calls": lat]
         let safari = URL(fileURLWithPath: "/Applications/Safari.app")
         let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
         _ = try? await NSWorkspace.shared.open([page], withApplicationAt: safari, configuration: cfg)
@@ -204,6 +214,10 @@ enum SelfTest {
         r["clicks"] = clicks
         // Visual grounding must NOT run when the user's request didn't ask for this target.
         let noAuth = await model.clickControl("Orbit Seven", app: "Safari", showOnly: false, conversation: conv, userUtterance: "what's the weather like")
+        if let id = noAuth["task_id"] as? String {   // escalated planner run holds input: let it finish
+            for _ in 0..<120 where model.tasks.get(id)?.state.isTerminal != true { try? await Task.sleep(for: .milliseconds(500)) }
+            r["visual_without_user_request_final"] = String((model.tasks.get(id)?.result ?? "").prefix(200))
+        }
         r["visual_without_user_request"] = ["status": noAuth["status"] ?? "", "strategies": noAuth["strategies"] ?? [], "result": noAuth["result"] ?? noAuth["error"] ?? ""]
         // Competing desktop objectives: a second input owner is refused while the first holds the lock.
         _ = DesktopInputLock.shared.acquire("selftest-holder")
