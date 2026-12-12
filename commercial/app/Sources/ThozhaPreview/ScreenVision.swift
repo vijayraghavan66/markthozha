@@ -99,3 +99,27 @@ enum ScreenVision {
         return (data, w.frame, w.windowID, w.owningApplication?.processID ?? 0)
     }
 }
+
+extension ScreenVision {
+    /// Mean absolute per-channel difference (0…1) of the same normalized box (0…1000, [ymin,xmin,ymax,xmax])
+    /// in two captures of the same window, on a 24×24 thumbnail. Used as target identity for
+    /// unlabeled visual controls: the pixels the model grounded must still be there.
+    static func regionDifference(_ a: Data, _ b: Data, box: [Double]) -> Double? {
+        func thumb(_ d: Data) -> [UInt8]? {
+            guard let src = CGImageSourceCreateWithData(d as CFData, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+            let W = Double(img.width), H = Double(img.height)
+            let r = CGRect(x: box[1] / 1000 * W, y: box[0] / 1000 * H, width: (box[3] - box[1]) / 1000 * W, height: (box[2] - box[0]) / 1000 * H).integral
+            guard r.width >= 2, r.height >= 2, let crop = img.cropping(to: r) else { return nil }
+            var px = [UInt8](repeating: 0, count: 24 * 24 * 4)
+            guard let ctx = CGContext(data: &px, width: 24, height: 24, bitsPerComponent: 8, bytesPerRow: 96,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            ctx.interpolationQuality = .medium
+            ctx.draw(crop, in: CGRect(x: 0, y: 0, width: 24, height: 24))
+            return px
+        }
+        guard let x = thumb(a), let y = thumb(b) else { return nil }
+        var sum = 0.0
+        for i in stride(from: 0, to: x.count, by: 4) { for c in 0..<3 { sum += abs(Double(x[i + c]) - Double(y[i + c])) } }
+        return sum / Double(24 * 24 * 3 * 255)
+    }
+}

@@ -240,14 +240,26 @@ extension AppModel {
                     stale = "the window content changed since the screenshot"
                 }
                 let h = DesktopClick.hitTest(p)
+                var identityByPixels = false
                 if stale == nil {
                     if h == nil || h!.pid != cap.pid { stale = "the located point is now covered by another window" }
                     else if !DesktopClick.hitMatches(target: target, groundedLabel: hit.label, hitLabel: h!.label, hitRole: h!.role)
                               && !(h!.label.isEmpty && DesktopClick.geometryMatches(hitFrame: h!.frame, hitRole: h!.role,
                                                                                     grounded: DesktopClick.frameRect(box: hit.box, in: cap.bounds))) {
                         let gf = DesktopClick.frameRect(box: hit.box, in: cap.bounds)
+                        // Unlabeled target with no accessible element of its own (canvas, custom view):
+                        // identity = the grounded pixels are unchanged in a fresh capture of the SAME
+                        // window at the SAME geometry, and the point is still inside that window.
+                        if h!.label.isEmpty, let fresh = try? await ScreenVision.captureWindowIdentified(app: app),
+                           fresh.windowID == cap.windowID, fresh.bounds == cap.bounds,
+                           let diff = ScreenVision.regionDifference(cap.0, fresh.0, box: hit.box) {
+                            tasks.event(taskID, "identity", "unlabeled target: pixel identity diff \(String(format: "%.3f", diff)) in a fresh capture (local only, not sent)")
+                            if diff < 0.04 { identityByPixels = true }
+                        }
+                        if !identityByPixels {
                         stale = "the control under the point (“\(h!.label.prefix(30))”) doesn't match “\(hit.label.prefix(30))”"
                         tasks.event(taskID, "identity", "hit \(h!.role) frame \(h!.frame.map { "\(Int($0.width))×\(Int($0.height))" } ?? "nil") vs grounded \(Int(gf.width))×\(Int(gf.height))")
+                        }
                     }
                 }
                 if let stale {
