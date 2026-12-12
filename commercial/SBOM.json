@@ -94,6 +94,7 @@
         "commercial/app/Tests/ThozhaCoreTests/ReviewedMemoryTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/SelfHealingSecurityTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/SetupTests.swift",
+        "commercial/app/Tests/ThozhaCoreTests/StabilizationReviewTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/StreamingTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/TieredPlannerTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/VerificationTests.swift",
