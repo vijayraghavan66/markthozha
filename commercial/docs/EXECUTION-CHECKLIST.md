@@ -11,17 +11,22 @@ Status levels: `todo` · `impl` (implemented) · `unit` (unit tested) · `integ`
 | 1.2 | Provider boundary scrub on every Live tool result (URL params, secrets, bounds) | 10 | unit | `ProviderBoundary`, `LiveSession.respondTool` |
 | 1.3 | Tab URLs sanitized + titles redacted at snapshot scoping | 10 | unit | `ProviderBoundaryTests` |
 | 1.4 | Focused-field value only sent when request is about the field | 10 | unit | `testScopedSnapshotDropsQueryAndFieldValue` |
+| 1.16 | Screen description (“what is on my screen”) | 12 | live | Human FAIL at dc6d92a. Exact failing stage: provider submission — Gemini 3.5 rejects `thinkingBudget: 0` (HTTP 400 INVALID_ARGUMENT; reproduced in `selftest-stream.json`), so every vision call failed after a successful capture. Fixed (budget ≥512 on Gemini 3). Signed `cb425ad`: front-app capture described fixture and named its button, 2.0 s. Privacy scope unchanged. Needs human re-check |
 | 1.5 | Screenshot scope at source: front app only by default; sensitive apps excluded; refuse when front app sensitive | 10, 12 | integ | `ScreenVision.captureJPEG(scope:)` — needs live check |
 | 1.6 | Visible disclosure when screen data is sent externally | 10 | integ | system message + `lastExternalDisclosure`; UI badge todo |
 | 1.7 | Settings UI for exclusion lists | 10 | todo | |
-| 1.8 | Generalized observe→act→verify loop (click, scroll, menus, dialogs) | 11 | impl+fixture | `click` (hit-tested, window-clipped, revalidated) and `scroll` added to executor/validator/planner; TextEdit fixture: scroll verified via scroll-bar value, click dispatched (`evidence/scrollclick-*.json`). Planner-driven use in the signed app not yet live-tested |
-| 1.9 | Dia scenarios 1–10 on disposable fixtures | 13 | todo | 395e292 harness results reported, not re-verified |
-| 1.10 | Gemini Live computer tools from natural voice | 14 | todo | needs human speech |
-| 1.11 | Pointer visible behaviour | 16 | todo | needs visual acceptance |
-| 1.12 | Dynamic Island illumination | 17 | todo | needs visual acceptance |
-| 1.13 | Concurrent agents + spoken results | 18 | todo | |
-| 1.14 | Build (official pipeline) + install current checkpoint | 32 | live | `dc6d92a` installed via `build_preview.sh --dmg`; signature strict-verified, authority “Thozha 3.0 Local Code Signing”, Pointer helper bundled; prior 498c1a9 backed up to `~/Applications/.thozha-preview-backups/` |
-| 1.15 | Signed-app test pass | 31 | partial | installed binary: `--offline-smoke` passed, `--ui-lifecycle-smoke` passed (synthetic levels). Voice/vision/Dia/Pointer visuals in the installed app not yet exercised |
+| 1.8 | Generalized observe→act→verify loop (click, scroll, menus, dialogs) | 11 | live | Human: scroll PASS, click FAIL at dc6d92a. Fixed by `click_control` (AX match → press → hit-tested fallback → window-capture visual grounding → before/after state verification; ambiguity refused). Signed `cb425ad` fixture: 4/4 unfamiliar controls clicked and page-title-confirmed (2 accessibility, 2 visual incl. canvas) — `evidence/cb425ad-failure-regression.json`. Needs human re-check |
+| 1.9 | Dia scenarios 1–10 on disposable fixtures | 13 | partial | Human at dc6d92a: “is ChatGPT open in Dia” PASS, switch FAIL. Root causes: voice objectives routed to `startBrowser`, which used the *default* browser (Safari), not Dia; tab matcher needed whole-query containment (“ChatGPT in Dia”, “chat.openai.com” failed). Fixed (token/alias matcher, named/frontmost/running browser, `switch to X in Dia` local parse, Live prompt directs focus_tab). Signed `cb425ad` Safari fixture: 3/3 focus_tab verified. Dia needs human re-check |
+| 1.10 | Gemini Live computer tools from natural voice | 14 | human (partial) | Natural conversation, active-app awareness, ChatGPT-in-Dia detection: human PASS (dc6d92a). New `click_control` tool needs voice re-check |
+| 1.11 | Pointer visible behaviour | 16 | human | Visible ghost cursor: human PASS (dc6d92a) |
+| 1.12 | Dynamic Island illumination | 17 | human | Human PASS (dc6d92a) |
+| 1.13 | Concurrent agents + spoken results | 18 | human | Conversation while background tasks run + spoken completion: human PASS (dc6d92a) |
+| 1.14 | Build (official pipeline) + install current checkpoint | 32 | live | `cb425ad` installed via `build_preview.sh --dmg`; strict signature OK, authority “Thozha 3.0 Local Code Signing”, Pointer helper bundled; backups of 498c1a9 and dc6d92a in `~/Applications/.thozha-preview-backups/` |
+| 1.15 | Signed-app test pass | 31 | live | `cb425ad`: offline smoke, UI-lifecycle smoke, `--selftest failures` (describe/click/tab) all pass; 151 unit tests |
+
+## Human acceptance — dc6d92a (Vijay, installed app)
+9/12 PASS: natural conversation, active-app awareness, ChatGPT-in-Dia detection, scrolling, visible ghost cursor, Island illumination, Tamil/Tanglish, conversation during background tasks, spoken completion results.
+3 FAIL: describe the screen, switch to existing ChatGPT tab, click a visible control → fixed in `cb425ad`, awaiting human re-check.
 
 ## Milestone 2 — Advanced intelligence
 | 2.1 | Memory / global instruction propagation | 19 | todo | |

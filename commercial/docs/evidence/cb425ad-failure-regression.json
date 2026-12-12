@@ -1,0 +1,65 @@
+{
+  "clicks" : [
+    {
+      "page_title_confirms" : true,
+      "result" : "Clicked “Quiet Harbor” in Safari (accessibility); confirmed: window changed to “Fixture harbor pressed”.",
+      "status" : "done",
+      "target" : "Quiet Harbor"
+    },
+    {
+      "page_title_confirms" : true,
+      "result" : "Clicked “Open meadow notes” in Safari (accessibility); confirmed: window changed to “Fixture meadow link”.",
+      "status" : "done",
+      "target" : "Open meadow notes"
+    },
+    {
+      "page_title_confirms" : true,
+      "result" : "Clicked “Blue Lantern” in Safari (accessibility); confirmed: window changed to “Fixture lantern pressed”.",
+      "status" : "done",
+      "target" : "Blue Lantern"
+    },
+    {
+      "page_title_confirms" : true,
+      "result" : "Clicked “Orbit Seven” in Safari (visual); confirmed: window changed to “Fixture orbit pressed”.",
+      "status" : "done",
+      "target" : "Orbit Seven"
+    },
+    {
+      "pointer_available" : true,
+      "status" : "done",
+      "target" : "Quiet Harbor (show only)"
+    }
+  ],
+  "describe_screen" : {
+    "capture_scope" : "front app only",
+    "error" : "",
+    "mentions_fixture_button" : true,
+    "ms" : 2024,
+    "status" : "ok"
+  },
+  "finished" : "2026-12-12T13:20:16Z",
+  "focus_tab" : [
+    {
+      "active_confirms" : true,
+      "query" : "Example Domain in Safari",
+      "status" : "done"
+    },
+    {
+      "active_confirms" : true,
+      "query" : "wikipedia",
+      "status" : "done"
+    },
+    {
+      "active_confirms" : true,
+      "query" : "the example.com tab",
+      "status" : "done"
+    }
+  ],
+  "front_app_at_capture" : "Safari",
+  "kind" : "signed-app failure regression (fixtures)",
+  "minimal_effort_call" : {
+    "ms" : 47768,
+    "ok" : true
+  },
+  "started" : "2026-12-12T13:19:09Z"
+}
