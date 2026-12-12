@@ -51,3 +51,7 @@ Status levels: `todo` · `impl` (implemented) · `unit` (unit tested) · `integ`
 
 ## External blockers (not technical)
 IP/licensing clearance · employment authorization · provider terms · Developer ID · notarization · business setup · real payment provider · final user approval.
+
+### 863682e
+- [x] Verifier sandbox (integration evidence) · [x] cancel during verification (integration) · [x] repair from failed test (integration, real Codex) · [x] workspace escape refused · [x] concurrent writer refused · [x] cross-conversation task refused (code; unit-level only)
+- [ ] Desktop self-healing scenarios in signed app · [ ] Dia tab scenarios · [ ] voice acceptance · [ ] Personal vs Commercial timing comparison · [ ] 48 s Gemini request investigation · [ ] initial-build-failure recovery (repair path covers it, not separately demonstrated) · [ ] resume-without-duplication evidence

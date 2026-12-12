@@ -36,3 +36,8 @@ The capabilities to keep, each re-specified in plain functional terms before it'
 - identity
 
 Each rewritten capability has to pass the matching personal-edition acceptance check (the 5.5/5.5.1 desktop suite, the 5.1 conversation tests and the identity probe), which gives a measurable check that the two editions match.
+
+## ADR — Sandboxed verification via Seatbelt (863682e)
+Decision: run generated code only under `sandbox-exec` with a deny-default profile on a staged copy. `sandbox-exec` is deprecated but present and enforced on current macOS; a startup self-probe guards against silent loss of enforcement. Alternative (Codex verifier turn as in Personal) rejected for commercial builds because it depends on CLI availability/terms. No unsandboxed fallback.
+## ADR — Direct click and ObjectiveEngine share one task (863682e)
+Escalation reuses the click task id (`startObjective(continuing:)`); one `DesktopInputLock` owner across both.

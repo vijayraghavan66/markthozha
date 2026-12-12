@@ -17,3 +17,10 @@ records Keychain access by the binary's cdhash (`partition_id: cdhash:…`). Eve
 new cdhash, so the first credential read after each rebuild asks once ("Always Allow").
 In-process caching (`CachedSecretStore`) removes the repeated prompts within a session.
 A Developer ID certificate (Team ID → `teamid:` partition) removes the per-rebuild prompt.
+
+## Known limitations at 863682e
+- Desktop recovery paths compile and are unit-covered only; not exercised end-to-end in the signed app.
+- Claude Code CLI and API tool-loop coding paths untested against real providers.
+- Running coding tasks become `interrupted` after app restart; resume starts a new CLI session in the same workspace (prior files kept).
+- Sandboxed verification covers Python + static HTML only; Node/other runtimes report static checks.
+- No Personal vs Commercial comparative timing yet.
