@@ -189,7 +189,13 @@ enum SelfTest {
             // Synthetic user request (this is a signed-app handler test, not voice acceptance).
             let res = await model.clickControl(target, app: "Safari", showOnly: false, conversation: conv, userUtterance: "click \(target)")
             let title = (try? BrowserController(app: "Safari").current()?.title) ?? ""
-            clicks.append(["target": target, "status": res["status"] ?? "", "result": res["result"] ?? res["error"] ?? "", "strategies": res["strategies"] ?? [],
+            // An escalated click continues as a background objective holding desktop input: wait for it.
+            if (res["status"] as? String) == "running", let id = res["task_id"] as? String {
+                for _ in 0..<120 where model.tasks.get(id)?.state.isTerminal != true { try? await Task.sleep(for: .milliseconds(500)) }
+                PointerBridge.shared.hide()
+            }
+            let fin = (res["task_id"] as? String).flatMap { model.tasks.get($0) }
+            clicks.append(["target": target, "final_state": fin?.state.rawValue ?? "", "final_result": String((fin?.result ?? "").prefix(200)), "status": res["status"] ?? "", "result": res["result"] ?? res["error"] ?? "", "strategies": res["strategies"] ?? [],
                            "ms": Int(Date().timeIntervalSince(t0c) * 1000), "page_title_confirms": title.lowercased().contains(expect)])
             try? await Task.sleep(for: .milliseconds(400))
         }
@@ -216,7 +222,7 @@ enum SelfTest {
         for (q, want) in [("Example Domain in Safari", "example.com"), ("wikipedia", "wikipedia.org"), ("the example.com tab", "example.com")] {
             let res = await model.browserTool(["action": "focus_tab", "query": q, "browser": "Safari"], conversation: conv)
             let cur = (try? bc.current()?.url) ?? ""
-            tabs.append(["query": q, "status": res["status"] ?? "", "active_confirms": cur.contains(want)])
+            tabs.append(["query": q, "status": res["status"] ?? "", "result": res["result"] ?? res["error"] ?? "", "active_confirms": cur.contains(want)])
         }
         r["focus_tab"] = tabs
         r["finished"] = ISO8601DateFormatter().string(from: Date())

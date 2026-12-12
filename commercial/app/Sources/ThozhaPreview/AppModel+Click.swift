@@ -60,10 +60,13 @@ extension AppModel {
         let run = ClickRun()
         func finish(_ state: TaskRecord.State, _ msg: String, _ extra: [String: Any] = [:]) -> [String: Any] {
             let ms = Int(Date().timeIntervalSince(t0) * 1000)
+            // Decide cancellation from the task record BEFORE releasing ownership (a released lock
+            // must not make a completed click look cancelled).
+            let wasCancelled = state == .cancelled || tasks.get(t.id)?.state == .cancelled
             if !run.handedOff { DesktopInputLock.shared.release(t.id) }
-            if !cancelled() && !run.handedOff { tasks.setState(t.id, state, result: "\(msg) · \(ms) ms") }
+            if !run.handedOff { tasks.setState(t.id, wasCancelled ? .cancelled : state, result: "\(msg) · \(ms) ms") }
             refresh()
-            var r: [String: Any] = ["status": cancelled() ? "cancelled" : (run.handedOff ? "running" : state.rawValue), "result": msg, "app": app,
+            var r: [String: Any] = ["status": wasCancelled ? "cancelled" : (run.handedOff ? "running" : state.rawValue), "result": msg, "app": app,
                                     "ms": ms, "task_id": t.id, "strategies": run.strategies]
             extra.forEach { r[$0] = $1 }
             executionHistory.recordClick(conv, objective: "\(showOnly ? "show" : "click") \(target)", app: app, outcome: "\(state.rawValue): \(msg)")
@@ -79,17 +82,26 @@ extension AppModel {
             var match = DesktopClick.match(target, in: obs)
             // Learned preference: if AX presses in this app recently produced no effect, go visual sooner.
             let preferVisual = ExecutionLearning.shared.prefersVisual(app: app)
+            var scrolled = 0
             if case .none = match {
                 for i in 0..<3 {
                     if cancelled() { return finish(.cancelled, "Cancelled") }
                     guard try await ax.perform(PlanStep(action: "scroll", target: "", text: "down"), on: nil, in: obs) else { break }
-                    run.strategies.append("scroll")
+                    run.strategies.append("scroll"); scrolled += 1
                     tasks.event(t.id, "recover", "scrolled \(i + 1)× looking for “\(target.prefix(40))”")
                     try? await Task.sleep(for: .milliseconds(200))
                     let o2 = try await ax.observe(app: app)
                     if DesktopClick.state(o2, pid: pid) == DesktopClick.state(obs, pid: pid) { obs = o2; break }
                     obs = o2; match = DesktopClick.match(target, in: obs)
                     if case .none = match { continue }; break
+                }
+                // Scrolling didn't reveal it: restore the original position so later strategies
+                // (visual grounding, planner) see what the user saw.
+                if case .none = match, scrolled > 0 {
+                    for _ in 0..<scrolled { _ = try? await ax.perform(PlanStep(action: "scroll", target: "", text: "up"), on: nil, in: obs) }
+                    try? await Task.sleep(for: .milliseconds(200))
+                    obs = try await ax.observe(app: app)
+                    tasks.event(t.id, "recover", "not found after scrolling; restored scroll position")
                 }
                 before = DesktopClick.state(obs, pid: pid)
             }
