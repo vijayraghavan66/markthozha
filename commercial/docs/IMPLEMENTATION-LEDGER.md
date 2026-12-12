@@ -101,3 +101,10 @@ Independent provenance/legal and employment-IP review, provider commercial terms
 - Real-app parity run (`ThozhaAcceptance parity`, `THOZHA_USE_CODEX=1`): 12/12 verified over 3 runs. Evidence: `docs/evidence/intelligence-recovery-r1.md`.
 - 128 Swift tests pass. No installation performed.
 - Next: run voice tools in the signed app; reduce first-action latency (planner call); confirmation sheets currently cost an extra plan.
+
+## f7e2a64 / 498c1a9 — Tier-2 fast planner (opt-in) and consolidated install
+- `ThozhaCore/TieredPlanner.swift`: `FastPlannerConfig` (default off, daily cap 0), persisted `FastPlannerBudget`, `TieredPlanner` routing fast→primary through the same `ObjectiveEngine`, policy and verification. Escalation to the primary engine only when the user's toggle allows it; otherwise budget/failure throws (no silent switching). Tiers used appear in task results.
+- Settings › Reasoning: Fast Planner panel (mode, daily cap, escalation, usage today).
+- 136 Swift tests pass (5 new). Provenance allowlist now includes ScreenCaptureKit (was failing the gate since 44b08ab).
+- Installed 498c1a9 via official pipeline; strict deep signature OK; running from canonical path. Backup: /tmp/Thozha Preview.9bf2458.backup.app.
+- NOT verified: any live Gemini fast-planner call (awaiting user-approved budget), screen understanding, voice tools, Pointer modes, Island glow, agents/spoken results in the signed app. Commercial workstreams (onboarding, Teach Mode, Autopilot, updater/licensing/backup UI, payments, website, DMG) unchanged this round.
