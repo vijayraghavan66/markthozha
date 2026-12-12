@@ -52,9 +52,13 @@ struct IslandView: View {
         let collapsedW = notch.width + (working ? 44 : 0)
         VStack {
             ZStack(alignment: .top) {
+                let level = Double(max(m.micLevel, m.playLevel))
+                let glow = min(1, sqrt(level) * 2.4)            // real RMS → perceptual glow
                 UnevenRoundedRectangle(bottomLeadingRadius: hover ? 22 : 10, bottomTrailingRadius: hover ? 22 : 10)
                     .fill(Color.black)
                     .frame(width: hover ? 500 : collapsedW, height: hover ? 340 : notch.height)
+                    .shadow(color: T.pearl.opacity(glow * 0.7), radius: 12 * glow * 0.6 + 0.01)
+                    .animation(.easeOut(duration: 0.12), value: glow)
                 if hover {
                     MiniThozha().frame(width: 480, height: 300).padding(.top, notch.height + 4).transition(.opacity)
                 } else if working {

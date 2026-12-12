@@ -29,3 +29,24 @@ Branch `commercial/foundation`. Personal edition (`develop`, `release/5.5`, `v5.
 
 ## Not started / not done
 Voice (Gemini Live, wake word), browser intelligence, pointer integration with the engine, Teach-mode capture, routines, autopilot pause/resume, updates, notarisation, payments, website, clean-machine install test.
+
+## Checkpoint C3 — live core intelligence (this commit)
+
+Live evidence (real Gemini provider, real apps; keys only from env, never logged):
+
+| Area | Evidence file | Result |
+|---|---|---|
+| Natural-language routing (no prefixes) | `docs/evidence/c3-live-acceptance.json` | 10/10 incl. Tanglish, ~0.5–0.8 s per route |
+| Identity | same | Thozha / developed by Vijay Raghavan P; rename to Friday honoured |
+| Gemini Live voice | `docs/evidence/c3-live-voice.json` | setup ~0.5 s, first audio ~1.35 s, 3.7 s real audio; voice delegated `computer` tool call; Tamil/Tanglish reply |
+| Desktop engine (AX + menus) | `docs/evidence/c3-desktop-acceptance.json` | 4/4 verified, each confirmed by an independent AppleScript probe (doc count, font, Finder view) |
+| Browser read | `c3-live-acceptance.json` | correct answer from example.com |
+| Agents | `c3-live-acceptance.json` | development child done, verification child honestly `unverified`; deliverable ran with exit 0 |
+
+Engine fixes found by live runs: submenu discovery (Format > Font > Bold), window titles and menu
+availability as checkable facts, completion proof anchored at objective start, `press` on a menu path
+routed to the menu action, honest stop when the planner keeps re-proposing an already-performed action.
+
+Not yet verified live: speaking into the installed Preview app with a real microphone, pointer
+guide-me completion detection on a real user action, Teach Mode capture of a real demonstration,
+simultaneous voice + agent run inside the app, clean-machine install, sandbox payments.

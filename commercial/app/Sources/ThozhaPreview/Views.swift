@@ -104,11 +104,26 @@ struct ChatView: View {
                     if let last = m.current?.messages.last { withAnimation(T.spring) { proxy.scrollTo(last.id, anchor: .bottom) } }
                 }
             }
-            HStack {
-                TextField(m.hasOpenAIKey ? "Message Thozha   (do: … for computer actions, agent: … for background work)" : "Add an OpenAI key in Settings to chat", text: $m.draft)
-                    .textFieldStyle(.plain).onSubmit { m.send() }
+            if m.current?.messages.isEmpty ?? true {
+                VStack(spacing: 6) {
+                    Text("What can I do for you?").font(.system(size: 22, weight: .semibold))
+                    Text("Ask anything, tell me to do something in an app, or ask me to show you how.").foregroundStyle(T.muted).font(T.body)
+                }.frame(maxHeight: .infinity)
+            }
+            HStack(spacing: 10) {
+                TextField(m.hasAnyKey ? "Message \(m.assistantName)" : "Add an API key in Settings to start", text: $m.draft, axis: .vertical)
+                    .lineLimit(1...5).textFieldStyle(.plain).font(.system(size: 14)).onSubmit { m.send() }
                 if m.busy { ProgressView().controlSize(.small) }
-            }.padding(12).background(T.graphite, in: RoundedRectangle(cornerRadius: T.radius)).padding(16)
+                Button { m.toggleVoice() } label: {
+                    Image(systemName: m.voiceOn ? "waveform" : "mic").font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(m.voiceOn ? T.black : T.pearl).frame(width: 30, height: 30)
+                        .background(m.voiceOn ? T.pearl : T.graphite2, in: Circle())
+                }.buttonStyle(.plain).help(m.voiceStatus)
+            }.padding(.horizontal, 14).padding(.vertical, 10)
+            .background(T.graphite, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(T.hairline))
+            .padding(.horizontal, 20).padding(.bottom, 6)
+            Text(m.voiceOn ? m.voiceStatus : " ").font(T.caption).foregroundStyle(T.muted).padding(.bottom, 10)
         }
     }
 }
@@ -189,15 +204,26 @@ struct MemoryView: View {
 
 struct SkillsView: View {
     @EnvironmentObject var m: AppModel
+    @State var skillName = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Skills").font(T.title)
-            Text("Learned workflows run only after you review and approve them.").foregroundStyle(T.muted).font(T.caption)
+            Text("Learned workflows run only after you review and approve them. Recording captures control names and menu choices — never typed characters, passwords, coordinates or screenshots.").foregroundStyle(T.muted).font(T.caption)
+            HStack {
+                TextField("Skill name (say it later to run it)", text: $skillName).textFieldStyle(.roundedBorder).frame(width: 280)
+                if m.teaching {
+                    Button("Stop & review") { m.stopTeaching(name: skillName); skillName = "" }.buttonStyle(PearlButton(prominent: true))
+                    Circle().fill(T.danger).frame(width: 8, height: 8); Text("Watching…").font(T.caption).foregroundStyle(T.danger)
+                } else {
+                    Button("Watch me") { m.startTeaching() }.buttonStyle(PearlButton(prominent: true)).disabled(!AXEnvironment.trusted)
+                }
+            }
             List(m.revision >= 0 ? m.skills.all : []) { s in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack { Text(s.name).font(.headline); Text("v\(s.version) · \(s.status.rawValue) · \(s.verifiedRuns)/\(s.runs) verified").font(T.caption).foregroundStyle(T.muted); Spacer()
                         if s.status != .active { Button("Approve") { m.skills.approve(s.id); m.refresh() }.buttonStyle(PearlButton(prominent: true)) }
                         if s.status == .active { Button("Disable") { m.skills.disable(s.id); m.refresh() }.buttonStyle(PearlButton()) }
+                        if s.status == .active && s.parameters.isEmpty { Button("Run") { m.runSkill(s, conversation: m.currentID) }.buttonStyle(PearlButton()) }
                         Button("Delete") { m.skills.delete(s.id); m.refresh() }.buttonStyle(.link) }
                     ForEach(Array(s.steps.enumerated()), id: \.offset) { i, st in
                         Text("\(i + 1). \(st.action) \(st.target)\(st.text.map { " “\($0)”" } ?? "")").font(.system(size: 11, design: .monospaced)).foregroundStyle(T.muted)
@@ -211,6 +237,9 @@ struct SkillsView: View {
 struct SettingsView: View {
     @EnvironmentObject var m: AppModel
     @State var key = ""; @State var status = ""; @State var limit = 10.0
+    @State var gkey = ""; @State var gstatus = ""; @State var name = ""; @State var voiceName = "Puck"
+    @State var psize = 1.0; @State var pglow = 0.6; @State var pspeed = 1.0
+    @State var ptrail = true; @State var ppanel = true; @State var preduce = false
     var body: some View {
         Form {
             Section("OpenAI (your own API key, stored in the Keychain)") {
@@ -230,10 +259,41 @@ struct SettingsView: View {
                 Text("\(u.calls) calls · \(u.tokensIn) in / \(u.tokensOut) out tokens · ≈ $\(String(format: "%.3f", m.ledger.estimatedUSD()))")
                 Stepper("Spending limit: $\(Int(limit))", value: $limit, in: 1...200).onChange(of: limit) { _, v in m.ledger.limitUSD = v }
             }
-            Section("Voice") {
-                Text("Voice conversation is not yet available in the Preview. Wake word “Hey Thozha” requires a commercially licensed model (release blocker).").foregroundStyle(T.muted)
+            Section("Google Gemini (voice conversation; also usable for reasoning)") {
+                SecureField("Gemini API key", text: $gkey)
+                HStack {
+                    Button("Validate & save") {
+                        let k = gkey; gstatus = "Checking…"
+                        Task { if let err = await validateGeminiKey(k) { gstatus = err } else { try? m.secrets.set(k, for: "gemini"); gkey = ""; gstatus = "Saved"; m.refresh() } }
+                    }
+                    Button("Delete key", role: .destructive) { m.secrets.delete("gemini"); gstatus = "Deleted"; m.refresh() }
+                    Text(m.hasGeminiKey ? "Configured" : "Not configured").foregroundStyle(T.muted)
+                    Text(gstatus).foregroundStyle(T.amber)
+                }
             }
-        }.formStyle(.grouped).padding(12).onAppear { limit = m.ledger.limitUSD }
+            Section("Assistant") {
+                TextField("Name", text: $name).onSubmit { UserDefaults.standard.set(name.isEmpty ? "Thozha" : name, forKey: "assistantName"); m.refresh() }
+                Picker("Voice", selection: $voiceName) {
+                    ForEach(["Puck", "Charon", "Fenrir", "Orus", "Kore", "Aoede", "Leda", "Zephyr"], id: \.self) { Text($0) }
+                }.onChange(of: voiceName) { _, v in UserDefaults.standard.set(v, forKey: "voiceName") }
+                HStack { Text("Microphone"); LevelBar(level: m.micLevel) ; Text("Playback"); LevelBar(level: m.playLevel) }
+                Text("Echo cancellation and noise suppression use macOS voice processing. Wake word “Hey Thozha” is not yet available (no commercially licensed model) — use the mic button.").font(T.caption).foregroundStyle(T.muted)
+            }
+            Section("Thozha Pointer") {
+                Text(PointerBridge.shared.available ? "Overlay bundled" : "Overlay not bundled in this build").foregroundStyle(T.muted)
+                Slider(value: $psize, in: 0.6...2) { Text("Size") }.onChange(of: psize) { _, v in PointerBridge.shared.configure(["size": v]) }
+                Slider(value: $pglow, in: 0...1) { Text("Glow") }.onChange(of: pglow) { _, v in PointerBridge.shared.configure(["glow": v]) }
+                Slider(value: $pspeed, in: 0.3...3) { Text("Speed") }.onChange(of: pspeed) { _, v in PointerBridge.shared.configure(["speed": v]) }
+                Toggle("Trail", isOn: $ptrail).onChange(of: ptrail) { _, v in PointerBridge.shared.configure(["trail": v]) }
+                Toggle("Instruction panel", isOn: $ppanel).onChange(of: ppanel) { _, v in PointerBridge.shared.configure(["panel": v]) }
+                Toggle("Reduce motion", isOn: $preduce).onChange(of: preduce) { _, v in PointerBridge.shared.configure(["reduce_motion": v]) }
+            }
+            Section("Permissions") {
+                HStack { Text("Accessibility"); Spacer(); Text(AXEnvironment.trusted ? "Granted" : "Not granted").foregroundStyle(AXEnvironment.trusted ? T.ok : T.danger)
+                    Button("Open…") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!) } }
+            }
+        }.formStyle(.grouped).padding(12).onAppear { limit = m.ledger.limitUSD; name = m.assistantName
+            voiceName = UserDefaults.standard.string(forKey: "voiceName") ?? "Puck" }
     }
 }
 

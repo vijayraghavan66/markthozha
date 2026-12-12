@@ -1,0 +1,69 @@
+{
+  "desktop" : [
+    {
+      "app" : "TextEdit",
+      "independent_after" : "docs=18 font=",
+      "independent_before" : "docs=17 font=Menlo-Regular",
+      "ms" : 1491,
+      "objective" : "Create a new document",
+      "observations" : 3,
+      "planner_calls" : 1,
+      "status" : "verified",
+      "summary" : "Completed: window:untitled 32",
+      "trace" : [
+        "menu File > New → verified (1ms)"
+      ]
+    },
+    {
+      "app" : "TextEdit",
+      "independent_after" : "docs=19 font=Helvetica-Bold",
+      "independent_before" : "docs=19 font=Helvetica",
+      "ms" : 4134,
+      "objective" : "Select all the text and make it bold",
+      "observations" : 6,
+      "planner_calls" : 3,
+      "status" : "verified",
+      "summary" : "Completed: checked:format > font > bold",
+      "trace" : [
+        "menu Edit > Select All → unverified (1ms)",
+        "press bold → unverified (104ms)"
+      ]
+    },
+    {
+      "app" : "Finder",
+      "independent_after" : "view=list view",
+      "independent_before" : "view=icon view",
+      "ms" : 2484,
+      "objective" : "Switch the front Finder window to list view",
+      "observations" : 3,
+      "planner_calls" : 2,
+      "status" : "verified",
+      "summary" : "Completed: checked:view > as list",
+      "trace" : [
+        "menu View > as List → unverified (1ms)"
+      ]
+    },
+    {
+      "app" : "TextEdit",
+      "independent_after" : "docs=19 font=Menlo-Regular",
+      "independent_before" : "docs=19 font=Helvetica-Bold",
+      "ms" : 5228,
+      "objective" : "Make the document plain text",
+      "observations" : 6,
+      "planner_calls" : 3,
+      "status" : "verified",
+      "summary" : "Completed: menu:format > make rich text",
+      "trace" : [
+        "menu Format > Make Plain Text → unverified (1ms)",
+        "press button “OK” → failed (0ms)",
+        "press OK → verified (288ms)"
+      ]
+    }
+  ],
+  "provider" : "Gemini",
+  "usage" : {
+    "calls" : 9,
+    "tokens_in" : 16175,
+    "tokens_out" : 1908
+  }
+}

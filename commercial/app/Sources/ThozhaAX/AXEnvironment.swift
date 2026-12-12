@@ -31,11 +31,19 @@ public struct AXEnvironment: DesktopEnvironment {
         var elements: [UIElement] = []
         var refs: [String: AXUIElement] = [:]
         if let w = win { Self.walk(w, depth: 0, into: &elements, refs: &refs) }
+        // Every open window title is a checkable fact (e.g. a new "Untitled 2" document).
+        let wins: [AXUIElement] = Self.attr(root, kAXWindowsAttribute) ?? []
+        for w in wins {
+            if let t: String = Self.attr(w, kAXTitleAttribute), !t.isEmpty {
+                elements.append(UIElement(id: "w\(elements.count)", role: "window", label: t))
+            }
+        }
         var menus: [String: Bool] = [:]; var checked = Set<String>()
         if let bar: AXUIElement = Self.attr(root, kAXMenuBarAttribute) { Self.menus(bar, path: [], into: &menus, checked: &checked, depth: 0) }
         let front = NSWorkspace.shared.frontmostApplication
         let own = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier && name != nil
         AXRefCache.shared.set(refs, menuRoot: root)
+        AXRefCacheFrames.set(elements)
         return Observation(app: ra.localizedName ?? "", window: win.flatMap { Self.attr($0, kAXTitleAttribute) } ?? "",
                            elements: elements, menus: menus, checkedMenus: checked, ownedByAssistant: own)
     }
@@ -67,7 +75,7 @@ public struct AXEnvironment: DesktopEnvironment {
     }
 
     static func menus(_ e: AXUIElement, path: [String], into out: inout [String: Bool], checked: inout Set<String>, depth: Int) {
-        guard depth < 4, out.count < 600 else { return }
+        guard depth < 7, out.count < 900 else { return }
         let kids: [AXUIElement] = attr(e, kAXChildrenAttribute) ?? []
         for k in kids {
             let title: String = attr(k, kAXTitleAttribute) ?? ""
@@ -80,7 +88,8 @@ public struct AXEnvironment: DesktopEnvironment {
                 out[key] = attr(k, kAXEnabledAttribute) ?? true
                 if let mark: String = attr(k, "AXMenuItemMarkChar"), !mark.isEmpty { checked.insert(key) }
             }
-            if path.count < 2 { menus(k, path: p, into: &out, checked: &checked, depth: depth + 1) }
+            // Recurse into submenus up to "Menu > Submenu > Item" (e.g. Format > Font > Bold).
+            if path.count < 3 { menus(k, path: p, into: &out, checked: &checked, depth: depth + 1) }
         }
     }
 
@@ -104,6 +113,16 @@ public struct AXEnvironment: DesktopEnvironment {
         default: return false
         }
     }
+}
+
+/// Last-observed control frames by label (AX global top-left), for the pointer.
+public enum AXRefCacheFrames {
+    nonisolated(unsafe) static var frames: [String: [Double]] = [:]
+    static let l = NSLock()
+    static func set(_ els: [UIElement]) {
+        l.lock(); frames = Dictionary(els.filter { $0.frame[2] > 0 }.map { ($0.label.lowercased(), $0.frame) }, uniquingKeysWith: { a, _ in a }); l.unlock()
+    }
+    public static func frame(for label: String) -> [Double]? { l.lock(); defer { l.unlock() }; return frames[label.lowercased()] }
 }
 
 final class AXRefCache: @unchecked Sendable {

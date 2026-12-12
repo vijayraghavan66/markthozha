@@ -1,0 +1,29 @@
+{
+  "live" : {
+    "closed" : "",
+    "ready" : true,
+    "setup_ms" : 535,
+    "turn1" : {
+      "audio_bytes" : 177150,
+      "audio_seconds" : 3.6906249999999998,
+      "closed_after" : "",
+      "first_audio_ms" : 1352,
+      "ms" : 4514,
+      "transcript" : "My name is Thozha, and I was developed by Vijay Raghavan P."
+    },
+    "turn2" : {
+      "ms" : 4377,
+      "tool_call" : "delegate {\"route\":\"computer\",\"objective\":\"Open TextEdit and create a new document.\",\"app\":\"TextEdit\"}",
+      "transcript" : "Opening TextEdit and creating a new document for you."
+    },
+    "turn3_tanglish" : {
+      "transcript" : "Vanakkam! En peru Thozha, ennai Vijay Raghavan P uruvakkinaar. Naan ungalukku macOS-la uthavi seiven. Enna pannanum?"
+    }
+  },
+  "provider" : "Gemini",
+  "usage" : {
+    "calls" : 0,
+    "tokens_in" : 0,
+    "tokens_out" : 0
+  }
+}

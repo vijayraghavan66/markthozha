@@ -20,6 +20,19 @@ enum T {
     static let spring = Animation.spring(response: 0.38, dampingFraction: 0.82)
 }
 
+/// Real RMS level meter (no decorative animation).
+struct LevelBar: View {
+    let level: Float
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(T.graphite2)
+                Capsule().fill(T.pearl.opacity(0.85)).frame(width: g.size.width * CGFloat(min(1, sqrt(Double(level)) * 2.2)))
+            }
+        }.frame(width: 90, height: 5)
+    }
+}
+
 struct SectionHeader: View {
     let text: String
     var body: some View {

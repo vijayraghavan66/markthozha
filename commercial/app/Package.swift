@@ -19,6 +19,8 @@ let package = Package(
                           path: "Sources/ThozhaPreview"),
         .executableTarget(name: "ThozhaLicenseTool", dependencies: ["ThozhaCore"],
                           path: "Sources/ThozhaLicenseTool"),
+        .executableTarget(name: "ThozhaAcceptance", dependencies: ["ThozhaCore", "ThozhaAX"],
+                          path: "Sources/ThozhaAcceptance"),
         .testTarget(name: "ThozhaCoreTests", dependencies: ["ThozhaCore"], path: "Tests/ThozhaCoreTests"),
     ]
 )

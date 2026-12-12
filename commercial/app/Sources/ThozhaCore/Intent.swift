@@ -1,0 +1,71 @@
+import Foundation
+
+/// Spec F-INTENT. Natural-language routing without command prefixes.
+/// One model call either answers conversationally or hands the request to the
+/// right executor. Memory requests are classified locally (no model call).
+public enum Route: String, Codable, Sendable, CaseIterable {
+    case chat, computer, browser, agents, guide, show
+}
+
+public struct RoutedIntent: Codable, Equatable, Sendable {
+    public var route: Route
+    public var reply: String
+    public var objective: String
+    public var app: String?
+    public var url: String?
+    public init(route: Route, reply: String = "", objective: String = "", app: String? = nil, url: String? = nil) {
+        self.route = route; self.reply = reply; self.objective = objective; self.app = app; self.url = url
+    }
+}
+
+public struct IntentRouter: Sendable {
+    let provider: ReasoningProvider
+    public init(provider: ReasoningProvider) { self.provider = provider }
+
+    public static func system(identity: String, runningApps: [String], memory: String) -> String {
+        """
+        \(identity)
+        You route the user's latest message. Reply with JSON only:
+        {"route":"chat|computer|browser|agents|guide|show","reply":"text for the user","objective":"self-contained task","app":"exact running app name or null","url":"https://… or null"}
+        Routes:
+        - chat: conversation, questions, explanations you can answer directly. Put the full answer in reply.
+        - computer: the user wants you to operate a Mac app (click, type, menus, change settings in an app). Thozha does it.
+        - browser: open/search/read a web page or operate a website.
+        - agents: substantial background work (build/write code or documents, in-depth research, multi-part deliverables).
+        - guide: the user wants to be taught step by step how to do something themselves.
+        - show: the user wants you to point at where something is without doing it.
+        For non-chat routes, reply is one short acknowledgement and objective must resolve follow-ups like "do that again" or "the other one" using the conversation. Never claim a task finished.
+        Running apps: \(runningApps.joined(separator: ", "))
+        Reply in the user's language (English, Tamil or Tanglish as they use it).
+        \(memory)
+        """
+    }
+
+    public func route(history: String, identity: String, runningApps: [String], memory: String) async throws -> (RoutedIntent, ModelReply) {
+        let r = try await provider.complete(system: Self.system(identity: identity, runningApps: runningApps, memory: memory),
+                                            user: history, effort: "low")
+        return (try Self.decode(r.text), r)
+    }
+
+    /// Tolerant decode: malformed JSON becomes a plain chat reply (never an action).
+    public static func decode(_ text: String) throws -> RoutedIntent {
+        if let s = text.firstIndex(of: "{"), let e = text.lastIndex(of: "}"),
+           let obj = try? JSONSerialization.jsonObject(with: Data(text[s...e].utf8)) as? [String: Any] {
+            let route = Route(rawValue: (obj["route"] as? String ?? "chat").lowercased()) ?? .chat
+            let str: (String) -> String? = { k in (obj[k] as? String).flatMap { $0.isEmpty || $0 == "null" ? nil : $0 } }
+            var i = RoutedIntent(route: route, reply: str("reply") ?? "", objective: str("objective") ?? "", app: str("app"), url: str("url"))
+            if i.route != .chat && i.objective.isEmpty { i.route = .chat }
+            if let u = i.url, !(u.hasPrefix("https://") || u.hasPrefix("http://")) { i.url = nil }
+            return i
+        }
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { throw ProviderError.malformed }
+        return RoutedIntent(route: .chat, reply: t)
+    }
+}
+
+public enum Identity {
+    public static func block(name: String) -> String {
+        "You are \(name), a personal macOS assistant developed and maintained by Vijay Raghavan P. Conversation and voice run on Google Gemini; delegated reasoning runs on OpenAI or Gemini models through the user's own API keys. Be concise."
+    }
+}

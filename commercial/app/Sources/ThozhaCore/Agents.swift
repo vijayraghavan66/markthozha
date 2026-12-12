@@ -13,23 +13,53 @@ public final class Supervisor: @unchecked Sendable {
     }
 
     /// Runs an objective to completion. Returns the parent task id.
+    /// Persisted progress so a restart resumes at the next child, never repeating finished ones.
+    public struct Checkpoint: Codable, Equatable {
+        public struct Sub: Codable, Equatable { public let role: String; public let objective: String }
+        public var subtasks: [Sub]; public var completed: Int; public var prior: String; public var prev: String?
+        public var workspace: String
+    }
+
     @discardableResult
     public func run(objective: String, conversation: String, workspace: URL) async -> String {
-        let parent = tasks.create(objective: objective, role: "supervisor", conversation: conversation)
+        let parent = tasks.create(objective: objective, role: "supervisor", conversation: conversation, resumable: true)
+        return await drive(parent.id, objective: objective, conversation: conversation, workspace: workspace, checkpoint: nil)
+    }
+
+    /// Resumes a requeued supervisor task from its checkpoint (after restart).
+    @discardableResult
+    public func resume(_ id: String) async -> String {
+        guard let t = tasks.get(id), t.role == "supervisor" else { return id }
+        let cp = t.checkpoint.flatMap { try? JSONDecoder().decode(Checkpoint.self, from: Data($0.utf8)) }
+        tasks.event(id, "resume", cp.map { "from step \($0.completed + 1)" } ?? "from start")
+        let ws = cp.map { URL(fileURLWithPath: $0.workspace) } ?? FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        return await drive(id, objective: t.objective, conversation: t.conversationID, workspace: ws, checkpoint: cp)
+    }
+
+    private func save(_ id: String, _ cp: Checkpoint) {
+        if let d = try? JSONEncoder().encode(cp) { tasks.update(id) { $0.checkpoint = String(decoding: d, as: UTF8.self) } }
+    }
+
+    private func drive(_ pid: String, objective: String, conversation: String, workspace: URL, checkpoint: Checkpoint?) async -> String {
+        let parent = (id: pid, ())
         tasks.setState(parent.id, .running)
         let rev = memory.instructionRevision
         do {
             try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
-            let plan = try await call(parent.id, "supervisor",
-                "Split the objective into at most \(maxChildren) sequential sub-tasks for roles research, development, verification. Reply JSON {\"subtasks\":[{\"role\":\"…\",\"objective\":\"…\"}]}.",
-                objective)
-            struct P: Decodable { struct S: Decodable { let role: String; let objective: String }; let subtasks: [S] }
-            guard let s = plan.firstIndex(of: "{"), let e = plan.lastIndex(of: "}"),
-                  let p = try? JSONDecoder().decode(P.self, from: Data(plan[s...e].utf8)), !p.subtasks.isEmpty
-            else { tasks.setState(parent.id, .failed, result: "Supervisor returned no usable plan"); return parent.id }
-
-            var prior = ""; var prev: String?
-            for sub in p.subtasks.prefix(maxChildren) {
+            var cp: Checkpoint
+            if let c = checkpoint { cp = c } else {
+                let plan = try await call(parent.id, "supervisor",
+                    "Split the objective into at most \(maxChildren) sequential sub-tasks for roles research, development, verification. The last must be verification. Reply JSON {\"subtasks\":[{\"role\":\"…\",\"objective\":\"…\"}]}.",
+                    objective)
+                struct P: Decodable { let subtasks: [Checkpoint.Sub] }
+                guard let s = plan.firstIndex(of: "{"), let e = plan.lastIndex(of: "}"),
+                      let p = try? JSONDecoder().decode(P.self, from: Data(plan[s...e].utf8)), !p.subtasks.isEmpty
+                else { tasks.setState(parent.id, .failed, result: "Supervisor returned no usable plan"); return parent.id }
+                cp = Checkpoint(subtasks: Array(p.subtasks.prefix(maxChildren)), completed: 0, prior: "", prev: nil, workspace: workspace.path)
+                save(parent.id, cp)
+            }
+            var prior = cp.prior; var prev = cp.prev
+            for (i, sub) in cp.subtasks.enumerated() where i >= cp.completed {
                 if tasks.get(parent.id)?.state == .cancelled { return parent.id }
                 // Safe boundary: refresh instructions if they changed mid-run.
                 if memory.instructionRevision != rev { tasks.event(parent.id, "instructions", "refreshed at step boundary") }
@@ -37,12 +67,16 @@ public final class Supervisor: @unchecked Sendable {
                                          parent: parent.id, dependsOn: prev.map { [$0] } ?? [])
                 tasks.setState(child.id, .running)
                 let out = try await call(child.id, sub.role,
-                    "You are a \(sub.role) agent. Produce the deliverable as plain text. If writing a file, start a line with FILE: name, then the content, then END FILE.",
+                    sub.role == "verification"
+                    ? "You are an independent verification agent. Check the previous results against the objective critically. End with a line exactly 'VERDICT: PASS' only if the deliverable fully meets the objective, otherwise 'VERDICT: FAIL' with reasons."
+                    : "You are a \(sub.role) agent. Produce the deliverable as plain text. If writing a file, start a line with FILE: name, then the content, then END FILE.",
                     "Objective: \(sub.objective)\nPrevious results:\n\(prior.suffix(6000))")
                 let files = try Self.writeFiles(out, into: workspace)
                 tasks.update(child.id) { $0.artifacts = files }
                 tasks.setState(child.id, sub.role == "verification" ? Self.verdict(out) : .done, result: String(out.prefix(1500)))
                 prior += "\n[\(sub.role)] \(out.prefix(3000))"; prev = child.id
+                cp.completed = i + 1; cp.prior = String(prior.suffix(9000)); cp.prev = prev
+                save(parent.id, cp)
             }
             let kids = tasks.children(of: parent.id)
             let verified = kids.contains { $0.role == "verification" && $0.state == .done }

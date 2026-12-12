@@ -1,0 +1,190 @@
+import Foundation
+import AppKit
+import ThozhaCore
+import ThozhaAX
+
+/// Live acceptance against REAL providers and REAL apps. Keys come only from the
+/// environment (THOZHA_GEMINI_KEY / THOZHA_OPENAI_KEY) and are never printed.
+/// Usage: thozha-accept <routing|live|desktop|agents|browser|all>  → JSON on stdout.
+
+let env = ProcessInfo.processInfo.environment
+let secrets = MemorySecretStore()
+if let k = env["THOZHA_GEMINI_KEY"] { try? secrets.set(k, for: "gemini") }
+if let k = env["THOZHA_OPENAI_KEY"] { try? secrets.set(k, for: "openai") }
+guard let base = preferredProvider(secrets: secrets) else { print(#"{"error":"no provider key in env"}"#); exit(2) }
+let tmp = AppPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent("thz-accept-\(UUID().uuidString)"))
+let ledger = UsageLedger(paths: tmp)
+let provider = MeteredProvider(inner: base, ledger: ledger)
+var report: [String: Any] = ["provider": base.name]
+func ms(_ d: Date) -> Int { Int(Date().timeIntervalSince(d) * 1000) }
+
+func routing() async {
+    let cases: [(String, Route)] = [
+        ("hi, how are you?", .chat),
+        ("who made you?", .chat),
+        ("in TextEdit, make a new document", .computer),
+        ("build me a small python script that counts words in a file, with tests", .agents),
+        ("what's on the front page of https://example.com ?", .browser),
+        ("teach me how to make text bold in TextEdit step by step", .guide),
+        ("where is the Bold button in TextEdit? just point to it", .show),
+        ("enna panra? konjam help pannu", .chat),
+        ("TextEdit la oru pudhu document open pannu", .computer),
+        ("research the best note-taking apps for mac and write me a comparison doc", .agents),
+    ]
+    var rows: [[String: Any]] = []; var ok = 0
+    for (u, want) in cases {
+        let t = Date()
+        do {
+            let (i, _) = try await IntentRouter(provider: provider).route(history: "user: \(u)", identity: Identity.block(name: "Thozha"),
+                                                                         runningApps: ["TextEdit", "Finder", "Safari"], memory: "")
+            if i.route == want { ok += 1 }
+            rows.append(["utterance": u, "want": want.rawValue, "got": i.route.rawValue, "ms": ms(t),
+                         "reply_preview": String(i.reply.prefix(120))])
+        } catch { rows.append(["utterance": u, "error": "\(error)"]) }
+    }
+    report["routing"] = ["correct": ok, "total": cases.count, "cases": rows]
+}
+
+func identity() async {
+    var rows: [[String: Any]] = []
+    for name in ["Thozha", "Friday"] {
+        let r = try? await provider.complete(system: Identity.block(name: name), user: "What's your name and who developed you? One sentence.", effort: "low")
+        rows.append(["name": name, "answer": r?.text ?? "error"])
+    }
+    report["identity"] = rows
+}
+
+func live() async {
+    guard let key = secrets.get("gemini") else { report["live"] = "no gemini key"; return }
+    var cfg = LiveSession.Config()
+    cfg.system = Identity.block(name: "Thozha") + " Answer in one short sentence."
+    cfg.tools = [LiveSession.delegateTool]
+    let s = LiveSession(key: key, config: cfg)
+    final class Box: @unchecked Sendable { var ready = false; var audioBytes = 0; var text = ""; var tool: String?; var done = false; var closed: String? ; var firstAudio: Int? }
+    let b = Box(); let t0 = Date()
+    s.onEvent = { e in
+        switch e {
+        case .ready: b.ready = true
+        case .audio(let d): b.audioBytes += d.count; if b.firstAudio == nil { b.firstAudio = ms(t0) }
+        case .modelText(let x): b.text += x
+        case .toolCall(let id, let name, let args): b.tool = "\(name) \(args)"; s.respondTool(id: id, name: name, result: ["status": "started"])
+        case .turnComplete: b.done = true
+        case .closed(let w): b.closed = w
+        default: break
+        }
+    }
+    s.connect()
+    for _ in 0..<100 where !b.ready && b.closed == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+    var out: [String: Any] = ["setup_ms": ms(t0), "ready": b.ready, "closed": b.closed ?? ""]
+    if b.ready {
+        let q = Date(); s.sendText("What's your name and who developed you?")
+        for _ in 0..<200 where !b.done { try? await Task.sleep(nanoseconds: 100_000_000) }
+        out["turn1"] = ["audio_bytes": b.audioBytes, "audio_seconds": Double(b.audioBytes) / 48000, "transcript": b.text, "ms": ms(q),
+                        "first_audio_ms": b.firstAudio ?? -1, "closed_after": b.closed ?? ""]
+        b.done = false; b.text = ""; b.audioBytes = 0
+        let q2 = Date(); s.sendText("Please open TextEdit and make a new document for me.")
+        for _ in 0..<200 where !b.done && b.tool == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+        for _ in 0..<80 where !b.done { try? await Task.sleep(nanoseconds: 100_000_000) }
+        out["turn2"] = ["tool_call": b.tool ?? "none", "transcript": b.text, "ms": ms(q2)]
+        // Tamil voice-text turn
+        b.done = false; b.text = ""
+        s.sendText("Vanakkam! Unga peru enna?")
+        for _ in 0..<200 where !b.done { try? await Task.sleep(nanoseconds: 100_000_000) }
+        out["turn3_tanglish"] = ["transcript": b.text]
+    }
+    s.close(); report["live"] = out
+}
+
+/// Independent state probe via AppleScript (not the engine's own observation).
+func probe(_ app: String) -> String {
+    let script: String
+    switch app {
+    case "TextEdit": script = #"tell application "TextEdit" to return "docs=" & (count documents) & " font=" & (font of text of front document as string)"#
+    case "Finder": script = #"tell application "Finder" to return "view=" & (current view of front window as string)"#
+    default: return ""
+    }
+    let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript"); p.arguments = ["-e", script]
+    let pipe = Pipe(); p.standardOutput = pipe; p.standardError = Pipe()
+    try? p.run(); p.waitUntilExit()
+    return String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+func desktop() async {
+    guard AXEnvironment.trusted else { report["desktop"] = "accessibility not granted to this binary"; return }
+    let objectives: [(String, String)] = [
+        ("TextEdit", "Create a new document"),
+        ("TextEdit", "FIXTURE"),
+        ("TextEdit", "Select all the text and make it bold"),
+        ("Finder", "Switch the front Finder window to list view"),
+        ("TextEdit", "Make the document plain text"),
+    ]
+    var rows: [[String: Any]] = []
+    for (app, obj) in objectives {
+        if obj == "FIXTURE" {   // disposable rich-text document with content, for formatting objectives
+            let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            p.arguments = ["-e", #"tell application "TextEdit" to make new document with properties {text:"Thozha acceptance fixture"}"#]
+            p.standardOutput = Pipe(); p.standardError = Pipe()
+            try? p.run(); p.waitUntilExit(); continue
+        }
+        NSWorkspace.shared.runningApplications.first { $0.localizedName == app }?.activate()
+        // Pace objectives to stay within provider free-tier rate limits.
+        try? await Task.sleep(nanoseconds: 6_000_000_000)
+        let e = ObjectiveEngine(env: AXEnvironment(), planner: ModelPlanner(provider: provider))
+        e.requestApproval = { _, _ in false }
+        let before = probe(app)
+        let t = Date()
+        let r = await e.run(objective: obj, app: app)
+        let after = probe(app)
+        rows.append(["app": app, "objective": obj, "status": r.status.rawValue, "summary": r.summary, "ms": ms(t),
+                     "independent_before": before, "independent_after": after,
+                     "planner_calls": r.plannerCalls, "observations": r.observations,
+                     "trace": r.trace.map { "\($0.step.action) \($0.step.target) → \($0.outcome.rawValue) (\($0.ms)ms)" }])
+    }
+    report["desktop"] = rows
+}
+
+func agents() async {
+    let ws = tmp.root.appendingPathComponent("agent-ws")
+    let tasks = TaskStore(paths: tmp)
+    let t = Date()
+    let id = await Supervisor(tasks: tasks, provider: provider, memory: MemoryStore(paths: tmp))
+        .run(objective: "Write a Python file wordfreq.py with a function top_words(text, n) returning the n most common lowercase words, plus a few assert-based tests at the bottom under if __name__ == '__main__'.", conversation: "accept-conv", workspace: ws)
+    let p = tasks.get(id)
+    var out: [String: Any] = ["ms": ms(t), "state": p?.state.rawValue ?? "", "result": p?.result ?? "",
+                              "children": tasks.children(of: id).map { ["role": $0.role, "state": $0.state.rawValue, "conv": $0.conversationID] },
+                              "artifacts": p?.artifacts.map { URL(fileURLWithPath: $0).lastPathComponent } ?? []]
+    // Independent check: actually run the deliverable.
+    if let f = p?.artifacts.first(where: { $0.hasSuffix(".py") }) {
+        let pr = Process(); pr.executableURL = URL(fileURLWithPath: "/usr/bin/python3"); pr.arguments = [f]
+        let pipe = Pipe(); pr.standardOutput = pipe; pr.standardError = pipe
+        try? pr.run(); pr.waitUntilExit()
+        out["independent_run_exit"] = pr.terminationStatus
+        out["independent_run_output"] = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile().prefix(400), as: UTF8.self)
+    }
+    report["agents"] = out
+}
+
+func browser() async {
+    let t = Date()
+    do {
+        let page = try await BrowserReader.fetch(URL(string: "https://example.com")!)
+        let r = try await BrowserReader.answer(objective: "What is this page for? One sentence.", page: page, provider: provider)
+        report["browser"] = ["ms": ms(t), "title": page.title, "answer": r.text]
+    } catch { report["browser"] = ["error": "\(error)"] }
+}
+
+let mode = CommandLine.arguments.dropFirst().first ?? "all"
+let sem = DispatchSemaphore(value: 0)
+Task {
+    if mode == "routing" || mode == "all" { await routing(); await identity() }
+    if mode == "live" || mode == "all" { await live() }
+    if mode == "browser" || mode == "all" { await browser() }
+    if mode == "agents" || mode == "all" { await agents() }
+    if mode == "desktop" { await desktop() }
+    let u = ledger.current()
+    report["usage"] = ["calls": u.calls, "tokens_in": u.tokensIn, "tokens_out": u.tokensOut]
+    let d = try! JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
+    print(String(decoding: d, as: UTF8.self))
+    sem.signal()
+}
+sem.wait()
