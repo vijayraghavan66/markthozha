@@ -1,7 +1,8 @@
 import Foundation
 
 /// Spec F-PROV. Provider-independent reasoning interface, BYOK, usage accounting.
-public struct ModelReply: Sendable { public var text: String; public var tokensIn: Int; public var tokensOut: Int }
+public struct ModelReply: Sendable { public var text: String; public var tokensIn: Int; public var tokensOut: Int
+    public init(text: String, tokensIn: Int, tokensOut: Int) { self.text = text; self.tokensIn = tokensIn; self.tokensOut = tokensOut } }
 
 public protocol ReasoningProvider: Sendable {
     var name: String { get }

@@ -573,9 +573,16 @@ final class AppModel: ObservableObject {
     @discardableResult
     func runLocalAction(_ action: LocalAction, text: String, conversation conv: String) -> String {
         let t = tasks.create(objective: text, role: "local", conversation: conv)
+        // Every input-producing executor shares desktop ownership (browser history keys, tab
+        // switches, app activation) so it can't interleave with a running click or objective.
+        if let owner = DesktopInputLock.shared.acquire(t.id) {
+            tasks.setState(t.id, .failed, result: "Another desktop task (\(owner)) is using the keyboard and mouse; not started.")
+            refresh(); return t.id
+        }
         tasks.setState(t.id, .running)
         let t0 = Date()
         Task { @MainActor in
+            defer { DesktopInputLock.shared.release(t.id) }
             var state: TaskRecord.State = .done, msg = ""
             func browser(_ b: String?) -> BrowserController { Self.browser(named: b) }
             do {
@@ -595,6 +602,7 @@ final class AppModel: ObservableObject {
                     if case .openAppThen(_, let rest) = action {
                         tasks.setState(t.id, state, result: msg + " · \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
                         refresh()
+                        DesktopInputLock.shared.release(t.id)
                         startObjective(rest, app: app, conversation: conv); return
                     }
                 case .openFolder(let path):
@@ -874,9 +882,30 @@ final class AppModel: ObservableObject {
         case .cancelled: .cancelled; case .awaitingApproval: .awaitingApproval; case .failed: .failed }
     }
 
+    /// Live behavioural contract, sectioned like Personal 5.5 (main.py [SELF]/[OBJECTIVES]/[DELEGATION]):
+    /// one executor per request, complete goals (never split into single clicks), claims only from tool results.
+    static let liveContract = """
+    [CONVERSATION]
+    Answer ordinary conversation, quick facts and opinions yourself without tools. Reply in the user's language: English, Tamil, or Tanglish (mixed). Tamil/Tanglish requests ("oru website pannu", "antha button-a click pannu", "adha save pannu") map to exactly the same tools. If a transcript is garbled, ask to repeat; never act on it.
+    [SELF]
+    Changing your voice, language or style: set_voice. Can you see the screen: screen_status. What is on the screen / look at this: look_at_screen. Remember this: remember (the user reviews it).
+    [OBSERVE]
+    Before answering what is open, which site or tab is showing, or whether something (e.g. ChatGPT in Dia) is open, call observe_computer and answer only from its result. Never guess.
+    [ONE ACTION]
+    Switch to an already-open tab: browser focus_tab (never open_url, never a new tab). Open a URL, back, forward, close tab: browser. Click, press, tap or select ONE visible control, or point at one (show_only): click_control with the control's words; for "that button" / "the other one" resolve the label from the conversation and executed objectives.
+    [OBJECTIVES]
+    For a request with several steps inside apps or a web page (type, menus, save, fill a form, "open X then do Y"), call delegate route=computer ONCE with the COMPLETE request as a self-contained objective; do not split it into single clicks yourself. It runs in the background: say briefly that you're on it and keep talking; the verified result arrives later. An intermediate success is not completion. If a result says unverified, do not repeat the action; tell the user what is uncertain.
+    [DELEGATION]
+    You are the conversational front end; do not do substantial work in speech. ANY software request (build an app, website, script or project; fix a bug; add a feature; improve or explain a project) goes to coding_agent in the same turn, even if the user never says "agent" (use_selected_project=true for "my project", "the same project", "that project"). In-depth research, comparisons, reports or non-code documents: delegate route=agents. Teaching step by step: delegate route=guide; explaining a control without operating it: route=explain. Say one short sentence that it started, then keep talking. Never claim work is running unless the tool returned a task_id with state queued or running; never say it finished until the result is announced.
+    [TASKS AND FOLLOW-UPS]
+    "What is it doing", "what happened", "why didn't it work", "stop that", "continue", "show me the site": task_control, answering only from its result (for why-questions, explain the recovery_attempts and learned evidence it returns). "Do that again" / "again with 52" performs the action again with a new self-contained objective built from the executed objectives below, not the old result. "Try another way" / "fix it yourself" re-issues the same objective to the same executor; executors diagnose failures and switch strategy themselves. "Now save it" / "now open it" continue in the same app as the last executed objective.
+    """
+
     func makeEngine(taskID: String) -> ObjectiveEngine {
         let engine = ObjectiveEngine(env: AXEnvironment(), planner: makePlanner())
-        engine.isCancelled = { [tasks] in tasks.get(taskID)?.state == .cancelled }
+        // Ownership never lapses while the engine is alive: each cancellation probe heartbeats it,
+        // and losing ownership is treated as cancellation (no input after another owner took over).
+        engine.isCancelled = { [tasks] in tasks.get(taskID)?.state == .cancelled || !DesktopInputLock.shared.heartbeat(taskID) }
         engine.onStep = { [tasks] e in
             tasks.event(taskID, e.outcome.rawValue, "\(e.step.action) \(e.step.target)")
         }
@@ -946,7 +975,7 @@ final class AppModel: ObservableObject {
         // A resumed provider session already owns its prior context. Only seed
         // history when creating a new session, avoiding duplicate conversation.
         let history = resume == nil ? (conversations.get(currentID)?.messages.suffix(10) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n") : ""
-        cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. " + VoicePersona.instruction(config) + " If the user asks to change your voice, language or speaking style, call the set_voice tool. For any software request (build an app, website, script or project; fix a bug; add a feature; explain a project) call coding_agent directly — the user never needs to say 'agent'. For 'what is it doing', 'what happened', 'why didn't it work', 'stop that', 'continue', 'use the same project' or 'show me the site', call task_control and answer only from its result (for why-questions explain the recovery_attempts it returns). 'Try another way' or 'fix it yourself' means: re-issue the same objective to the same executor (coding_agent with use_selected_project true for code; click_control or delegate for the screen) — executors already diagnose and switch strategy. 'Do that again' must perform the action again, not report the old result. Tamil and Tanglish requests (e.g. 'oru website pannu', 'antha button-a click pannu') map to the same tools. For multi-step app work, web page content, research, teaching or pointing, call the delegate tool and keep talking; never claim a background task is finished before it is announced. For follow-ups like 'do that again with 52' or 'now save it', write a self-contained objective using the executed objectives below. You are running on the user's Mac and can observe it: before answering what is open, which website or tab is showing, or whether something (e.g. ChatGPT) is open, call observe_computer and answer only from its result. For switching to an existing tab, opening a URL, going back or closing a tab, call the browser tool (it verifies the result). To click, press or select one visible control, or to point at one, call click_control (it verifies the click). For typing or multi-step work inside an app or web page, call delegate with route computer. To switch to a tab that is already open, call browser with action focus_tab (never open_url). If asked whether you can see the screen, call screen_status and answer from its result. If asked what is on the screen or to look at something, call look_at_screen. If the user explicitly asks you to remember something, call remember (they review it before it is saved). Answer ordinary conversation yourself without tools.\n" + memory.contextBlock(forAgent: false) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)") + "\n" + executionHistory.contextBlock(currentID)
+        cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. " + VoicePersona.instruction(config) + "\n" + Self.liveContract + "\n" + memory.contextBlock(forAgent: false) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)") + "\n" + executionHistory.contextBlock(currentID)
         cfg.tools = [LiveSession.observeComputerTool, LiveSession.browserTool, LiveSession.delegateTool, LiveSession.codingAgentTool, LiveSession.taskControlTool, LiveSession.setVoiceTool, LiveSession.screenStatusTool, LiveSession.lookAtScreenTool, LiveSession.clickControlTool, LiveSession.rememberTool]
         let generation = UUID(); voiceGeneration = generation
         let s = LiveSession(key: key, config: cfg, resume: resume)
@@ -1051,7 +1080,8 @@ final class AppModel: ObservableObject {
             Task { @MainActor in
                 let target = (o["target"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 let r = target.isEmpty ? ["status": "rejected", "error": "target required"]
-                    : await self.clickControl(target, app: o["app"] as? String, showOnly: (o["show_only"] as? Bool) == true, conversation: conv)
+                    : await self.clickControl(target, app: o["app"] as? String, showOnly: (o["show_only"] as? Bool) == true, conversation: conv,
+                                             userUtterance: self.lastUserUtterance(conv))
                 guard self.voiceGeneration == generation else { return }
                 self.live?.respondTool(id: id, name: name, result: r)
             }

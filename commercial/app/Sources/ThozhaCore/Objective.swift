@@ -212,6 +212,10 @@ public final class ObjectiveEngine: @unchecked Sendable {
     let env: DesktopEnvironment
     public let planner: ObjectivePlanner
     let policy = AuthorizationPolicy()
+    /// Verb and time of this run's most recent side effect (dialog causality).
+    var lastSideEffect: (verb: String, at: Date)?
+    /// A dialog is attributed to our action only if it appeared within this window after it.
+    public var dialogCausalityWindow: TimeInterval = 6
     public var maxPlannerCalls = 6
     public var maxSteps = 16
     public var isCancelled: @Sendable () -> Bool = { false }
@@ -347,7 +351,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
                     }
                     replan = true; break
                 }
-                let el = Self.resolve(step.target, in: obs)
+                var el = Self.resolve(step.target, in: obs)
                 if (step.action == "press" || step.action == "click" || (step.action == "scroll" && !step.target.isEmpty)) && el == nil {
                     record(.init(step: step, outcome: .failed, ms: 0, note: "target not present in fresh observation"))
                     consecutiveFailures += 1; replan = true; break
@@ -363,11 +367,24 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 case .needsApproval(let why):
                     record(.init(step: step, outcome: .awaitingApproval, ms: 0, note: why))
                     guard let ask = requestApproval, await ask(step, why) else { return finish(.awaitingApproval, why) }
+                    // Approval took time: cancellation, window and target must all still hold.
+                    if isCancelled() { return finish(.cancelled, "Cancelled while waiting for approval") }
+                    guard let fresh = try? await env.observe(app: app), fresh.app == obs.app, fresh.window == obs.window, !fresh.ownedByAssistant else {
+                        record(.init(step: step, outcome: .refused, ms: 0, note: "window changed during approval")); return finish(.unverified, "The window changed while waiting for approval; nothing was done.") }
+                    observations += 1
+                    if ["press", "click"].contains(step.action) {
+                        guard let el2 = Self.resolve(step.target, in: fresh), el2.label == el?.label, el2.role == el?.role else {
+                            record(.init(step: step, outcome: .refused, ms: 0, note: "target changed during approval"))
+                            return finish(.unverified, "“\(step.target)” changed while waiting for approval; nothing was pressed.") }
+                        el = el2
+                    }
+                    obs = fresh
                 case .allow: break
                 }
                 onBeforeStep?(step, el, obs)
                 let beforeStep = obs
                 lastPreAction = obs
+                lastSideEffect = (step.action, Date())
                 let t0 = Date()
                 if firstActionMs == nil { firstActionMs = Int(t0.timeIntervalSince(runStart) * 1000) }
                 if let l = lastActionEnd { interActionMs.append(Int(t0.timeIntervalSince(l) * 1000)) }
@@ -454,6 +471,15 @@ extension ObjectiveEngine {
                          note: "dialog “\(d.title.prefix(60))” not caused by this objective's action; left for the user"))
             return .stop(.awaitingApproval, "An unrelated dialog (“\(d.title.prefix(60))”) appeared; I left it alone.")
         }
+        // Causality also needs a plausible cause and timing: only a press/menu/key action can raise
+        // a confirmation, and it must appear promptly after it. A dialog that shows up long after
+        // our last step (a timer, sync, another process) is not ours to answer.
+        guard let fx = lastSideEffect, ["press", "click", "menu", "key"].contains(fx.verb),
+              Date().timeIntervalSince(fx.at) <= dialogCausalityWindow else {
+            record(.init(step: PlanStep(action: "press", target: button), outcome: .refused, ms: 0,
+                         note: "dialog “\(d.title.prefix(60))” not attributable to a recent press/menu/key step; left for the user"))
+            return .stop(.awaitingApproval, "A dialog (“\(d.title.prefix(60))”) appeared that I can't attribute to my own step; I left it alone.")
+        }
         let step = PlanStep(action: "press", target: button)
         let text = (d.title + " " + button).lowercased()
         let risky = Self.riskyDialogWords.contains { text.contains($0) }
@@ -469,7 +495,10 @@ extension ObjectiveEngine {
             // Waiting for the user took time: re-observe and require the very same dialog.
             guard let fresh = try? await env.observe(app: obs.app) else { return .stop(.unverified, "Could not re-observe after approval") }
             observations += 1
-            guard fresh.dialog == d else { return .stop(.unverified, "The dialog changed while waiting for approval; nothing was pressed.") }
+            guard fresh.dialog == d, fresh.app == obs.app, !fresh.ownedByAssistant else { return .stop(.unverified, "The dialog changed while waiting for approval; nothing was pressed.") }
+            if isCancelled() { return .stop(.cancelled, "Cancelled while waiting for approval") }
+            if case .deny(let why) = policy.decide(ActionDescriptor(verb: "press", targetLabel: button, app: fresh.app, origin: .user), approvedOnce: true) {
+                return .stop(.failed, "Refused after approval: \(why)") }
             obs = fresh
         case .allow: break
         }

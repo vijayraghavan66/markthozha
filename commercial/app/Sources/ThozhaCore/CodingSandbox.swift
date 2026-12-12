@@ -203,11 +203,20 @@ public final class WorkspaceLocks: @unchecked Sendable {
 /// refused with the owner's identity instead of queuing silently.
 public final class DesktopInputLock: @unchecked Sendable {
     public static let shared = DesktopInputLock()
-    private let l = NSLock(); private var owner: (task: String, since: Date)?
+    private let l = NSLock(); private var owner: (task: String, since: Date, beat: Date)?
+    /// Ownership never expires while the owner keeps heartbeating (an active executor);
+    /// only an owner silent for `staleAfter` (crashed / leaked) can be displaced.
     public func acquire(_ task: String, staleAfter: TimeInterval = 180) -> String? {
         l.lock(); defer { l.unlock() }
-        if let o = owner, o.task != task, Date().timeIntervalSince(o.since) < staleAfter { return o.task }
-        owner = (task, Date()); return nil
+        if let o = owner, o.task != task, Date().timeIntervalSince(o.beat) < staleAfter { return o.task }
+        if owner?.task == task { owner!.beat = Date(); return nil }
+        owner = (task, Date(), Date()); return nil
+    }
+    /// Executors call this before each input-producing step; returns false if ownership was lost.
+    @discardableResult public func heartbeat(_ task: String) -> Bool {
+        l.lock(); defer { l.unlock() }
+        guard owner?.task == task else { return false }
+        owner!.beat = Date(); return true
     }
     public func release(_ task: String) { l.lock(); if owner?.task == task { owner = nil }; l.unlock() }
     public var current: String? { l.lock(); defer { l.unlock() }; return owner?.task }

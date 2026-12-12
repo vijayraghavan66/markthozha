@@ -163,7 +163,8 @@ enum SelfTest {
         <canvas id=c width=260 height=70 style="border:1px solid #888"></canvas>
         <script>const c=document.getElementById('c'),x=c.getContext('2d');x.fillStyle='#2a6';x.fillRect(0,0,260,70);
         x.fillStyle='#fff';x.font='28px sans-serif';x.fillText('Orbit Seven',40,45);
-        c.onclick=()=>document.title='Fixture orbit pressed';</script></body>
+        c.onclick=()=>document.title='Fixture orbit pressed';</script>
+        <div style="height:2600px"></div><button onclick="document.title='Fixture compass pressed'">Hidden Compass</button></body>
         """
         try? html.write(to: page, atomically: true, encoding: .utf8)
         // 1. Gemini text call with minimal effort (previously HTTP 400) and screen description of the fixture.
@@ -183,15 +184,29 @@ enum SelfTest {
                                 "capture_scope": d1["capture_scope"] ?? "", "mentions_fixture_button": desc.localizedCaseInsensitiveContains("lantern")]
         // 3. Clicks: AX button, AX link, canvas (visual), ambiguous refusal, show-only.
         var clicks: [[String: Any]] = []
-        for (target, expect) in [("Quiet Harbor", "harbor"), ("Open meadow notes", "meadow"), ("Blue Lantern", "lantern"), ("Orbit Seven", "orbit")] {
-            let res = await model.clickControl(target, app: "Safari", showOnly: false, conversation: conv)
+        for (target, expect) in [("Quiet Harbor", "harbor"), ("Open meadow notes", "meadow"), ("Blue Lantern", "lantern"), ("Orbit Seven", "orbit"), ("Hidden Compass", "compass")] {
+            let t0c = Date()
+            // Synthetic user request (this is a signed-app handler test, not voice acceptance).
+            let res = await model.clickControl(target, app: "Safari", showOnly: false, conversation: conv, userUtterance: "click \(target)")
             let title = (try? BrowserController(app: "Safari").current()?.title) ?? ""
-            clicks.append(["target": target, "status": res["status"] ?? "", "result": res["result"] ?? res["error"] ?? "", "page_title_confirms": title.lowercased().contains(expect)])
+            clicks.append(["target": target, "status": res["status"] ?? "", "result": res["result"] ?? res["error"] ?? "", "strategies": res["strategies"] ?? [],
+                           "ms": Int(Date().timeIntervalSince(t0c) * 1000), "page_title_confirms": title.lowercased().contains(expect)])
             try? await Task.sleep(for: .milliseconds(400))
         }
         let show = await model.clickControl("Quiet Harbor", app: "Safari", showOnly: true, conversation: conv)
         clicks.append(["target": "Quiet Harbor (show only)", "status": show["status"] ?? "", "pointer_available": PointerBridge.shared.available])
         r["clicks"] = clicks
+        // Visual grounding must NOT run when the user's request didn't ask for this target.
+        let noAuth = await model.clickControl("Orbit Seven", app: "Safari", showOnly: false, conversation: conv, userUtterance: "what's the weather like")
+        r["visual_without_user_request"] = ["status": noAuth["status"] ?? "", "strategies": noAuth["strategies"] ?? [], "result": noAuth["result"] ?? noAuth["error"] ?? ""]
+        // Competing desktop objectives: a second input owner is refused while the first holds the lock.
+        _ = DesktopInputLock.shared.acquire("selftest-holder")
+        let busy = await model.clickControl("Quiet Harbor", app: "Safari", showOnly: false, conversation: conv, userUtterance: "click Quiet Harbor")
+        DesktopInputLock.shared.release("selftest-holder")
+        r["competing_objective"] = ["status": busy["status"] ?? "", "owner": busy["owner"] ?? ""]
+        // Ambiguity: "Fixture" matches nothing uniquely → refuse rather than guess.
+        let amb = await model.clickControl("button", app: "Safari", showOnly: false, conversation: conv, userUtterance: "click the button")
+        r["ambiguous"] = ["status": amb["status"] ?? "", "result": amb["result"] ?? amb["error"] ?? ""]
         // 2. Tab switching through the Live `browser` tool with model-style references.
         let bc = BrowserController(app: "Safari")
         _ = try? bc.open(URL(string: "https://example.com/")!, newTab: true)

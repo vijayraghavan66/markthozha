@@ -52,6 +52,20 @@ public final class ExecutionLearning: @unchecked Sendable {
         save(snap)
     }
 
+    /// AXPress produced a confirmed effect: decay the learned preference so it doesn't stick forever.
+    public func noteAXEffective(app: String) {
+        lock.lock(); let k = app.lowercased(); if let v = axIneffective[k] { axIneffective[k] = max(0, v - 1) }
+        let snap = Snapshot(items: items, axIneffective: axIneffective); lock.unlock()
+        save(snap)
+    }
+
+    /// Strategy order for a uniquely matched control. Learned evidence changes WHICH method runs
+    /// first (pointer click before AXPress in apps where AXPress repeatedly had no effect).
+    /// Both are non-consequential-duplicate safe: a method that produced an effect is never followed by another.
+    public func clickOrder(app: String) -> [String] {
+        prefersVisual(app: app) ? ["pointer_click", "ax_press"] : ["ax_press", "pointer_click"]
+    }
+
     public func prefersVisual(app: String) -> Bool {
         lock.lock(); defer { lock.unlock() }; return axIneffective[app.lowercased(), default: 0] >= 2
     }

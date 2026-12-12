@@ -15,7 +15,8 @@ import ThozhaCore
 ///  • Still unresolved → the SAME task continues in the ObjectiveEngine (menus/navigation/replan).
 /// Focus movement alone is never accepted as proof. Cancellation is checked before every side effect.
 extension AppModel {
-    func clickControl(_ target: String, app requested: String?, showOnly: Bool, conversation conv: String) async -> [String: Any] {
+    func clickControl(_ target: String, app requested: String?, showOnly: Bool, conversation conv: String,
+                      userUtterance: String? = nil) async -> [String: Any] {
         guard AXEnvironment.trusted else { return ["status": "unavailable", "error": "Accessibility permission is off for Thozha Preview."] }
         let me = ProcessInfo.processInfo.processIdentifier
         let front = NSWorkspace.shared.runningApplications.first { $0.isActive && $0.processIdentifier != me }?.localizedName
@@ -23,6 +24,26 @@ extension AppModel {
             return ["status": "failed", "error": "No target app is in front."] }
         guard !ObservationPolicy.isSensitiveApp(app) else {
             return ["status": "refused", "error": "\(app) is excluded from observation and control for privacy (Settings › Privacy)."] }
+        // Central authorization policy (same as the ObjectiveEngine): forbidden apps/controls are
+        // refused; consequential labels need explicit approval, revalidated after the wait.
+        let policy = AuthorizationPolicy()
+        let desc = ActionDescriptor(verb: showOnly ? "observe" : "press", targetLabel: target, app: app, origin: .user)
+        var approvedConsequential = false
+        switch policy.decide(desc) {
+        case .deny(let why): return ["status": "refused", "error": "Refused: \(why)"]
+        case .needsApproval(let why):
+            guard await askApproval(action: "click", target: target, why: why) else {
+                return ["status": "awaiting_approval", "error": "Not clicked: \(why) and it wasn't approved."] }
+            approvedConsequential = true
+        case .allow: break
+        }
+        // Sensitive browser page: never observe/control/capture it.
+        if BrowserController.supported.contains(app), let tab = try? BrowserController(app: app).current(),
+           ObservationPolicy.isSensitive(url: tab.url, title: tab.title) {
+            return ["status": "refused", "error": "The front \(app) page looks sensitive (sign-in, banking or an excluded site); I won't control or capture it."]
+        }
+        let utterance = userUtterance ?? lastUserUtterance(conv)
+        let visualAuthorized = VisualAuthorization.authorizes(utterance: utterance, target: target)
         lastAppByConversation[conv] = app
         let t = tasks.create(objective: "\(showOnly ? "Show" : "Click") “\(target.prefix(60))” in \(app)", role: "computer", conversation: conv)
         if !showOnly, let owner = DesktopInputLock.shared.acquire(t.id) {
@@ -32,7 +53,9 @@ extension AppModel {
         }
         tasks.setState(t.id, .running); refresh()
         let t0 = Date()
-        let cancelled: () -> Bool = { [tasks] in tasks.get(t.id)?.state == .cancelled }
+        // Cancellation also covers losing desktop ownership; every check heartbeats the lock.
+        let cancelled: () -> Bool = { [tasks] in
+            tasks.get(t.id)?.state == .cancelled || (!showOnly && !DesktopInputLock.shared.heartbeat(t.id)) }
         var handedOff = false
         var strategies: [String] = []
         func finish(_ state: TaskRecord.State, _ msg: String, _ extra: [String: Any] = [:]) -> [String: Any] {
@@ -78,11 +101,38 @@ extension AppModel {
                 PointerBridge.shared.point(at: el.frame, mode: showOnly ? "guide" : "execute", title: showOnly ? "SHOW ME" : "DOING", text: el.label)
                 if showOnly { PointerBridge.shared.hideAfter(6); return finish(.done, "Highlighted \(el.role) “\(el.label)” in \(app).") }
                 if cancelled() { PointerBridge.shared.hide(); return finish(.cancelled, "Cancelled before clicking") }
+                if approvedConsequential {
+                    // Approval waited on the user: rebind on fresh state and require the same control.
+                    guard case .unique(let fresh) = DesktopClick.match(target, in: try await ax.observe(app: app)),
+                          fresh.label == el.label, fresh.role == el.role else {
+                        PointerBridge.shared.hide(); return finish(.unverified, "“\(target)” changed while waiting for approval; nothing was clicked.") }
+                }
+                // Learned strategy order: where AXPress repeatedly had no effect, a pointer click goes first.
+                if ExecutionLearning.shared.clickOrder(app: app).first == "pointer_click", el.frame.count == 4 {
+                    let p = CGPoint(x: el.frame[0] + el.frame[2] / 2, y: el.frame[1] + el.frame[3] / 2)
+                    if let h = DesktopClick.hitTest(p), h.pid == pid,
+                       DesktopClick.hitMatches(target: target, groundedLabel: el.label, hitLabel: h.label, hitRole: h.role), !cancelled() {
+                        strategies.append("pointer_click_learned")
+                        tasks.event(t.id, "strategy", "learned: AXPress is ineffective in \(app); pointer click first")
+                        PointerBridge.shared.click(at: el.frame)
+                        let c = await DesktopClick.click(at: p, app: app, isCancelled: cancelled)
+                        if c.ok, let ev = await effect(before: before, app: app, label: el.label, role: el.role) {
+                            PointerBridge.shared.hideAfter(2)
+                            return finish(.done, "Clicked “\(el.label)” in \(app) (pointer click, learned strategy); confirmed: \(ev).", ["verified": true, "learned": true])
+                        }
+                        if c.ok {
+                            // The click was dispatched: never follow it with another method blindly.
+                            PointerBridge.shared.hideAfter(1)
+                            return finish(.unverified, "Clicked “\(el.label)” in \(app), but no result-bearing change confirmed it; not repeating.", ["verified": false])
+                        }
+                    }
+                }
                 PointerBridge.shared.click(at: el.frame)
                 strategies.append("ax_press")
                 let accepted = try await DesktopClick.press(el, in: obs)
                 if let ev = await effect(before: before, app: app, label: el.label, role: el.role) {
                     PointerBridge.shared.hideAfter(2)
+                    ExecutionLearning.shared.noteAXEffective(app: app)
                     return finish(.done, "Clicked “\(el.label)” in \(app) (accessibility); confirmed: \(ev).", ["verified": true])
                 }
                 // DIAGNOSE: what is the control's state now?
@@ -124,11 +174,11 @@ extension AppModel {
                 }
                 PointerBridge.shared.hideAfter(1)
                 return await visual(target, app: app, before: before, showOnly: false, conv: conv, taskID: t.id,
-                                    cancelled: cancelled, strategies: &strategies, handedOff: &handedOff, finish: finish)
+                                    authorized: visualAuthorized, cancelled: cancelled, strategies: &strategies, handedOff: &handedOff, finish: finish)
             case .none:
                 tasks.event(t.id, "observe", "no AX match\(preferVisual ? " (learned: visual works better here)" : ""); trying authorized visual grounding")
                 return await visual(target, app: app, before: before, showOnly: showOnly, conv: conv, taskID: t.id,
-                                    cancelled: cancelled, strategies: &strategies, handedOff: &handedOff, finish: finish)
+                                    authorized: visualAuthorized, cancelled: cancelled, strategies: &strategies, handedOff: &handedOff, finish: finish)
             }
         } catch {
             return finish(.failed, "\(error)")
@@ -136,11 +186,17 @@ extension AppModel {
     }
 
     private func visual(_ target: String, app: String, before: DesktopClick.State, showOnly: Bool, conv: String, taskID: String,
-                        cancelled: @escaping () -> Bool, strategies: inout [String], handedOff: inout Bool,
+                        authorized: Bool, cancelled: @escaping () -> Bool, strategies: inout [String], handedOff: inout Bool,
                         finish: (TaskRecord.State, String, [String: Any]) -> [String: Any]) async -> [String: Any] {
         guard CGPreflightScreenCaptureAccess(), visionAvailable else {
             return escalate(target, app: app, showOnly: showOnly, conv: conv, taskID: taskID, handedOff: &handedOff,
                             reason: "not exposed to Accessibility and visual grounding is unavailable (Screen Recording or Gemini key)", finish: finish)
+        }
+        // Screenshot authorization comes from the user's own latest utterance, not the tool call.
+        guard authorized else {
+            tasks.event(taskID, "refused", "visual grounding not authorized by the user's request")
+            return escalate(target, app: app, showOnly: showOnly, conv: conv, taskID: taskID, handedOff: &handedOff,
+                            reason: "isn't exposed to Accessibility, and your request didn't ask me to look at the screen for it, so I didn't send a screenshot", finish: finish)
         }
         // Authorization: this path is reached only from the user's own click/show request for
         // this app (never from a model-initiated screenshot request); capture is the app's front
@@ -151,6 +207,10 @@ extension AppModel {
                 let sigBefore = (try? await ax.observe(app: app)).map(DesktopClick.contentSignature)
                 let cap = try await ScreenVision.captureWindowIdentified(app: app)
                 if ObservationPolicy.isSensitiveApp(app) { return finish(.failed, "Privacy exclusion", [:]) }
+                // Re-check the browser page right before transmission (it may have navigated).
+                if BrowserController.supported.contains(app), let tab = try? BrowserController(app: app).current(),
+                   ObservationPolicy.isSensitive(url: tab.url, title: tab.title) {
+                    return finish(.failed, "The page became sensitive; screenshot not sent.", [:]) }
                 let note = "Window capture of \(app) sent to Gemini to locate “\(target.prefix(40))” (not stored)."
                 conversations.append(Message(role: .system, text: note), to: conv); lastExternalDisclosure = note
                 strategies.append(attempt == 0 ? "visual" : "visual_regrounded")
@@ -231,5 +291,15 @@ extension AppModel {
             if let d = DesktopClick.effect(before, after) { return d }
         }
         return nil
+    }
+}
+
+extension AppModel {
+    /// Explicit, per-action user approval (same dialog contract as the ObjectiveEngine).
+    func askApproval(action: String, target: String, why: String) async -> Bool {
+        let a = NSAlert(); a.messageText = "Allow Thozha to \(action) “\(target.prefix(60))”?"
+        a.informativeText = why; a.addButton(withTitle: "Allow once"); a.addButton(withTitle: "Deny")
+        NSApp.activate(ignoringOtherApps: true)
+        return a.runModal() == .alertFirstButtonReturn
     }
 }

@@ -93,3 +93,21 @@ public enum Redactor {
         return out
     }
 }
+
+/// Screenshot authorization derived from the user's OWN latest utterance, never from the
+/// model's tool call alone. The user must have asked for a click/show/find on this target
+/// (content words overlap), in this conversation.
+public enum VisualAuthorization {
+    static let verbs = ["click", "press", "tap", "show", "find", "where", "locate", "open", "select", "hit", "choose",
+                        "kaattu", "kattu", "kandupidi", "amukku", "click pannu", "enga", "எங்கே", "காட்டு", "அழுத்து", "கிளிக்"]
+    static let stop: Set<String> = ["the", "a", "an", "that", "this", "button", "link", "on", "in", "it", "me", "please", "to", "of"]
+    public static func authorizes(utterance: String, target: String) -> Bool {
+        let u = utterance.lowercased()
+        guard !u.trimmingCharacters(in: .whitespaces).isEmpty, verbs.contains(where: u.contains) else { return false }
+        let words = target.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { !stop.contains($0) && $0.count >= 2 }
+        // Deictic requests ("click that button") authorize the target the model resolved from context.
+        let tokens = Set(u.split { !$0.isLetter && !$0.isNumber }.map(String.init))
+        if words.isEmpty || !tokens.isDisjoint(with: ["that", "this", "it", "those", "adhu", "idhu", "antha", "intha", "andha", "indha", "அது", "இது", "அந்த", "இந்த"]) { return true }
+        return words.contains { tokens.contains($0) || tokens.contains($0 + "s") || tokens.contains(String($0.dropLast())) }
+    }
+}

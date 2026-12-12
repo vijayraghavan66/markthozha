@@ -101,7 +101,7 @@ func codingAcceptance(paths: AppPaths) async -> [String: Any] {
             if store.get(t.id)?.state.isTerminal == true { break }
         }
         let cancelAt = Date()
-        store.setState(t.id, .cancelled, result: "Cancelled by user"); h.cancel()
+        h.cancel()   // executor decides the terminal state; harness no longer pre-sets it
         _ = await run.value
         let stopS = Date().timeIntervalSince(cancelAt)
         try? await Task.sleep(for: .seconds(4))
@@ -109,6 +109,53 @@ func codingAcceptance(paths: AppPaths) async -> [String: Any] {
         x["verifier_pids_at_cancel"] = seen.map(Int.init); x["alive_after_cancel"] = seen.filter { CodingProcess.isAlive($0) }.map(Int.init)
         x["stop_seconds"] = Int(stopS)
         out["cancel_during_verification"] = x
+    }
+    if cases.contains("cancelverify_det") {
+        // Deterministic: a scripted provider writes a fixture whose single test sleeps 90 s, then
+        // finishes. The REAL sandboxed verifier runs it; we cancel only after observing a live
+        // verifier pid tree, and the case FAILS unless every precondition and postcondition holds.
+        let ws = try! WorkspacePolicy.newProject(paths, objective: "cancel verify deterministic")
+        let scripted = ScriptedProvider(replies: [
+            #"{"tool":"write_file","path":"slow.py","content":"def wait():\n    return True\n"}"#,
+            #"{"tool":"write_file","path":"test_slow.py","content":"import time, unittest\nfrom slow import wait\n\nclass T(unittest.TestCase):\n    def test_slow(self):\n        time.sleep(90)\n        self.assertTrue(wait())\n"}"#,
+            #"{"tool":"finish","summary":"fixture written"}"#])
+        let detAgent = CodingAgent(tasks: store, backend: .api(scripted))
+        detAgent.projectsRoot = agent.projectsRoot; detAgent.scratchRoot = agent.scratchRoot
+        let r = CodingRequest(operation: .build, objective: "deterministic cancel-during-verification fixture", workspace: ws, conversation: "accept")
+        let t = detAgent.submit(r); let t0 = Date(); let h = CodingProcess()
+        let run = Task { await detAgent.run(t.id, r, handle: h) }
+        var seen: [(pid_t, UInt64)] = []; var stateAtCancel = "?"; var testRunning = false
+        for _ in 0..<240 {
+            try? await Task.sleep(for: .milliseconds(250))
+            let st = store.get(t.id)?.state
+            if st?.isTerminal == true { break }
+            if st == .verifying {
+                let tree = h.livePIDs.flatMap { CodingProcess.descendants(of: $0) + [$0] }
+                // Wait until the unittest run (not the 1 s syntax check) is the live verifier.
+                let cmd = tree.map { psCommand($0) }.joined(separator: " ")
+                if cmd.contains("unittest") {
+                    try? await Task.sleep(for: .seconds(2))
+                    seen = tree.compactMap { p in CodingProcess.startTime(p).map { (p, $0) } }
+                    testRunning = true; stateAtCancel = st!.rawValue; break
+                }
+            }
+        }
+        let cancelAt = Date()
+        h.cancel()   // the real executor path; state is NOT pre-set by the harness
+        let final = await run.value
+        let stopS = Date().timeIntervalSince(cancelAt)
+        try? await Task.sleep(for: .seconds(4))   // past the delayed SIGKILL window
+        let alive = seen.filter { CodingProcess.startTime($0.0) == $0.1 }.map { Int($0.0) }
+        var x = row(t.id, t0)
+        x["fixture"] = "scripted provider + real Seatbelt verifier"
+        x["verifier_running_at_cancel"] = testRunning
+        x["state_at_cancel"] = stateAtCancel
+        x["verifier_pids_at_cancel"] = seen.map { Int($0.0) }
+        x["alive_after_cancel"] = alive
+        x["stop_seconds"] = (stopS * 10).rounded() / 10
+        x["final_state"] = final?.state.rawValue ?? "?"
+        x["pass"] = testRunning && !seen.isEmpty && alive.isEmpty && final?.state == .cancelled && stopS < 10
+        out["cancel_during_verification_deterministic"] = x
     }
     if cases.contains("guards") {
         var g: [String: Any] = [:]
@@ -127,4 +174,23 @@ func codingAcceptance(paths: AppPaths) async -> [String: Any] {
         out["guards"] = g
     }
     return out
+}
+
+/// Deterministic provider for harness fixtures (no network, no model).
+final class ScriptedProvider: ReasoningProvider, @unchecked Sendable {
+    let name = "scripted-fixture"
+    private let lock = NSLock(); private var replies: [String]
+    init(replies: [String]) { self.replies = replies }
+    func complete(system: String, user: String, effort: String) async throws -> ModelReply {
+        lock.lock(); defer { lock.unlock() }
+        let r = replies.isEmpty ? #"{"tool":"finish","summary":"done"}"# : replies.removeFirst()
+        return ModelReply(text: r, tokensIn: 0, tokensOut: 0)
+    }
+}
+
+func psCommand(_ pid: pid_t) -> String {
+    let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/ps"); p.arguments = ["-o", "command=", "-p", "\(pid)"]
+    let o = Pipe(); p.standardOutput = o; p.standardError = FileHandle.nullDevice
+    try? p.run(); p.waitUntilExit()
+    return String(decoding: o.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
 }

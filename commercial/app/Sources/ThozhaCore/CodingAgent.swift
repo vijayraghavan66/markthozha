@@ -75,6 +75,12 @@ public enum WorkspacePolicy {
 
     /// Re-checks an approved workspace before every run/resume: still a real directory (no symlink
     /// swap), and either under Thozha's projects root or still passing `validateExisting`.
+    /// (device, inode) of the approved directory; a replaced folder at the same path won't match.
+    public static func identity(_ url: URL) -> String? {
+        var st = stat(); guard lstat(url.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else { return nil }
+        return "\(st.st_dev):\(st.st_ino)"
+    }
+
     public static func revalidate(_ url: URL, projectsRoot: URL?) throws -> URL {
         var st = stat()
         guard lstat(url.path, &st) == 0 else { throw Refusal.notApproved("The project folder no longer exists.") }
@@ -311,13 +317,23 @@ public final class CodingProcess: @unchecked Sendable {
     /// Budget enforcement (not user cancellation).
     func kill() { livePIDs.forEach(Self.terminateTree) }
 
+    /// Kernel start time of a pid; (pid, start) is a stable identity that a recycled pid cannot match.
+    public static func startTime(_ pid: pid_t) -> UInt64? {
+        var info = proc_bsdinfo()
+        let n = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size))
+        guard n == Int32(MemoryLayout<proc_bsdinfo>.size) else { return nil }
+        return info.pbi_start_tvsec &* 1_000_000 &+ info.pbi_start_tvusec
+    }
+
     static func terminateTree(_ p: pid_t) {
-        guard p > 0 else { return }
-        let tree = descendants(of: p) + [p]
-        Darwin.kill(-p, SIGTERM); tree.forEach { Darwin.kill($0, SIGTERM) }
+        guard p > 0, let leaderStart = startTime(p) else { return }
+        // Capture identities now; the delayed SIGKILL only hits processes whose identity is unchanged.
+        let ids: [(pid_t, UInt64)] = (descendants(of: p) + [p]).compactMap { q in startTime(q).map { (q, $0) } }
+        Darwin.kill(-p, SIGTERM); ids.forEach { Darwin.kill($0.0, SIGTERM) }
         DispatchQueue.global().asyncAfter(deadline: .now() + 3) {
-            // Only signal pids that are still descendants of / equal to the original leader group.
-            Darwin.kill(-p, SIGKILL); (descendants(of: p) + tree).forEach { if isAlive($0) { Darwin.kill($0, SIGKILL) } }
+            if startTime(p) == leaderStart { Darwin.kill(-p, SIGKILL) }
+            let late = (startTime(p) == leaderStart ? descendants(of: p) : []).compactMap { q in startTime(q).map { (q, $0) } }
+            for (q, st) in ids + late where startTime(q) == st { Darwin.kill(q, SIGKILL) }
         }
     }
 
@@ -357,12 +373,14 @@ public final class CodingAgent: @unchecked Sendable {
         public var operation: String; public var workspace: String; public var objective: String; public var provider: String
         public var level: Int? = nil
         public var completedRounds: Int? = nil
+        public var workspaceIdentity: String? = nil
     }
 
     /// Creates the task record (queued). Run separately so the caller can register cancellation first.
     public func submit(_ r: CodingRequest) -> TaskRecord {
         let t = tasks.create(objective: r.objective, role: "coding", conversation: r.conversation, resumable: false)
-        let cp = Checkpoint(operation: r.operation.rawValue, workspace: r.workspace.path, objective: r.objective, provider: providerName)
+        var cp = Checkpoint(operation: r.operation.rawValue, workspace: r.workspace.path, objective: r.objective, provider: providerName)
+        cp.workspaceIdentity = WorkspacePolicy.identity(r.workspace.resolvingSymlinksInPath())
         tasks.update(t.id) { $0.checkpoint = (try? JSONEncoder().encode(cp)).map { String(decoding: $0, as: UTF8.self) } }
         tasks.event(t.id, "workspace", "\(r.operation.rawValue) in \(r.workspace.path) via \(providerName)")
         if let prior = r.resumeOf { tasks.event(t.id, "resume", "continues \(prior)") }
@@ -432,6 +450,12 @@ public final class CodingAgent: @unchecked Sendable {
         let ws: URL
         do { ws = try WorkspacePolicy.revalidate(r.workspace, projectsRoot: projectsRoot) }
         catch { tasks.setState(id, .failed, result: "Workspace no longer approved: \(error)"); return tasks.get(id) }
+        // Identity binding: the folder approved at submit time must be the same inode now.
+        if let want = tasks.get(id)?.checkpoint.flatMap({ try? JSONDecoder().decode(Checkpoint.self, from: Data($0.utf8)) })?.workspaceIdentity,
+           WorkspacePolicy.identity(ws) != want {
+            tasks.setState(id, .failed, result: "The approved project folder was replaced since it was approved; not running. Select it again.")
+            return tasks.get(id)
+        }
         if r.operation.writes, let owner = WorkspaceLocks.shared.acquire(ws, task: id) {
             tasks.setState(id, .failed, result: "Another coding task (\(owner)) is modifying \(ws.lastPathComponent); not started to avoid conflicting writes.")
             return tasks.get(id)
@@ -655,18 +679,44 @@ public enum SafeWorkspaceIO {
         return final
     }
 
+    /// Descriptor-relative traversal: every hop is opened with O_NOFOLLOW|O_DIRECTORY relative to
+    /// the previous hop's fd, so swapping a directory for a symlink after validation cannot
+    /// redirect the write (no check-then-use window on paths).
+    static func openParent(_ rel: String, in root: URL, createDirs: Bool) throws -> (fd: Int32, name: String) {
+        let parts = try components(rel)
+        var fd = open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        guard fd >= 0 else { throw Refused.symlink(root.path) }
+        for d in parts.dropLast() {
+            var next = openat(fd, d, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+            if next < 0 && errno == ENOENT && createDirs {
+                if mkdirat(fd, d, 0o755) != 0 && errno != EEXIST { close(fd); throw Refused.badPath(rel) }
+                next = openat(fd, d, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+            }
+            close(fd)
+            guard next >= 0 else { throw (errno == ELOOP || errno == ENOTDIR) ? Refused.symlink(rel) : Refused.badPath(rel) }
+            fd = next
+        }
+        return (fd, parts.last!)
+    }
+
     public static func write(_ text: String, to rel: String, in root: URL) throws {
         let data = Data(text.utf8); guard data.count < 2_000_000 else { throw Refused.tooLarge }
-        let path = try resolve(rel, in: root, createDirs: true)
-        let fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0o644)
+        let (dir, name) = try openParent(rel, in: root, createDirs: true)
+        defer { close(dir) }
+        // No O_TRUNC until the opened inode is proven to be a private regular file (a hard link
+        // to an outside file must not be truncated by the open itself).
+        let fd = openat(dir, name, O_WRONLY | O_CREAT | O_NOFOLLOW, 0o644)
         guard fd >= 0 else { throw Refused.symlink(rel) }
         defer { close(fd) }
+        var st = stat(); guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_nlink == 1 else { throw Refused.badPath(rel) }
+        guard ftruncate(fd, 0) == 0 else { throw Refused.badPath(rel) }
         _ = data.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, data.count) }
     }
 
     public static func read(_ rel: String, in root: URL, limit: Int = 60_000) throws -> String {
-        let path = try resolve(rel, in: root, createDirs: false)
-        let fd = open(path, O_RDONLY | O_NOFOLLOW); guard fd >= 0 else { throw Refused.badPath(rel) }
+        let (dir, name) = try openParent(rel, in: root, createDirs: false)
+        defer { close(dir) }
+        let fd = openat(dir, name, O_RDONLY | O_NOFOLLOW); guard fd >= 0 else { throw Refused.badPath(rel) }
         let h = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         return String(decoding: (try? h.read(upToCount: limit)) ?? Data(), as: UTF8.self)
     }
