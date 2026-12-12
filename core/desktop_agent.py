@@ -55,10 +55,31 @@ PLAN_SCHEMA = {
         "menu_id": {"type": ["integer", "null"]},
         "text": {"type": "string", "maxLength": 500},
         "message": {"type": "string", "maxLength": 400},
+        # 5.5.1 bounded multi-step plan: further predictable steps executed
+        # locally after the first, each revalidated against a fresh observation.
+        "then": {
+            "type": "array", "maxItems": 5,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["activate", "type", "menu"]},
+                    "id": {"type": ["integer", "null"]},
+                    "menu_id": {"type": ["integer", "null"]},
+                    "text": {"type": "string", "maxLength": 500},
+                },
+                "required": ["action", "id", "menu_id", "text"],
+                "additionalProperties": False,
+            },
+        },
+        # Postcondition proving the WHOLE objective after the plan: an element
+        # label (window) or menu command title expected to be visible/checked.
+        "evidence": {"type": "string", "maxLength": 80},
     },
-    "required": ["action", "id", "menu_id", "text", "message"],
+    "required": ["action", "id", "menu_id", "text", "message", "then", "evidence"],
     "additionalProperties": False,
 }
+MAX_PLAN_STEPS = 6
+PLANNER_EFFORT = os.environ.get("THOZHA_PLANNER_EFFORT", "low")
 
 
 class Cancelled(RuntimeError):
@@ -72,6 +93,13 @@ class Step:
     text: str = ""
     message: str = ""
     menu_id: Optional[int] = None
+    then: list = field(default_factory=list)   # further Steps (bounded plan)
+    evidence: str = ""
+    # Semantic binding captured at plan time; queued steps are re-resolved by
+    # these against a FRESH observation, never by stale ids or coordinates.
+    role: str = ""
+    label: str = ""
+    path: tuple = ()
 
 
 # Outcome states for one executed step. "dispatched" means the OS accepted the
@@ -123,6 +151,73 @@ class Objective:
                 "plans": self.plans, "elapsed_ms": int((time.monotonic() - self.started) * 1000)}
 
 
+class Profile:
+    """Per-stage wall-clock accounting for one objective (5.5.1).
+
+    Wraps the injected Context callables, so it measures the real native,
+    planner and sleep costs without changing behaviour. Holds timings and
+    counts only — never labels, text or screenshots.
+    """
+    STAGES = ("observe", "menus", "plan", "act", "guide", "sleep")
+
+    def __init__(self):
+        self.started = time.monotonic()
+        self.ms = {s: 0.0 for s in self.STAGES}
+        self.calls = {s: 0 for s in self.STAGES}
+        self.actions: list[float] = []      # monotonic time each action was dispatched
+        self.planned_steps = 0
+
+    def wrap(self, stage: str, fn):
+        if fn is None:
+            return None
+
+        def timed(*a, **k):
+            t0 = time.monotonic()
+            try:
+                return fn(*a, **k)
+            finally:
+                self.ms[stage] += (time.monotonic() - t0) * 1000
+                self.calls[stage] += 1
+                if stage == "act":
+                    self.actions.append(t0)
+        return timed
+
+    def summary(self) -> dict:
+        total = (time.monotonic() - self.started) * 1000
+        gaps = [b - a for a, b in zip(self.actions, self.actions[1:])]
+        gaps.sort()
+        med = gaps[len(gaps) // 2] * 1000 if gaps else None
+        return {
+            "total_ms": int(total),
+            "first_action_ms": int((self.actions[0] - self.started) * 1000) if self.actions else None,
+            "median_gap_ms": int(med) if med is not None else None,
+            "actions": len(self.actions),
+            "planner_calls": self.calls["plan"],
+            "planned_steps": self.planned_steps,
+            "ax_scans": self.calls["observe"],
+            "menu_scans": self.calls["menus"],
+            "screenshots": 0,   # this path observes with allow_ocr=False (no capture)
+            "stage_ms": {s: int(v) for s, v in self.ms.items()},
+            "other_ms": int(max(0.0, total - sum(self.ms.values()))),
+        }
+
+
+def instrument(ctx: "Context") -> Profile:
+    if getattr(ctx, "profile", None) is not None:
+        return ctx.profile
+    prof = Profile()
+    ctx.observe = prof.wrap("observe", ctx.observe)
+    ctx.menus = prof.wrap("menus", ctx.menus)
+    ctx.plan = prof.wrap("plan", ctx.plan)
+    ctx.activate = prof.wrap("act", ctx.activate)
+    ctx.type_text = prof.wrap("act", ctx.type_text)
+    ctx.press_menu = prof.wrap("act", ctx.press_menu)
+    ctx.guide = prof.wrap("guide", ctx.guide)
+    ctx.pause = prof.wrap("sleep", ctx.pause)
+    ctx.profile = prof
+    return prof
+
+
 @dataclass
 class Context:
     """Injected host capabilities. Everything native goes through these."""
@@ -139,6 +234,7 @@ class Context:
     menus: Optional[Callable[[], list]] = None
     press_menu: Optional[Callable[[tuple], tuple]] = None
     objective: Optional[Objective] = None
+    profile: Optional["Profile"] = None
 
 
 TEACH_WAIT_SECONDS = 90.0
@@ -256,6 +352,70 @@ def _signature(obs: uio.Observation) -> tuple:
                         for n in obs.nodes.values()))[:400]
 
 
+def _bind_plan(raw: list, obs: uio.Observation, menus: list) -> list:
+    """Attach semantic identity (role+label, or menu path) to queued steps from
+    the snapshot the planner saw. Stops at the first step it cannot bind."""
+    out = []
+    for s in raw or []:
+        if s.action == "menu":
+            if s.menu_id is None or not (0 <= s.menu_id < len(menus)):
+                break
+            out.append(Step("menu", path=tuple(menus[s.menu_id].path)))
+        elif s.action in {"activate", "type"}:
+            if s.eid is None or s.eid not in obs.nodes:
+                break
+            el = obs.nodes[s.eid].element
+            out.append(Step(s.action, text=s.text, role=el.role, label=el.label or ""))
+        else:
+            break
+    return out
+
+
+def _rebind(step: Step, obs: uio.Observation, menus: list) -> Optional[Step]:
+    """Resolve a queued step against a FRESH observation; None if it is gone,
+    ambiguous or changed (then the caller replans instead of acting stale)."""
+    if step.action == "menu":
+        idx = [i for i, c in enumerate(menus) if tuple(c.path) == step.path]
+        return Step("menu", menu_id=idx[0], path=step.path) if len(idx) == 1 else None
+    hits = [eid for eid, n in obs.nodes.items()
+            if n.element.role == step.role and (n.element.label or "") == step.label]
+    if len(hits) != 1:
+        return None
+    return Step(step.action, eid=hits[0], text=step.text, role=step.role, label=step.label)
+
+
+def _evidence_states(obs: uio.Observation, menus: list, evidence: str) -> set:
+    """Every observable state matching the declared postcondition: elements
+    with that label (with their selection/check state) and checked menu
+    commands with that title. Compared before/after; only a NEW state counts."""
+    # Planners often cite a menu as a path ("View > By Month"): compare titles.
+    want = uio._norm(evidence.split(">")[-1].rstrip("…."))
+    out = set()
+    if len(want) < 2:
+        return out
+    for n in obs.nodes.values():
+        e = n.element
+        if uio._norm(e.label or "") == want:
+            on = bool(getattr(e, "selected", False)) or str(e.checked) in {"True", "1"}
+            out.add(f"{e.role} '{(e.label or '')[:60]}'" + (" (selected)" if on else ""))
+    for c in menus or []:
+        if c.checked and uio._norm(c.title.rstrip("….")) == want:
+            out.add(f"checked menu '{c.label[:60]}'")
+    return out
+
+
+def _evidence_seen(obs: uio.Observation, menus: list, evidence: str, baseline=None) -> str:
+    """Native postcondition: a state matching ``evidence`` that was NOT present
+    when the plan was made (a merely-present label is not proof). Returns
+    where, or ''."""
+    new = _evidence_states(obs, menus, evidence) - set(baseline or ())
+    # Plain presence only counts for elements that newly appeared; a
+    # selectable control must have become selected/checked.
+    new = {w for w in new if "(selected)" in w or w.startswith("checked menu")
+           or not any(w.startswith(r + " ") for r in uio.STATEFUL_ROLES | {"radio", "tab", "button"})}
+    return sorted(new)[0] if new else ""
+
+
 def _just_did(obj: Objective, action: str, target: str) -> bool:
     last = next((r for r in reversed(obj.steps) if r["status"] != REFUSED), None)
     return bool(last and last["status"] == VERIFIED and last["action"] == action
@@ -301,6 +461,11 @@ def _run_menu(ctx: Context, obj: Objective, obs, step: Step, intent: str, menus:
         return f"menu command '{cmd.label[:60]}' is disabled right now"
     if app_menus.is_consequential(cmd):
         return f"menu command '{cmd.label[:60]}' could be consequential; ask the user first"
+    if any(r["action"] == "menu" and r["status"] == VERIFIED and r["target"] == cmd.label[:60]
+           and "toggle" in r.get("detail", "") for r in obj.steps):
+        obj.add("menu", cmd.label, REFUSED, "already performed in this objective")
+        return (f"'{cmd.label[:60]}' was already performed and verified in this objective; "
+                "pressing it again would oscillate. Answer done with evidence, or fail")
     if cmd.path in obj.uncertain:
         return (f"'{cmd.label[:60]}' was already pressed with an uncertain result; "
                 "not repeating it blindly")
@@ -323,12 +488,17 @@ def _run_menu(ctx: Context, obj: Objective, obs, step: Step, intent: str, menus:
         after = uio.build(ctx.observe())
         obj.observations += 1
         if after.usable and (_signature(after) != before_sig or after.title != before_title):
-            obj.mark(row, VERIFIED, "the window changed")
+            detail = "the window changed"
+            if not any(c.path == cmd.path for c in _menu_list(ctx)):
+                # The command's own title flipped (Make Plain/Rich Text, Show/Hide …):
+                # a toggle that took effect. Pressing its opposite would undo it.
+                detail += "; title flipped: toggle took effect, do not press its opposite"
+            obj.mark(row, VERIFIED, detail)
             return ""
     # Toggle-style commands change only their own check mark.
     fresh = [c for c in _menu_list(ctx) if c.path == cmd.path]
     if fresh and fresh[0].checked != before_check:
-        obj.mark(row, VERIFIED, "its check mark changed")
+        obj.mark(row, VERIFIED, "its check mark changed (toggle took effect)")
         return ""
     obj.uncertain.add(cmd.path)
     obj.mark(row, UNVERIFIED, "no observable change")
@@ -344,7 +514,9 @@ def run(goal: str, *, intent: str, target: str, app: str, ctx: Context,
     steps_done: list[str] = []
     seen_signatures: set = set()
     auto_navigated: set = set()
-    for step_no in range(MAX_STEPS + 1):
+    queue: list = []            # remaining steps of the current bounded plan
+    plan_evidence = None        # (expected postcondition, already-true-at-plan-time)
+    for step_no in range(2 * MAX_STEPS + 1):
         ctx.check()
         if time.monotonic() - started > deadline_s:
             break
@@ -420,35 +592,83 @@ def run(goal: str, *, intent: str, target: str, app: str, ctx: Context,
             return outcome.done("desktop_agent", intent="explain", verified=True,
                                 observation=json.dumps(uio.summary(obs), ensure_ascii=False)[:2500])
 
-        if step_no >= MAX_STEPS:
+        # Budget: MAX_STEPS planner calls; queued plan steps execute within the
+        # overall loop bound (2×MAX_STEPS iterations) and the deadline.
+        if (obj.plans >= MAX_STEPS or step_no >= 2 * MAX_STEPS) and not queue \
+                and plan_evidence is None:
             break
-        # 2. Not visible yet → planner proposes the next step from redacted AX.
-        if ctx.plan is None:
-            return outcome.failed("desktop_agent",
-                                  f"'{target}' is not in the current {obs.title or app} window "
-                                  "and no semantic planner is available",
-                                  app=app)
-        payload = uio.planner_payload(obs, focus=[c.eid for c in (uio.match(obs, target) if target else [])])
-        menus = _menu_list(ctx) if intent in ACT_INTENTS else []
-        if menus:
-            from core import app_menus
-            payload = dict(payload, menu_commands=app_menus.payload(menus))
-        if looping:
-            ctx.history.append("NOTE: the last step did not change the window; choose a different step or stop.")
-        obj.plans += 1
-        try:
-            step = ctx.plan(goal, {"intent": intent, "target": target, "app": app,
-                                   "window": payload}, list(ctx.history))
-        except Cancelled:
-            raise
-        except Exception as exc:
-            return outcome.failed("desktop_agent",
-                                  f"the semantic planner was unavailable ({type(exc).__name__}); "
-                                  f"nothing further was changed", app=app,
-                                  steps=" > ".join(steps_done) or None)
+        # 2a. Bounded plan in progress: the previous step must have been
+        # verified; the next step is re-bound semantically to THIS fresh
+        # observation. Any deviation drops the rest and asks the planner again.
+        step = None
+        if queue and (not obj.steps or obj.steps[-1]["status"] != VERIFIED):
+            ctx.history.append("PLAN interrupted: the previous step was not verified; "
+                               "replanning from the current window.")
+            queue.clear()
+            plan_evidence = None
+        if queue:
+            nxt = queue.pop(0)
+            menus = _menu_list(ctx) if nxt.action == "menu" else []
+            step = _rebind(nxt, obs, menus)
+            if step is None:
+                ctx.history.append(f"PLAN interrupted: queued {nxt.action} "
+                                   f"'{(nxt.label or ' > '.join(nxt.path))[:40]}' is no longer "
+                                   "present as planned; replanning.")
+                queue.clear()
+                plan_evidence = None
+            elif ctx.profile is not None:
+                ctx.profile.planned_steps += 1
+        elif plan_evidence is not None and obj.steps and obj.steps[-1]["status"] == VERIFIED:
+            # 2b. Plan finished: check its declared postcondition natively
+            # before spending another planner call. Only evidence that was NOT
+            # already true when the plan was made counts.
+            ev, baseline = plan_evidence
+            plan_evidence = None
+            menus = _menu_list(ctx) if intent in ACT_INTENTS else []
+            where = _evidence_seen(obs, menus, ev, baseline)
+            if where:
+                facts = obj.facts()
+                return outcome.done("desktop_agent", intent=intent, app=obs.app or app,
+                                    result=f"postcondition observed: {where}",
+                                    steps=" > ".join(steps_done) or None,
+                                    evidence=where, verified=True, **facts)
+        if step is None:
+            # 2. Not visible yet → planner proposes the next step(s) from redacted AX.
+            if ctx.plan is None:
+                return outcome.failed("desktop_agent",
+                                      f"'{target}' is not in the current {obs.title or app} window "
+                                      "and no semantic planner is available",
+                                      app=app)
+            payload = uio.planner_payload(obs, focus=[c.eid for c in (uio.match(obs, target) if target else [])])
+            menus = _menu_list(ctx) if intent in ACT_INTENTS else []
+            if menus:
+                from core import app_menus
+                payload = dict(payload, menu_commands=app_menus.payload(menus))
+            if looping:
+                ctx.history.append("NOTE: the last step did not change the window; choose a different step or stop.")
+            obj.plans += 1
+            try:
+                step = ctx.plan(goal, {"intent": intent, "target": target, "app": app,
+                                       "window": payload}, list(ctx.history))
+            except Cancelled:
+                raise
+            except Exception as exc:
+                return outcome.failed("desktop_agent",
+                                      f"the semantic planner was unavailable ({type(exc).__name__}); "
+                                      f"nothing further was changed", app=app,
+                                      steps=" > ".join(steps_done) or None)
+            if intent == "do" and step.action in {"activate", "type", "menu"}:
+                queue = _bind_plan(step.then[:MAX_PLAN_STEPS - 1], obs, menus)
+                if step.evidence.strip():
+                    if not menus and ctx.menus is not None:
+                        menus = _menu_list(ctx)
+                    plan_evidence = (step.evidence.strip(),
+                                     _evidence_states(obs, menus, step.evidence.strip()))
         ctx.check()
         refusal = _validate(step, obs, intent, hit.eid if hit else None)
         if refusal:
+            queue.clear()
+            plan_evidence = None
             ctx.history.append(f"REFUSED {step.action} id={step.eid}: {refusal}")
             if len([h for h in ctx.history if h.startswith("REFUSED")]) >= 2:
                 return outcome.failed("desktop_agent", refusal, app=app)
@@ -464,6 +684,16 @@ def run(goal: str, *, intent: str, target: str, app: str, ctx: Context,
                 app=app, visual_fallback="computer_control action=computer_use")
         if step.action == "menu":
             problem = _run_menu(ctx, obj, obs, step, intent, menus)
+            if problem and obj.steps and obj.steps[-1]["status"] == REFUSED \
+                    and "identical to the previous verified" in obj.steps[-1].get("detail", "") \
+                    and sum(1 for r in obj.steps[-3:] if r["status"] == REFUSED) >= 2:
+                # The planner keeps proposing the step that was just performed
+                # and verified. Something DID happen, so "failed" would be
+                # false; final completion is still not proven.
+                return outcome.unverified(
+                    "desktop_agent", f"performed '{obj.path() or 'the step'}' (its effect was "
+                    "observed), but completion of the whole objective could not be independently "
+                    "confirmed", app=app, **obj.facts())
             if problem and _consecutive_problems(obj) >= 3:
                 return outcome.failed("desktop_agent", "three steps in a row failed or were "
                                       "refused; stopped instead of retrying", app=app,
@@ -475,7 +705,7 @@ def run(goal: str, *, intent: str, target: str, app: str, ctx: Context,
             else:
                 label = obj.steps[-1]["target"]
                 steps_done.append(label)
-                ctx.history.append(f"menu '{label}' verified: {obj.steps[-1].get('detail', '')}")
+                ctx.history.append(f"menu '{label}' verified: {obj.steps[-1].get('detail', '')}"[:300])
             continue
         if step.action == "done":
             if intent in ACT_INTENTS:
@@ -705,8 +935,17 @@ def _planner_prompt(goal: str, state: dict, history: list) -> str:
         "visible proves it. Completed intermediate steps are not proof.\n"
         "- fail: no plausible route exists; explain in `message`.\n"
         "- need_visual: the snapshot lacks the information and only pixels could help.\n"
-        "Work toward the WHOLE objective step by step: after each step you get a fresh "
-        "snapshot; keep going until the final state is visible, then answer done.\n"
+        "MULTI-STEP PLANS: when the first step is activate/type/menu and the following "
+        "steps are PREDICTABLE from this snapshot (e.g. type text, then Select All, then "
+        "Bold), list up to 5 of them in `then` (ids/menu_ids from THIS snapshot only). The "
+        "host executes them in order, verifying each against a fresh observation, and "
+        "stops and asks you again if anything deviates. Leave `then` empty when the next "
+        "step depends on what appears after the first (new dialog, new section). Set "
+        "`evidence` to the exact label of an element, or the exact title of a menu "
+        "command that becomes checked, which will prove the WHOLE objective once the plan "
+        "is done (empty if none); it must not already be true now.\n"
+        "Work toward the WHOLE objective: after the plan you get a fresh snapshot; keep "
+        "going until the final state is visible, then answer done.\n"
         "Rules: never change a setting while the intent is find/point/highlight/explain; "
         "point at it instead. Never activate anything consequential (delete, send, buy, "
         "sign out, reset, turn off). Use your general knowledge of where software usually "
@@ -750,6 +989,11 @@ def codex_text_planner(cancel_event=None, owner_check=None) -> Callable[[str, di
             ]
             if cli.model:
                 args += ["--model", cli.model]
+            effort = planner_effort(goal, history)
+            if effort:
+                # Measured 5.5.1: default effort spends ~3s/call extra on a
+                # predictable selection; recovery and follow-ups keep it.
+                args += ["--config", f'model_reasoning_effort="{effort}"']
             args.append("-")
             proc = subprocess.Popen(args, cwd=str(work), env=_minimal_env(cli.command),
                                     stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
@@ -774,11 +1018,36 @@ def codex_text_planner(cancel_event=None, owner_check=None) -> Callable[[str, di
             if proc.returncode != 0 or not output.is_file() or output.stat().st_size > 16000:
                 raise RuntimeError("planner returned no plan")
             data = json.loads(output.read_text(encoding="utf-8"))
-        eid = data.get("id")
-        mid = data.get("menu_id")
-        return Step(action=str(data.get("action") or "fail"),
-                    eid=int(eid) if isinstance(eid, int) else None,
-                    text=str(data.get("text") or ""), message=str(data.get("message") or ""),
-                    menu_id=int(mid) if isinstance(mid, int) else None)
+        return parse_plan(data)
 
     return plan
+
+
+_RECOVERY_MARKERS = ("REFUSED", "FAILED", "PLAN interrupted", "not verified", "NOTE:")
+
+
+def planner_effort(goal: str, history: list) -> str:
+    """Fast effort for fresh predictable planning; the model's default effort
+    when recovering from a deviation or resolving a contextual follow-up,
+    where low effort measurably re-proposed completed steps (5.5.1 run 2)."""
+    if not PLANNER_EFFORT:
+        return ""
+    if "(Follow-up." in goal:
+        return ""
+    if any(any(m in h for m in _RECOVERY_MARKERS) for h in history):
+        return ""
+    return PLANNER_EFFORT
+
+
+def parse_plan(data: dict) -> Step:
+    def one(d: dict) -> Step:
+        eid, mid = d.get("id"), d.get("menu_id")
+        return Step(action=str(d.get("action") or "fail"),
+                    eid=int(eid) if isinstance(eid, int) else None,
+                    text=str(d.get("text") or ""), message=str(d.get("message") or ""),
+                    menu_id=int(mid) if isinstance(mid, int) else None)
+    first = one(data)
+    first.then = [one(d) for d in (data.get("then") or [])[:MAX_PLAN_STEPS - 1]
+                  if isinstance(d, dict)]
+    first.evidence = str(data.get("evidence") or "")[:80]
+    return first

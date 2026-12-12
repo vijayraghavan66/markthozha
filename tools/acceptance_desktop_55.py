@@ -211,6 +211,60 @@ def heldout_calendar_unfamiliar(p):
     return r, any("Month" in t for t in marked), f"checked_view_items={marked}"
 
 
+# ── 5.5.1 held-out set: added after the plan executor was written ──
+
+@case
+def heldout551_type_then_italic(p):
+    textedit_reset()
+    osa('tell application "TextEdit" to make new document')
+    time.sleep(0.6)
+    r = tool.desktop_agent({"goal": "In TextEdit type 'Quince jam' into the document, select "
+                            "everything and make it italic", "intent": "do", "app": "TextEdit",
+                            "text": "Quince jam"}, p)
+    text, font = textedit_text(), textedit_font()
+    ok = "Quince jam" in text and ("Italic" in font or "Oblique" in font)
+    return r, ok, f"text_ok={'Quince' in text} font={font}"
+
+
+@case
+def heldout551_finder_column_view(p):
+    FIXTURE.mkdir(exist_ok=True)
+    osa(f'tell application "Finder" to open (POSIX file "{FIXTURE}" as alias)')
+    osa('tell application "Finder" to set current view of front window to list view')
+    time.sleep(0.8)
+    r = tool.desktop_agent({"goal": "Show the front Finder window in columns", "intent": "do",
+                            "app": "Finder"}, p)
+    view = osa('tell application "Finder" to get current view of front window')
+    return r, "column" in view.lower(), f"view={view}"
+
+
+@case
+def heldout551_calendar_day(p):
+    subprocess.run(["open", "-a", "Calendar"], timeout=15)
+    time.sleep(1.5)
+    from core import app_menus
+    from AppKit import NSWorkspace
+    pid = next(a.processIdentifier() for a in NSWorkspace.sharedWorkspace().runningApplications()
+               if a.localizedName() == "Calendar")
+    app_menus.press(pid, ("View", "By Month"))
+    time.sleep(1.0)
+    r = tool.desktop_agent({"goal": "Change Calendar to show a single day", "intent": "do",
+                            "app": "Calendar"}, p)
+    time.sleep(0.3)
+    marked = [c.title for c in app_menus.commands(pid) if c.checked and c.path[0] == "View"]
+    return r, any("Day" in t for t in marked), f"checked_view_items={marked}"
+
+
+@case
+def heldout551_new_doc_type_bold_title(p):
+    textedit_reset()
+    r = tool.desktop_agent({"goal": "Open a new TextEdit document, write 'Fig harvest', then "
+                            "make the whole text bold", "intent": "do", "app": "TextEdit",
+                            "text": "Fig harvest"}, p)
+    text, font = textedit_text(), textedit_font()
+    return r, "Fig harvest" in text and "Bold" in font, f"text_ok={'Fig' in text} font={font}"
+
+
 def main(names):
     results = []
     for name in names or list(CASES):
@@ -223,13 +277,16 @@ def main(names):
         dt = round(time.monotonic() - t0, 1)
         status = r.split()[0] if r else ""
         trace = next((l for l in p.logs if "objective trace" in l), "")
+        prof = next((l for l in p.logs if "objective profile" in l), "")
+        prof = json.loads(prof.split("profile: ", 1)[1]) if prof else {}
         results.append({"case": name, "independent_check": ok, "check": check,
-                        "agent_status": status, "seconds": dt,
+                        "agent_status": status, "seconds": dt, "profile": prof,
                         "trace": trace.replace("SYS: desktop objective trace: ", "")[:600],
                         "agent_reason": (r.split("reason=", 1)[1][:200] if "reason=" in r else "")})
-        print(f"{'PASS' if ok else 'FAIL'} {name} [{status}] {dt}s {check}\n     {results[-1]['trace']}")
+        print(f"{'PASS' if ok else 'FAIL'} {name} [{status}] {dt}s {check}\n     {results[-1]['trace']}\n     {json.dumps(prof)}")
     textedit_reset()
-    out = ROOT / "docs" / "verification" / "5.5-desktop-acceptance.json"
+    import os
+    out = ROOT / "docs" / "verification" / os.environ.get("THOZHA_ACCEPT_OUT", "5.5-desktop-acceptance.json")
     prev = json.loads(out.read_text()) if out.exists() else {"runs": []}
     prev["runs"].append({"at": time.strftime("%Y-%m-%d %H:%M:%S"), "results": results})
     out.write_text(json.dumps(prev, indent=2, ensure_ascii=False))

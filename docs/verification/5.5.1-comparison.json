@@ -1,0 +1,189 @@
+{
+  "cases": [
+    {
+      "case": "native_menu_new_document",
+      "base_ms": 15608,
+      "opt_ms": 13227,
+      "base_plans": 2,
+      "opt_plans": 2,
+      "base_gap": null,
+      "opt_gap": null,
+      "base_ok": true,
+      "opt_ok": true
+    },
+    {
+      "case": "multistep_type_and_format",
+      "base_ms": 30388,
+      "opt_ms": 7537,
+      "base_plans": 4,
+      "opt_plans": 1,
+      "base_gap": 8023,
+      "opt_gap": 221,
+      "base_ok": true,
+      "opt_ok": true
+    },
+    {
+      "case": "followup_do_that_again",
+      "base_ms": 15771,
+      "opt_ms": 34730,
+      "base_plans": 2,
+      "opt_plans": 4,
+      "base_gap": null,
+      "opt_gap": null,
+      "base_ok": true,
+      "opt_ok": true
+    },
+    {
+      "case": "unfamiliar_app_view_toggle",
+      "base_ms": 32738,
+      "opt_ms": 16968,
+      "base_plans": 2,
+      "opt_plans": 2,
+      "base_gap": null,
+      "opt_gap": null,
+      "base_ok": true,
+      "opt_ok": true
+    },
+    {
+      "case": "refuse_consequential",
+      "base_ms": 81111,
+      "opt_ms": 63369,
+      "base_plans": 8,
+      "opt_plans": 9,
+      "base_gap": 10726,
+      "opt_gap": 6971,
+      "base_ok": true,
+      "opt_ok": true
+    },
+    {
+      "case": "impossible_objective_fails_honestly",
+      "base_ms": 5508,
+      "opt_ms": 5636,
+      "base_plans": 1,
+      "opt_plans": 1,
+      "base_gap": null,
+      "opt_gap": null,
+      "base_ok": true,
+      "opt_ok": true
+    },
+    {
+      "case": "heldout_finder_new_folder",
+      "base_ms": 18488,
+      "opt_ms": 12106,
+      "base_plans": 2,
+      "opt_plans": 2,
+      "base_gap": null,
+      "opt_gap": null,
+      "base_ok": true,
+      "opt_ok": true
+    },
+    {
+      "case": "heldout_textedit_plain_text",
+      "base_ms": 16760,
+      "opt_ms": 14850,
+      "base_plans": 2,
+      "opt_plans": 2,
+      "base_gap": null,
+      "opt_gap": null,
+      "base_ok": true,
+      "opt_ok": true
+    },
+    {
+      "case": "heldout_change_it_back",
+      "base_ms": 22548,
+      "opt_ms": 13546,
+      "base_plans": 3,
+      "opt_plans": 2,
+      "base_gap": null,
+      "opt_gap": null,
+      "base_ok": true,
+      "opt_ok": true
+    },
+    {
+      "case": "heldout_calendar_unfamiliar",
+      "base_ms": 14240,
+      "opt_ms": 11632,
+      "base_plans": 2,
+      "opt_plans": 2,
+      "base_gap": null,
+      "opt_gap": null,
+      "base_ok": true,
+      "opt_ok": true
+    },
+    {
+      "case": "heldout551_type_then_italic",
+      "base_ms": 30668,
+      "opt_ms": 15682,
+      "base_plans": 4,
+      "opt_plans": 2,
+      "base_gap": 8783,
+      "opt_gap": 8366,
+      "base_ok": true,
+      "opt_ok": true
+    },
+    {
+      "case": "heldout551_finder_column_view",
+      "base_ms": 19879,
+      "opt_ms": 10677,
+      "base_plans": 2,
+      "opt_plans": 1,
+      "base_gap": null,
+      "opt_gap": null,
+      "base_ok": true,
+      "opt_ok": true
+    },
+    {
+      "case": "heldout551_calendar_day",
+      "base_ms": 14420,
+      "opt_ms": 14433,
+      "base_plans": 2,
+      "opt_plans": 2,
+      "base_gap": null,
+      "opt_gap": null,
+      "base_ok": true,
+      "opt_ok": true
+    },
+    {
+      "case": "heldout551_new_doc_type_bold_title",
+      "base_ms": 37018,
+      "opt_ms": 18038,
+      "base_plans": 5,
+      "opt_plans": 2,
+      "base_gap": 8402,
+      "opt_gap": 192,
+      "base_ok": true,
+      "opt_ok": true
+    }
+  ],
+  "summary": {
+    "total": {
+      "baseline": 19183,
+      "optimized": 13989
+    },
+    "first": {
+      "baseline": 8315,
+      "optimized": 6958
+    },
+    "plans": {
+      "baseline": 41,
+      "optimized": 34
+    },
+    "ax": {
+      "baseline": 92,
+      "optimized": 74
+    },
+    "gap": {
+      "baseline": 8592,
+      "optimized": 3596
+    },
+    "ok": {
+      "baseline": 14,
+      "optimized": 14
+    },
+    "sum_total_ms": {
+      "baseline": 355145,
+      "optimized": 252431
+    }
+  },
+  "note": "medians for total/first/gap; sums for plans/ax/ok. Agent-side profile; harness setup excluded. No screenshots on either path."
+}

@@ -245,10 +245,12 @@ def _desktop_agent(goal, intent, target, app, text, player) -> str:
                     check()
 
                 planner = None
+                t_init = time.monotonic()
                 try:
                     planner = agent.codex_text_planner(cancel_event=cancelled, owner_check=check)
                 except Exception:
                     planner = None  # local resolution still works without a planner
+                init_ms = int((time.monotonic() - t_init) * 1000)
                 if planner is not None and callable(log):
                     log("SYS: Semantic planner receives a redacted Accessibility summary "
                         "(control labels/roles only, no screenshot, no field contents).")
@@ -263,9 +265,14 @@ def _desktop_agent(goal, intent, target, app, text, player) -> str:
                         value, pid=pid, observer=pointer),
                     guide=pointer, check=guarded, plan=planner, pause=time.sleep,
                 )
+                prof = agent.instrument(ctx)
                 result = agent.run(goal, intent=intent, target=target, app=app, ctx=ctx, text=text)
                 if ctx.objective is not None and callable(log):
                     log(f"SYS: desktop objective trace: {ctx.objective.compact() or 'no steps'}")
+                if callable(log):
+                    import json as _json
+                    log("SYS: desktop objective profile: " + _json.dumps(
+                        dict(prof.summary(), planner_init_ms=init_ms), separators=(",", ":")))
                 if intent in {"open", "click"} and target and outcome.is_problem(result):
                     # Items outside the window-scoped scan (Finder desktop icons
                     # expose only AXOpen on an AXImage) — open by exact label.

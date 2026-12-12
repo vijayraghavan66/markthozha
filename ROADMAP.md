@@ -150,3 +150,53 @@ and TextEdit expose little evidence; the planner can wander in Finder search bef
 consequential objective (~100 s); browser DOM routing remains in `browser_control`, not unified;
 `desktop_agent` background mode is untested by voice in the installed app; Gemini 3.1 Live is not
 an async-tool model, so non-blocking behaviour comes from the tool's own thread.
+
+## 5.5.1 — Desktop execution latency (after 4750063, the user-accepted rollback baseline)
+
+**Profiled first.** Every objective now logs a per-stage profile (timings and counts only,
+no labels/text): Accessibility scans, menu scans, planner calls, actions, sleeps, time to
+first action, median gap between actions. Baseline (4750063, 14 objectives): the planner was
+**95–99 % of agent time** (~5–15 s per Codex call); AX observation, menu scans, actions and
+verification polling together were well under 1 s per objective. Screenshots: 0 on both
+paths (this path never captures). So the fix targets planner round-trips, not observation.
+
+**Implemented**
+- Bounded multi-step plans: the planner may return up to 5 further predictable steps
+  (`then`) plus a declared postcondition (`evidence`). Queued steps are bound by role+label or
+  menu path (never ids/coordinates) and re-resolved against a fresh observation before each
+  action. The plan is dropped and the planner consulted again when a step is not verified,
+  the target is missing/ambiguous, or validation refuses it. Consequential checks still apply
+  to every queued step.
+- Native postcondition check after a plan: done only when a NEW matching state appears
+  (element appeared, control became selected, or menu item became checked) — evidence already
+  true at plan time is not proof.
+- Planner reasoning effort `low` for fresh planning; model default for recovery and
+  follow-ups (low effort re-proposed completed steps). Override `THOZHA_PLANNER_EFFORT`.
+- Toggle menus whose title flips (Make Plain/Rich Text) are recorded as toggles, and
+  re-pressing a verified toggle in the same objective is refused (stopped an oscillation seen
+  in "change it back").
+- A planner that keeps re-proposing a just-verified step now ends `unverified` (the effect
+  did happen) instead of `failed`.
+
+**Measured** (`docs/verification/5.5.1-{baseline,optimized,comparison}.json`, same 14
+objectives incl. 4 new held-out ones written after the executor; agent-side profile)
+| Metric | 4750063 | 5.5.1 |
+|---|---|---|
+| Median objective time | 19.2 s | 14.0 s |
+| Total time, 14 objectives | 355 s | 252 s (−29 %) |
+| Median time to first action | 8.3 s | 7.0 s |
+| Median gap between actions (multi-action) | 8.6 s | 3.6 s |
+| Planned 3–4 step objectives, gap | ~8 s | ~0.2 s |
+| Planner calls | 41 | 34 |
+| AX scans | 92 | 74 |
+| Independent checks passed | 14/14 | 14/14 |
+
+**Known limits**
+- Single-action objectives are still dominated by 1–2 planner calls (~6–7 s each); time to
+  first action stays ~7 s. A local fast path for exact menu-title matches exists only for
+  `open/click` intents.
+- "Do that again" got slower in one run (re-proposals of the done step) and now reports
+  `unverified` although the new document was created.
+- The plan is only used when the planner chooses to batch; `type_then_italic` batched one
+  step and replanned once.
+- Finder "new folder" is still reported `unverified` (the effect is outside the scoped window).
