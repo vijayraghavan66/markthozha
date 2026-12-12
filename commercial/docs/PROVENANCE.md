@@ -9,3 +9,5 @@
 The pointer's design came from *behaviour* seen in the personal edition (spring motion, a hotspot, highlighting). The personal edition's `gui/ghost_cursor.py` and `gui/cursor_motion.py` are Vijay's own new files anyway (they don't exist in Mark LVIII), so no third-party expression was copied.
 
 **Note on AI-assisted code:** if you register copyright, describe your own creative contribution accurately and keep this register.
+
+- 3e80aa1: `CodingAgent.swift`, `AppModel+Coding.swift`, click recovery ladder — original Swift written for commercial; Personal `actions/dev_agent.py`, `core/codex_workspace.py`, `core/codex_verifier.py` consulted as behavioural reference only; no Personal code copied or translated. Uses official Codex/Claude CLIs via documented flags; never reads CLI auth files.
