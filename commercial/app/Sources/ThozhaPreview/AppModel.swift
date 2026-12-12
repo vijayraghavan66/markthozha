@@ -189,6 +189,8 @@ final class AppModel: ObservableObject {
     @Published var teaching = false
     var guideCancel = false
     private var lastAppByConversation: [String: String] = [:]
+    /// What actually ran in each conversation; feeds planner and live-voice follow-ups.
+    let executionHistory = ExecutionHistory()
 
     func refresh() { revision += 1 }
 
@@ -424,6 +426,20 @@ final class AppModel: ObservableObject {
             conversations.append(Message(role: .assistant, text: confirm), to: conv)
             if voiceOn { stopVoice(); startVoice() }   // new voice takes effect in the same conversation
             refresh(); return
+        }
+        switch ScreenQuestion.classify(text) {
+        case .capability:
+            conversations.append(Message(role: .assistant, text: ScreenVision.capabilities(visionAvailable: visionAvailable).summary), to: conv)
+            refresh(); return
+        case .describe:
+            busy = true
+            Task { @MainActor in
+                let r = await self.lookAtScreen(text, conversation: conv)
+                self.conversations.append(Message(role: .assistant, text: (r["description"] as? String) ?? (r["error"] as? String) ?? "I couldn't look at the screen."), to: conv)
+                self.busy = false; self.refresh()
+            }
+            return
+        case nil: break
         }
         // Reviewed skills run locally with fresh validation — no model call.
         if let (skill, args) = skills.matchWithArgs(text) {
@@ -876,8 +892,8 @@ final class AppModel: ObservableObject {
         // A resumed provider session already owns its prior context. Only seed
         // history when creating a new session, avoiding duplicate conversation.
         let history = resume == nil ? (conversations.get(currentID)?.messages.suffix(10) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n") : ""
-        cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. " + VoicePersona.instruction(config) + " If the user asks to change your voice, language or speaking style, call the set_voice tool. For operating apps, web pages, background work, teaching or pointing, call the delegate tool and keep talking; never claim a delegated task is finished.\n" + memory.contextBlock(forAgent: false) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)")
-        cfg.tools = [LiveSession.delegateTool, LiveSession.setVoiceTool]
+        cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. " + VoicePersona.instruction(config) + " If the user asks to change your voice, language or speaking style, call the set_voice tool. For operating apps, web pages, background work, teaching or pointing, call the delegate tool and keep talking; never claim a delegated task is finished. For follow-ups like 'do that again with 52' or 'now save it', write a self-contained objective using the executed objectives below. If asked whether you can see the screen, call screen_status and answer from its result. If asked what is on the screen or to look at something, call look_at_screen. If the user explicitly asks you to remember something, call remember (they review it before it is saved). Answer ordinary conversation yourself without tools.\n" + memory.contextBlock(forAgent: false) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)") + "\n" + executionHistory.contextBlock(currentID)
+        cfg.tools = [LiveSession.delegateTool, LiveSession.setVoiceTool, LiveSession.screenStatusTool, LiveSession.lookAtScreenTool, LiveSession.rememberTool]
         let generation = UUID(); voiceGeneration = generation
         let s = LiveSession(key: key, config: cfg, resume: resume)
         s.onEvent = { [weak self] e in
@@ -955,6 +971,25 @@ final class AppModel: ObservableObject {
                     self.restartWithVoicePreferences()
                 }
             }
+        case .toolCall(let id, let name, _) where name == "screen_status":
+            live?.respondTool(id: id, name: name, result: ScreenVision.capabilities(visionAvailable: visionAvailable).toolResult)
+        case .toolCall(let id, let name, let args) where name == "look_at_screen":
+            let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
+            let q = (o["question"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "What is on my screen?"
+            let generation = voiceGeneration
+            Task { @MainActor in
+                let r = await self.lookAtScreen(q, conversation: conv)
+                guard self.voiceGeneration == generation else { return }
+                self.live?.respondTool(id: id, name: name, result: r)
+            }
+        case .toolCall(let id, let name, let args) where name == "remember":
+            let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
+            let text = (o["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { live?.respondTool(id: id, name: name, result: ["status": "rejected"]); return }
+            let kind = (o["kind"] as? String).flatMap(MemoryItem.Kind.init(rawValue:)) ?? .fact
+            memoryReview = MemoryReview(kind: kind, text: text, conversation: conv)
+            conversations.append(Message(role: .system, text: "Memory proposed by voice — review it in Memory before it is saved."), to: conv); refresh()
+            live?.respondTool(id: id, name: name, result: ["status": "awaiting_user_review", "note": "Tell the user it will be saved once they approve it in Memory."])
         case .toolCall(let id, let name, let args):
             flushTurn(conv)
             var i = (try? IntentRouter.decode(args)) ?? RoutedIntent(route: .chat)
@@ -1071,12 +1106,17 @@ final class AppModel: ObservableObject {
         tasks.setState(t.id, .running)
         let engine = makeEngine(taskID: t.id)
         let ctx = (conversations.get(conversation)?.messages.suffix(6) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n")
+            + "\n" + executionHistory.contextBlock(conversation)
+        let history = executionHistory
         Task.detached { [tasks, conversations, skills] in
             // The observation layer activates the app and checks readiness.
             let started = Date()
             let r = await engine.run(objective: objective, app: target, context: "Recent conversation:\n\(ctx)")
             let ms = Int(Date().timeIntervalSince(started) * 1000)
-            tasks.setState(t.id, Self.state(r.status), result: "\(r.summary) · \(r.trace.count) steps · \(r.plannerCalls) planner calls · \(ms) ms")
+            history.record(conversation, objective: objective, app: target, result: r)
+            let inter = r.interActionMs.sorted()
+            let timing = "first action \(r.firstActionMs.map { "\($0) ms" } ?? "–") · planner \(r.plannerMs) ms" + (inter.isEmpty ? "" : " · median gap \(inter[inter.count / 2]) ms")
+            tasks.setState(t.id, Self.state(r.status), result: "\(r.summary) · \(r.trace.count) steps · \(r.plannerCalls) planner calls · \(ms) ms · \(timing)")
             var note = "\(r.status.rawValue): \(r.summary)"
             // Verified runs become *proposed* skills; they only replay after the user approves them.
             if r.status == .verified, r.plannerCalls > 0,

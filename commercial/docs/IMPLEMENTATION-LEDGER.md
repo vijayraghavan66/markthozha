@@ -95,3 +95,9 @@ Independent provenance/legal and employment-IP review, provider commercial terms
 - Added `Updater.swift`: Ed25519-signed update manifests, channel/HTTPS policy, downgrade protection via highest-seen build, minimum-OS check, streamed SHA-256 + size artifact check, resumable download only for the same manifest. No code is executed or self-installed; install remains user-opened DMG. Not wired to a hosted feed (none authorized).
 - Added `Commerce.swift`: configurable products, HMAC-SHA256 timestamped webhook authentication with replay tolerance, durable idempotent ledger, checkout/renew/cancel/refund transitions, license issuance and renewal, revocation on refund, purchase restoration, device limits, and `LicenseGate` (trial, offline grace, never locks user data). Sandbox events only. This is a **local fixture**, not acceptance with a real payment provider sandbox (no credentials authorized).
 - 123 Swift tests pass (8 new). Not done this session: in-app UI for updater/licensing, visible Pointer mode evidence, spoken result and Island glow with real voice, Personal-equivalent benchmark, website backend, notarization. These remain open, not complete.
+
+## Intelligence recovery r1 (Claude, 2026-12-12)
+- Ported hybrid architecture into Swift (no rewrite): batched key/type execution, per-conversation `ExecutionHistory`, engine-measured timings, file-proof saves, system-focus panel typing, stale-PID fix, Gemini Live `screen_status`/`look_at_screen`/`remember` tools, local "can you see my screen" answer.
+- Real-app parity run (`ThozhaAcceptance parity`, `THOZHA_USE_CODEX=1`): 12/12 verified over 3 runs. Evidence: `docs/evidence/intelligence-recovery-r1.md`.
+- 128 Swift tests pass. No installation performed.
+- Next: run voice tools in the signed app; reduce first-action latency (planner call); confirmation sheets currently cost an extra plan.

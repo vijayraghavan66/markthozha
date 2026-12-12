@@ -362,4 +362,29 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
             "app": ["type": "STRING"], "url": ["type": "STRING"]],
             "required": ["route", "objective"]],
     ]
+
+    /// Lets the live model answer "Can you see my screen?" from real permission state.
+    public static let screenStatusTool: [String: Any] = [
+        "name": "screen_status",
+        "description": "Return Thozha's actual screen-perception capabilities and permissions right now (Accessibility, Screen Recording, frontmost app). Call before answering whether you can see or control the screen.",
+        "parameters": ["type": "OBJECT", "properties": [String: Any]()],
+    ]
+
+    /// Authorized one-off capture plus genuine visual understanding.
+    public static let lookAtScreenTool: [String: Any] = [
+        "name": "look_at_screen",
+        "description": "Take one screenshot of the user's main display now and describe it. Use when the user asks what is on their screen, to look at something, or to explain what they are seeing. Only when the user asks.",
+        "parameters": ["type": "OBJECT", "properties": [
+            "question": ["type": "STRING", "description": "What to look for or answer about the screen"]]],
+    ]
+
+    /// Live model asks for a reviewed memory; the user still approves it in Memory.
+    public static let rememberTool: [String: Any] = [
+        "name": "remember",
+        "description": "Propose a fact or preference for Thozha to remember when the user explicitly asks you to remember something. The user reviews it before it is saved.",
+        "parameters": ["type": "OBJECT", "properties": [
+            "text": ["type": "STRING"],
+            "kind": ["type": "STRING", "enum": ["fact", "preference", "instruction"]]],
+            "required": ["text"]],
+    ]
 }

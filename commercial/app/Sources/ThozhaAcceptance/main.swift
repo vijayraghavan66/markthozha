@@ -374,6 +374,44 @@ func guideDetect() async {
                               "detected_after_action": detected, "detect_ms": detectMs, "user_action": "AppleScript stand-in (not a human)"]
 }
 
+/// Comparable workload to hybrid/prototype eeb9967: same objectives, production engine,
+/// per-conversation ExecutionHistory for follow-ups, independent AX/file read-back.
+func parity() async {
+    guard AXEnvironment.trusted else { report["parity"] = "accessibility not granted to this binary"; return }
+    let history = ExecutionHistory(); let conv = "parity-\(UUID().uuidString.prefix(6))"
+    let dir = NSHomeDirectory() + "/Desktop/ThozhaAcceptance"
+    try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    let saveName = "parity-\(Int(Date().timeIntervalSince1970)).txt"
+    let sentence = "Thozha parity sentence \(Int.random(in: 1000...9999))."
+    _ = osa(#"tell application "Calculator" to quit"#); try? await Task.sleep(nanoseconds: 800_000_000)
+    let only = env["THOZHA_PARITY_ONLY"].flatMap(Int.init)
+    let cases: [(String, String, () async -> Bool)] = [
+        ("Calculator", "Calculate 37 × 46", { ((try? await AXEnvironment().observe(app: "Calculator"))?.facts.contains("value:1702")) ?? false }),
+        ("Calculator", "Do that again but with 52 instead of 37", { ((try? await AXEnvironment().observe(app: "Calculator"))?.facts.contains("value:2392")) ?? false }),
+        ("TextEdit", "Create a new document and type: \(sentence)", { osa(#"tell application "TextEdit" to return text of front document"#).contains(sentence) }),
+        ("TextEdit", "Now save it as \(saveName) in the ThozhaAcceptance folder on the Desktop", {
+            (try? String(contentsOfFile: dir + "/" + saveName, encoding: .utf8))?.contains(sentence) ?? false }),
+    ]
+    var rows: [[String: Any]] = []
+    for (n, (app, obj, check)) in cases.enumerated() where only == nil || n < only! {
+        let e = ObjectiveEngine(env: AXEnvironment(), planner: ModelPlanner(provider: provider))
+        e.requestApproval = { _, _ in false }
+        let t = Date()
+        let r = await e.run(objective: obj, app: app, context: history.contextBlock(conv))
+        let total = ms(t)
+        history.record(conv, objective: obj, app: app, result: r)
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        let indep = await check()
+        let gaps = r.interActionMs.sorted()
+        rows.append(["app": app, "objective": obj, "status": r.status.rawValue, "independent_ok": indep, "total_ms": total,
+                     "first_action_ms": r.firstActionMs ?? -1, "planner_ms": r.plannerMs, "planner_calls": r.plannerCalls,
+                     "observations": r.observations, "inter_action_ms": gaps,
+                     "median_gap_ms": gaps.isEmpty ? -1 : gaps[gaps.count / 2], "summary": r.summary,
+                     "trace": r.trace.map { "\($0.step.action) \($0.step.target) \($0.step.text ?? "") → \($0.outcome.rawValue) (\($0.ms)ms)" }])
+    }
+    report["parity"] = rows
+}
+
 let mode = CommandLine.arguments.dropFirst().first ?? "all"
 let sem = DispatchSemaphore(value: 0)
 Task {
@@ -406,6 +444,8 @@ Task {
     if mode == "desktop" { await desktop() }
     if mode == "calculator" { await calculator() }
     if mode == "desktop2" { await desktop2() }
+    if mode == "parity" { await parity() }
+    if mode == "savepanel" { await savePanelProbe() }
     if mode == "skills" || mode == "offline" { await skillReplay() }
     if mode == "browserctl" || mode == "offline" { await browserControl() }
     if mode == "guidedetect" || mode == "offline" { await guideDetect() }

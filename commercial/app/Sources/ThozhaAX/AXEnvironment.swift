@@ -17,12 +17,53 @@ public struct AXEnvironment: DesktopEnvironment {
 
     static func app(named name: String?) -> NSRunningApplication? {
         if let n = name {
-            let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+            // runningApplications can lag behind process exit (it updates on the main run loop);
+            // never bind to an instance whose process is already gone.
+            let apps = NSWorkspace.shared.runningApplications.filter {
+                $0.activationPolicy == .regular && !$0.isTerminated && kill($0.processIdentifier, 0) == 0
+            }
             if let r = apps.first(where: { $0.localizedName?.caseInsensitiveCompare(n) == .orderedSame }) { return r }
             if let r = apps.first(where: { $0.bundleIdentifier?.caseInsensitiveCompare(n) == .orderedSame }) { return r }
             return nil
         }
         return NSWorkspace.shared.frontmostApplication
+    }
+
+    /// The exact process the observation was taken from (by PID), falling back to name.
+    /// Name lookup alone breaks after a relaunch while the process list is still stale.
+    static func target(for obs: Observation) -> NSRunningApplication? {
+        if let pid = AXRefCache.shared.pid, let r = NSRunningApplication(processIdentifier: pid),
+           !r.isTerminated, r.localizedName?.caseInsensitiveCompare(obs.app) == .orderedSame { return r }
+        return app(named: obs.app)
+    }
+
+    /// Live frontmost check through the system-wide AX element. NSRunningApplication.isActive is
+    /// only refreshed on the main run loop and can be stale inside long async work.
+    static func isFrontmost(_ ra: NSRunningApplication) -> Bool {
+        let sys = AXUIElementCreateSystemWide()
+        guard let app: AXUIElement = attr(sys, kAXFocusedApplicationAttribute) else { return ra.isActive }
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(app, &pid) == .success else { return ra.isActive }
+        return pid == ra.processIdentifier
+    }
+
+    /// Unicode keystrokes, chunked so long text doesn't cost 25 ms per character.
+    /// `pid == nil` posts to the HID session tap (the frontmost app, including its panels).
+    static func typeKeystrokes(_ text: String, pid: pid_t?, chunk size: Int = 16) async -> Bool {
+        let src = CGEventSource(stateID: .hidSystemState)
+        let units = Array(text.utf16)
+        var i = 0
+        while i < units.count {
+            let chunk = Array(units[i..<min(i + size, units.count)]); i += size
+            guard let d = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true),
+                  let up = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: false) else { return false }
+            d.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
+            up.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
+            if let pid { d.postToPid(pid); up.postToPid(pid) } else { d.post(tap: .cghidEventTap); up.post(tap: .cghidEventTap) }
+            try? await Task.sleep(nanoseconds: size == 1 ? 8_000_000 : 12_000_000)
+        }
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        return true
     }
 
     /// Finds an installed app by display name or bundle id.
@@ -94,7 +135,11 @@ public struct AXEnvironment: DesktopEnvironment {
             }
         }
         var menus: [String: Bool] = [:]; var checked = Set<String>()
-        if let bar: AXUIElement = Self.attr(root, kAXMenuBarAttribute) { Self.menus(bar, path: [], into: &menus, checked: &checked, depth: 0) }
+        if let cached = AXMenuCache.get(ra.processIdentifier) { (menus, checked) = cached }
+        else {
+            if let bar: AXUIElement = Self.attr(root, kAXMenuBarAttribute) { Self.menus(bar, path: [], into: &menus, checked: &checked, depth: 0) }
+            AXMenuCache.set(ra.processIdentifier, menus, checked)
+        }
         let front = NSWorkspace.shared.frontmostApplication
         let own = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier && name != nil
         AXRefCache.shared.set(refs, menuRoot: root, appPID: ra.processIdentifier)
@@ -165,15 +210,20 @@ public struct AXEnvironment: DesktopEnvironment {
     public func perform(_ step: PlanStep, on element: UIElement?, in obs: Observation) async throws -> Bool {
         switch step.action {
         case "press":
-            guard let el = element, let ra = Self.app(named: obs.app),
+            guard let el = element, let ra = Self.target(for: obs),
                   let ref = AXRefCache.shared.ref(el.id, appPID: ra.processIdentifier) else { return false }
             return AXUIElementPerformAction(ref, kAXPressAction as CFString) == .success
         case "type":
             // Fallback: the app's currently focused editable element (sheets such as Finder's
             // "Go to Folder" are often not in the observed window tree). Never a coordinate click.
-            if element == nil, let ra = Self.app(named: obs.app) {
+            if element == nil, let ra = Self.target(for: obs) {
                 let root = AXUIElementCreateApplication(ra.processIdentifier)
-                if let f: AXUIElement = Self.attr(root, kAXFocusedUIElementAttribute) {
+                // Save/open panels and sheets are often out-of-process: the app root doesn't expose
+                // their focused field, but the system-wide focus does while the target is frontmost.
+                // Measured: setting AXValue there drives the panel; per-character keystrokes did not.
+                let systemFocus: AXUIElement? = Self.isFrontmost(ra) ? Self.attr(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute) : nil
+                let focused: AXUIElement? = systemFocus ?? Self.attr(root, kAXFocusedUIElementAttribute)
+                if let f = focused {
                     let sub: String = Self.attr(f, kAXSubroleAttribute) ?? ""
                     var settable = DarwinBoolean(false)
                     if sub != "AXSecureTextField",
@@ -182,7 +232,7 @@ public struct AXEnvironment: DesktopEnvironment {
                     }
                 }
             }
-            guard let ra = Self.app(named: obs.app) else { return false }
+            guard let ra = Self.target(for: obs) else { return false }
             let ref: AXUIElement?
             if let element { ref = AXRefCache.shared.ref(element.id, appPID: ra.processIdentifier) }
             else { ref = AXRefCache.shared.firstText(ids: obs.elements.map(\.id), appPID: ra.processIdentifier) }
@@ -205,40 +255,51 @@ public struct AXEnvironment: DesktopEnvironment {
             }
             return AXUIElementSetAttributeValue(ref, kAXValueAttribute as CFString, (cur + replacement) as CFTypeRef) == .success
         case "menu":
-            guard let ra = Self.app(named: obs.app) else { return false }
+            AXMenuCache.invalidate()
+            guard let ra = Self.target(for: obs) else { return false }
             return AXRefCache.shared.pressMenu(step.target.components(separatedBy: " > "), appPID: ra.processIdentifier)
         case "key":
             // Keystrokes to the target app only (never a guessed coordinate click).
-            guard let ra = Self.app(named: obs.app) else { return false }
-            if !ra.isActive { ra.activate(); try? await Task.sleep(nanoseconds: 150_000_000) }
+            guard let ra = Self.target(for: obs) else { return false }
+            if !Self.isFrontmost(ra) { ra.activate(); try? await Task.sleep(nanoseconds: 150_000_000) }
             let text = (step.text?.isEmpty == false ? step.text : step.target) ?? ""
             let src = CGEventSource(stateID: .hidSystemState)
+            // Panels and sheets belong to system services; while the target is frontmost the
+            // session tap reaches them, otherwise post only to the target process.
+            let toHID = Self.isFrontmost(ra)
+            func post(_ e: CGEvent) { if toHID { e.post(tap: .cghidEventTap) } else { e.postToPid(ra.processIdentifier) } }
             // Named keys and modifier combos ("return", "cmd+o", "cmd+shift+g").
             if let (code, flags) = KeyNames.parse(text) {
                 guard let d = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: true),
                       let up = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: false) else { return false }
                 d.flags = flags; up.flags = flags
-                d.postToPid(ra.processIdentifier); up.postToPid(ra.processIdentifier)
+                post(d); post(up)
                 try? await Task.sleep(nanoseconds: 150_000_000)
                 return true
             }
-            for ch in text {
-                let u = Array(String(ch).utf16)
-                guard let d = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true),
-                      let up = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: false) else { return false }
-                d.keyboardSetUnicodeString(stringLength: u.count, unicodeString: u)
-                up.keyboardSetUnicodeString(stringLength: u.count, unicodeString: u)
-                d.postToPid(ra.processIdentifier); up.postToPid(ra.processIdentifier)
-                try? await Task.sleep(nanoseconds: 25_000_000)
-            }
-            try? await Task.sleep(nanoseconds: 120_000_000)
-            return true
+            AXMenuCache.invalidate()
+            return await Self.typeKeystrokes(text, pid: toHID ? nil : ra.processIdentifier, chunk: 1)
         case "open_app":
             guard let ra = try? await Self.ensureReady(step.target) else { return false }
             return !ra.isTerminated
         default: return false
         }
     }
+}
+
+/// Short-lived menu-bar snapshot per process. Menus change only through app state, so a
+/// scan is reused for ~1.5 s between control presses and dropped after any menu or key action
+/// (which can change enabled/checked items). Never reused across processes.
+enum AXMenuCache {
+    nonisolated(unsafe) static var entry: (pid: pid_t, at: Date, menus: [String: Bool], checked: Set<String>)?
+    static let l = NSLock()
+    static func get(_ pid: pid_t) -> ([String: Bool], Set<String>)? {
+        l.lock(); defer { l.unlock() }
+        guard let e = entry, e.pid == pid, Date().timeIntervalSince(e.at) < 1.5 else { return nil }
+        return (e.menus, e.checked)
+    }
+    static func set(_ pid: pid_t, _ m: [String: Bool], _ c: Set<String>) { l.lock(); entry = (pid, Date(), m, c); l.unlock() }
+    static func invalidate() { l.lock(); entry = nil; l.unlock() }
 }
 
 /// Last-observed control frames by label (AX global top-left), for the pointer.
@@ -255,6 +316,7 @@ final class AXRefCache: @unchecked Sendable {
     static let shared = AXRefCache()
     private var refs: [String: AXUIElement] = [:]; private var root: AXUIElement?; private var appPID: pid_t?; private let l = NSLock()
     func set(_ r: [String: AXUIElement], menuRoot: AXUIElement, appPID: pid_t) { l.lock(); refs = r; root = menuRoot; self.appPID = appPID; l.unlock() }
+    var pid: pid_t? { l.lock(); defer { l.unlock() }; return appPID }
     func ref(_ id: String, appPID: pid_t) -> AXUIElement? { l.lock(); defer { l.unlock() }; return self.appPID == appPID ? refs[id] : nil }
     func firstText(ids: [String], appPID: pid_t) -> AXUIElement? {
         l.lock(); defer { l.unlock() }
