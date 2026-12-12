@@ -29,7 +29,7 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
     private var inFlight = 0
 
     public struct TransportStats: Sendable {
-        public fileprivate(set) var writtenChunks = 0, writtenBytes = 0, droppedChunks = 0, sendFailures = 0
+        public fileprivate(set) var writtenChunks = 0, writtenBytes = 0, droppedChunks = 0, droppedBytes = 0, sendFailures = 0
         public fileprivate(set) var nativeAudioBytes = 0
     }
     public var onEvent: (@Sendable (Event) -> Void)? {
@@ -77,7 +77,13 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
 
     private func disconnect() {
         let t = task, s = session
-        task = nil; session = nil; ready = false; inFlight = 0
+        task = nil; session = nil; ready = false
+        // Count audio that did not receive a local write completion. An
+        // in-flight write might have reached the server; neither outcome is
+        // provider acknowledgement, so treat it as unconfirmed.
+        stats.droppedChunks += pcmQueue.count + (pcmPending.isEmpty ? 0 : 1) + (inFlight > 0 ? 1 : 0)
+        stats.droppedBytes += pcmQueue.reduce(pcmPending.count + inFlight) { $0 + $1.count }
+        inFlight = 0
         writing = false; pcmQueue.removeAll(); pcmPending.removeAll()
         t?.cancel(with: .normalClosure, reason: nil)
         s?.invalidateAndCancel()
@@ -105,8 +111,10 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
         }
         var queued = pcmQueue.reduce(0) { $0 + $1.count }
         while queued > Self.maxQueuedBytes, !pcmQueue.isEmpty {
-            queued -= pcmQueue.removeFirst().count
+            let dropped = pcmQueue.removeFirst().count
+            queued -= dropped
             stats.droppedChunks += 1
+            stats.droppedBytes += dropped
         }
         pumpAudio()
     }
@@ -117,7 +125,7 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
         let frame = pcmQueue.removeFirst()
         let msg: [String: Any] = ["realtimeInput": ["audio": ["data": frame.base64EncodedString(), "mimeType": "audio/pcm;rate=16000"]]]
         guard let d = try? JSONSerialization.data(withJSONObject: msg) else { return }
-        writing = true
+        writing = true; inFlight = frame.count
         t.send(.string(String(decoding: d, as: UTF8.self))) { [weak self, weak t] error in
             guard let self, let t else { return }
             self.lock.withLock {
@@ -128,6 +136,7 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
                     self.fail(t, "WebSocket write failed (\((error as NSError).code))")
                     return
                 }
+                self.inFlight = 0
                 self.stats.writtenChunks += 1; self.stats.writtenBytes += frame.count
                 self.pumpAudio()
             }
@@ -231,9 +240,9 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
     /// Function declaration letting voice hand work to the same executors as text.
     public static let delegateTool: [String: Any] = [
         "name": "delegate",
-        "description": "Hand an action to Thozha's executors. Use for operating Mac apps (computer), web pages (browser), substantial background work like building or researching (agents), teaching step by step (guide), or pointing at a control (show). Returns immediately; work continues in the background.",
+        "description": "Hand an action to Thozha's executors. Use for operating Mac apps (computer), web pages (browser), substantial background work like building or researching (agents), teaching step by step (guide), pointing at a control (show), or explaining an on-screen control without operating it (explain). Returns immediately; work continues in the background.",
         "parameters": ["type": "OBJECT", "properties": [
-            "route": ["type": "STRING", "enum": ["computer", "browser", "agents", "guide", "show"]],
+            "route": ["type": "STRING", "enum": ["computer", "browser", "agents", "guide", "show", "explain"]],
             "objective": ["type": "STRING", "description": "Self-contained task, follow-ups resolved"],
             "app": ["type": "STRING"], "url": ["type": "STRING"]],
             "required": ["route", "objective"]],

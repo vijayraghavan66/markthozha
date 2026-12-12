@@ -250,7 +250,7 @@ final class AgentTests: XCTestCase {
         let kids = tasks.children(of: id)
         XCTAssertEqual(kids.map(\.role), ["development", "verification"])
         XCTAssertTrue(kids.allSatisfy { $0.conversationID == "convX" })
-        XCTAssertEqual(tasks.get(id)?.state, .done)
+        XCTAssertEqual(tasks.get(id)?.state, .unverified, "a model verdict is not independent execution evidence")
         XCTAssertTrue(FileManager.default.fileExists(atPath: ws.appendingPathComponent("out.txt").path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: ws.appendingPathComponent("evil.txt").path), "traversal flattened into workspace")
         XCTAssertFalse(FileManager.default.fileExists(atPath: p.root.appendingPathComponent("evil.txt").path))

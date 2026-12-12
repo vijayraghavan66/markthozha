@@ -22,16 +22,23 @@ final class PointerBridge: @unchecked Sendable {
         if let p = proc, p.isRunning { return true }
         guard let bin = binary else { return false }
         let p = Process(); p.executableURL = bin
-        let inp = Pipe(), out = Pipe()
-        p.standardInput = inp; p.standardOutput = out; p.standardError = FileHandle.nullDevice
+        let inp = Pipe(), out = Pipe(), err = Pipe()
+        p.standardInput = inp; p.standardOutput = out; p.standardError = err
+        err.fileHandleForReading.readabilityHandler = { h in
+            let data = h.availableData
+            if data.isEmpty { h.readabilityHandler = nil; return }
+            NSLog("Thozha Pointer: %@", String(decoding: data, as: UTF8.self))
+        }
         out.fileHandleForReading.readabilityHandler = { [weak self] h in
-            for line in String(decoding: h.availableData, as: UTF8.self).split(separator: "\n") {
+            let data = h.availableData
+            if data.isEmpty { h.readabilityHandler = nil; return }
+            for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
                 if let o = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] {
                     self?.l.lock(); self?.lastEvent = o; self?.l.unlock()
                 }
             }
         }
-        do { try p.run() } catch { return false }
+        do { try p.run() } catch { NSLog("Thozha Pointer failed to start: %@", error.localizedDescription); return false }
         proc = p; input = inp.fileHandleForWriting
         return true
     }

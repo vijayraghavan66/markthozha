@@ -85,7 +85,7 @@ final class C4Tests: XCTestCase {
         XCTAssertFalse(after.interrupted.contains(parent.id))
         let tasks2 = TaskStore(paths: p)
         await Supervisor(tasks: tasks2, provider: CountingProvider(counter: c), memory: MemoryStore(paths: p)).resume(parent.id)
-        XCTAssertEqual(tasks2.get(parent.id)?.state, .done)
+        XCTAssertEqual(tasks2.get(parent.id)?.state, .unverified)
         XCTAssertEqual(tasks2.children(of: parent.id).map(\.role), ["research", "development", "verification"])
         XCTAssertEqual(tasks2.children(of: parent.id).filter { $0.conversationID == "c1" }.count, 3)
     }

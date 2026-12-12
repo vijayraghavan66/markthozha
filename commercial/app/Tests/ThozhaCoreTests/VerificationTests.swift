@@ -24,5 +24,42 @@ final class VerificationTests: XCTestCase {
         XCTAssertEqual(ObjectiveEngine.resolve("save as", in: o)?.id, "a")
         XCTAssertEqual(ObjectiveEngine.resolve("text area", in: o)?.id, "c")   // unique role
         XCTAssertNil(ObjectiveEngine.resolve("", in: o))
+        let duplicates = Observation(app: "A", window: "", elements: [
+            UIElement(id: "1", role: "button", label: "Save"),
+            UIElement(id: "2", role: "button", label: "Save")])
+        XCTAssertNil(ObjectiveEngine.resolve("Save", in: duplicates))
+    }
+}
+
+final class FixedSkillSafetyTests: XCTestCase {
+    final class UnchangedEnvironment: DesktopEnvironment, @unchecked Sendable {
+        var performed = 0
+        func observe(app: String?) async throws -> Observation {
+            Observation(app: "Test", window: "Already open", elements: [])
+        }
+        func perform(_ step: PlanStep, on element: UIElement?, in obs: Observation) async throws -> Bool {
+            performed += 1
+            return true
+        }
+    }
+    struct UnusedPlanner: ObjectivePlanner {
+        func plan(objective: String, observation: Observation, trace: [TraceEntry], context: String) async throws -> Plan {
+            throw ProviderError.malformed
+        }
+    }
+    func testInvalidLaterStepPreventsAllDispatch() async {
+        let env = UnchangedEnvironment()
+        let engine = ObjectiveEngine(env: env, planner: UnusedPlanner())
+        let result = await engine.runFixed([PlanStep(action: "key", target: "", text: "x"),
+                                            PlanStep(action: "unknown", target: "")], app: nil)
+        XCTAssertEqual(result.status, .failed)
+        XCTAssertEqual(env.performed, 0)
+    }
+    func testPreexistingExpectationDoesNotVerifySkill() async {
+        let env = UnchangedEnvironment()
+        let engine = ObjectiveEngine(env: env, planner: UnusedPlanner())
+        let result = await engine.runFixed([PlanStep(action: "key", target: "", text: "x", expect: "window:already open")], app: nil)
+        XCTAssertEqual(env.performed, 1)
+        XCTAssertEqual(result.status, .unverified)
     }
 }

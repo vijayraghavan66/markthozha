@@ -5,6 +5,7 @@ final class IntentTests: XCTestCase {
     func testDecodeRoutes() throws {
         let i = try IntentRouter.decode(#"ok {"route":"computer","reply":"On it","objective":"Make a new TextEdit document","app":"TextEdit","url":null}"#)
         XCTAssertEqual(i.route, .computer); XCTAssertEqual(i.app, "TextEdit"); XCTAssertNil(i.url)
+        XCTAssertEqual(try IntentRouter.decode(#"{"route":"explain","objective":"What does Save do?"}"#).route, .explain)
     }
     func testMalformedNeverActs() throws {
         XCTAssertEqual(try IntentRouter.decode("Hello Vijay!").route, .chat)
@@ -62,6 +63,10 @@ final class GuideTests: XCTestCase {
         XCTAssertFalse(GuideSession.userCompleted(step: step, before: before, after: after))
         after.elements[0].selected = true
         XCTAssertTrue(GuideSession.userCompleted(step: step, before: before, after: after))
+        let unspecified = GuideStep(instruction: "Click Bold", target: "Bold", expect: nil, finished: false)
+        XCTAssertFalse(GuideSession.userCompleted(step: unspecified, before: before, after: after))
+        let stale = GuideStep(instruction: "Click Bold", target: "Bold", expect: "selected:bold", finished: false)
+        XCTAssertFalse(GuideSession.userCompleted(step: stale, before: after, after: after))
     }
 }
 
@@ -88,7 +93,7 @@ final class CheckpointTests: XCTestCase {
         let name = "c"; var dev = 0
         func complete(system: String, user: String, effort: String) async throws -> ModelReply {
             if system.contains("Split the objective") { return ModelReply(text: #"{"subtasks":[{"role":"development","objective":"a"},{"role":"verification","objective":"b"}]}"#, tokensIn: 1, tokensOut: 1) }
-            if system.contains("independent verification") { return ModelReply(text: "ok\nVERDICT: PASS", tokensIn: 1, tokensOut: 1) }
+            if system.contains("verification review") { return ModelReply(text: "ok\nVERDICT: PASS", tokensIn: 1, tokensOut: 1) }
             dev += 1; return ModelReply(text: "done", tokensIn: 1, tokensOut: 1)
         }
     }
@@ -100,6 +105,6 @@ final class CheckpointTests: XCTestCase {
         tasks.update(parent.id) { $0.checkpoint = String(decoding: try! JSONEncoder().encode(cp), as: UTF8.self) }
         await Supervisor(tasks: tasks, provider: prov, memory: MemoryStore(paths: p)).resume(parent.id)
         XCTAssertEqual(prov.dev, 0, "completed development step not repeated")
-        XCTAssertEqual(tasks.get(parent.id)?.state, .done)
+        XCTAssertEqual(tasks.get(parent.id)?.state, .unverified)
     }
 }

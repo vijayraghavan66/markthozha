@@ -344,7 +344,9 @@ extension ObjectiveEngine {
         let t = target.trimmingCharacters(in: .whitespaces)
         guard !t.isEmpty else { return nil }
         let live = obs.elements.filter { $0.enabled && $0.role != "window" }
-        if let e = live.first(where: { $0.label.caseInsensitiveCompare(t) == .orderedSame }) { return e }
+        let exact = live.filter { $0.label.caseInsensitiveCompare(t) == .orderedSame }
+        if exact.count == 1 { return exact[0] }
+        if exact.count > 1 { return nil }
         let roleKey = t.lowercased().replacingOccurrences(of: " ", with: "")
         let byRole = live.filter { $0.role == roleKey }
         if byRole.count == 1 { return byRole[0] }
@@ -360,6 +362,14 @@ extension ObjectiveEngine {
         let policy = AuthorizationPolicy()
         func finish(_ s: ObjectiveResult.Status, _ m: String) -> ObjectiveResult {
             ObjectiveResult(status: s, summary: m, trace: trace, plannerCalls: 0, observations: observations)
+        }
+        do {
+            try PlanValidator.validate(Plan(steps: steps))
+            guard !steps.contains(where: { $0.action == "done" || $0.action == "fail" }) else {
+                return finish(.failed, "A skill contains a non-executable step")
+            }
+        } catch {
+            return finish(.failed, "Invalid skill: \(error)")
         }
         for step in steps {
             if isCancelled() { return finish(.cancelled, "Cancelled") }
@@ -388,7 +398,7 @@ extension ObjectiveEngine {
             let ms = Int(Date().timeIntervalSince(t0) * 1000)
             var outcome: StepOutcome = ok ? .executed : .failed
             if ok, let exp = step.expect?.lowercased(), let after = try? await env.observe(app: app) {
-                observations += 1; outcome = after.has(exp) ? .verified : .unverified
+                observations += 1; outcome = after.newlyHas(exp, since: obs) ? .verified : .unverified
             }
             trace.append(.init(step: step, outcome: outcome, ms: ms, note: "skill")); onStep?(trace.last!)
             if !ok { return finish(.failed, "Skill step failed: \(step.action) \(step.target)") }

@@ -27,7 +27,7 @@ public final class GuideSession: @unchecked Sendable {
     public var isCancelled: @Sendable () -> Bool = { false }
     public init(env: DesktopEnvironment, provider: ReasoningProvider) { self.env = env; self.provider = provider }
 
-    public enum Outcome: Equatable, Sendable { case completed(Int), timedOut(Int), cancelled, failed(String) }
+    public enum Outcome: Equatable, Sendable { case unverified(Int), timedOut(Int), cancelled, failed(String) }
 
     func next(objective: String, obs: Observation, done: [String]) async throws -> GuideStep {
         let els = obs.elements.prefix(100).map { "\($0.role) “\($0.label)”" }.joined(separator: "\n")
@@ -45,12 +45,10 @@ public final class GuideSession: @unchecked Sendable {
     }
 
     /// Detects completion of a user step: the expected fact becomes newly true,
-    /// or (without an expectation) the observable state changes meaningfully.
+    /// A change unrelated to the expected fact does not prove the user acted.
     public static func userCompleted(step: GuideStep, before: Observation, after: Observation) -> Bool {
-        if let e = step.expect?.lowercased(), !e.isEmpty {
-            return after.facts.contains(e) && !before.facts.contains(e)
-        }
-        return after.facts != before.facts
+        guard let e = step.expect?.trimmingCharacters(in: .whitespacesAndNewlines), !e.isEmpty else { return false }
+        return after.newlyHas(e, since: before)
     }
 
     public func run(objective: String, app: String?, presenter: GuidePresenter) async -> Outcome {
@@ -61,9 +59,14 @@ public final class GuideSession: @unchecked Sendable {
             let step: GuideStep
             do { step = try await next(objective: objective, obs: obs, done: done) }
             catch { presenter.finish("Guidance unavailable"); return .failed("\(error)") }
-            if step.finished == true { presenter.finish("Done — you've completed it."); return .completed(i) }
-            let el = obs.elements.first { $0.label.caseInsensitiveCompare(step.target) == .orderedSame }
+            // The model's assertion is not independent proof of the whole goal.
+            if step.finished == true { presenter.finish("Guidance ended; the overall result hasn't been independently verified."); return .unverified(i) }
+            guard let expected = step.expect?.trimmingCharacters(in: .whitespacesAndNewlines), !expected.isEmpty else {
+                presenter.finish("Can't confirm this step from the screen; guidance paused."); return .unverified(i)
+            }
+            let el = ObjectiveEngine.resolve(step.target, in: obs)
             presenter.present(step: step, element: el, index: i + 1)
+            var lastElement = el
             let start = Date()
             var completed = false
             while Date().timeIntervalSince(start) < stepTimeout {
@@ -72,12 +75,15 @@ public final class GuideSession: @unchecked Sendable {
                 guard let now = try? await env.observe(app: app) else { continue }
                 if Self.userCompleted(step: step, before: obs, after: now) { completed = true; break }
                 // Re-point if the target moved (window dragged / layout change).
-                if let moved = now.elements.first(where: { $0.label.caseInsensitiveCompare(step.target) == .orderedSame }),
-                   moved.frame != el?.frame { presenter.present(step: step, element: moved, index: i + 1) }
+                let moved = ObjectiveEngine.resolve(step.target, in: now)
+                if moved?.frame != lastElement?.frame || (moved == nil) != (lastElement == nil) {
+                    presenter.present(step: step, element: moved, index: i + 1)
+                    lastElement = moved
+                }
             }
             guard completed else { presenter.finish("Paused — no change detected for step \(i + 1)."); return .timedOut(i) }
             done.append(step.instruction)
         }
-        presenter.finish("Stopped after \(maxSteps) steps"); return .completed(maxSteps)
+        presenter.finish("Stopped after \(maxSteps) steps; the overall result hasn't been independently verified."); return .unverified(maxSteps)
     }
 }

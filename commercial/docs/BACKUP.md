@@ -1,0 +1,7 @@
+# Preview backup (development utility)
+
+The `thozha-backup` Swift executable exports an allowlisted snapshot of Preview conversations, memory and global instructions, setup, skills and routines. Credentials, Keychain items, license tokens, task checkpoints, usage data and arbitrary files are excluded. This does not migrate Personal data. Export only when the application is closed: files are individually read, not a transactional snapshot of a running application.
+
+From `commercial/app`, run `swift run thozha-backup export <preview-data-directory> <new-backup-file>`, `swift run thozha-backup inspect <backup-file>`, or `swift run thozha-backup restore <backup-file> <new-directory>`. Restore validates the entire archive and creates a new directory; it never overwrites the live data directory. Review restored files before any manual migration, and keep an independent backup. The utility is a development executable, not yet integrated into the Preview UI or app bundle.
+
+Archives are **plaintext private data**, protected by owner-only permissions on creation, not encrypted. Protect copies and do not publish them. SHA-256 detects accidental changes; it does not authenticate the archive or protect against malicious changes. Inputs are size-limited and must be regular files; restored content is checked for valid JSON but not guaranteed compatible with every future app version. Real clean-machine migration, encrypted backups, authenticated archives, live application restore and restore UX remain pending.

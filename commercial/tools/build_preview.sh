@@ -6,14 +6,39 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 APP_SRC="$HERE/app"
 OUT="$HERE/build"
-APP="$OUT/Thozha Preview.app"
 DEST="${THOZHA_PREVIEW_DEST:-$HOME/Applications}"
 IDENTITY="${THOZHA_SIGN_IDENTITY:-Thozha 3.0 Local Code Signing}"
 VERSION="0.1.0"
 BUILD="$(git -C "$HERE" rev-parse --short HEAD)"
 SANDBOX_KEYS="${THOZHA_LICENSE_KEYS:-$HOME/.thozha-vendor/sandbox}"
+BUILD_ONLY=0
+MAKE_DMG=0
+for arg in "$@"; do
+  case "$arg" in
+    --build-only) BUILD_ONLY=1 ;;
+    --dmg) MAKE_DMG=1 ;;
+    *) echo "Unknown option: $arg" >&2; exit 2 ;;
+  esac
+done
+# The embedded checkpoint must not imply the built tracked sources match HEAD.
+if [ -n "$(git -C "$HERE" status --porcelain --untracked-files=no)" ]; then
+  BUILD="$BUILD-dirty"
+fi
+if [ "$BUILD_ONLY" = 1 ]; then
+  # Never replace a previous bundle or create persistent vendor keys in this mode.
+  if [ ! -f "$SANDBOX_KEYS/sandbox.pub" ]; then
+    echo "Build-only requires an existing sandbox public key: $SANDBOX_KEYS/sandbox.pub" >&2
+    exit 1
+  fi
+  OUT="$(mktemp -d "${TMPDIR:-/tmp}/thozha-preview-build.XXXXXX")"
+fi
+APP="$OUT/Thozha Preview.app"
 
-python3 "$HERE/tools/provenance_check.py"
+if [ "$BUILD_ONLY" = 1 ]; then
+  python3 "$HERE/tools/provenance_check.py" --no-write
+else
+  python3 "$HERE/tools/provenance_check.py"
+fi
 (cd "$APP_SRC" && swift build -c release --arch arm64)
 BIN="$APP_SRC/.build/arm64-apple-macosx/release"
 
@@ -57,11 +82,15 @@ ENTS
 codesign --force --options runtime --timestamp=none --entitlements "$ENT" -s "$IDENTITY" "$APP"
 codesign --verify --strict "$APP"
 
-if [ "${1:-}" = "--dmg" ]; then
+if [ "$MAKE_DMG" = 1 ]; then
   rm -f "$OUT/Thozha-Preview-$VERSION.dmg"
   hdiutil create -volname "Thozha Preview" -srcfolder "$APP" -ov -format UDZO "$OUT/Thozha-Preview-$VERSION.dmg" >/dev/null
   shasum -a 256 "$OUT/Thozha-Preview-$VERSION.dmg" > "$OUT/Thozha-Preview-$VERSION.dmg.sha256"
   echo "DMG: $OUT/Thozha-Preview-$VERSION.dmg"
+fi
+if [ "$BUILD_ONLY" = 1 ]; then
+  echo "Built without installing: $APP ($VERSION/$BUILD)"
+  exit 0
 fi
 mkdir -p "$DEST"; rm -rf "$DEST/Thozha Preview.app"; cp -R "$APP" "$DEST/"
 echo "Installed: $DEST/Thozha Preview.app ($VERSION/$BUILD)"

@@ -1,0 +1,114 @@
+import Foundation
+import XCTest
+@testable import ThozhaCore
+
+final class PersistenceReliabilityTests: XCTestCase {
+    final class FailingTaskProvider: ReasoningProvider, @unchecked Sendable {
+        let name = "fixture"
+        let taskFile: URL
+        var calls = 0
+        init(taskFile: URL) { self.taskFile = taskFile }
+        func complete(system: String, user: String, effort: String) async throws -> ModelReply {
+            calls += 1
+            if system.contains("Split the objective") {
+                return ModelReply(text: #"{"subtasks":[{"role":"development","objective":"a"},{"role":"research","objective":"b"}]}"#, tokensIn: 0, tokensOut: 0)
+            }
+            try FileManager.default.removeItem(at: taskFile)
+            try FileManager.default.createDirectory(at: taskFile, withIntermediateDirectories: false)
+            return ModelReply(text: "first child", tokensIn: 0, tokensOut: 0)
+        }
+    }
+    private func temporaryDirectory() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        return dir
+    }
+
+    func testCorruptDataCannotBeOverwrittenByFallback() throws {
+        let dir = try temporaryDirectory()
+        let url = dir.appendingPathComponent("tasks.json")
+        let original = Data("not valid JSON".utf8)
+        try original.write(to: url)
+        let tasks = TaskStore(paths: AppPaths(root: dir))
+        XCTAssertNotNil(tasks.persistenceFailure)
+        XCTAssertTrue(PersistenceHealth.shared.messages.contains { $0.contains("tasks.json") })
+        tasks.create(objective: "Test", role: "test", conversation: "c")
+        XCTAssertNotNil(tasks.persistenceFailure)
+        XCTAssertEqual(try Data(contentsOf: url), original)
+        try FileManager.default.removeItem(at: url)
+        _ = JSONStore<[TaskRecord]>(url: url).load(default: [])
+    }
+
+    func testMissingDocumentCanBeCreatedAndReloaded() throws {
+        let dir = try temporaryDirectory()
+        let paths = AppPaths(root: dir)
+        let tasks = TaskStore(paths: paths)
+        XCTAssertNil(tasks.persistenceFailure)
+        let task = tasks.create(objective: "Test", role: "test", conversation: "c")
+        XCTAssertNil(tasks.persistenceFailure)
+        XCTAssertEqual(TaskStore(paths: paths).get(task.id)?.objective, "Test")
+    }
+
+    func testWriteFailureIsObservableAndCanBeRetried() throws {
+        let dir = try temporaryDirectory()
+        let parent = dir.appendingPathComponent("parent")
+        try Data("file".utf8).write(to: parent)
+        let store = JSONStore<[String]>(url: parent.appendingPathComponent("data.json"))
+        XCTAssertThrowsError(try store.save(["one"]))
+        XCTAssertNotNil(store.lastFailure)
+        try FileManager.default.removeItem(at: parent)
+        try store.save(["one"])
+        XCTAssertNil(store.lastFailure)
+        XCTAssertEqual(store.load(default: []), ["one"])
+    }
+
+    func testHealthChangesNotifyOnFailureAndRecovery() throws {
+        let dir = try temporaryDirectory()
+        let parent = dir.appendingPathComponent("parent")
+        try Data("file".utf8).write(to: parent)
+        let store = JSONStore<[String]>(url: parent.appendingPathComponent("data.json"))
+        let failed = expectation(description: "failure notification")
+        let recovered = expectation(description: "recovery notification")
+        let token = NotificationCenter.default.addObserver(forName: PersistenceHealth.changeNotification, object: nil, queue: nil) { _ in
+            if store.lastFailure != nil { failed.fulfill() } else { recovered.fulfill() }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        XCTAssertThrowsError(try store.save(["one"]))
+        wait(for: [failed], timeout: 2)
+        try FileManager.default.removeItem(at: parent)
+        try store.save(["one"])
+        wait(for: [recovered], timeout: 2)
+    }
+
+    func testSupervisorDoesNotStartWithCorruptTasks() async throws {
+        let dir = try temporaryDirectory()
+        let paths = AppPaths(root: dir)
+        try Data("corrupt".utf8).write(to: paths.file("tasks.json"))
+        let tasks = TaskStore(paths: paths)
+        let provider = FailingTaskProvider(taskFile: paths.file("tasks.json"))
+        let id = await Supervisor(tasks: tasks, provider: provider, memory: MemoryStore(paths: paths))
+            .run(objective: "test", conversation: "c", workspace: dir.appendingPathComponent("work"))
+        XCTAssertEqual(provider.calls, 0)
+        XCTAssertEqual(tasks.get(id)?.state, .interrupted)
+        XCTAssertFalse(tasks.retryPersistence())
+        XCTAssertEqual(try String(contentsOf: paths.file("tasks.json"), encoding: .utf8), "corrupt")
+        try FileManager.default.removeItem(at: paths.file("tasks.json"))
+        _ = JSONStore<[TaskRecord]>(url: paths.file("tasks.json")).load(default: [])
+    }
+
+    func testSupervisorStopsAfterChildWhenCheckpointCannotPersist() async throws {
+        let dir = try temporaryDirectory()
+        let paths = AppPaths(root: dir)
+        let tasks = TaskStore(paths: paths)
+        let provider = FailingTaskProvider(taskFile: paths.file("tasks.json"))
+        let id = await Supervisor(tasks: tasks, provider: provider, memory: MemoryStore(paths: paths))
+            .run(objective: "test", conversation: "c", workspace: dir.appendingPathComponent("work"))
+        XCTAssertEqual(provider.calls, 2, "second child must not start")
+        XCTAssertEqual(tasks.get(id)?.state, .interrupted)
+        XCTAssertNotNil(tasks.persistenceFailure)
+        try FileManager.default.removeItem(at: paths.file("tasks.json"))
+        XCTAssertTrue(tasks.retryPersistence())
+        XCTAssertEqual(TaskStore(paths: paths).get(id)?.state, .interrupted)
+    }
+}

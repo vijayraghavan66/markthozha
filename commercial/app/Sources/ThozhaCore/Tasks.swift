@@ -30,22 +30,39 @@ public final class TaskStore: @unchecked Sendable {
     private let store: JSONStore<[TaskRecord]>
     private var tasks: [TaskRecord]
     private let lock = NSLock()
+    private var persistenceProblem: String?
     public var onChange: (@Sendable () -> Void)?
 
     public init(paths: AppPaths) {
         store = JSONStore(url: paths.file("tasks.json"))
         tasks = store.load(default: [])
+        persistenceProblem = store.lastFailure
     }
 
     private func mutate<T>(_ body: (inout [TaskRecord]) -> T) -> T {
         lock.lock()
-        let r = body(&tasks); try? store.save(tasks)
+        let r = body(&tasks)
+        if persistenceProblem == nil {
+            do { try store.save(tasks) }
+            catch { persistenceProblem = store.lastFailure ?? "Task changes could not be saved." }
+        }
         lock.unlock()
         onChange?()
         return r
     }
 
     public var all: [TaskRecord] { lock.lock(); defer { lock.unlock() }; return tasks }
+    /// Non-nil means the in-memory task list cannot be relied on for restart recovery.
+    public var persistenceFailure: String? { lock.lock(); defer { lock.unlock() }; return persistenceProblem }
+
+    /// Explicitly retry writes after a transient error. A failed initial read
+    /// remains protected by JSONStore and cannot be overwritten this way.
+    @discardableResult
+    public func retryPersistence() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        do { try store.save(tasks); persistenceProblem = nil; return true }
+        catch { persistenceProblem = store.lastFailure ?? "Task changes could not be saved."; return false }
+    }
     public func get(_ id: String) -> TaskRecord? { all.first { $0.id == id } }
     public func children(of id: String) -> [TaskRecord] { all.filter { $0.parentID == id } }
     public var running: [TaskRecord] { all.filter { !$0.state.isTerminal } }

@@ -75,4 +75,17 @@ final class LocalIntentTests: XCTestCase {
         XCTAssertEqual(LocalIntent.searchURL(query: "a&b c", site: "youtube")?.absoluteString,
                        "https://www.youtube.com/results?search_query=a%26b%20c")
     }
+    func testPreservesCaseSensitiveNavigationAndSearch() {
+        XCTAssertEqual(p("Open https://example.com/CaseSensitive?token=AbC in Safari"),
+                       .openURL(URL(string: "https://example.com/CaseSensitive?token=AbC")!, browser: "Safari", newTab: false))
+        XCTAssertEqual(p("Search YouTube for SwiftUI on macOS"), .search(query: "SwiftUI on macOS", site: "youtube", browser: nil))
+    }
+    func testDoesNotDiscardAdditionalCommandsOrInventSites() {
+        XCTAssertNil(p("close this tab and open Safari"))
+        XCTAssertNil(p("open a new tab in Chrome and go to GitHub"))
+        XCTAssertNil(p("search for cats and then close the tab"))
+        XCTAssertNil(p("open unknownexample in Safari"))
+        XCTAssertNil(LocalIntent.url(from: "https://user:secret@example.com"))
+        XCTAssertEqual(p("open a new tab in Google Chrome"), .newTab(browser: "Google Chrome"))
+    }
 }

@@ -78,7 +78,8 @@ public struct AXEnvironment: DesktopEnvironment {
         let win: AXUIElement? = Self.attr(root, kAXFocusedWindowAttribute) ?? Self.attr(root, kAXMainWindowAttribute)
         var elements: [UIElement] = []
         var refs: [String: AXUIElement] = [:]
-        if let w = win { Self.walk(w, depth: 0, into: &elements, refs: &refs) }
+        let observationID = UUID().uuidString
+        if let w = win { Self.walk(w, depth: 0, into: &elements, refs: &refs, observationID: observationID) }
         // Every open window title is a checkable fact (e.g. a new "Untitled 2" document).
         let wins: [AXUIElement] = Self.attr(root, kAXWindowsAttribute) ?? []
         for w in wins {
@@ -90,13 +91,13 @@ public struct AXEnvironment: DesktopEnvironment {
         if let bar: AXUIElement = Self.attr(root, kAXMenuBarAttribute) { Self.menus(bar, path: [], into: &menus, checked: &checked, depth: 0) }
         let front = NSWorkspace.shared.frontmostApplication
         let own = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier && name != nil
-        AXRefCache.shared.set(refs, menuRoot: root)
+        AXRefCache.shared.set(refs, menuRoot: root, appPID: ra.processIdentifier)
         AXRefCacheFrames.set(elements)
         return Observation(app: ra.localizedName ?? "", window: win.flatMap { Self.attr($0, kAXTitleAttribute) } ?? "",
                            elements: elements, menus: menus, checkedMenus: checked, ownedByAssistant: own)
     }
 
-    static func walk(_ e: AXUIElement, depth: Int, into out: inout [UIElement], refs: inout [String: AXUIElement]) {
+    static func walk(_ e: AXUIElement, depth: Int, into out: inout [UIElement], refs: inout [String: AXUIElement], observationID: String) {
         guard depth < 14, out.count < 400 else { return }
         let role: String = attr(e, kAXRoleAttribute) ?? ""
         // History/log entries (e.g. past calculations) are stale content, not current state:
@@ -118,7 +119,9 @@ public struct AXEnvironment: DesktopEnvironment {
             }
             let enabled: Bool = attr(e, kAXEnabledAttribute) ?? true
             let sel: Bool = (attr(e, kAXSelectedAttribute) ?? false) || ((attr(e, kAXValueAttribute) as NSNumber?)?.intValue == 1 && role != "AXTextArea")
-            let id = "e\(out.count)"
+            // References are observation-scoped: another concurrent observation
+            // can invalidate one, but must never rebind it to a different control.
+            let id = "\(observationID)-e\(out.count)"
             // Editable content for verification only; secure fields are never read.
             let sub: String = attr(e, kAXSubroleAttribute) ?? ""
             var content: String? = nil
@@ -131,7 +134,7 @@ public struct AXEnvironment: DesktopEnvironment {
             refs[id] = e
         }
         let kids: [AXUIElement] = attr(e, kAXChildrenAttribute) ?? []
-        for k in kids { walk(k, depth: depth + 1, into: &out, refs: &refs) }
+        for k in kids { walk(k, depth: depth + 1, into: &out, refs: &refs, observationID: observationID) }
     }
 
     static func menus(_ e: AXUIElement, path: [String], into out: inout [String: Bool], checked: inout Set<String>, depth: Int) {
@@ -156,7 +159,8 @@ public struct AXEnvironment: DesktopEnvironment {
     public func perform(_ step: PlanStep, on element: UIElement?, in obs: Observation) async throws -> Bool {
         switch step.action {
         case "press":
-            guard let el = element, let ref = AXRefCache.shared.ref(el.id) else { return false }
+            guard let el = element, let ra = Self.app(named: obs.app),
+                  let ref = AXRefCache.shared.ref(el.id, appPID: ra.processIdentifier) else { return false }
             return AXUIElementPerformAction(ref, kAXPressAction as CFString) == .success
         case "type":
             // Fallback: the app's currently focused editable element (sheets such as Finder's
@@ -172,12 +176,19 @@ public struct AXEnvironment: DesktopEnvironment {
                     }
                 }
             }
-            guard let ref = element.flatMap({ AXRefCache.shared.ref($0.id) }) ?? AXRefCache.shared.firstText() else { return false }
+            guard let ra = Self.app(named: obs.app) else { return false }
+            let ref: AXUIElement?
+            if let element { ref = AXRefCache.shared.ref(element.id, appPID: ra.processIdentifier) }
+            else { ref = AXRefCache.shared.firstText(ids: obs.elements.map(\.id), appPID: ra.processIdentifier) }
+            guard let ref else { return false }
+            let sub: String = Self.attr(ref, kAXSubroleAttribute) ?? ""
+            guard sub != "AXSecureTextField" else { return false }
             AXUIElementSetAttributeValue(ref, kAXFocusedAttribute as CFString, true as CFTypeRef)
             let cur: String = Self.attr(ref, kAXValueAttribute) ?? ""
             return AXUIElementSetAttributeValue(ref, kAXValueAttribute as CFString, (cur + (step.text ?? "")) as CFTypeRef) == .success
         case "menu":
-            return AXRefCache.shared.pressMenu(step.target.components(separatedBy: " > "))
+            guard let ra = Self.app(named: obs.app) else { return false }
+            return AXRefCache.shared.pressMenu(step.target.components(separatedBy: " > "), appPID: ra.processIdentifier)
         case "key":
             // Keystrokes to the target app only (never a guessed coordinate click).
             guard let ra = Self.app(named: obs.app) else { return false }
@@ -224,15 +235,16 @@ public enum AXRefCacheFrames {
 
 final class AXRefCache: @unchecked Sendable {
     static let shared = AXRefCache()
-    private var refs: [String: AXUIElement] = [:]; private var root: AXUIElement?; private let l = NSLock()
-    func set(_ r: [String: AXUIElement], menuRoot: AXUIElement) { l.lock(); refs = r; root = menuRoot; l.unlock() }
-    func ref(_ id: String) -> AXUIElement? { l.lock(); defer { l.unlock() }; return refs[id] }
-    func firstText() -> AXUIElement? {
+    private var refs: [String: AXUIElement] = [:]; private var root: AXUIElement?; private var appPID: pid_t?; private let l = NSLock()
+    func set(_ r: [String: AXUIElement], menuRoot: AXUIElement, appPID: pid_t) { l.lock(); refs = r; root = menuRoot; self.appPID = appPID; l.unlock() }
+    func ref(_ id: String, appPID: pid_t) -> AXUIElement? { l.lock(); defer { l.unlock() }; return self.appPID == appPID ? refs[id] : nil }
+    func firstText(ids: [String], appPID: pid_t) -> AXUIElement? {
         l.lock(); defer { l.unlock() }
-        return refs.values.first { (AXEnvironment.attr($0, kAXRoleAttribute) as String?) == "AXTextArea" }
+        guard self.appPID == appPID else { return nil }
+        return ids.compactMap { refs[$0] }.first { (AXEnvironment.attr($0, kAXRoleAttribute) as String?) == "AXTextArea" }
     }
-    func pressMenu(_ path: [String]) -> Bool {
-        l.lock(); let r = root; l.unlock()
+    func pressMenu(_ path: [String], appPID: pid_t) -> Bool {
+        l.lock(); let r = self.appPID == appPID ? root : nil; l.unlock()
         guard let r, var cur: AXUIElement = AXEnvironment.attr(r, kAXMenuBarAttribute) else { return false }
         for (i, name) in path.enumerated() {
             var kids: [AXUIElement] = AXEnvironment.attr(cur, kAXChildrenAttribute) ?? []

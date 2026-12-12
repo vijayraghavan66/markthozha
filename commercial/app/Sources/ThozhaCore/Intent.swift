@@ -4,7 +4,7 @@ import Foundation
 /// One model call either answers conversationally or hands the request to the
 /// right executor. Memory requests are classified locally (no model call).
 public enum Route: String, Codable, Sendable, CaseIterable {
-    case chat, computer, browser, agents, guide, show
+    case chat, computer, browser, agents, guide, show, explain
 }
 
 public struct RoutedIntent: Codable, Equatable, Sendable {
@@ -26,7 +26,7 @@ public struct IntentRouter: Sendable {
         """
         \(identity)
         You route the user's latest message. Reply with JSON only:
-        {"route":"chat|computer|browser|agents|guide|show","reply":"text for the user","objective":"self-contained task","app":"exact running app name or null","url":"https://… or null"}
+        {"route":"chat|computer|browser|agents|guide|show|explain","reply":"text for the user","objective":"self-contained task","app":"exact running app name or null","url":"https://… or null"}
         Routes:
         - chat: conversation, questions, explanations you can answer directly. Put the full answer in reply.
         - computer: the user wants you to operate a Mac app (click, type, menus, change settings in an app). Thozha does it.
@@ -34,6 +34,7 @@ public struct IntentRouter: Sendable {
         - agents: substantial background work (build/write code or documents, in-depth research, multi-part deliverables).
         - guide: the user wants to be taught step by step how to do something themselves.
         - show: the user wants you to point at where something is without doing it.
+        - explain: the user asks what an on-screen control does; point to it and explain without operating it.
         For non-chat routes, reply is one short acknowledgement and objective must resolve follow-ups like "do that again" or "the other one" using the conversation. Never claim a task finished.
         Running apps: \(runningApps.joined(separator: ", "))
         Reply in the user's language (English, Tamil or Tanglish as they use it).

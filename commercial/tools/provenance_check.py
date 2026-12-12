@@ -14,7 +14,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 COMMERCIAL = [ROOT / "commercial/app", ROOT / "commercial/pointer"]
 ALLOWED_IMPORTS = {"Foundation", "SwiftUI", "AppKit", "ApplicationServices", "Security", "CryptoKit", "UserNotifications",
                    "XCTest", "QuartzCore", "CoreGraphics", "Combine", "AVFoundation", "Speech",
-                   "CoreAudio", "AudioToolbox", "SceneKit",
+                   "CoreAudio", "AudioToolbox", "SceneKit", "Darwin",
                    "ThozhaCore", "ThozhaAX", "PackageDescription"}
 FORBIDDEN = re.compile(r"\b(jarvis|JarvisLive|JarvisUI|mark[_ ]?lviii|FatihMakes|heyclicky)\b", re.I)
 PERSONAL_DIRS = ["actions", "agents", "core", "gui", "memory", "providers", "main.py", "ui.py"]
@@ -63,7 +63,8 @@ def main():
         {"name": "Apple system frameworks", "licence": "Apple SDK licence (system-provided, not redistributed)",
          "items": sorted(ALLOWED_IMPORTS - {"ThozhaCore", "ThozhaAX", "PackageDescription", "XCTest"})},
     ], "third_party_packages": []}
-    (ROOT / "commercial/SBOM.json").write_text(json.dumps(sbom, indent=2) + "\n")
+    if "--no-write" not in sys.argv[1:]:
+        (ROOT / "commercial/SBOM.json").write_text(json.dumps(sbom, indent=2) + "\n")
 
     if problems:
         print("PROVENANCE GATE: FAIL"); [print(" -", p) for p in problems]; return 1

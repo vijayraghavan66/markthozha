@@ -2,6 +2,29 @@ import XCTest
 @testable import ThozhaCore
 
 final class VoiceReliabilityTests: XCTestCase {
+    func testAudioConfigurationRecoveryIsOneShotAndRejectsOldNotifications() {
+        var gate = AudioRecoveryGate()
+        let old = gate.arm()
+        XCTAssertTrue(gate.consume(old))
+        XCTAssertFalse(gate.consume(old))
+        let current = gate.arm()
+        XCTAssertFalse(gate.consume(old))
+        XCTAssertTrue(gate.consume(current))
+        let stopped = gate.arm()
+        gate.disarm()
+        XCTAssertFalse(gate.consume(stopped))
+        let restarted = gate.arm()
+        XCTAssertTrue(gate.consume(restarted))
+    }
+
+    func testExplainRouteIsAvailableToLiveVoice() throws {
+        let params = try XCTUnwrap(LiveSession.delegateTool["parameters"] as? [String: Any])
+        let properties = try XCTUnwrap(params["properties"] as? [String: Any])
+        let route = try XCTUnwrap(properties["route"] as? [String: Any])
+        let choices = try XCTUnwrap(route["enum"] as? [String])
+        XCTAssertTrue(choices.contains("explain"))
+    }
+
     func testQuietSpeechDuringPlaybackIsNotHardGated() {
         var filter = AmbientSpeechFilter()
         for _ in 0..<45 { _ = filter.gain(rms: 0.002, seconds: 0.04, sensitivity: 0.5, playing: false) }
@@ -38,7 +61,10 @@ final class VoiceReliabilityTests: XCTestCase {
         XCTAssertLessThanOrEqual(live.queuedAudioBytes, LiveSession.maxQueuedBytes + LiveSession.frameBytes)
         XCTAssertGreaterThan(live.transportStats.droppedChunks, 0)
         XCTAssertEqual(live.transportStats.writtenBytes, 0)
+        let queued = live.queuedAudioBytes
+        let droppedBeforeClose = live.transportStats.droppedBytes
         live.close()
         XCTAssertEqual(live.queuedAudioBytes, 0)
+        XCTAssertEqual(live.transportStats.droppedBytes, droppedBeforeClose + queued)
     }
 }

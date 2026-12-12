@@ -164,7 +164,7 @@ struct AudioPanel: View {
                 Text("Speaker").font(T.caption).foregroundStyle(T.muted); LiveLevelBar(levels: m.levels, source: \.play)
                 if m.micTesting { Text(m.micLevel > m.voice.gateLevel ? "Hearing you" : "Below threshold").font(T.caption).foregroundStyle(m.micLevel > m.voice.gateLevel ? T.ok : T.muted) }
             }
-            Text("The microphone test stays on this Mac — no audio is sent. Echo cancellation uses macOS voice processing. “Hey Thozha” wake word isn't available yet; use the mic button or ⌘⇧Space.")
+            Text("The microphone test stops an active voice session and stays on this Mac — no audio is sent. Echo cancellation uses macOS voice processing. “Hey Thozha” wake word isn't available yet; use the mic button or ⌘⇧Space.")
                 .font(T.caption).foregroundStyle(T.muted)
         }
     }

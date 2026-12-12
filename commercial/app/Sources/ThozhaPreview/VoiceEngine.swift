@@ -13,6 +13,8 @@ final class VoiceEngine: @unchecked Sendable {
     private let sendFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)!
     private var converter: AVAudioConverter?
     var onMic: (@Sendable (Data) -> Void)?
+    /// Called on the main queue when a running capture engine needs rebuilding.
+    var onConfigurationChange: (@Sendable () -> Void)?
     /// Real RMS levels (0–1) for the island glow and meters.
     private var micRMS: Float = 0
     private var playbackRMS: Float = 0
@@ -25,22 +27,44 @@ final class VoiceEngine: @unchecked Sendable {
     /// 0…1. Higher = quieter speech is passed through. Below the gate the
     /// stream carries silence (same length) so the provider's turn detection still works.
     var sensitivity: Double = 0.5
-    var inputDevice: AudioDeviceID?
-    var outputDevice: AudioDeviceID?
+    /// Nil means the system default. A configured UID must resolve to a current
+    /// device; silently falling back can make the app listen on the wrong mic.
+    var inputDeviceUID: String?
+    var outputDeviceUID: String?
+
+    private func selectedDevice(_ uid: String?, input: Bool) throws -> AudioDeviceID? {
+        guard let uid else { return nil }
+        guard let id = AudioDevices.id(forUID: uid, input: input) else {
+            let kind = input ? "input" : "output"
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(kAudio_ParamError),
+                          userInfo: [NSLocalizedDescriptionKey: "The selected audio \(kind) device is unavailable. Choose another device or use the system default."])
+        }
+        return id
+    }
 
     private var filter = AmbientSpeechFilter()
     private var playbackGeneration = 0
+    private var configurationObserver: NSObjectProtocol?
+    private var recoveryGate = AudioRecoveryGate()
     var gateLevel: Float { l.withLock { filter.threshold } }
 
-    private func setDevice(_ unit: AudioUnit?, _ id: AudioDeviceID?) {
-        guard let unit, var dev = id else { return }
-        AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
-                             &dev, UInt32(MemoryLayout<AudioDeviceID>.size))
+    private func setDevice(_ unit: AudioUnit?, _ id: AudioDeviceID?) throws {
+        guard var dev = id else { return }
+        guard let unit else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(kAudio_ParamError),
+                          userInfo: [NSLocalizedDescriptionKey: "The selected audio device is unavailable."])
+        }
+        let status = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                                          &dev, UInt32(MemoryLayout<AudioDeviceID>.size))
+        guard status == noErr else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status),
+                          userInfo: [NSLocalizedDescriptionKey: "Could not select the requested audio device (\(status))."])
+        }
     }
 
-    private func buildPlayback() {
+    private func buildPlayback() throws {
         engine = AVAudioEngine(); player = AVAudioPlayerNode()
-        setDevice(engine.outputNode.audioUnit, outputDevice)
+        try setDevice(engine.outputNode.audioUnit, selectedDevice(outputDeviceUID, input: false))
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: outFormat)
     }
@@ -48,10 +72,12 @@ final class VoiceEngine: @unchecked Sendable {
     /// Full duplex: mic + playback.
     func start() throws {
         if running { stop() }
-        buildPlayback()
+        try buildPlayback()
         let input = engine.inputNode
-        setDevice(input.audioUnit, inputDevice)
-        try? input.setVoiceProcessingEnabled(true)          // AEC + noise suppression
+        try setDevice(input.audioUnit, selectedDevice(inputDeviceUID, input: true))
+        // Never silently run a speaker/microphone session without the echo
+        // cancellation and noise suppression expected by the conversation UI.
+        try input.setVoiceProcessingEnabled(true)
         let inFmt = input.outputFormat(forBus: 0)
         converter = nil
         guard inFmt.sampleRate > 0, inFmt.channelCount > 0 else { throw CocoaError(.fileReadCorruptFile) }
@@ -61,12 +87,13 @@ final class VoiceEngine: @unchecked Sendable {
         do { try engine.start() } catch { input.removeTap(onBus: 0); engine.stop(); throw error }
         player.play()
         running = true; capturing = true
+        watchConfiguration()
     }
 
     /// Playback only (voice previews) — the microphone is not opened.
     func startPlayback() throws {
         if running { return }
-        buildPlayback()
+        try buildPlayback()
         engine.prepare(); try engine.start(); player.play(); running = true; capturing = false
     }
 
@@ -77,10 +104,31 @@ final class VoiceEngine: @unchecked Sendable {
     }
 
     func stop() {
+        stopWatchingConfiguration()
         guard running else { return }
         if capturing { engine.inputNode.removeTap(onBus: 0) }
         l.withLock { pending = 0; playbackGeneration += 1; micRMS = 0; playbackRMS = 0 }
         player.stop(); engine.stop(); running = false; capturing = false
+    }
+
+    private func watchConfiguration() {
+        stopWatchingConfiguration()
+        let token = l.withLock { recoveryGate.arm() }
+        let observed = engine
+        configurationObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: observed, queue: .main
+        ) { [weak self] _ in
+            guard let self, self.l.withLock({ self.recoveryGate.consume(token) }) else { return }
+            self.onConfigurationChange?()
+        }
+    }
+
+    private func stopWatchingConfiguration() {
+        l.withLock { recoveryGate.disarm() }
+        if let observer = configurationObserver {
+            NotificationCenter.default.removeObserver(observer)
+            configurationObserver = nil
+        }
     }
 
     /// Capture/conversion counters only; the WebSocket reports writes separately.
@@ -141,8 +189,14 @@ final class VoiceEngine: @unchecked Sendable {
         let dst = buf.floatChannelData![0]
         var s: Float = 0
         pcm.withUnsafeBytes { raw in
-            let src = raw.bindMemory(to: Int16.self)
-            for i in 0..<n { let v = Float(Int16(littleEndian: src[i])) / 32768; dst[i] = v; s += v * v }
+            // Data is not guaranteed to be Int16-aligned. Decode individual
+            // bytes so sliced or externally supplied buffers are safe too.
+            let src = raw.bindMemory(to: UInt8.self)
+            for i in 0..<n {
+                let bits = UInt16(src[i * 2]) | (UInt16(src[i * 2 + 1]) << 8)
+                let v = Float(Int16(bitPattern: bits)) / 32768
+                dst[i] = v; s += v * v
+            }
         }
         let generation = l.withLock { playbackRMS = sqrt(s / Float(n)); pending += 1; return playbackGeneration }
         player.scheduleBuffer(buf, completionCallbackType: .dataPlayedBack) { [weak self] _ in

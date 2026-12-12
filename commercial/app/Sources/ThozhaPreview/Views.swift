@@ -15,8 +15,14 @@ enum Pane: String, CaseIterable, Identifiable {
 struct Workspace: View {
     @EnvironmentObject var m: AppModel
     @State var pane: Pane = .chat
+    @State private var persistenceMessages: [String] = []
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
+            if !persistenceMessages.isEmpty {
+                Text(persistenceMessages.joined(separator: "\n") + " Recent changes may not survive a restart. Check Diagnostics and preserve your data before repair.")
+                    .font(T.caption).foregroundStyle(T.pearl).padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading).background(T.danger.opacity(0.35))
+            }
             if !m.onboarded { Onboarding() } else {
                 HStack(spacing: 0) {
                     Sidebar(pane: $pane).frame(width: 220)
@@ -37,6 +43,11 @@ struct Workspace: View {
         }
         .background(T.black).foregroundStyle(T.pearl).preferredColorScheme(.dark)
         .frame(minWidth: 860, minHeight: 560)
+        .onAppear { persistenceMessages = PersistenceHealth.shared.messages }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("ThozhaPersistenceFailure"))) { _ in
+            // Store callbacks can happen under a store lock; read asynchronously.
+            DispatchQueue.main.async { persistenceMessages = PersistenceHealth.shared.messages }
+        }
     }
 }
 
@@ -379,6 +390,12 @@ struct DiagnosticsView: View {
                 Text("Recovered at launch: \(m.recovered.requeued.count) requeued, \(m.recovered.interrupted.count) interrupted")
                 Text("Gemini key: \(m.hasGeminiKey ? "configured" : "missing") · voice: \(m.voiceStatus)")
             }.font(.system(size: 12, design: .monospaced)).foregroundStyle(T.muted)
+            if let failure = m.tasks.persistenceFailure {
+                Text(failure).font(T.caption).foregroundStyle(T.danger)
+                Button("Retry saving tasks") { _ = m.tasks.retryPersistence(); m.refresh() }
+                Text("If the original task file could not be read, it remains protected and cannot be replaced by this retry.")
+                    .font(T.caption).foregroundStyle(T.muted)
+            }
             SectionHeader(text: "Voice pipeline (live counters, no audio stored)")
             TimelineView(.periodic(from: .now, by: 0.5)) { _ in
                 let s = m.voice.snapshot()
@@ -399,6 +416,9 @@ struct DiagnosticsView: View {
                     Text("Gemini Live · \(m.live?.config.model ?? m.config.liveModel) · \(m.live?.config.voice ?? m.config.voice) · \(m.voiceStatus)")
                     Text("Mic \(m.voice.capturing ? "on" : "off") · \(s.inChannels) ch @ \(Int(s.inRate)) Hz · \(s.buffers) captured · \(s.gatedChunks) attenuated · PCM16 mono 16 kHz · RMS \(String(format: "%.4f", s.lastSentRMS))")
                     Text("WebSocket: \(wire?.writtenChunks ?? 0) writes completed (\(wire?.writtenBytes ?? 0) B) · \(wire?.droppedChunks ?? 0) skipped · \(wire?.sendFailures ?? 0) failed · \(m.voiceRecoveries) retries")
+                    if let last = m.lastTransport {
+                        Text("Last closed connection: \(last.droppedChunks) audio chunks / \(last.droppedBytes) B dropped or locally unconfirmed. A completed write does not prove provider receipt.")
+                    }
                     Text("Native PCM24 kHz: \(wire?.nativeAudioBytes ?? 0) B received · \(s.playedBuffers) buffers played · \(m.voice.isSpeaking ? "playing" : "idle") · first audio after first input transcript: \(m.firstNativeAudioMS.map { "\($0) ms" } ?? "—")")
                 }
             }.font(.system(size: 12, design: .monospaced)).foregroundStyle(T.muted)

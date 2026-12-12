@@ -1,5 +1,30 @@
 import Foundation
 
+/// Current process-local persistence problems, including failures at startup
+/// before the UI has subscribed to notifications. Contains no document data.
+public final class PersistenceHealth: @unchecked Sendable {
+    public static let shared = PersistenceHealth()
+    public static let changeNotification = Notification.Name("ThozhaPersistenceFailure")
+    private let lock = NSLock()
+    private let notifications = DispatchQueue(label: "com.thozha.persistence.health")
+    private var failures: [URL: String] = [:]
+    private init() {}
+    public var messages: [String] { lock.lock(); defer { lock.unlock() }; return failures.values.sorted() }
+    fileprivate func set(_ message: String?, for url: URL) {
+        lock.lock()
+        let changed = failures[url] != message
+        failures[url] = message
+        lock.unlock()
+        // Observers may inspect health or update UI. Never call them under
+        // either this lock or a calling store's lock.
+        if changed {
+            notifications.async {
+                NotificationCenter.default.post(name: Self.changeNotification, object: nil)
+            }
+        }
+    }
+}
+
 /// Isolated application-data location. The commercial edition never reads the
 /// personal edition's directories; migration is a separate explicit import.
 public struct AppPaths: Sendable {
@@ -23,18 +48,71 @@ public struct AppPaths: Sendable {
 public final class JSONStore<Value: Codable>: @unchecked Sendable {
     private let url: URL
     private let lock = NSLock()
+    // A fallback value after an unsuccessful read is not a valid replacement
+    // for the user's data. Keep the store read-only until explicitly reloaded.
+    private var readFailure: String?
+    private var failure: String?
+
+    /// Posted asynchronously on failure or recovery. Read PersistenceHealth
+    /// for current redacted messages; dispatch to the main actor for UI work.
+    public static var persistenceFailureNotification: Notification.Name {
+        PersistenceHealth.changeNotification
+    }
+    public var lastFailure: String? { lock.lock(); defer { lock.unlock() }; return failure }
 
     public init(url: URL) { self.url = url }
 
     public func load(default value: @autoclosure () -> Value) -> Value {
-        lock.lock(); defer { lock.unlock() }
-        guard let data = try? Data(contentsOf: url) else { return value() }
-        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        return (try? dec.decode(Value.self, from: data)) ?? value()
+        lock.lock()
+        do {
+            let data = try Data(contentsOf: url)
+            let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
+            let decoded = try dec.decode(Value.self, from: data)
+            readFailure = nil; failure = nil
+            PersistenceHealth.shared.set(nil, for: url)
+            lock.unlock()
+            return decoded
+        } catch {
+            let e = error as NSError
+            // A new installation has no document yet; permission errors,
+            // directories and malformed content are not equivalent to that.
+            if e.domain == NSCocoaErrorDomain && e.code == NSFileReadNoSuchFileError {
+                readFailure = nil; failure = nil
+                PersistenceHealth.shared.set(nil, for: url)
+                lock.unlock()
+                return value()
+            }
+            let message = "Could not read \(url.lastPathComponent). Its existing data has been protected from overwrite."
+            readFailure = message; failure = message
+            PersistenceHealth.shared.set(message, for: url)
+            lock.unlock()
+            report(message)
+            return value()
+        }
     }
 
     public func save(_ value: Value) throws {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
+        do {
+            if let readFailure {
+                throw NSError(domain: "ThozhaPersistence", code: 1,
+                              userInfo: [NSLocalizedDescriptionKey: readFailure])
+            }
+            try write(value)
+            failure = nil
+            PersistenceHealth.shared.set(nil, for: url)
+            lock.unlock()
+        } catch {
+            let message = readFailure ?? "Could not save \(url.lastPathComponent). Recent changes may not persist."
+            failure = message
+            PersistenceHealth.shared.set(message, for: url)
+            lock.unlock()
+            report(message)
+            throw error
+        }
+    }
+
+    private func write(_ value: Value) throws {
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .iso8601
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -44,6 +122,10 @@ public final class JSONStore<Value: Codable>: @unchecked Sendable {
                                                 attributes: [.posixPermissions: 0o700])
         try data.write(to: url, options: [.atomic])
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+
+    private func report(_ message: String) {
+        NSLog("Thozha persistence: %@", message)
     }
 }
 
