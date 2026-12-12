@@ -99,6 +99,26 @@ public final class TaskStore: @unchecked Sendable {
             t.events.append(.init(at: Date(), kind: "state", detail: s.rawValue)) }
     }
 
+    /// Claim a recoverable supervisor atomically before any new provider call.
+    public func claimSupervisorResume(_ id: String) -> TaskRecord? {
+        lock.lock()
+        guard persistenceProblem == nil, let i = tasks.firstIndex(where: {
+            $0.id == id && $0.role == "supervisor" && ($0.state == .queued || $0.state == .paused) && $0.resumable
+        }) else { lock.unlock(); return nil }
+        var next = tasks
+        next[i].state = .running
+        next[i].updated = Date()
+        next[i].events.append(.init(at: next[i].updated, kind: "state", detail: "running"))
+        do { try store.save(next) }
+        catch {
+            persistenceProblem = store.lastFailure ?? "Task changes could not be saved."
+            lock.unlock(); onChange?(); return nil
+        }
+        let claimed = next[i]; tasks = next
+        lock.unlock(); onChange?()
+        return claimed
+    }
+
     /// Called at launch. Anything that was mid-flight is not silently resumed:
     /// resumable tasks go back to queued; others become `interrupted` for review.
     @discardableResult

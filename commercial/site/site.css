@@ -1,0 +1,29 @@
+:root { color-scheme: dark; font: 100%/1.65 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; color: #f5f0ed; background: #09090c; --muted: #c0b8c7; --accent: #e9c99a; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+header, main, footer { width: min(72rem, calc(100% - 3rem)); margin-inline: auto; }
+header { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; padding-block: 1.25rem; gap: .5rem 1.5rem; }
+nav { display: flex; flex-wrap: wrap; gap: .35rem 1.25rem; }
+a { color: var(--accent); text-underline-offset: .32em; }
+a:focus-visible, summary:focus-visible { outline: .15rem solid var(--accent); outline-offset: .3rem; }
+.wordmark { color: inherit; font-size: 1.35rem; font-weight: 720; text-decoration: none; }
+.skip { position: absolute; top: .3rem; left: 1rem; background: #15121a; z-index: 2; padding: .5rem; transform: translateY(-150%); }
+.skip:focus { transform: none; }
+section { padding-block: clamp(2.5rem, 7vw, 5.5rem); border-top: 1px solid #322b38; }
+.hero { position: relative; isolation: isolate; overflow: hidden; padding: clamp(4rem, 13vw, 10rem) clamp(1rem, 5vw, 4rem); }
+.orbit { position: absolute; pointer-events: none; z-index: -1; width: min(47vw, 37rem); aspect-ratio: 1; top: 5%; right: -4%; border-radius: 50%; background: radial-gradient(ellipse at 32% 28%, #ac869c, #3a2550 40%, #16101e 63%, transparent 71%); box-shadow: inset .05rem .05rem .12rem #9a718e; opacity: .64; animation: intro .8s ease-out both; }
+@keyframes intro { from { opacity: 0; transform: scale(.94); } }
+@media (prefers-reduced-motion: reduce) { .orbit { animation: none; } }
+h1, h2, h3, p { margin-block: 0 1rem; }
+h1 { font-size: clamp(2.7rem, 7.8vw, 6.8rem); line-height: .99; letter-spacing: -.075em; }
+h2 { font-size: clamp(1.9rem, 4vw, 3.4rem); line-height: 1.15; letter-spacing: -.055em; }
+p, li { max-inline-size: 68ch; color: var(--muted); }
+.eyebrow { color: var(--accent); text-transform: uppercase; font-size: .8rem; letter-spacing: .16em; font-weight: 650; }
+.button { display: inline-block; padding: .65rem 1.1rem; border-radius: 1.5rem; background: var(--accent); color: #180f10; text-decoration: none; font-weight: 700; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 1rem; }
+article, figure { background: #15121a; border: 1px solid #44374c; border-radius: 1rem; padding: 1.15rem; }
+figure { margin-inline: 0; }
+figcaption, summary { font-weight: 650; }
+details { border-bottom: 1px solid #322b38; padding-block: .7rem; }
+summary { cursor: pointer; }
+footer { padding-block: 2rem; color: var(--muted); }

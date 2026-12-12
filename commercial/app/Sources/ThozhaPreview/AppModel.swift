@@ -10,6 +10,7 @@ final class AppModel: ObservableObject {
     let paths: AppPaths
     let conversations: ConversationStore
     let memory: MemoryStore
+    @Published var memoryReview: MemoryReview?
     let tasks: TaskStore
     let skills: SkillStore
     let routines: RoutineStore
@@ -68,7 +69,8 @@ final class AppModel: ObservableObject {
         // Autopilot recovery: requeued supervisor objectives resume from their checkpoint.
         // Never resume work when its checkpoint cannot be safely persisted.
         if tasks.persistenceFailure == nil {
-            for id in recovered.requeued where tasks.get(id)?.role == "supervisor" { resumeObjective(id) }
+            // Recovered work stays queued for explicit review in Activity.
+            // Launching the workspace must not silently spend provider credits.
         }
         if !offlineFixture { startRoutines(); recheckCLIAtLaunch() }
     }
@@ -411,13 +413,13 @@ final class AppModel: ObservableObject {
         guard !text.isEmpty, !busy else { return }
         draft = ""
         let conv = currentID
-        conversations.append(Message(role: .user, text: text), to: conv)
-        refresh()
         if let (kind, body) = MemoryStore.classify(text) {
-            memory.remember(body, kind: kind, conversation: conv)
-            conversations.append(Message(role: .assistant, text: kind == .instruction ? "Saved as an instruction for all conversations." : "Remembered."), to: conv)
+            memoryReview = MemoryReview(kind: kind, text: body, conversation: conv)
+            conversations.append(Message(role: .system, text: "Review the memory request in Memory before saving it. The proposed text is not part of this conversation."), to: conv)
             refresh(); return
         }
+        conversations.append(Message(role: .user, text: text), to: conv)
+        refresh()
         if let confirm = applyVoiceCommand(text) {
             conversations.append(Message(role: .assistant, text: confirm), to: conv)
             if voiceOn { stopVoice(); startVoice() }   // new voice takes effect in the same conversation
@@ -1088,7 +1090,11 @@ final class AppModel: ObservableObject {
     }
 
     func pause(_ id: String) { tasks.requestPause(id); refresh() }
-    func resume(_ id: String) { if tasks.get(id)?.state == .paused { resumeObjective(id) } }
+    func resume(_ id: String) {
+        guard let task = tasks.get(id), task.role == "supervisor", task.resumable,
+              [.paused, .queued].contains(task.state) else { return }
+        resumeObjective(id)
+    }
 
     // MARK: routines (explicitly configured; notify only)
 

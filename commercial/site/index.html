@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="description" content="Thozha is a native macOS assistant in development. Explore the private preview and its current capabilities.">
+  <title>Thozha — A native assistant for your Mac</title>
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header><a class="wordmark" href="#main">Thozha</a><nav aria-label="Main"><a href="#capabilities">Capabilities</a><a href="#setup">Setup</a><a href="#privacy">Privacy</a><a href="#beta">Private beta</a></nav></header>
+  <main id="main">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="orbit" aria-hidden="true"></div>
+      <p class="eyebrow">Native macOS · Private preview</p>
+      <h1 id="hero-title">An assistant<br>for the Mac you use.</h1>
+      <p>Speak naturally, navigate with native controls, and review what Thozha remembers and does on your behalf.</p>
+      <a class="button" href="#beta">Private beta status</a>
+    </section>
+    <section id="capabilities">
+      <p class="eyebrow">Inside the preview</p><h2>From conversation to action</h2>
+      <div class="cards">
+        <article><h3>Gemini Live audio</h3><p>A signed development app has captured real microphone input, received Gemini transcription and native audio, and completed playback. Subjective voice and interruption acceptance remain in progress.</p></article>
+        <article><h3>Native navigation</h3><p>Preview has opened YouTube in Safari through macOS Automation and checked the active tab’s destination without calling a reasoning model.</p></article>
+        <article><h3>Reviewed memory and skills</h3><p>Review saved facts, preferences and instructions. Edit suggested workflows and approve revisions before replay. These management interfaces are in development.</p></article>
+      </div>
+      <figure><figcaption>Example workflow from signed-app testing (text walkthrough, not a recording)</figcaption><ol><li>Ask Thozha to open Safari and go to YouTube.</li><li>Thozha opens the requested destination using Safari’s native interface.</li><li>It reads the active tab URL separately before reporting verification.</li></ol></figure>
+    </section>
+    <section id="setup"><p class="eyebrow">Get ready</p><h2>Download &amp; setup</h2><p>No public download is available. Development DMGs are not public installers. Use only a build supplied through an approved preview invitation.</p><ol><li>Use a supported Apple Silicon Mac running macOS 14 or later.</li><li>Follow the invitation’s signing and installation instructions; do not bypass macOS warnings.</li><li>Configure your own provider credentials in Thozha. Grant microphone, Accessibility or browser Automation access only for features you choose to use.</li></ol></section>
+    <section id="privacy"><p class="eyebrow">Your choices</p><h2>Privacy in Preview</h2><p>This local site has no analytics, tracking scripts or registration collection. On the Mac, Preview stores credentials in its own Keychain scope and keeps app state separate from Thozha Personal. When you enable provider-powered features, input and relevant context are sent to the selected provider. Provider terms apply.</p><p>Voice captures microphone input only when explicitly started or when your chosen auto-listen setting is active. Local-only memory is excluded from provider memory context; ordinary conversation history is separate. This is a feature description, not a finalized privacy policy.</p></section>
+    <section id="beta"><p class="eyebrow">Availability</p><h2>Private beta</h2><p>Registration and download are not open. No contact details are collected and no purchase is available. Pricing is not finalized; provider charges are separate. Existing invitees can contact the maintainer through their invitation channel.</p></section>
+    <section id="faq"><h2>FAQ</h2><details><summary>Does Preview replace Thozha Personal?</summary><p>No. Preview is independently implemented and uses separate app data and permissions. Functional parity is not established.</p></details><details><summary>Do I need a provider account?</summary><p>Local actions can run without a provider. Live conversation and advanced reasoning require the applicable configured provider.</p></details><details><summary>What happens if browser Automation is denied?</summary><p>Preview cannot verify Safari tab state through Automation. You can manage access in macOS System Settings.</p></details></section>
+  </main>
+  <footer>Thozha · Maintained by Vijay Raghavan P · Private development preview</footer>
+</body>
+</html>

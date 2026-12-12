@@ -31,9 +31,12 @@ public final class Supervisor: @unchecked Sendable {
     /// Resumes a requeued supervisor task from its checkpoint (after restart).
     @discardableResult
     public func resume(_ id: String) async -> String {
-        guard let t = tasks.get(id), t.role == "supervisor", t.state == .queued || t.state == .paused else { return id }
-        if stopForPersistenceFailure(id) { return id }
+        guard let t = tasks.claimSupervisorResume(id) else { return id }
         let cp = t.checkpoint.flatMap { try? JSONDecoder().decode(Checkpoint.self, from: Data($0.utf8)) }
+        if t.checkpoint != nil && (cp == nil || !(0...(cp?.subtasks.count ?? 0)).contains(cp?.completed ?? -1)) {
+            tasks.setState(id, .interrupted, result: "Checkpoint could not be validated; review the task before starting again.")
+            return id
+        }
         tasks.event(id, "resume", cp.map { "from step \($0.completed + 1)" } ?? "from start")
         let ws = cp.map { URL(fileURLWithPath: $0.workspace) } ?? FileManager.default.temporaryDirectory.appendingPathComponent(id)
         return await drive(id, objective: t.objective, conversation: t.conversationID, workspace: ws, checkpoint: cp)
@@ -55,7 +58,7 @@ public final class Supervisor: @unchecked Sendable {
         let parent = (id: pid, ())
         tasks.setState(parent.id, .running)
         if stopForPersistenceFailure(parent.id) { return parent.id }
-        let rev = memory.instructionRevision
+        var rev = memory.instructionRevision
         do {
             try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
             var cp: Checkpoint
@@ -81,7 +84,11 @@ public final class Supervisor: @unchecked Sendable {
                     return parent.id
                 }
                 // Safe boundary: refresh instructions if they changed mid-run.
-                if memory.instructionRevision != rev { tasks.event(parent.id, "instructions", "refreshed at step boundary") }
+                let currentRevision = memory.instructionRevision
+                if currentRevision != rev {
+                    tasks.event(parent.id, "instructions", "refreshed at step boundary")
+                    rev = currentRevision
+                }
                 // A crash during a child must not replay it automatically. The
                 // resumable flag is restored only with its completed checkpoint.
                 tasks.update(parent.id) { $0.resumable = false }

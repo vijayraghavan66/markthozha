@@ -310,7 +310,9 @@ struct MiniThozha: View {
             }
             HStack(spacing: 8) {
                 if t.state == .running && t.role == "supervisor" { Button("Pause") { m.pause(t.id) }.buttonStyle(PearlButton()) }
-                if t.state == .paused { Button("Resume") { m.resume(t.id) }.buttonStyle(PearlButton()) }
+                if t.role == "supervisor" && t.resumable && [.paused, .queued].contains(t.state) {
+                    Button("Resume") { m.resume(t.id) }.buttonStyle(PearlButton())
+                }
                 if !t.state.isTerminal { Button("Cancel") { m.cancel(t.id) }.buttonStyle(PearlButton()) }
             }
             let kids = m.tasks.children(of: id)

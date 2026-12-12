@@ -4,11 +4,11 @@ import ThozhaAX
 
 enum Pane: String, CaseIterable, Identifiable {
     case chat = "Conversations", activity = "Activity", skills = "Skills", memory = "Memory",
-         settings = "Settings", license = "License", diagnostics = "Diagnostics"
+         routines = "Routines", settings = "Settings", license = "License", diagnostics = "Diagnostics"
     var id: String { rawValue }
     var icon: String {
         switch self { case .chat: "bubble.left"; case .activity: "bolt"; case .skills: "wand.and.stars"
-        case .memory: "brain"; case .settings: "gearshape"; case .license: "key"; case .diagnostics: "stethoscope" }
+        case .memory: "brain"; case .routines: "calendar.badge.clock"; case .settings: "gearshape"; case .license: "key"; case .diagnostics: "stethoscope" }
     }
 }
 
@@ -33,6 +33,7 @@ struct Workspace: View {
                         case .activity: ActivityView()
                         case .skills: SkillsView()
                         case .memory: MemoryView()
+                        case .routines: ScrollView { RoutinesPanel().padding(20) }
                         case .settings: SettingsView()
                         case .license: LicenseView()
                         case .diagnostics: DiagnosticsView()
@@ -218,18 +219,25 @@ struct ChatView: View {
 struct ActivityView: View {
     @EnvironmentObject var m: AppModel
     @State var selected: String?
+    @State private var drafting = false
+    @State private var objective = ""
     var body: some View {
         let all = m.revision >= 0 ? m.tasks.all.sorted { $0.created > $1.created } : []
         let parents = all.filter { $0.parentID == nil }
         HStack(spacing: 0) {
-            List(parents, selection: $selected) { t in
+            VStack(alignment: .leading, spacing: 8) {
+                Button("New background objective…") { drafting = true }
+                    .buttonStyle(PearlButton()).padding([.top, .leading], 14)
+                    .disabled(m.currentID.isEmpty)
+                List(parents, selection: $selected) { t in
                 VStack(alignment: .leading, spacing: 3) {
                     HStack { Circle().fill(stateColour(t.state.rawValue)).frame(width: 7, height: 7)
                         Text(t.objective).lineLimit(1) }
                     Text("\(t.role) · \(t.state.rawValue) · \(m.conversations.get(t.conversationID)?.title ?? "chat")")
                         .font(T.caption).foregroundStyle(T.muted).lineLimit(1)
                 }.tag(t.id)
-            }.scrollContentBackground(.hidden).frame(width: 320)
+                }.scrollContentBackground(.hidden)
+            }.frame(width: 320)
             Rectangle().fill(T.hairline).frame(width: 1)
             ScrollView {
                 if let id = selected, let t = m.tasks.get(id) {
@@ -239,7 +247,9 @@ struct ActivityView: View {
                             Text("tokens \(t.tokensIn)/\(t.tokensOut)").foregroundStyle(T.muted)
                             Spacer()
                             if t.role == "supervisor" && t.state == .running { Button("Pause") { m.pause(t.id) }.buttonStyle(PearlButton()) }
-                            if t.state == .paused { Button("Resume") { m.resume(t.id) }.buttonStyle(PearlButton(prominent: true)) }
+                            if t.role == "supervisor" && t.resumable && [.paused, .queued].contains(t.state) {
+                                Button("Resume") { m.resume(t.id) }.buttonStyle(PearlButton(prominent: true))
+                            }
                             if !t.state.isTerminal { Button("Cancel") { m.cancel(t.id) }.buttonStyle(PearlButton()) } }
                         if let r = t.result { Text(r).textSelection(.enabled).font(T.body) }
                         SectionHeader(text: "Agents")
@@ -262,38 +272,32 @@ struct ActivityView: View {
                     Text(parents.isEmpty ? "No tasks yet." : "Select a task.").foregroundStyle(T.muted).padding(40)
                 }
             }
-        }
-    }
-}
-
-struct MemoryView: View {
-    @EnvironmentObject var m: AppModel
-    @State var newText = ""; @State var kind: MemoryItem.Kind = .instruction
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Memory & instructions").font(T.title)
-            Text("Shared across all conversations. Instructions never grant permissions.").foregroundStyle(T.muted).font(T.caption)
-            HStack {
-                Picker("", selection: $kind) { Text("Instruction").tag(MemoryItem.Kind.instruction); Text("Preference").tag(MemoryItem.Kind.preference); Text("Fact").tag(MemoryItem.Kind.fact) }.frame(width: 130)
-                TextField("Add…", text: $newText).textFieldStyle(.roundedBorder)
-                Button("Add") { if !newText.isEmpty { m.memory.remember(newText, kind: kind); newText = ""; m.refresh() } }.buttonStyle(PearlButton(prominent: true))
-            }
-            List(m.revision >= 0 ? m.memory.all : []) { item in
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack { Text(item.kind.rawValue.uppercased()).font(T.caption).foregroundStyle(T.amber)
-                        Text(item.text).strikethrough(item.revoked); Spacer()
-                        if !item.revoked { Button("Revoke") { m.memory.revoke(item.id); m.refresh() }.buttonStyle(.link) }
-                        Button("Forget") { m.memory.forget(item.id); m.refresh() }.buttonStyle(.link) }
-                    if !item.history.isEmpty { Text("\(item.history.count) earlier version(s)").font(T.caption).foregroundStyle(T.muted) }
+        }.sheet(isPresented: $drafting) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("New background objective").font(T.title)
+                Text("Results are sent to the current conversation. This uses your configured reasoning provider and can incur charges. New objectives use one planning call and up to four worker calls.").font(T.caption)
+                TextEditor(text: $objective).frame(minHeight: 130).accessibilityLabel("Background objective")
+                HStack {
+                    Button("Cancel") { drafting = false }.keyboardShortcut(.cancelAction)
+                    Spacer()
+                    Button("Submit to provider") {
+                        let text = objective.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !text.isEmpty, text.count <= 4_000, !m.currentID.isEmpty else { return }
+                        m.startAgents(objective: text, conversation: m.currentID)
+                        objective = ""; drafting = false
+                    }.buttonStyle(PearlButton(prominent: true))
+                        .disabled(objective.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || objective.count > 4_000)
                 }
-            }.scrollContentBackground(.hidden)
-        }.padding(20)
+            }.padding(22).frame(width: 490)
+        }
     }
 }
 
 struct SkillsView: View {
     @EnvironmentObject var m: AppModel
     @State var skillName = ""
+    @State private var skillRun: Skill?
+    @State private var skillEdit: Skill?
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Skills").font(T.title)
@@ -312,8 +316,10 @@ struct SkillsView: View {
                     HStack { Text(s.name).font(.headline); Text("v\(s.version) · \(s.status.rawValue) · \(s.verifiedRuns)/\(s.runs) verified").font(T.caption).foregroundStyle(T.muted); Spacer()
                         if s.status != .active { Button("Approve") { m.skills.approve(s.id); m.refresh() }.buttonStyle(PearlButton(prominent: true)) }
                         if s.status == .active { Button("Disable") { m.skills.disable(s.id); m.refresh() }.buttonStyle(PearlButton()) }
-                        if s.status == .active && s.parameters.isEmpty { Button("Run") { m.runSkill(s, conversation: m.currentID) }.buttonStyle(PearlButton()) }
-                        if !s.parameters.isEmpty { Text("say “\(s.name): …”").font(T.caption).foregroundStyle(T.muted) }
+                        if s.status == .active {
+                            Button("Run…") { skillRun = s }.buttonStyle(PearlButton())
+                        }
+                        Button("Review & edit…") { skillEdit = s }.buttonStyle(.link)
                         Button("Delete") { m.skills.delete(s.id); m.refresh() }.buttonStyle(.link) }
                     ForEach(Array(s.steps.enumerated()), id: \.offset) { i, st in
                         Text("\(i + 1). \(st.action) \(st.target)\(st.text.map { " “\($0)”" } ?? "")").font(.system(size: 11, design: .monospaced)).foregroundStyle(T.muted)
@@ -321,6 +327,8 @@ struct SkillsView: View {
                 }
             }.scrollContentBackground(.hidden)
         }.padding(20)
+            .sheet(item: $skillRun) { SkillRunSheet(skill: $0) }
+            .sheet(item: $skillEdit) { SkillEditSheet(skill: $0) }
     }
 }
 
@@ -350,25 +358,56 @@ struct RoutinesPanel: View {
     @EnvironmentObject var m: AppModel
     @State var kind: Routine.Kind = .lowDisk
     @State var value = "10"; @State var text = ""
+    @State private var quietStart = "22:00"
+    @State private var quietEnd = "07:00"
+    @State private var error: String?
+    private func time(_ minute: Int) -> String { String(format: "%02d:%02d", minute / 60, minute % 60) }
     var body: some View {
         let d = m.revision >= 0 ? m.routines.snapshot : RoutineStore.Doc()
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Routines").font(T.title)
+            Text("Routines issue notifications while Thozha is running. They do not perform actions or make up missed reminders. Manage autonomous objectives in Activity.").font(T.caption).foregroundStyle(T.muted)
             HStack {
-                Picker("", selection: $kind) { ForEach(Routine.Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.frame(width: 170)
-                TextField(kind == .scheduledMessage ? "HH:MM" : kind == .lowDisk ? "GB" : "hours", text: $value).frame(width: 70).textFieldStyle(.roundedBorder)
+                Picker("Routine", selection: $kind) { ForEach(Routine.Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+                if [.scheduledMessage, .lowDisk, .unfinishedReminder].contains(kind) {
+                    TextField(kind == .scheduledMessage ? "HH:MM" : kind == .lowDisk ? "GB" : "hours", text: $value).frame(width: 70).textFieldStyle(.roundedBorder)
+                }
                 if kind == .scheduledMessage || kind == .appCrashed { TextField(kind == .appCrashed ? "App name" : "Reminder text", text: $text).textFieldStyle(.roundedBorder) }
                 Button("Add") {
-                    let th: Double = kind == .scheduledMessage
-                        ? Double(value.split(separator: ":").compactMap { Int($0) }.enumerated().reduce(0) { $0 + ($1.offset == 0 ? $1.element * 60 : $1.element) })
-                        : Double(value) ?? 0
-                    m.routines.add(kind, name: kind.rawValue, threshold: th, text: text); m.refresh()
+                    let label = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let threshold: Double
+                    switch kind {
+                    case .scheduledMessage:
+                        guard let minute = RoutineStore.minuteOfDay(value), !label.isEmpty else { error = "Enter a valid time and reminder text."; return }
+                        threshold = Double(minute)
+                    case .lowDisk, .unfinishedReminder:
+                        guard let n = Double(value), n.isFinite, n > 0, n <= 1_000_000 else { error = "Enter a positive threshold."; return }
+                        threshold = n
+                    case .appCrashed:
+                        guard !label.isEmpty else { error = "Enter the watched application name."; return }
+                        threshold = 0
+                    case .taskFinished: threshold = 0
+                    }
+                    m.routines.add(kind, name: kind.rawValue, threshold: threshold, text: [.scheduledMessage, .appCrashed].contains(kind) ? label : "")
+                    error = nil; m.refresh()
                 }.buttonStyle(PearlButton(prominent: true))
-                Toggle("Pause all", isOn: Binding(get: { d.paused }, set: { m.routines.setPaused($0); m.refresh() }))
             }
+            Toggle("Pause all routines", isOn: Binding(get: { d.paused }, set: { m.routines.setPaused($0); m.refresh() }))
+            if let start = d.quietStart, let end = d.quietEnd { Text("Quiet hours: \(time(start))–\(time(end)) local time") }
+            HStack {
+                TextField("Quiet start", text: $quietStart).frame(width: 95)
+                TextField("Quiet end", text: $quietEnd).frame(width: 95)
+                Button("Set quiet hours") {
+                    guard let start = RoutineStore.minuteOfDay(quietStart), let end = RoutineStore.minuteOfDay(quietEnd), start != end else { error = "Enter two different times in HH:MM format."; return }
+                    m.routines.setQuietHours(start: start, end: end); error = nil; m.refresh()
+                }
+                Button("Clear quiet hours") { m.routines.setQuietHours(start: nil, end: nil); error = nil; m.refresh() }
+            }.textFieldStyle(.roundedBorder)
+            if let error { Text(error).foregroundStyle(T.danger) }
             ForEach(d.routines) { r in
                 HStack {
                     Toggle(isOn: Binding(get: { r.enabled }, set: { m.routines.setEnabled(r.id, $0); m.refresh() })) {
-                        Text("\(r.kind.rawValue) · \(Int(r.threshold))\(r.text.isEmpty ? "" : " · \(r.text)")\(r.lastFired.map { " · last \($0.formatted(date: .omitted, time: .shortened))" } ?? "")")
+                        Text("\(r.kind.rawValue) · \(r.threshold.formatted())\(r.text.isEmpty ? "" : " · \(r.text)")\(r.lastFired.map { " · last \($0.formatted(date: .omitted, time: .shortened))" } ?? "")")
                     }
                     Button("Remove") { m.routines.remove(r.id); m.refresh() }.buttonStyle(.link)
                 }.font(T.caption)
@@ -431,8 +470,6 @@ struct DiagnosticsView: View {
                 Text("\(k): \(s.calls) calls · \(s.successes) ok · \(s.rateLimited) rate-limited · \(s.serverErrors) server errors · \(s.retries) retries · last \(s.lastStatus) in \(s.lastLatencyMs) ms\(ProviderHealth.shared.blockedUntil(k) != nil ? " · PAUSED (cooling down)" : "")")
                     .font(.system(size: 12, design: .monospaced)).foregroundStyle(T.muted)
             }
-            SectionHeader(text: "Routines (notify only — never act)")
-            RoutinesPanel()
             Spacer()
         }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
     }

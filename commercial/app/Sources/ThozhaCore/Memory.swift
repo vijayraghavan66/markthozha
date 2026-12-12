@@ -32,6 +32,54 @@ public final class MemoryStore: @unchecked Sendable {
         let r = body(&items); try? store.save(items); return r
     }
 
+    public enum ReviewError: LocalizedError {
+        case invalid, conflict, stale
+        public var errorDescription: String? {
+            switch self {
+            case .invalid: "Enter a topic and up to 4,000 characters of content."
+            case .conflict: "This topic already has a record of this kind. Review and edit that record to resolve the conflict."
+            case .stale: "This record changed. Reopen it before saving."
+            }
+        }
+    }
+
+    /// Save only reviewed content. Compare the full original record so a stale
+    /// editor cannot replace a newer review, even within the same clock tick.
+    @discardableResult
+    public func saveReviewed(original: MemoryItem?, kind: MemoryItem.Kind, topic: String,
+                             text: String, localOnly: Bool, conversation: String? = nil) throws -> MemoryItem {
+        let topic = topic.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !topic.isEmpty, topic.count <= 120, !text.isEmpty, text.count <= 4_000 else { throw ReviewError.invalid }
+        lock.lock(); defer { lock.unlock() }
+        var next = items
+        guard !next.contains(where: { !$0.revoked && $0.id != original?.id && $0.kind == kind && $0.topic == topic }) else {
+            throw ReviewError.conflict
+        }
+        let now = Date()
+        var updated = MemoryItem(id: newID("mem"), kind: kind, topic: topic, text: text,
+                                 sourceConversation: conversation, created: now, updated: now,
+                                 revoked: false, sensitive: localOnly, history: [])
+        if let original {
+            guard let i = next.firstIndex(where: { $0.id == original.id }), next[i] == original else { throw ReviewError.stale }
+            updated.id = original.id; updated.created = original.created
+            updated.sourceConversation = original.sourceConversation
+            updated.history = original.history + [.init(text: original.text, at: original.updated, note: original.revoked ? "restored" : "reviewed edit")]
+            next[i] = updated
+        } else { next.append(updated) }
+        try store.save(next); items = next
+        return updated
+    }
+
+    public func removeReviewed(_ original: MemoryItem, permanently: Bool) throws {
+        lock.lock(); defer { lock.unlock() }
+        guard let i = items.firstIndex(where: { $0.id == original.id }), items[i] == original else { throw ReviewError.stale }
+        var next = items
+        if permanently { next.remove(at: i) }
+        else { next[i].revoked = true; next[i].updated = Date() }
+        try store.save(next); items = next
+    }
+
     public var all: [MemoryItem] { lock.lock(); defer { lock.unlock() }; return items }
     public var activeItems: [MemoryItem] { all.filter { !$0.revoked } }
 
@@ -69,10 +117,10 @@ public final class MemoryStore: @unchecked Sendable {
     /// Permanent removal including history ("forget").
     public func forget(_ id: String) { mutate { $0.removeAll { $0.id == id } } }
 
-    /// Context block for a provider. `forAgent` excludes sensitive items and
-    /// facts, keeping only preferences/instructions (least disclosure).
+    /// Local-only records never enter provider memory context. Workers receive
+    /// factual records only when the objective supplies a relevant query.
     public func contextBlock(forAgent: Bool, query: String = "") -> String {
-        var pick = activeItems.filter { !(forAgent && $0.sensitive) }
+        var pick = activeItems.filter { !$0.sensitive }.sorted { $0.updated > $1.updated }
         if forAgent { pick = pick.filter { $0.kind != .fact || Self.relevant($0, query) } }
         guard !pick.isEmpty else { return "" }
         let ins = pick.filter { $0.kind == .instruction }.map { "- \($0.text)" }

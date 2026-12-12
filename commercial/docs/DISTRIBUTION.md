@@ -2,6 +2,8 @@
 
 This describes the native Swift Preview at the current development checkpoint. It is not a public release or proof that the application has passed clean-install acceptance. The older design for a Python engine does not describe this app.
 
+See the [release runbook](RELEASE-RUNBOOK.md) for developer-signing preparation, clean-machine acceptance, migration and removal steps.
+
 ## What exists
 
 - `commercial/tools/build_preview.sh --build-only` compiles the Swift app and Pointer helper, runs the provenance check, signs a temporary application bundle with the configured local identity, and verifies its signature. It requires an existing sandbox public key. It does not install the app or create a vendor key.

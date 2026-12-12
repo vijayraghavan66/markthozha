@@ -69,6 +69,14 @@ public final class RoutineStore: @unchecked Sendable {
     /// Quiet hours as minutes-of-day; nil disables. Wraps midnight.
     public func setQuietHours(start: Int?, end: Int?) { mutate { $0.quietStart = start; $0.quietEnd = end } }
 
+    public static func minuteOfDay(_ text: String) -> Int? {
+        let parts = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 2, (1...2).contains(parts[0].count), parts[1].count == 2,
+              parts.allSatisfy({ $0.utf8.allSatisfy { (48...57).contains($0) } }),
+              let hour = Int(parts[0]), let minute = Int(parts[1]), (0..<24).contains(hour), (0..<60).contains(minute) else { return nil }
+        return hour * 60 + minute
+    }
+
     public static func inQuiet(_ minute: Int, start: Int?, end: Int?) -> Bool {
         guard let s = start, let e = end, s != e else { return false }
         return s < e ? (minute >= s && minute < e) : (minute >= s || minute < e)
@@ -96,6 +104,7 @@ public final class RoutineStore: @unchecked Sendable {
                     && now.timeIntervalSince($0.updated) > r.threshold * 3600 }
                 if !old.isEmpty { msg = "\(old.count) unfinished objective(s) need your review" }
             case .scheduledMessage:
+                guard r.threshold.isFinite, (0..<1440).contains(r.threshold), !r.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
                 let at = Int(r.threshold)
                 let firedToday = r.lastFired.map { calendar.isDate($0, inSameDayAs: now) } ?? false
                 if minute >= at && minute < at + 30 && !firedToday { msg = r.text }

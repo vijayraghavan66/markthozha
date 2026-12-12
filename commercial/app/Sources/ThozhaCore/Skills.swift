@@ -82,6 +82,35 @@ public final class SkillStore: @unchecked Sendable {
             s[i].history.append(s[i].steps); s[i].steps = steps; s[i].version += 1; s[i].status = .proposed } }
     }
 
+    /// Update a reviewed draft atomically without accepting a stale editor.
+    public func saveDraft(_ original: Skill, name: String, steps: [PlanStep]) throws {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !original.app.isEmpty, (1...40).contains(steps.count),
+              steps.allSatisfy({ ["press", "menu", "type", "open_app"].contains($0.action) }) else {
+            throw SkillError.invalidImport("Name the workflow and keep 1–40 supported steps for one application.")
+        }
+        try PlanValidator.validate(Plan(steps: steps))
+        var parameters: [String] = []
+        let braces = try NSRegularExpression(pattern: #"\{([A-Za-z][A-Za-z0-9_]*)\}"#)
+        for step in steps where step.action == "type" {
+            // Parameters are substituted into text only, never into action or target strings.
+            let text = step.text ?? ""
+            for match in braces.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                if let range = Range(match.range(at: 1), in: text) {
+                    let parameter = String(text[range]); if !parameters.contains(parameter) { parameters.append(parameter) }
+                }
+            }
+        }
+        lock.lock(); defer { lock.unlock() }
+        guard let i = skills.firstIndex(where: { $0.id == original.id }), skills[i] == original,
+              original.version < Int.max else { throw SkillError.invalidImport("The workflow changed. Reopen it before editing.") }
+        var next = skills
+        next[i].history.append(original.steps)
+        next[i].steps = steps; next[i].name = name; next[i].parameters = parameters
+        next[i].version += 1; next[i].status = .proposed
+        try store.save(next); skills = next
+    }
+
     public func recordRun(_ id: String, verified: Bool) {
         mutate { s in if let i = s.firstIndex(where: { $0.id == id }) { s[i].runs += 1; if verified { s[i].verifiedRuns += 1 } } }
     }
@@ -94,15 +123,21 @@ public final class SkillStore: @unchecked Sendable {
               current.version == skill.version else { throw SkillError.notActive }
         let steps = try current.steps.map { st in
             var c = st
-            if var t = c.text {
-                for p in current.parameters where t.contains("{\(p)}") {
-                    guard let v = args[p] else { throw SkillError.missingParameter(p) }
-                    t = t.replacingOccurrences(of: "{\(p)}", with: v)
+            if let template = c.text {
+                let pattern = try NSRegularExpression(pattern: #"\{([A-Za-z][A-Za-z0-9_]*)\}"#)
+                var cursor = template.startIndex
+                var rendered = ""
+                for match in pattern.matches(in: template, range: NSRange(template.startIndex..., in: template)) {
+                    guard let full = Range(match.range, in: template), let name = Range(match.range(at: 1), in: template) else {
+                        throw SkillError.invalidImport("invalid parameter range")
+                    }
+                    let key = String(template[name])
+                    guard current.parameters.contains(key) else { throw SkillError.invalidImport("unknown parameter") }
+                    guard let value = args[key] else { throw SkillError.missingParameter(key) }
+                    rendered += template[cursor..<full.lowerBound] + value
+                    cursor = full.upperBound
                 }
-                if t.range(of: #"\{[A-Za-z][A-Za-z0-9_]*\}"#, options: .regularExpression) != nil {
-                    throw SkillError.invalidImport("unresolved parameter")
-                }
-                c.text = t
+                c.text = rendered + template[cursor...]
             }
             return c
         }
