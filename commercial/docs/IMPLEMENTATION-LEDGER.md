@@ -119,3 +119,12 @@ Independent provenance/legal and employment-IP review, provider commercial terms
 - Typed path (`AppModel.send`) and Live `observe_computer` (new `query`/`broad` args; broad requires the user's own utterance to ask for it) now use the scoped view. Local-only uses (acceptance harness, native tab ops) unchanged.
 - 5 new synthetic-fixture tests (`ObservationPrivacyTests`); 143 Swift tests pass. No real tabs were read and nothing was sent to a provider in this step. Not installed.
 - Not yet done: UI scope indicator/"sent externally" badge in the workspace, screenshot-send indicator, settings UI for exclusion lists. The pending ChatGPT draft "thozha test message — do not send 8484" was not touched.
+
+
+## 2d76bf6 / dc6d92a — provider boundary, click/scroll, installed candidate
+- `ProviderBoundary` scrubs every Gemini Live tool response and observed-state prompt: URL query/fragment/credentials stripped, secret patterns redacted, strings bounded. Scoped snapshots sanitize tab URLs and redact secret-looking titles; focused-field values are sent only when the request is about the field.
+- Screen capture is scoped at the source: front app only unless the user explicitly asks for the whole screen; sensitive apps are always excluded, and capture is refused if the front app is sensitive. Each external send is announced in the conversation.
+- Executor: new `click` action (live frame, clipped to window, hit-test must resolve to the target; otherwise refused) and `scroll` action (wheel event at a live scroll area/front window). Planner prompt and validator updated.
+- Evidence: 149 unit tests pass; `evidence/scrollclick-*.json` (disposable TextEdit file): scroll verified, click dispatched.
+- Installed `dc6d92a` to `~/Applications/Thozha Preview.app` (backup of 498c1a9 kept). Signed-app offline smoke and UI-lifecycle smoke passed. DMG at `commercial/build/Thozha-Preview-0.1.0.dmg` (local signing, not notarized).
+- Not verified: voice, screen description, Dia scenarios, Pointer/Island visuals in the installed app.

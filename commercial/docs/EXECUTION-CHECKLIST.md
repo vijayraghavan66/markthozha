@@ -14,14 +14,14 @@ Status levels: `todo` · `impl` (implemented) · `unit` (unit tested) · `integ`
 | 1.5 | Screenshot scope at source: front app only by default; sensitive apps excluded; refuse when front app sensitive | 10, 12 | integ | `ScreenVision.captureJPEG(scope:)` — needs live check |
 | 1.6 | Visible disclosure when screen data is sent externally | 10 | integ | system message + `lastExternalDisclosure`; UI badge todo |
 | 1.7 | Settings UI for exclusion lists | 10 | todo | |
-| 1.8 | Generalized observe→act→verify loop (click, scroll, menus, dialogs) | 11 | todo | verify against existing AX executor |
+| 1.8 | Generalized observe→act→verify loop (click, scroll, menus, dialogs) | 11 | impl+fixture | `click` (hit-tested, window-clipped, revalidated) and `scroll` added to executor/validator/planner; TextEdit fixture: scroll verified via scroll-bar value, click dispatched (`evidence/scrollclick-*.json`). Planner-driven use in the signed app not yet live-tested |
 | 1.9 | Dia scenarios 1–10 on disposable fixtures | 13 | todo | 395e292 harness results reported, not re-verified |
 | 1.10 | Gemini Live computer tools from natural voice | 14 | todo | needs human speech |
 | 1.11 | Pointer visible behaviour | 16 | todo | needs visual acceptance |
 | 1.12 | Dynamic Island illumination | 17 | todo | needs visual acceptance |
 | 1.13 | Concurrent agents + spoken results | 18 | todo | |
-| 1.14 | Build (official pipeline) + install current checkpoint | 32 | todo | |
-| 1.15 | Signed-app test pass | 31 | todo | |
+| 1.14 | Build (official pipeline) + install current checkpoint | 32 | live | `dc6d92a` installed via `build_preview.sh --dmg`; signature strict-verified, authority “Thozha 3.0 Local Code Signing”, Pointer helper bundled; prior 498c1a9 backed up to `~/Applications/.thozha-preview-backups/` |
+| 1.15 | Signed-app test pass | 31 | partial | installed binary: `--offline-smoke` passed, `--ui-lifecycle-smoke` passed (synthetic levels). Voice/vision/Dia/Pointer visuals in the installed app not yet exercised |
 
 ## Milestone 2 — Advanced intelligence
 | 2.1 | Memory / global instruction propagation | 19 | todo | |
