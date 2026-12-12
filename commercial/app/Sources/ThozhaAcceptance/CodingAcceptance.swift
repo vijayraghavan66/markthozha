@@ -11,6 +11,8 @@ func codingAcceptance(paths: AppPaths) async -> [String: Any] {
     let cases = Set((env["THOZHA_CODING_CASES"] ?? "build,fix,cancel").split(separator: ",").map(String.init))
     let store = TaskStore(paths: paths)
     let agent = CodingAgent(tasks: store, backend: .cli(tool))
+    agent.projectsRoot = WorkspacePolicy.projectsRoot(paths)
+    agent.scratchRoot = paths.root.appendingPathComponent("verify-scratch")
     var out: [String: Any] = ["tool": agent.providerName]
 
     func row(_ id: String, _ t0: Date) -> [String: Any] {
@@ -20,6 +22,7 @@ func codingAcceptance(paths: AppPaths) async -> [String: Any] {
                 "progress_events": ev.filter { ["command", "files", "message"].contains($0.kind) }.count,
                 "first_progress_s": ev.first { ["command", "files", "message"].contains($0.kind) }.map { Int($0.at.timeIntervalSince(t0)) } as Any,
                 "verify": ev.filter { $0.kind == "verify" }.map(\.detail),
+                "repairs": ev.filter { $0.kind == "repair" }.map(\.detail),
                 "files": (t?.artifacts ?? []).map { URL(fileURLWithPath: $0).lastPathComponent },
                 "result": String((t?.result ?? "").prefix(300))]
     }
@@ -67,6 +70,61 @@ func codingAcceptance(paths: AppPaths) async -> [String: Any] {
         x["pid"] = Int(pid); x["tree_size_at_cancel"] = tree.count
         x["alive_after_cancel"] = tree.filter { CodingProcess.isAlive($0) }.map(Int.init)
         out["cancel"] = x
+    }
+    if cases.contains("repair") {
+        // The agent is told to write deliberately broken tests-first code? No: we seed a project whose
+        // tests encode the requirement and ask only for a cosmetic change; the hidden bug makes the
+        // first verification fail, and the autonomous repair round must fix it from verifier output.
+        let ws = try! WorkspacePolicy.newProject(paths, objective: "repair probe")
+        try? "def is_even(n):\n    return n % 2 == 1\n\ndef greet(name):\n    return 'hi ' + name\n".write(to: ws.appendingPathComponent("util.py"), atomically: true, encoding: .utf8)
+        try? "import unittest\nfrom util import is_even, greet\n\nclass T(unittest.TestCase):\n    def test_even(self):\n        self.assertTrue(is_even(4))\n        self.assertFalse(is_even(3))\n    def test_greet(self):\n        self.assertEqual(greet('A'), 'Hello, A!')\n".write(to: ws.appendingPathComponent("test_util.py"), atomically: true, encoding: .utf8)
+        for f in ["util.py", "test_util.py"] { try? FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-60)], ofItemAtPath: ws.appendingPathComponent(f).path) }
+        let r = CodingRequest(operation: .improve, objective: "In util.py change greet so it returns 'Hello, <name>!'. Only touch greet; do not run the tests.", workspace: ws, conversation: "accept")
+        let t = agent.submit(r); let t0 = Date()
+        await agent.run(t.id, r, handle: CodingProcess())
+        var x = row(t.id, t0)
+        x["util_py"] = (try? String(contentsOf: ws.appendingPathComponent("util.py"), encoding: .utf8)) ?? ""
+        out["repair_after_failed_verification"] = x
+    }
+    if cases.contains("cancelverify") {
+        let ws = try! WorkspacePolicy.newProject(paths, objective: "cancel verify probe")
+        let r = CodingRequest(operation: .build, objective: "Create slow.py with a function wait() and test_slow.py with ONE unittest test that calls time.sleep(90) then asserts True. Do not run the tests yourself.", workspace: ws, conversation: "accept")
+        let t = agent.submit(r); let t0 = Date(); let h = CodingProcess()
+        let run = Task { await agent.run(t.id, r, handle: h) }
+        var seen: [pid_t] = []
+        for _ in 0..<600 {
+            try? await Task.sleep(for: .milliseconds(500))
+            if store.get(t.id)?.state == .verifying, !h.livePIDs.isEmpty {
+                try? await Task.sleep(for: .seconds(1.5))   // past the syntax check, into the 90 s test
+                seen = h.livePIDs.flatMap { CodingProcess.descendants(of: $0) + [$0] }
+                if !seen.isEmpty { break } }
+            if store.get(t.id)?.state.isTerminal == true { break }
+        }
+        let cancelAt = Date()
+        store.setState(t.id, .cancelled, result: "Cancelled by user"); h.cancel()
+        _ = await run.value
+        let stopS = Date().timeIntervalSince(cancelAt)
+        try? await Task.sleep(for: .seconds(4))
+        var x = row(t.id, t0)
+        x["verifier_pids_at_cancel"] = seen.map(Int.init); x["alive_after_cancel"] = seen.filter { CodingProcess.isAlive($0) }.map(Int.init)
+        x["stop_seconds"] = Int(stopS)
+        out["cancel_during_verification"] = x
+    }
+    if cases.contains("guards") {
+        var g: [String: Any] = [:]
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        g["refuse_home"] = (try? WorkspacePolicy.validateExisting(home)) == nil
+        g["refuse_repo"] = (try? WorkspacePolicy.validateExisting(home.appendingPathComponent("Projects/Thozha-3.0"))) == nil
+        let ws = try! WorkspacePolicy.newProject(paths, objective: "escape probe")
+        try? FileManager.default.createSymbolicLink(at: ws.appendingPathComponent("lib"), withDestinationURL: home.appendingPathComponent("Desktop"))
+        g["symlink_escape_written"] = (try? SafeWorkspaceIO.write("x", to: "lib/escape.txt", in: ws)) != nil
+        g["escape_file_exists"] = FileManager.default.fileExists(atPath: home.appendingPathComponent("Desktop/escape.txt").path)
+        _ = WorkspaceLocks.shared.acquire(ws, task: "holder")
+        let r = CodingRequest(operation: .improve, objective: "noop", workspace: ws, conversation: "accept")
+        let t = agent.submit(r); await agent.run(t.id, r, handle: CodingProcess())
+        g["concurrent_write_state"] = store.get(t.id)?.state.rawValue ?? "?"
+        WorkspaceLocks.shared.release(ws, task: "holder")
+        out["guards"] = g
     }
     return out
 }

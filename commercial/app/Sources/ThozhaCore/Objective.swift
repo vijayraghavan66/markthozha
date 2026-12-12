@@ -231,6 +231,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
         var initialObs: Observation? = nil
         let runStartFile = Date().addingTimeInterval(-1)
         var doneSignatures = Set<String>()
+        var lastPreAction: Observation? = nil   // state right before our most recent side effect (dialog causality)
         var acted = false
         // Every observation taken after this run acted. A repeated objective (e.g. the same
         // calculation again) is genuinely completed if the proof went away at some point
@@ -329,7 +330,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 }
                 // Predictable continuation: a confirmation our own step just raised is resolved
                 // locally (no planner call), under the same authorization policy.
-                if acted, let r = await resolveDialog(&obs, baseline: baseline, record: record, observations: &observations) {
+                if acted, let r = await resolveDialog(&obs, baseline: baseline, causedBy: lastPreAction, record: record, observations: &observations) {
                     if case .stop(let s, let m) = r { return finish(s, m) }
                     if let o = try? await env.observe(app: app) { obs = o; observations += 1; actedObservations.append(o) }
                 }
@@ -366,6 +367,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 }
                 onBeforeStep?(step, el, obs)
                 let beforeStep = obs
+                lastPreAction = obs
                 let t0 = Date()
                 if firstActionMs == nil { firstActionMs = Int(t0.timeIntervalSince(runStart) * 1000) }
                 if let l = lastActionEnd { interActionMs.append(Int(t0.timeIntervalSince(l) * 1000)) }
@@ -398,7 +400,8 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 for _ in 0..<2 {
                     guard var o = try? await env.observe(app: app), o.dialog != nil else { break }
                     observations += 1
-                    guard let r = await resolveDialog(&o, baseline: baseline, record: record, observations: &observations) else { break }
+                    guard let r = await resolveDialog(&o, baseline: baseline, causedBy: lastPreAction, record: record, observations: &observations) else { break }
+                    lastPreAction = o
                     if case .stop(let s, let m) = r { return finish(s, m) }
                     try? await Task.sleep(nanoseconds: 150_000_000)
                 }
@@ -439,10 +442,18 @@ extension ObjectiveEngine {
     /// default button. Never touches panels with text input, never guesses when there is no
     /// default button, and routes risky confirmations through the approval path.
     /// Returns nil when there is no dialog to handle.
-    func resolveDialog(_ obs: inout Observation, baseline: Observation?,
+    func resolveDialog(_ obs: inout Observation, baseline: Observation?, causedBy preAction: Observation? = nil,
                        record: (TraceEntry) -> Void, observations: inout Int) async -> DialogResolution? {
         guard let d = obs.dialog, !d.hasTextInput, let button = d.defaultButton, !button.isEmpty else { return nil }
         if baseline?.dialog == d { return nil }   // pre-existing: not ours to answer
+        // Causality: the dialog must belong to the target app and must NOT have been present
+        // immediately before our own last action. Otherwise it is unrelated (another process,
+        // a timer, the user) and is never auto-confirmed.
+        guard let pre = preAction, pre.dialog != d, pre.app == obs.app else {
+            record(.init(step: PlanStep(action: "press", target: button), outcome: .refused, ms: 0,
+                         note: "dialog “\(d.title.prefix(60))” not caused by this objective's action; left for the user"))
+            return .stop(.awaitingApproval, "An unrelated dialog (“\(d.title.prefix(60))”) appeared; I left it alone.")
+        }
         let step = PlanStep(action: "press", target: button)
         let text = (d.title + " " + button).lowercased()
         let risky = Self.riskyDialogWords.contains { text.contains($0) }
@@ -455,8 +466,14 @@ extension ObjectiveEngine {
         case .needsApproval(let why):
             record(.init(step: step, outcome: .awaitingApproval, ms: 0, note: why))
             guard let ask = requestApproval, await ask(step, why) else { return .stop(.awaitingApproval, why) }
+            // Waiting for the user took time: re-observe and require the very same dialog.
+            guard let fresh = try? await env.observe(app: obs.app) else { return .stop(.unverified, "Could not re-observe after approval") }
+            observations += 1
+            guard fresh.dialog == d else { return .stop(.unverified, "The dialog changed while waiting for approval; nothing was pressed.") }
+            obs = fresh
         case .allow: break
         }
+        if isCancelled() { return .stop(.cancelled, "Cancelled") }
         guard let el = Self.resolve(button, in: obs) else { return nil }   // let the planner handle it
         onBeforeStep?(step, el, obs)
         let t0 = Date()

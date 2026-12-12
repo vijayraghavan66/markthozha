@@ -946,7 +946,7 @@ final class AppModel: ObservableObject {
         // A resumed provider session already owns its prior context. Only seed
         // history when creating a new session, avoiding duplicate conversation.
         let history = resume == nil ? (conversations.get(currentID)?.messages.suffix(10) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n") : ""
-        cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. " + VoicePersona.instruction(config) + " If the user asks to change your voice, language or speaking style, call the set_voice tool. For any software request (build an app, website, script or project; fix a bug; add a feature; explain a project) call coding_agent directly — the user never needs to say 'agent'. For 'what is it doing', 'what happened', 'stop that', 'continue the previous task' or 'show me the site', call task_control and answer only from its result. For multi-step app work, web page content, research, teaching or pointing, call the delegate tool and keep talking; never claim a background task is finished before it is announced. For follow-ups like 'do that again with 52' or 'now save it', write a self-contained objective using the executed objectives below. You are running on the user's Mac and can observe it: before answering what is open, which website or tab is showing, or whether something (e.g. ChatGPT) is open, call observe_computer and answer only from its result. For switching to an existing tab, opening a URL, going back or closing a tab, call the browser tool (it verifies the result). To click, press or select one visible control, or to point at one, call click_control (it verifies the click). For typing or multi-step work inside an app or web page, call delegate with route computer. To switch to a tab that is already open, call browser with action focus_tab (never open_url). If asked whether you can see the screen, call screen_status and answer from its result. If asked what is on the screen or to look at something, call look_at_screen. If the user explicitly asks you to remember something, call remember (they review it before it is saved). Answer ordinary conversation yourself without tools.\n" + memory.contextBlock(forAgent: false) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)") + "\n" + executionHistory.contextBlock(currentID)
+        cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. " + VoicePersona.instruction(config) + " If the user asks to change your voice, language or speaking style, call the set_voice tool. For any software request (build an app, website, script or project; fix a bug; add a feature; explain a project) call coding_agent directly — the user never needs to say 'agent'. For 'what is it doing', 'what happened', 'why didn't it work', 'stop that', 'continue', 'use the same project' or 'show me the site', call task_control and answer only from its result (for why-questions explain the recovery_attempts it returns). 'Try another way' or 'fix it yourself' means: re-issue the same objective to the same executor (coding_agent with use_selected_project true for code; click_control or delegate for the screen) — executors already diagnose and switch strategy. 'Do that again' must perform the action again, not report the old result. Tamil and Tanglish requests (e.g. 'oru website pannu', 'antha button-a click pannu') map to the same tools. For multi-step app work, web page content, research, teaching or pointing, call the delegate tool and keep talking; never claim a background task is finished before it is announced. For follow-ups like 'do that again with 52' or 'now save it', write a self-contained objective using the executed objectives below. You are running on the user's Mac and can observe it: before answering what is open, which website or tab is showing, or whether something (e.g. ChatGPT) is open, call observe_computer and answer only from its result. For switching to an existing tab, opening a URL, going back or closing a tab, call the browser tool (it verifies the result). To click, press or select one visible control, or to point at one, call click_control (it verifies the click). For typing or multi-step work inside an app or web page, call delegate with route computer. To switch to a tab that is already open, call browser with action focus_tab (never open_url). If asked whether you can see the screen, call screen_status and answer from its result. If asked what is on the screen or to look at something, call look_at_screen. If the user explicitly asks you to remember something, call remember (they review it before it is saved). Answer ordinary conversation yourself without tools.\n" + memory.contextBlock(forAgent: false) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)") + "\n" + executionHistory.contextBlock(currentID)
         cfg.tools = [LiveSession.observeComputerTool, LiveSession.browserTool, LiveSession.delegateTool, LiveSession.codingAgentTool, LiveSession.taskControlTool, LiveSession.setVoiceTool, LiveSession.screenStatusTool, LiveSession.lookAtScreenTool, LiveSession.clickControlTool, LiveSession.rememberTool]
         let generation = UUID(); voiceGeneration = generation
         let s = LiveSession(key: key, config: cfg, resume: resume)
@@ -1194,7 +1194,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func startObjective(_ objective: String, app: String?, conversation: String) {
+    func startObjective(_ objective: String, app: String?, conversation: String, continuing existing: String? = nil) {
         guard AXEnvironment.trusted else { needAX(conversation); return }
         // A contextual request belongs to its originating chat, not whichever chat ran last.
         let foreground = currentID == conversation
@@ -1203,8 +1203,15 @@ final class AppModel: ObservableObject {
             conversations.append(Message(role: .assistant, text: "Which app should I use?"), to: conversation); refresh(); return
         }
         lastAppByConversation[conversation] = target
-        let t = tasks.create(objective: objective, role: "computer", conversation: conversation)
+        // Recovery escalation continues the SAME objective/task rather than spawning a new one.
+        let t = existing.flatMap { tasks.get($0) } ?? tasks.create(objective: objective, role: "computer", conversation: conversation)
+        if let owner = DesktopInputLock.shared.acquire(t.id) {
+            tasks.setState(t.id, .failed, result: "Another desktop task (\(owner)) is using the keyboard and mouse; not started to avoid conflicting input.")
+            conversations.append(Message(role: .task, text: "Waiting is safer: another desktop task is still running. Say stop that, or try again when it finishes.", taskID: t.id), to: conversation)
+            refresh(); return
+        }
         tasks.setState(t.id, .running)
+        if existing != nil { tasks.event(t.id, "replan", "escalated to planning executor (same objective)") }
         let engine = makeEngine(taskID: t.id)
         let tiered = engine.planner as? TieredPlanner
         let ctx = (conversations.get(conversation)?.messages.suffix(6) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n")
@@ -1214,6 +1221,7 @@ final class AppModel: ObservableObject {
             // The observation layer activates the app and checks readiness.
             let started = Date()
             let r = await engine.run(objective: objective, app: target, context: "Recent conversation:\n\(ctx)")
+            DesktopInputLock.shared.release(t.id)
             let ms = Int(Date().timeIntervalSince(started) * 1000)
             history.record(conversation, objective: objective, app: target, result: r)
             let inter = r.interActionMs.sorted()

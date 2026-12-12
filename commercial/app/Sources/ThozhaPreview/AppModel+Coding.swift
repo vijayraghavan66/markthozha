@@ -67,7 +67,9 @@ extension AppModel {
                 return ["status": "awaiting_authorization", "error": "No project folder was selected; nothing was started."]
             }
         } catch { return ["status": "failed", "error": "\(error)"] }
-        let agent = CodingAgent(tasks: tasks, backend: backend)
+        if operation.writes, let owner = WorkspaceLocks.shared.owner(workspace) {
+            return ["status": "refused", "error": "Task \(owner) is still modifying \(workspace.lastPathComponent). Wait for it or cancel it first."] }
+        let agent = makeCodingAgent(backend)
         let resumeOf: String? = nil
         let req = CodingRequest(operation: operation, objective: objective, workspace: workspace, conversation: conv, resumeOf: resumeOf)
         let t = agent.submit(req)
@@ -75,8 +77,15 @@ extension AppModel {
         conversations.append(Message(role: .task, text: "Coding agent queued (\(operation.rawValue), \(agent.providerName)) in \(workspace.lastPathComponent).", taskID: t.id), to: conv)
         refresh()
         launchCoding(agent, t.id, req, h)
-        return ["status": "running", "task_id": t.id, "operation": operation.rawValue, "workspace": workspace.lastPathComponent,
+        return ["status": "queued", "task_id": t.id, "operation": operation.rawValue, "workspace": workspace.lastPathComponent,
                 "provider": agent.providerName, "note": "Work is running in the background. Do not claim it is finished; the result will be announced."]
+    }
+
+    func makeCodingAgent(_ backend: CodingAgent.Backend) -> CodingAgent {
+        let a = CodingAgent(tasks: tasks, backend: backend)
+        a.projectsRoot = WorkspacePolicy.projectsRoot(paths)
+        a.scratchRoot = paths.root.appendingPathComponent("verify-scratch", isDirectory: true)
+        return a
     }
 
     private func launchCoding(_ agent: CodingAgent, _ id: String, _ req: CodingRequest, _ h: CodingProcess) {
@@ -97,6 +106,9 @@ extension AppModel {
     /// Task management for voice and chat: status / cancel / resume / preview.
     func taskControl(_ action: String, taskID: String?, conversation conv: String) -> [String: Any] {
         let mine = tasks.all.filter { $0.conversationID == conv && $0.parentID == nil }.sorted { $0.updated > $1.updated }
+        // Explicit IDs must belong to this conversation (strict isolation).
+        if let tid = taskID, let t = tasks.get(tid), t.conversationID != conv {
+            return ["status": "refused", "note": "That task belongs to another conversation."] }
         let target = taskID.flatMap { tasks.get($0) } ?? CodingRegistry.shared.lastCodingTask[conv].flatMap { tasks.get($0) }
             ?? mine.first { !$0.state.isTerminal } ?? mine.first
         func describe(_ t: TaskRecord) -> [String: Any] {
@@ -109,26 +121,40 @@ extension AppModel {
         case "status":
             let active = tasks.running.filter { $0.conversationID == conv && $0.parentID == nil }
             guard let t = target else { return ["status": "none", "note": "No tasks in this conversation."] }
-            return ["status": "ok", "task": describe(t), "active_count": active.count]
+            var r: [String: Any] = ["status": "ok", "task": describe(t), "active_count": active.count]
+            // "Why didn't it work?": actual strategies tried and their outcomes (privacy-safe).
+            if [.failed, .unverified, .interrupted].contains(t.state) {
+                r["recovery_attempts"] = t.events.filter { ["diagnose", "recover", "repair", "replan", "verify", "refused"].contains($0.kind) }
+                    .suffix(8).map { "\($0.kind): \($0.detail.prefix(140))" }
+                r["recent_learning"] = ExecutionLearning.shared.summary(last: 3)
+            }
+            return r
         case "cancel":
             guard let t = target, !t.state.isTerminal else { return ["status": "none", "note": "Nothing is running to cancel."] }
             cancel(t.id)
-            return ["status": "cancelled", "task_id": t.id, "note": "Cancellation sent to the running executor."]
+            let h = CodingRegistry.shared.handles[t.id]
+            let stopped = h?.isStopped ?? true
+            return ["status": stopped ? "cancelled" : "cancellation_pending", "task_id": t.id,
+                    "note": stopped ? "Executor stopped." : "Termination signalled; processes are shutting down."]
         case "resume":
             guard let t = target else { return ["status": "none"] }
             if t.role == "coding" {
                 guard let cp = t.checkpoint.flatMap({ try? JSONDecoder().decode(CodingAgent.Checkpoint.self, from: Data($0.utf8)) }),
                       [.interrupted, .failed, .cancelled, .unverified].contains(t.state) else {
                     return ["status": "refused", "note": "That task is \(t.state.rawValue); nothing to resume."] }
-                CodingRegistry.shared.projectByConversation[conv] = URL(fileURLWithPath: cp.workspace)
+                let ws: URL
+                do { ws = try WorkspacePolicy.revalidate(URL(fileURLWithPath: cp.workspace), projectsRoot: WorkspacePolicy.projectsRoot(paths)) }
+                catch { return ["status": "refused", "note": "\(error)"] }
+                if let owner = WorkspaceLocks.shared.owner(ws) { return ["status": "refused", "note": "Task \(owner) is still working there."] }
+                CodingRegistry.shared.projectByConversation[conv] = ws
                 guard let backend = codingBackend else { return ["status": "unavailable"] }
-                let agent = CodingAgent(tasks: tasks, backend: backend)
+                let agent = makeCodingAgent(backend)
                 let req = CodingRequest(operation: CodingOperation(rawValue: cp.operation) == .build ? .improve : CodingOperation(rawValue: cp.operation) ?? .improve,
                                         objective: cp.objective, workspace: URL(fileURLWithPath: cp.workspace), conversation: conv, resumeOf: t.id)
                 let n = agent.submit(req); let h = CodingProcess()
                 CodingRegistry.shared.handles[n.id] = h; CodingRegistry.shared.lastCodingTask[conv] = n.id
                 launchCoding(agent, n.id, req, h)
-                return ["status": "running", "task_id": n.id, "resumes": t.id]
+                return ["status": "queued", "task_id": n.id, "resumes": t.id, "note": "Continues in the same workspace; existing files are kept."]
             }
             if t.role == "supervisor" { resume(t.id); return ["status": "submitted", "task_id": t.id] }
             return ["status": "refused", "note": "Desktop actions are not replayed automatically; ask again to run them fresh."]

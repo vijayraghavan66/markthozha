@@ -50,6 +50,32 @@ public enum DesktopClick {
         }
     }
 
+    /// Result-bearing change only: focus movement alone never proves a click did anything.
+    public static func effect(_ a: State, _ b: State) -> String? {
+        var x = a; x.focused = b.focused
+        return x.diff(b)
+    }
+
+    /// Content fingerprint of the window (roles, labels, rounded frames). Detects content that
+    /// changed inside an unchanged window between a screenshot and the click.
+    public static func contentSignature(_ obs: Observation) -> Int {
+        var h = Hasher()
+        h.combine(obs.window)
+        for e in obs.elements.prefix(400) {
+            h.combine(e.role); h.combine(e.label)
+            h.combine(e.frame.map { Int($0 / 4) })
+        }
+        return h.finalize()
+    }
+
+    /// Does the element under a visually grounded point plausibly identify the intended target?
+    public static func hitMatches(target: String, groundedLabel: String, hitLabel: String, hitRole: String) -> Bool {
+        let h = norm(hitLabel)
+        if h.isEmpty { return ["button", "link", "image", "checkbox", "radiobutton", "tab", "cell", "menubutton", "popupbutton"].contains(hitRole.lowercased()) }
+        let words = Set((norm(target) + " " + norm(groundedLabel)).split(separator: " ").filter { $0.count > 2 })
+        return words.isEmpty || words.contains { h.contains($0) }
+    }
+
     public static func state(_ obs: Observation, pid: pid_t?) -> State {
         var s = State()
         s.window = obs.window

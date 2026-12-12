@@ -72,6 +72,19 @@ public enum WorkspacePolicy {
             throw Refusal.notApproved("Thozha's own source tree is never modified by the coding agent.") }
         return u
     }
+
+    /// Re-checks an approved workspace before every run/resume: still a real directory (no symlink
+    /// swap), and either under Thozha's projects root or still passing `validateExisting`.
+    public static func revalidate(_ url: URL, projectsRoot: URL?) throws -> URL {
+        var st = stat()
+        guard lstat(url.path, &st) == 0 else { throw Refusal.notApproved("The project folder no longer exists.") }
+        let real = url.resolvingSymlinksInPath()
+        if let root = projectsRoot?.resolvingSymlinksInPath().path, real.path.hasPrefix(root + "/") {
+            guard (st.st_mode & S_IFMT) == S_IFDIR else { throw Refusal.notApproved("The project folder was replaced by a link.") }
+            return real
+        }
+        return try validateExisting(real)
+    }
 }
 
 /// Parsed progress from a CLI's structured stream (Codex `--json`, Claude `stream-json`).
@@ -113,8 +126,39 @@ public enum CodingEventParser {
 }
 
 /// Independent, deterministic verification of deliverables (no model involved).
+/// Generated code executes ONLY inside `CodingSandbox` on a staged copy; if the sandbox
+/// cannot be proven sealed, runtime checks are reported unavailable (never run on host).
 public enum CodingVerifier {
-    public struct Report: Sendable, Equatable { public var passed: Bool; public var evidence: [String] }
+    /// Evidence ladder, weakest to strongest. Only `.testsPassed` / `.staticSite` justify `done`.
+    public enum Level: Int, Codable, Sendable, Comparable {
+        case nothing, sourceGenerated, staticChecksPassed, staticSite, testsPassed
+        public static func < (a: Level, b: Level) -> Bool { a.rawValue < b.rawValue }
+        public var label: String {
+            switch self {
+            case .nothing: "no deliverable"
+            case .sourceGenerated: "source generated (not executed)"
+            case .staticChecksPassed: "static checks passed; no tests executed"
+            case .staticSite: "static site validated"
+            case .testsPassed: "tests executed and passed"
+            }
+        }
+    }
+
+    public struct Report: Sendable, Equatable {
+        public var passed: Bool
+        public var evidence: [String]
+        public var level: Level = .nothing
+        public var testsRun: Int = 0
+        public var runtimeAvailable: Bool = true
+        /// Tail of failing compiler/test output, used to drive repair rounds.
+        public var failure: String? = nil
+        public var cancelled: Bool = false
+        public init(passed: Bool, evidence: [String], level: Level = .nothing, testsRun: Int = 0,
+                    runtimeAvailable: Bool = true, failure: String? = nil, cancelled: Bool = false) {
+            self.passed = passed; self.evidence = evidence; self.level = level; self.testsRun = testsRun
+            self.runtimeAvailable = runtimeAvailable; self.failure = failure; self.cancelled = cancelled
+        }
+    }
 
     static let ignored: Set<String> = [".git", "node_modules", "__pycache__", ".venv", "venv", ".thozha-agent"]
 
@@ -134,38 +178,100 @@ public enum CodingVerifier {
         return out.sorted()
     }
 
-    /// Runs only bounded, side-effect-free checks: Python byte-compilation, test discovery
-    /// when the project ships tests (no network, 60 s), and HTML entry presence.
-    public static func verify(_ ws: URL, before: [String: Date], operation: CodingOperation) async -> Report {
+    /// Parses unittest's "Ran N tests".
+    public static func testsRan(_ s: String) -> Int {
+        guard let r = s.range(of: #"Ran (\d+) tests?"#, options: .regularExpression) else { return 0 }
+        return Int(s[r].split(separator: " ")[1]) ?? 0
+    }
+
+    public static func hasTests(_ files: [String]) -> Bool {
+        files.contains { f in
+            let n = (f as NSString).lastPathComponent
+            return f.hasSuffix(".py") && (n.hasPrefix("test_") || n.hasSuffix("_test.py") || f.hasPrefix("tests/"))
+        }
+    }
+
+    final class StatusBox: @unchecked Sendable {
+        private let l = NSLock(); private var v: CodingSandbox.Unavailable?? = nil
+        func get() -> CodingSandbox.Unavailable?? { l.lock(); defer { l.unlock() }; return v }
+        func set(_ x: CodingSandbox.Unavailable?) { l.lock(); v = .some(x); l.unlock() }
+    }
+    static let sandboxStatus = StatusBox()
+
+    /// Self-probe once per process; a failed probe disables runtime verification (never host fallback).
+    static func sandboxProblem(_ scratch: URL) async -> CodingSandbox.Unavailable? {
+        if let c = sandboxStatus.get() { return c }
+        let p = await CodingSandbox.selfCheck(scratchRoot: scratch)
+        sandboxStatus.set(p)
+        return p
+    }
+
+    public static func verify(_ ws: URL, before: [String: Date], operation: CodingOperation,
+                              handle: CodingProcess? = nil, scratch: URL? = nil) async -> Report {
         let now = files(in: ws)
-        var ev: [String] = []; var ok = true
+        var rep = Report(passed: true, evidence: [])
         let changed = now.filter { p in
             let d = (try? FileManager.default.attributesOfItem(atPath: ws.appendingPathComponent(p).path)[.modificationDate] as? Date) ?? nil
             return before[p] == nil || (d != nil && d! > before[p]!)
         }
-        ev.append("\(now.count) files; \(changed.count) created or modified")
-        if operation.writes && changed.isEmpty { ok = false; ev.append("no file was created or changed") }
+        rep.evidence.append("\(now.count) files; \(changed.count) created or modified")
+        if operation.writes && changed.isEmpty { rep.passed = false; rep.evidence.append("no file was created or changed"); return rep }
+        rep.level = now.isEmpty ? .nothing : .sourceGenerated
+
+        let html = now.first { $0 == "index.html" || $0.hasSuffix("/index.html") }
+        if let html, let s = try? String(contentsOf: ws.appendingPathComponent(html), encoding: .utf8) {
+            let l = s.lowercased()
+            if l.contains("<html") || l.contains("<!doctype") {
+                // Every local href/src referenced by the entry page must exist.
+                let refs = matches(s, ##"(?:href|src)\s*=\s*"([^"#?:]+)""##).filter { !$0.hasPrefix("//") }
+                let base = (html as NSString).deletingLastPathComponent
+                let missing = refs.filter { r in !now.contains(((base as NSString).appendingPathComponent(r) as NSString).standardizingPath) }
+                if missing.isEmpty { rep.evidence.append("HTML entry \(html) valid; \(refs.count) local references resolve"); rep.level = max(rep.level, .staticSite) }
+                else { rep.passed = false; rep.failure = "index.html references missing files: \(missing.prefix(5).joined(separator: ", "))"; rep.evidence.append(rep.failure!) }
+            } else { rep.passed = false; rep.failure = "\(html) is not an HTML document"; rep.evidence.append(rep.failure!) }
+        }
+
         let py = now.filter { $0.hasSuffix(".py") }
-        if !py.isEmpty {
-            let r = await CLIRunner.run("/usr/bin/env", ["python3", "-m", "py_compile"] + py.prefix(200), timeout: 60, cwd: ws)
-            if r.code == 0 { ev.append("python3 -m py_compile: \(py.count) files OK") } else { ok = false; ev.append("py_compile failed: \(r.err.suffix(300))") }
-            if now.contains(where: { $0.hasPrefix("test") || $0.contains("/test_") || $0.hasPrefix("tests/") }) {
-                var env = ["PYTHONDONTWRITEBYTECODE": "1"]; env["NO_NETWORK"] = "1"
-                let t = await CLIRunner.run("/usr/bin/env", ["python3", "-m", "unittest", "discover", "-q"], timeout: 90, cwd: ws)
-                let pytestish = (t.out + t.err)
-                if t.code == 0 { ev.append("unittest discover: passed (\(pytestish.components(separatedBy: "Ran ").last?.prefix(30) ?? ""))") }
-                else if pytestish.contains("Ran 0 tests") { ev.append("unittest discover: no unittest tests found") }
-                else { ok = false; ev.append("unittest discover failed: \(pytestish.suffix(300))") }
-            }
+        guard !py.isEmpty else {
+            if html == nil && operation.writes { rep.passed = false; rep.evidence.append("no verifiable entry point (no Python or index.html)") }
+            return rep
         }
-        if now.contains(where: { $0.hasSuffix(".html") }) {
-            let idx = now.first { $0 == "index.html" || $0.hasSuffix("/index.html") }
-            ev.append(idx.map { "HTML entry: \($0)" } ?? "HTML files present (no index.html)")
-            if let idx, let s = try? String(contentsOf: ws.appendingPathComponent(idx), encoding: .utf8) {
-                if !s.lowercased().contains("<html") && !s.lowercased().contains("<!doctype") { ok = false; ev.append("index.html is not an HTML document") }
-            }
+        let scratchRoot = scratch ?? FileManager.default.temporaryDirectory.appendingPathComponent("thozha-verify")
+        try? FileManager.default.createDirectory(at: scratchRoot, withIntermediateDirectories: true)
+        if let problem = await sandboxProblem(scratchRoot) {
+            rep.runtimeAvailable = false; rep.passed = false
+            rep.evidence.append("runtime verification unavailable: \(problem); generated code was NOT executed")
+            return rep
         }
-        return Report(passed: ok, evidence: ev)
+        guard let python = CodingSandbox.python(), let stage = try? CodingSandbox.stage(ws, under: scratchRoot) else {
+            rep.runtimeAvailable = false; rep.passed = false; rep.evidence.append("runtime verification unavailable: staging failed"); return rep }
+        defer { try? FileManager.default.removeItem(at: stage) }
+
+        let c = await CodingSandbox.run([python, "-I", "-B", "-c",
+            "import ast,sys\nbad=[]\nfor f in sys.argv[1:]:\n  try: ast.parse(open(f,encoding='utf-8').read(),f)\n  except SyntaxError as e: bad.append(f'{f}:{e.lineno}: {e.msg}')\nprint('\\n'.join(bad)); sys.exit(1 if bad else 0)"]
+            + py.prefix(400), stage: stage, timeout: 60, handle: handle)
+        if c.cancelled { rep.cancelled = true; rep.passed = false; rep.evidence.append("verification cancelled"); return rep }
+        if c.code == 0 { rep.evidence.append("sandboxed syntax check: \(py.count) Python files OK"); rep.level = max(rep.level, .staticChecksPassed) }
+        else { rep.passed = false; rep.failure = "syntax errors:\n\(c.output.suffix(800))"; rep.evidence.append("syntax check failed: \(c.output.suffix(200))"); return rep }
+
+        if hasTests(now) {
+            let t = await CodingSandbox.run([python, "-I", "-B", "-m", "unittest", "discover", "-v"], stage: stage, timeout: 120, handle: handle)
+            if t.cancelled { rep.cancelled = true; rep.passed = false; rep.evidence.append("verification cancelled"); return rep }
+            let n = testsRan(t.output); rep.testsRun = n
+            if t.timedOut { rep.passed = false; rep.failure = "tests timed out after 120 s"; rep.evidence.append(rep.failure!) }
+            else if t.code == 0 && n > 0 { rep.evidence.append("sandboxed unittest (no network, no home access): \(n) tests passed"); rep.level = .testsPassed }
+            else if n == 0 { rep.passed = false; rep.failure = "test files exist but 0 tests ran:\n\(t.output.suffix(600))"; rep.evidence.append("0 tests executed — not functional verification") }
+            else { rep.passed = false; rep.failure = "tests failed:\n\(t.output.suffix(1500))"; rep.evidence.append("sandboxed unittest: \(n) ran, failures: \(t.output.suffix(240))") }
+        } else if operation.writes {
+            // Source compiles but nothing exercised it: honest, not "done".
+            if rep.level < .staticSite { rep.passed = false; rep.evidence.append("no tests present; behaviour not executed") }
+        }
+        return rep
+    }
+
+    static func matches(_ s: String, _ pattern: String) -> [String] {
+        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return [] }
+        return re.matches(in: s, range: NSRange(s.startIndex..., in: s)).compactMap { Range($0.range(at: 1), in: s).map { String(s[$0]) } }
     }
 
     public static func snapshot(_ ws: URL) -> [String: Date] {
@@ -183,23 +289,35 @@ public enum CodingVerifier {
     }
 }
 
-/// Live handle on one running CLI process group. Cancellation kills the group.
+/// Live handle on every executable process a coding task owns (CLI, verifier runs).
+/// Cancellation reaches all of them; exited pids are detached so a recycled pid is never signalled.
 public final class CodingProcess: @unchecked Sendable {
     private let lock = NSLock()
-    private var pid: pid_t = 0
+    private var pids: Set<pid_t> = []
     private var cancelled = false
+    private var everAttached = false
     public init() {}
-    func attach(_ p: pid_t) { lock.lock(); pid = p; let c = cancelled; lock.unlock(); if c { kill() } }
+    func attach(_ p: pid_t) {
+        lock.lock(); pids.insert(p); everAttached = true; let c = cancelled; lock.unlock()
+        if c { Self.terminateTree(p) }
+    }
+    func detach(_ p: pid_t) { lock.lock(); pids.remove(p); lock.unlock() }
     public var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
-    public var processID: pid_t { lock.lock(); defer { lock.unlock() }; return pid }
-    public func cancel() { lock.lock(); cancelled = true; lock.unlock(); kill() }
-    func kill() {
-        let p = processID; guard p > 0 else { return }
-        // setpgid after exec can race, so also walk the live process tree.
-        let tree = Self.descendants(of: p) + [p]
+    public var processID: pid_t { lock.lock(); defer { lock.unlock() }; return pids.first ?? 0 }
+    public var livePIDs: [pid_t] { lock.lock(); defer { lock.unlock() }; return Array(pids) }
+    /// True once nothing this task started is still running.
+    public var isStopped: Bool { livePIDs.allSatisfy { !Self.isAlive($0) } }
+    public func cancel() { lock.lock(); cancelled = true; let ps = pids; lock.unlock(); ps.forEach(Self.terminateTree) }
+    /// Budget enforcement (not user cancellation).
+    func kill() { livePIDs.forEach(Self.terminateTree) }
+
+    static func terminateTree(_ p: pid_t) {
+        guard p > 0 else { return }
+        let tree = descendants(of: p) + [p]
         Darwin.kill(-p, SIGTERM); tree.forEach { Darwin.kill($0, SIGTERM) }
         DispatchQueue.global().asyncAfter(deadline: .now() + 3) {
-            Darwin.kill(-p, SIGKILL); (Self.descendants(of: p) + tree).forEach { Darwin.kill($0, SIGKILL) }
+            // Only signal pids that are still descendants of / equal to the original leader group.
+            Darwin.kill(-p, SIGKILL); (descendants(of: p) + tree).forEach { if isAlive($0) { Darwin.kill($0, SIGKILL) } }
         }
     }
 
@@ -223,6 +341,11 @@ public final class CodingAgent: @unchecked Sendable {
     let backend: Backend
     public var overallBudget: TimeInterval = 900
     public var inactivityBudget: TimeInterval = 240
+    /// Bounded autonomous repair rounds after a failed independent verification.
+    public var repairBudget = 2
+    /// Thozha-owned disposable root; workspaces under it are pre-approved.
+    public var projectsRoot: URL?
+    public var scratchRoot: URL?
 
     public init(tasks: TaskStore, backend: Backend) { self.tasks = tasks; self.backend = backend }
 
@@ -232,6 +355,8 @@ public final class CodingAgent: @unchecked Sendable {
 
     public struct Checkpoint: Codable, Equatable {
         public var operation: String; public var workspace: String; public var objective: String; public var provider: String
+        public var level: Int? = nil
+        public var completedRounds: Int? = nil
     }
 
     /// Creates the task record (queued). Run separately so the caller can register cancellation first.
@@ -248,8 +373,9 @@ public final class CodingAgent: @unchecked Sendable {
         let rules = """
         You are Thozha's coding agent working ONLY inside the current directory (an approved project workspace).
         Rules: do not read or write outside it; do not access credentials; do not deploy, publish, push or install global packages; \
-        no network unless strictly needed for the task. Prefer the standard library. Keep the project runnable with a short README.md.
-        When tests are appropriate, add Python unittest-compatible tests and run them. Finish with a 3-line summary of what changed and how it was verified.
+        no network. Prefer the standard library. Keep the project runnable with a short README.md.
+        For Python, add unittest-compatible tests (test_*.py) that exercise the requested behaviour and run them. \
+        For websites, index.html must reference only files that exist. Finish with a 3-line summary of what changed and how it was verified.
         """
         let op: String
         switch r.operation {
@@ -259,7 +385,19 @@ public final class CodingAgent: @unchecked Sendable {
         case .feature: op = "Implement the requested feature in the existing project, following its conventions."
         case .inspect: op = "Inspect and explain this project. Do NOT modify any file."
         }
-        return "\(rules)\n\n\(op)\n\(resumeNote.map { "This continues interrupted work; inspect existing files and finish what remains. \($0)\n" } ?? "")Objective: \(r.objective)"
+        return "\(rules)\n\n\(op)\n\(resumeNote.map { "This continues earlier work. Inspect the existing files first, keep everything that already works and finish only what remains. \($0)\n" } ?? "")Objective: \(r.objective)"
+    }
+
+    static func repairPrompt(_ r: CodingRequest, failure: String, round: Int) -> String {
+        """
+        You are Thozha's coding agent working ONLY inside the current directory. No network, no credentials, no global installs.
+        Thozha independently verified this project in an isolated sandbox and it FAILED (repair round \(round)).
+        Original objective: \(r.objective)
+        Verifier output:
+        \(failure.suffix(2000))
+        Diagnose the root cause from this output, make the smallest scoped correction (fix the code, not the tests, unless the test itself is wrong), \
+        and rerun the tests. Do not rewrite working files. Finish with a short summary of the cause and the fix.
+        """
     }
 
     static func args(_ tool: CLITool, operation: CodingOperation, workspace: URL) -> [String] {
@@ -276,66 +414,106 @@ public final class CodingAgent: @unchecked Sendable {
         }
     }
 
+    private func finish(_ id: String, _ state: TaskRecord.State, _ result: String, _ ws: URL) -> TaskRecord? {
+        let files = CodingVerifier.files(in: ws)
+        tasks.update(id) { $0.artifacts = files.prefix(200).map { ws.appendingPathComponent($0).path } }
+        tasks.setState(id, state, result: result)
+        return tasks.get(id)
+    }
+
+    private func cancelled(_ id: String, _ h: CodingProcess) -> Bool { h.isCancelled || tasks.get(id)?.state == .cancelled }
+
     /// Runs the task to a terminal state. Returns the final record.
     @discardableResult
     public func run(_ id: String, _ r: CodingRequest, handle: CodingProcess) async -> TaskRecord? {
         let started = Date()
-        guard !handle.isCancelled, tasks.get(id)?.state != .cancelled else {
-            tasks.setState(id, .cancelled, result: "Cancelled before start"); return tasks.get(id) }
-        tasks.setState(id, .running)
-        let before = CodingVerifier.snapshot(r.workspace)
-        let resumeNote = r.resumeOf.flatMap { tasks.get($0)?.result }.map { "Previous status: \($0.prefix(400))" }
+        guard !cancelled(id, handle) else { return finish(id, .cancelled, "Cancelled before start; nothing ran.", r.workspace) }
+        // Revalidate the approved workspace on every execution and resume.
+        let ws: URL
+        do { ws = try WorkspacePolicy.revalidate(r.workspace, projectsRoot: projectsRoot) }
+        catch { tasks.setState(id, .failed, result: "Workspace no longer approved: \(error)"); return tasks.get(id) }
+        if r.operation.writes, let owner = WorkspaceLocks.shared.acquire(ws, task: id) {
+            tasks.setState(id, .failed, result: "Another coding task (\(owner)) is modifying \(ws.lastPathComponent); not started to avoid conflicting writes.")
+            return tasks.get(id)
+        }
+        defer { if r.operation.writes { WorkspaceLocks.shared.release(ws, task: id) } }
+        tasks.setState(id, .running)   // only now is it actually executing
+        var req = r; req.workspace = ws
+        let before = CodingVerifier.snapshot(ws)
+        let resumeNote = r.resumeOf.flatMap { tasks.get($0) }.map { prior in
+            "Previous status (\(prior.state.rawValue)): \((prior.result ?? "").prefix(400)). Existing files: \(CodingVerifier.files(in: ws).prefix(40).joined(separator: ", "))" }
+
         var summary = ""
+        var rep = CodingVerifier.Report(passed: false, evidence: [])
+        var round = 0
+        var prompt = Self.prompt(req, resumeNote: resumeNote)
+        var operation = req.operation
+        while true {
+            if let stop = await execute(id, req, operation: operation, prompt: prompt, handle: handle, summary: &summary) { return stop }
+            if cancelled(id, handle) { return finish(id, .cancelled, "Cancelled after the agent step; partial files kept.", ws) }
+            tasks.setState(id, .verifying)
+            rep = await CodingVerifier.verify(ws, before: before, operation: req.operation, handle: handle, scratch: scratchRoot)
+            for e in rep.evidence { tasks.event(id, "verify", e) }
+            if rep.cancelled || cancelled(id, handle) {
+                return finish(id, .cancelled, "Cancelled during verification; verifier processes stopped. Partial files kept.", ws) }
+            guard !rep.passed, let failure = rep.failure, rep.runtimeAvailable, req.operation.writes, round < repairBudget,
+                  Date().timeIntervalSince(started) < overallBudget * 0.8 else { break }
+            // DIAGNOSE → REPLAN → ACT → VERIFY, with the real verifier output.
+            round += 1
+            tasks.setState(id, .running)
+            tasks.event(id, "repair", "round \(round)/\(repairBudget): \(failure.prefix(160))")
+            prompt = Self.repairPrompt(req, failure: failure, round: round)
+            operation = .fix
+        }
+        tasks.update(id) { t in
+            if var cp = t.checkpoint.flatMap({ try? JSONDecoder().decode(Checkpoint.self, from: Data($0.utf8)) }) {
+                cp.level = rep.level.rawValue; cp.completedRounds = round + 1
+                t.checkpoint = (try? JSONEncoder().encode(cp)).map { String(decoding: $0, as: UTF8.self) }
+            }
+            t.resumable = !rep.passed
+        }
+        let secs = Int(Date().timeIntervalSince(started))
+        let text = "\(req.operation == .inspect ? "Inspection" : "Work") finished in \(secs) s in \(ws.lastPathComponent)\(round > 0 ? " after \(round) repair round(s)" : ""). Verification: \(rep.level.label). Checks: \(rep.evidence.joined(separator: "; ")). \(summary.isEmpty ? "" : "Agent summary: \(summary.prefix(400))")"
+        let state: TaskRecord.State
+        if req.operation == .inspect { state = rep.evidence.contains { $0.contains(" 0 created") } ? .done : .unverified }
+        else { state = rep.passed && rep.level >= .staticSite ? .done : .unverified }
+        return finish(id, state, text, ws)
+    }
+
+    /// One agent step (CLI turn or bounded API tool loop). Returns a terminal record to stop early.
+    private func execute(_ id: String, _ r: CodingRequest, operation: CodingOperation, prompt: String,
+                         handle: CodingProcess, summary: inout String) async -> TaskRecord? {
         switch backend {
         case .cli(let tool):
             guard let path = CLIRunner.locate(tool) else {
                 tasks.setState(id, .failed, result: "\(providerName) is not installed. \(tool.installHint)"); return tasks.get(id) }
-            let out = await stream(path: path, args: Self.args(tool, operation: r.operation, workspace: r.workspace),
-                                   stdin: Self.prompt(r, resumeNote: resumeNote), cwd: r.workspace, taskID: id, handle: handle)
-            summary = out.lastMessage
-            if handle.isCancelled || tasks.get(id)?.state == .cancelled {
-                let files = CodingVerifier.files(in: r.workspace)
-                tasks.update(id) { $0.artifacts = files.map { r.workspace.appendingPathComponent($0).path } }
-                tasks.setState(id, .cancelled, result: "Cancelled; process group \(out.pid) stopped. Partial files kept: \(files.count)")
-                return tasks.get(id)
+            let out = await stream(path: path, args: Self.args(tool, operation: operation, workspace: r.workspace),
+                                   stdin: prompt, cwd: r.workspace, taskID: id, handle: handle)
+            if !out.lastMessage.isEmpty { summary = out.lastMessage }
+            if cancelled(id, handle) {
+                let stopped = handle.isStopped
+                return finish(id, .cancelled, "Cancelled; \(providerName) process tree \(stopped ? "stopped" : "termination pending"). Partial files kept: \(CodingVerifier.files(in: r.workspace).count)", r.workspace)
             }
             if let why = out.timeout {
                 tasks.update(id) { $0.resumable = true }
-                tasks.setState(id, .interrupted, result: "Stopped: \(why). Partial work kept in \(r.workspace.lastPathComponent); say continue to resume.")
-                return tasks.get(id)
+                return finish(id, .interrupted, "Stopped: \(why). Partial work kept in \(r.workspace.lastPathComponent); say continue to resume.", r.workspace)
             }
             if out.code != 0 {
                 tasks.update(id) { $0.resumable = true }
-                tasks.setState(id, .failed, result: "\(providerName) exited \(out.code): \(Redactor.redact(out.stderrTail))")
-                return tasks.get(id)
+                let diag = Diagnostics.classify(out.stderrTail)
+                return finish(id, .failed, "\(providerName) exited \(out.code) (\(diag.rawValue)): \(Redactor.redact(String(out.stderrTail.suffix(300))))", r.workspace)
             }
+            return nil
         case .api(let provider):
-            // API mode: model output is applied as FILE blocks inside the workspace (no command execution).
             do {
-                let existing = CodingVerifier.files(in: r.workspace).prefix(60).joined(separator: "\n")
-                let rep = try await provider.complete(system: Self.prompt(r, resumeNote: resumeNote) +
-                    "\nYou cannot run commands. For each file write a line `FILE: relative/path`, the full content, then `END FILE`.",
-                    user: "Existing files:\n\(existing)", effort: "high")
-                if handle.isCancelled || tasks.get(id)?.state == .cancelled { tasks.setState(id, .cancelled, result: "Cancelled before files were written"); return tasks.get(id) }
-                let written = r.operation.writes ? try Self.writeFiles(rep.text, into: r.workspace) : []
-                tasks.event(id, "files", written.joined(separator: ", "))
-                summary = String(rep.text.components(separatedBy: "END FILE").last?.prefix(400) ?? "")
+                summary = try await APICodingLoop(provider: provider, workspace: r.workspace, writes: operation.writes,
+                                                  tasks: tasks, taskID: id, handle: handle, scratch: scratchRoot).run(prompt: prompt)
             } catch {
-                tasks.setState(id, .failed, result: "\(error)"); return tasks.get(id)
+                if cancelled(id, handle) { return finish(id, .cancelled, "Cancelled during API coding loop; partial files kept.", r.workspace) }
+                return finish(id, .failed, "\(Diagnostics.classify("\(error)").rawValue): \(Redactor.redact("\(error)"))", r.workspace)
             }
+            return nil
         }
-        tasks.setState(id, .verifying)
-        let rep = await CodingVerifier.verify(r.workspace, before: before, operation: r.operation)
-        for e in rep.evidence { tasks.event(id, "verify", e) }
-        let files = CodingVerifier.files(in: r.workspace)
-        tasks.update(id) { $0.artifacts = files.prefix(200).map { r.workspace.appendingPathComponent($0).path } }
-        let secs = Int(Date().timeIntervalSince(started))
-        let text = "\(r.operation == .inspect ? "Inspection" : "Work") finished in \(secs) s in \(r.workspace.lastPathComponent). Checks: \(rep.evidence.joined(separator: "; ")). \(summary.isEmpty ? "" : "Agent summary: \(summary.prefix(400))")"
-        // Inspection succeeds when nothing changed; writes need passing independent checks.
-        let state: TaskRecord.State = r.operation == .inspect ? (rep.evidence.contains { $0.contains("0 created") } ? .done : .unverified)
-            : (rep.passed ? .done : .unverified)
-        tasks.setState(id, state, result: text)
-        return tasks.get(id)
     }
 
     struct StreamResult { var code: Int32; var pid: pid_t; var timeout: String?; var lastMessage: String; var stderrTail: String }
@@ -346,7 +524,7 @@ public final class CodingAgent: @unchecked Sendable {
             let p = Process(); p.executableURL = URL(fileURLWithPath: path); p.arguments = args
             var env = ProcessInfo.processInfo.environment
             env["PATH"] = (CLIRunner.searchPaths + [env["PATH"] ?? ""]).joined(separator: ":")
-            for k in env.keys where k.hasSuffix("_API_KEY") || k.hasSuffix("_TOKEN") || k.hasPrefix("AWS_") { env[k] = nil }
+            for k in env.keys where k.hasSuffix("_API_KEY") || k.hasSuffix("_TOKEN") || k.hasPrefix("AWS_") || k.hasSuffix("_SECRET") || k.contains("PASSWORD") { env[k] = nil }
             p.environment = env; p.currentDirectoryURL = cwd
             let o = Pipe(), e = Pipe(), i = Pipe()
             p.standardOutput = o; p.standardError = e; p.standardInput = i
@@ -366,17 +544,17 @@ public final class CodingAgent: @unchecked Sendable {
             p.terminationHandler = { proc in
                 watchdog.cancel()
                 o.fileHandleForReading.readabilityHandler = nil; e.fileHandleForReading.readabilityHandler = nil
-                // Ensure no orphaned children survive the leader.
-                Darwin.kill(-proc.processIdentifier, SIGTERM)
+                Darwin.kill(-proc.processIdentifier, SIGTERM)   // no orphaned group members
+                handle.detach(proc.processIdentifier)
                 let v = s.with { $0 }
                 self.tasks.event(taskID, "process", "pid \(proc.processIdentifier) exited \(proc.terminationStatus)")
                 cont.resume(returning: StreamResult(code: proc.terminationStatus, pid: proc.processIdentifier, timeout: v.timeout,
                                                     lastMessage: Redactor.redact(v.lastMsg), stderrTail: v.errTail))
             }
+            if handle.isCancelled { cont.resume(returning: StreamResult(code: -1, pid: 0, timeout: nil, lastMessage: "", stderrTail: "cancelled")); return }
             do { try p.run() } catch {
                 cont.resume(returning: StreamResult(code: -1, pid: 0, timeout: nil, lastMessage: "", stderrTail: error.localizedDescription)); return
             }
-            // Own process group so cancellation reaches grandchildren (shells, test runners).
             setpgid(p.processIdentifier, p.processIdentifier)
             handle.attach(p.processIdentifier)
             tasks.event(taskID, "process", "pid \(p.processIdentifier) started")
@@ -412,25 +590,166 @@ public final class CodingAgent: @unchecked Sendable {
         }
     }
 
-    /// FILE blocks with relative subpaths, confined to the workspace.
+    /// FILE blocks with relative subpaths, confined to the workspace (symlink-safe).
     static func writeFiles(_ s: String, into dir: URL) throws -> [String] {
         var files: [String] = []; var name: String?; var buf: [Substring] = []
-        let root = dir.standardizedFileURL.path
         for line in s.split(separator: "\n", omittingEmptySubsequences: false) {
             if line.hasPrefix("FILE:") { name = line.dropFirst(5).trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "`")); buf = []; continue }
             if line.hasPrefix("END FILE"), let n = name {
                 name = nil
-                let url = dir.appendingPathComponent(n).standardizedFileURL
-                guard url.path.hasPrefix(root + "/"), !n.split(separator: "/").contains(where: { $0.hasPrefix(".") }) else { continue }
-                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 var body = buf
                 if body.first?.hasPrefix("```") == true { body.removeFirst() }
                 if body.last?.hasPrefix("```") == true { body.removeLast() }
-                try body.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
-                files.append(n); continue
+                if (try? SafeWorkspaceIO.write(body.joined(separator: "\n"), to: n, in: dir)) != nil { files.append(n) }
+                continue
             }
             if name != nil { buf.append(line) }
         }
         return files
+    }
+}
+
+/// Filesystem operations confined to an approved root without trusting lexical paths:
+/// every existing component is lstat'ed (symlinks refused) and the final open uses O_NOFOLLOW.
+public enum SafeWorkspaceIO {
+    public enum Refused: Error, CustomStringConvertible {
+        case badPath(String), symlink(String), outside(String), tooLarge
+        public var description: String {
+            switch self {
+            case .badPath(let p): "invalid path \(p)"
+            case .symlink(let p): "refused: \(p) is a symbolic link"
+            case .outside(let p): "refused: \(p) is outside the approved workspace"
+            case .tooLarge: "file too large"
+            }
+        }
+    }
+
+    static func components(_ rel: String) throws -> [String] {
+        let parts = rel.split(separator: "/").map(String.init)
+        guard !rel.hasPrefix("/"), !parts.isEmpty, !parts.contains(where: { $0 == ".." || $0 == "." || $0.hasPrefix(".") || $0.contains("\0") }) else {
+            throw Refused.badPath(rel) }
+        return parts
+    }
+
+    static func isSymlink(_ path: String) -> Bool {
+        var st = stat(); return lstat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFLNK
+    }
+
+    /// Resolves (creating directories when asked) a path inside root, refusing any symlink hop.
+    static func resolve(_ rel: String, in root: URL, createDirs: Bool) throws -> String {
+        let base = root.resolvingSymlinksInPath().path
+        guard !isSymlink(root.path) || root.resolvingSymlinksInPath().path == base else { throw Refused.symlink(root.path) }
+        let parts = try components(rel)
+        var cur = base
+        for d in parts.dropLast() {
+            cur += "/" + d
+            if isSymlink(cur) { throw Refused.symlink(rel) }
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: cur, isDirectory: &isDir) { guard isDir.boolValue else { throw Refused.badPath(rel) } }
+            else if createDirs { guard mkdir(cur, 0o755) == 0 || errno == EEXIST else { throw Refused.badPath(rel) }; if isSymlink(cur) { throw Refused.symlink(rel) } }
+            else { throw Refused.badPath(rel) }
+        }
+        let final = cur + "/" + parts.last!
+        if isSymlink(final) { throw Refused.symlink(rel) }
+        guard (URL(fileURLWithPath: final).deletingLastPathComponent().resolvingSymlinksInPath().path + "/").hasPrefix(base + "/") else { throw Refused.outside(rel) }
+        return final
+    }
+
+    public static func write(_ text: String, to rel: String, in root: URL) throws {
+        let data = Data(text.utf8); guard data.count < 2_000_000 else { throw Refused.tooLarge }
+        let path = try resolve(rel, in: root, createDirs: true)
+        let fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0o644)
+        guard fd >= 0 else { throw Refused.symlink(rel) }
+        defer { close(fd) }
+        _ = data.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, data.count) }
+    }
+
+    public static func read(_ rel: String, in root: URL, limit: Int = 60_000) throws -> String {
+        let path = try resolve(rel, in: root, createDirs: false)
+        let fd = open(path, O_RDONLY | O_NOFOLLOW); guard fd >= 0 else { throw Refused.badPath(rel) }
+        let h = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        return String(decoding: (try? h.read(upToCount: limit)) ?? Data(), as: UTF8.self)
+    }
+}
+
+/// API-backed coding: a bounded, workspace-scoped tool loop instead of one FILE-block reply.
+/// Tools: list_files, read_file, write_file, run_checks (sandboxed verifier), finish.
+struct APICodingLoop {
+    let provider: ReasoningProvider
+    let workspace: URL
+    let writes: Bool
+    let tasks: TaskStore
+    let taskID: String
+    let handle: CodingProcess
+    let scratch: URL?
+    var maxTurns = 14
+
+    struct Cancelled: Error {}
+
+    static let protocolText = """
+    You operate through tools. Reply with EXACTLY ONE JSON object per turn and nothing else:
+    {"tool":"list_files"}
+    {"tool":"read_file","path":"relative/path"}
+    {"tool":"write_file","path":"relative/path","content":"full file content"}
+    {"tool":"run_checks"}   (Thozha runs syntax checks and unittest in an isolated sandbox and returns the output)
+    {"tool":"finish","summary":"what changed and how it was verified"}
+    Paths are relative to the project root. Read before editing existing files. Run checks before finishing when you wrote code.
+    """
+
+    func run(prompt: String) async throws -> String {
+        var transcript: [String] = []
+        let before = CodingVerifier.snapshot(workspace)
+        for turn in 1...maxTurns {
+            if handle.isCancelled { throw Cancelled() }
+            let user = "Files: \(CodingVerifier.files(in: workspace).prefix(80).joined(separator: ", "))\n\n" +
+                transcript.suffix(10).joined(separator: "\n\n") + "\n\nTurn \(turn)/\(maxTurns). Next tool call:"
+            let rep = try await provider.complete(system: prompt + "\n\n" + Self.protocolText, user: ProviderBoundary.scrub(user), effort: "high")
+            if handle.isCancelled { throw Cancelled() }
+            guard let call = Self.parse(rep.text) else {
+                transcript.append("ASSISTANT (invalid): \(rep.text.prefix(200))\nTOOL: reply with one JSON tool call only."); continue }
+            let tool = call["tool"] as? String ?? ""
+            let path = call["path"] as? String ?? ""
+            var result: String
+            switch tool {
+            case "list_files": result = CodingVerifier.files(in: workspace).prefix(300).joined(separator: "\n")
+            case "read_file": result = (try? SafeWorkspaceIO.read(path, in: workspace)) ?? "error: cannot read \(path)"
+            case "write_file":
+                if !writes { result = "error: this task is read-only" }
+                else {
+                    do { try SafeWorkspaceIO.write(call["content"] as? String ?? "", to: path, in: workspace); result = "wrote \(path)"; tasks.event(taskID, "files", "write \(path)") }
+                    catch { result = "error: \(error)"; tasks.event(taskID, "refused", "\(error)") }
+                }
+            case "run_checks":
+                tasks.event(taskID, "command", "sandboxed checks")
+                let v = await CodingVerifier.verify(workspace, before: before, operation: writes ? .feature : .inspect, handle: handle, scratch: scratch)
+                if v.cancelled { throw Cancelled() }
+                result = (v.passed ? "PASSED: " : "FAILED: ") + v.evidence.joined(separator: "; ") + (v.failure.map { "\n\($0)" } ?? "")
+            case "finish": return Redactor.redact(call["summary"] as? String ?? "")
+            default: result = "error: unknown tool"
+            }
+            transcript.append("CALL: \(tool) \(path)\nRESULT: \(result.prefix(6000))")
+        }
+        return "Stopped after \(maxTurns) tool turns."
+    }
+
+    static func parse(_ s: String) -> [String: Any]? {
+        guard let a = s.firstIndex(of: "{"), let b = s.lastIndex(of: "}"), a < b else { return nil }
+        return try? JSONSerialization.jsonObject(with: Data(s[a...b].utf8)) as? [String: Any]
+    }
+}
+
+/// Classifies operational failures into categories the assistant can explain or recover from.
+public enum Diagnostics {
+    public enum Category: String, Sendable { case authentication, rateLimit = "rate_limit", unavailable, sandbox, malformed, permission, network, unknown }
+    public static func classify(_ s: String) -> Category {
+        let l = s.lowercased()
+        if l.contains("401") || l.contains("unauthor") || l.contains("not logged in") || l.contains("login") || l.contains("api key") { return .authentication }
+        if l.contains("429") || l.contains("rate limit") || l.contains("quota") || l.contains("usage limit") { return .rateLimit }
+        if l.contains("sandbox") || l.contains("operation not permitted") { return .sandbox }
+        if l.contains("permission denied") { return .permission }
+        if l.contains("timed out") || l.contains("network") || l.contains("connection") || l.contains("503") || l.contains("502") { return .network }
+        if l.contains("json") || l.contains("parse") || l.contains("malformed") { return .malformed }
+        if l.contains("not found") || l.contains("not installed") || l.contains("no such file") { return .unavailable }
+        return .unknown
     }
 }
