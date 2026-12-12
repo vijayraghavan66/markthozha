@@ -225,3 +225,11 @@ Not a like-for-like Personal comparison: Personal's 14-objective benchmark was n
 - Gemini Live `screen_status` / `look_at_screen` / `remember` in the signed app (needs the Keychain-held Gemini key in the installed app).
 - Visible Pointer, Island glow, concurrent agents with spoken results in this build.
 - First-action latency is still dominated by one Codex CLI call (~6–10 s). No persistent CLI session was found that is supported for `codex exec`.
+
+## R2 — local dialog continuation (2026-12-12)
+- `Observation.dialog` (AX sheet / AXDialog with `AXDefaultButton`). The engine answers a confirmation raised by its own `menu`/`press` step with the default button locally, without a planner call. Never for panels with text input, never for pre-existing dialogs, never without a default button. Replace/overwrite/delete/discard/send/pay wording routes to approval. 3 unit tests (`DialogContinuationTests`); 131 total pass.
+- Planner prompt: batch through confirmations instead of stopping.
+- Live parity, 3 runs (12 objectives), all verified, independent read-back OK:
+  - Calculator / follow-up / TextEdit type: 1 planner call each, 10.5–12.7 s, first action 7.2–9.3 s.
+  - Save-as-.txt: planner calls 1 / 3 / 2 (was 3–6); totals ~20.8 s where captured (was 31–51 s).
+- Not established: whether the auto-continuation fired in these runs (traces show no dialog press; TextEdit's conversion sheet may not have appeared), Tier-2 fast planner, first-action latency (still ~6–8 s Codex planner time), any signed-app checks.

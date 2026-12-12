@@ -140,12 +140,44 @@ public struct AXEnvironment: DesktopEnvironment {
             if let bar: AXUIElement = Self.attr(root, kAXMenuBarAttribute) { Self.menus(bar, path: [], into: &menus, checked: &checked, depth: 0) }
             AXMenuCache.set(ra.processIdentifier, menus, checked)
         }
+        let dialog = win.flatMap { Self.modalDialog(in: $0, refs: &refs, elements: &elements, observationID: observationID) }
         let front = NSWorkspace.shared.frontmostApplication
         let own = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier && name != nil
         AXRefCache.shared.set(refs, menuRoot: root, appPID: ra.processIdentifier)
         AXRefCacheFrames.set(elements)
         return Observation(app: ra.localizedName ?? "", window: win.flatMap { Self.attr($0, kAXTitleAttribute) } ?? "",
-                           elements: elements, menus: menus, checkedMenus: checked, ownedByAssistant: own)
+                           elements: elements, menus: menus, checkedMenus: checked, ownedByAssistant: own, dialog: dialog)
+    }
+
+    /// Finds an attached sheet or a dialog window and its default button (AXDefaultButton).
+    /// The button is guaranteed to be bindable through `refs` (appended if the tree walk missed it).
+    static func modalDialog(in win: AXUIElement, refs: inout [String: AXUIElement], elements: inout [UIElement],
+                            observationID: String) -> ModalDialog? {
+        var candidate: AXUIElement? = nil
+        let kids: [AXUIElement] = attr(win, kAXChildrenAttribute) ?? []
+        if let sheet = kids.first(where: { (attr($0, kAXRoleAttribute) as String?) == "AXSheet" }) { candidate = sheet }
+        else if let sub: String = attr(win, kAXSubroleAttribute), sub == "AXDialog" || sub == "AXSystemDialog" { candidate = win }
+        guard let d = candidate else { return nil }
+        var buttons: [String] = [], texts: [String] = [], hasInput = false
+        func scan(_ e: AXUIElement, _ depth: Int) {
+            guard depth < 8 else { return }
+            let role: String = attr(e, kAXRoleAttribute) ?? ""
+            if role == "AXButton", let t: String = attr(e, kAXTitleAttribute), !t.isEmpty { buttons.append(t) }
+            if role == "AXStaticText", let v: String = attr(e, kAXValueAttribute), !v.isEmpty { texts.append(v) }
+            if role == "AXTextField" || role == "AXTextArea" || role == "AXOutline" || role == "AXBrowser" { hasInput = true }
+            for k in (attr(e, kAXChildrenAttribute) as [AXUIElement]? ?? []) { scan(k, depth + 1) }
+        }
+        scan(d, 0)
+        var def: String? = nil
+        if let b: AXUIElement = attr(d, kAXDefaultButtonAttribute), let t: String = attr(b, kAXTitleAttribute), !t.isEmpty {
+            def = t
+            if !elements.contains(where: { $0.role == "button" && $0.label == t }) {
+                let id = "\(observationID)-dlg"
+                elements.append(UIElement(id: id, role: "button", label: t)); refs[id] = b
+            }
+        }
+        let title = ((attr(d, kAXTitleAttribute) as String?).map { [$0] } ?? []) + texts
+        return ModalDialog(title: String(title.joined(separator: " ").prefix(300)), buttons: buttons, defaultButton: def, hasTextInput: hasInput)
     }
 
     static func walk(_ e: AXUIElement, depth: Int, into out: inout [UIElement], refs: inout [String: AXUIElement], observationID: String) {
