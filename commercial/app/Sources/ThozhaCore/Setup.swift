@@ -57,6 +57,8 @@ public struct SetupState: Codable, Equatable, Sendable {
     /// User-controlled: start Gemini Live listening at launch. Optional so
     /// existing setup.json files (without this key) still decode.
     public var autoListen: Bool?
+    /// Tier-2 fast planner. Optional for backward-compatible decoding; nil = off.
+    public var fastPlanner: FastPlannerConfig?
     public init() {}
 }
 

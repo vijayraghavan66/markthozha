@@ -157,6 +157,19 @@ final class AppModel: ObservableObject {
         return MeteredProvider(inner: inner, ledger: ledger)
     }
     var providerName: String { (provider as? MeteredProvider)?.inner.name ?? "None" }
+
+    /// Shared across tasks so the daily cap is global.
+    lazy var fastPlannerBudget = FastPlannerBudget(url: paths.file("fast-planner-budget.json"))
+    var fastPlannerConfig: FastPlannerConfig { setup.state.fastPlanner ?? FastPlannerConfig() }
+
+    /// Tier 2 (fast Gemini, opt-in and capped) over Tier 3 (primary engine). Same engine,
+    /// safety policy and verification either way.
+    func makePlanner() -> TieredPlanner {
+        let cfg = fastPlannerConfig
+        let fast: ObjectivePlanner? = (cfg.mode == .gemini && hasGeminiKey)
+            ? ModelPlanner(provider: MeteredProvider(inner: GeminiProvider(secrets: secrets, model: cfg.model), ledger: ledger)) : nil
+        return TieredPlanner(fast: fast, primary: ModelPlanner(provider: provider), config: cfg, budget: fastPlannerBudget)
+    }
     var assistantName: String { let n = setup.state.assistantName; return n.isEmpty ? "Thozha" : n }
 
     // Voice
@@ -821,7 +834,7 @@ final class AppModel: ObservableObject {
     }
 
     func makeEngine(taskID: String) -> ObjectiveEngine {
-        let engine = ObjectiveEngine(env: AXEnvironment(), planner: ModelPlanner(provider: provider))
+        let engine = ObjectiveEngine(env: AXEnvironment(), planner: makePlanner())
         engine.isCancelled = { [tasks] in tasks.get(taskID)?.state == .cancelled }
         engine.onStep = { [tasks] e in
             tasks.event(taskID, e.outcome.rawValue, "\(e.step.action) \(e.step.target)")
@@ -1105,6 +1118,7 @@ final class AppModel: ObservableObject {
         let t = tasks.create(objective: objective, role: "computer", conversation: conversation)
         tasks.setState(t.id, .running)
         let engine = makeEngine(taskID: t.id)
+        let tiered = engine.planner as? TieredPlanner
         let ctx = (conversations.get(conversation)?.messages.suffix(6) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n")
             + "\n" + executionHistory.contextBlock(conversation)
         let history = executionHistory
@@ -1116,7 +1130,8 @@ final class AppModel: ObservableObject {
             history.record(conversation, objective: objective, app: target, result: r)
             let inter = r.interActionMs.sorted()
             let timing = "first action \(r.firstActionMs.map { "\($0) ms" } ?? "–") · planner \(r.plannerMs) ms" + (inter.isEmpty ? "" : " · median gap \(inter[inter.count / 2]) ms")
-            tasks.setState(t.id, Self.state(r.status), result: "\(r.summary) · \(r.trace.count) steps · \(r.plannerCalls) planner calls · \(ms) ms · \(timing)")
+            let tiers = tiered.map { t in t.tiersUsed.isEmpty ? "" : " · tiers " + t.tiersUsed.map { $0.rawValue }.joined(separator: ",") } ?? ""
+            tasks.setState(t.id, Self.state(r.status), result: "\(r.summary) · \(r.trace.count) steps · \(r.plannerCalls) planner calls\(tiers) · \(ms) ms · \(timing)")
             var note = "\(r.status.rawValue): \(r.summary)"
             // Verified runs become *proposed* skills; they only replay after the user approves them.
             if r.status == .verified, r.plannerCalls > 0,

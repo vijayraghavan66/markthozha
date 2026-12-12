@@ -224,6 +224,7 @@ struct ReasoningCards: View {
                     }
                 }
             }
+            FastPlannerPanel()
             HStack {
                 if cfg.secondary != nil {
                     Toggle("Use the secondary engine only if the primary fails", isOn: Binding(get: { cfg.allowFallback }, set: { v in m.configure { $0.allowFallback = v } }))
@@ -693,6 +694,27 @@ struct SettingsView: View {
             let u = m.ledger.current()
             Text("\(u.calls) calls · \(u.tokensIn) in / \(u.tokensOut) out tokens · ≈ $\(String(format: "%.3f", m.ledger.estimatedUSD()))")
             Stepper("Monthly limit: $\(Int(limit))", value: $limit, in: 1...200).onChange(of: limit) { _, v in m.ledger.limitUSD = v }
+        }
+    }
+}
+
+/// Tier-2 fast planner controls. Off by default; any billable use needs an explicit cap.
+struct FastPlannerPanel: View {
+    @EnvironmentObject var m: AppModel
+    var body: some View {
+        let c = m.fastPlannerConfig
+        VStack(alignment: .leading, spacing: 8) {
+            Text("FAST PLANNER (ORDINARY DESKTOP TASKS)").font(T.caption).foregroundStyle(T.muted)
+            Picker("Planner for ordinary tasks", selection: Binding(get: { c.mode }, set: { v in m.configure { $0.fastPlanner = { var x = $0.fastPlanner ?? FastPlannerConfig(); x.mode = v; return x }($0) } })) {
+                Text("Off — use \(m.providerName) for everything").tag(FastPlannerConfig.Mode.off)
+                Text("Gemini (billed to your Gemini key)").tag(FastPlannerConfig.Mode.gemini)
+            }
+            if c.mode == .gemini {
+                Stepper("Daily request cap: \(c.dailyCallCap)", value: Binding(get: { c.dailyCallCap }, set: { v in m.configure { $0.fastPlanner = { var x = $0.fastPlanner ?? FastPlannerConfig(); x.dailyCallCap = max(0, v); return x }($0) } }), in: 0...500, step: 10)
+                Toggle("Hand off to \(m.providerName) if the fast planner fails or hits the cap", isOn: Binding(get: { c.escalateToPrimary }, set: { v in m.configure { $0.fastPlanner = { var x = $0.fastPlanner ?? FastPlannerConfig(); x.escalateToPrimary = v; return x }($0) } }))
+                Text("Used today: \(m.fastPlannerBudget.usedToday) of \(c.dailyCallCap). Model: \(c.model).\(m.hasGeminiKey ? "" : " No Gemini key — fast planner inactive.")")
+                    .font(T.caption).foregroundStyle(c.dailyCallCap == 0 ? .orange : T.muted)
+            }
         }
     }
 }

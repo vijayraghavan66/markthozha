@@ -206,7 +206,7 @@ public protocol ObjectivePlanner: Sendable {
 
 public final class ObjectiveEngine: @unchecked Sendable {
     let env: DesktopEnvironment
-    let planner: ObjectivePlanner
+    public let planner: ObjectivePlanner
     let policy = AuthorizationPolicy()
     public var maxPlannerCalls = 6
     public var maxSteps = 16
