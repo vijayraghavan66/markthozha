@@ -373,6 +373,26 @@ struct DiagnosticsView: View {
                 Text("Recovered at launch: \(m.recovered.requeued.count) requeued, \(m.recovered.interrupted.count) interrupted")
                 Text("Gemini key: \(m.hasGeminiKey ? "configured" : "missing") · voice: \(m.voiceStatus)")
             }.font(.system(size: 12, design: .monospaced)).foregroundStyle(T.muted)
+            SectionHeader(text: "Voice pipeline (live counters, no audio stored)")
+            TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                let s = m.voice.snapshot()
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text("Mic").frame(width: 40, alignment: .leading)
+                        GeometryReader { g in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.white.opacity(0.08))
+                                Capsule().fill(m.voice.micLevel >= m.voice.gateLevel ? T.amber : T.muted)
+                                    .frame(width: g.size.width * CGFloat(min(1, sqrt(Double(m.voice.micLevel)) * 3)))
+                                Rectangle().fill(Color.white.opacity(0.6)).frame(width: 1)
+                                    .offset(x: g.size.width * CGFloat(min(1, sqrt(Double(m.voice.gateLevel)) * 3)))
+                            }
+                        }.frame(height: 6)
+                    }
+                    Text("input \(s.inChannels) ch @ \(Int(s.inRate)) Hz · buffers \(s.buffers) · speech chunks sent \(s.sentChunks) · gated \(s.gatedChunks) · \(s.sentBytes / 1024) KB → Gemini · converted RMS \(String(format: "%.4f", s.lastSentRMS))")
+                    Text("Live: \(m.voiceStatus) · heard so far: \(m.lastHeard.isEmpty ? "—" : m.lastHeard)")
+                }
+            }.font(.system(size: 12, design: .monospaced)).foregroundStyle(T.muted)
             SectionHeader(text: "Provider health (this session)")
             let health = m.revision >= 0 ? ProviderHealth.shared.all : [:]
             if health.isEmpty { Text("No provider calls yet.").font(T.caption).foregroundStyle(T.muted) }

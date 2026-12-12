@@ -26,7 +26,8 @@ final class VoiceEngine: @unchecked Sendable {
     var inputDevice: AudioDeviceID?
     var outputDevice: AudioDeviceID?
 
-    var gateLevel: Float { Float(0.0015 + (1 - sensitivity) * 0.018) }
+    // Measured on the built-in mic with voice processing: room p10≈0.002, speech≈0.02–0.06.
+    var gateLevel: Float { Float(0.001 + (1 - sensitivity) * 0.010) }
 
     private func setDevice(_ unit: AudioUnit?, _ id: AudioDeviceID?) {
         guard let unit, var dev = id else { return }
@@ -49,7 +50,8 @@ final class VoiceEngine: @unchecked Sendable {
         setDevice(input.audioUnit, inputDevice)
         try? input.setVoiceProcessingEnabled(true)          // AEC + noise suppression
         let inFmt = input.outputFormat(forBus: 0)
-        converter = AVAudioConverter(from: inFmt, to: sendFormat)
+        converter = nil
+        l.lock(); stats = Stats(); l.unlock()
         input.installTap(onBus: 0, bufferSize: 1600, format: inFmt) { [weak self] buf, _ in self?.capture(buf) }
         engine.prepare()
         try engine.start()
@@ -77,23 +79,50 @@ final class VoiceEngine: @unchecked Sendable {
         l.lock(); pending = 0; l.unlock()
     }
 
+    /// Pipeline counters (no audio retained): proves samples reach the provider.
+    struct Stats: Sendable { var buffers = 0, sentChunks = 0, gatedChunks = 0, sentBytes = 0; var inChannels = 0, inRate = 0.0; var lastSentRMS: Float = 0 }
+    private(set) var stats = Stats()
+
     private func capture(_ buf: AVAudioPCMBuffer) {
-        if let ch = buf.floatChannelData?[0] {
-            var s: Float = 0; for i in 0..<Int(buf.frameLength) { s += ch[i] * ch[i] }
-            micLevel = sqrt(s / Float(max(1, buf.frameLength)))
-        }
-        guard let send = onMic, let conv = converter else { return }
-        let cap = AVAudioFrameCount(Double(buf.frameLength) * 16_000 / buf.format.sampleRate) + 16
+        guard let chans = buf.floatChannelData else { return }
+        let frames = Int(buf.frameLength), nch = Int(buf.format.channelCount)
+        // Voice-processing I/O delivers N identical processed channels (9 on the
+        // MacBook). AVAudioConverter's default N→1 channel map is [-1], i.e. pure
+        // silence — so downmix explicitly to mono from channel 0.
+        guard let mono = AVAudioPCMBuffer(pcmFormat: monoFormat(buf.format.sampleRate), frameCapacity: AVAudioFrameCount(frames)) else { return }
+        mono.frameLength = AVAudioFrameCount(frames)
+        let dst = mono.floatChannelData![0], src = chans[0]
+        var s: Float = 0
+        for i in 0..<frames { let v = src[i]; dst[i] = v; s += v * v }
+        micLevel = sqrt(s / Float(max(1, frames)))
+        l.lock(); stats.buffers += 1; stats.inChannels = nch; stats.inRate = buf.format.sampleRate; l.unlock()
+        guard let send = onMic, let conv = converter(for: mono.format) else { return }
+        let cap = AVAudioFrameCount(Double(frames) * 16_000 / buf.format.sampleRate) + 16
         guard let out = AVAudioPCMBuffer(pcmFormat: sendFormat, frameCapacity: cap) else { return }
         var fed = false
         conv.convert(to: out, error: nil) { _, status in
             if fed { status.pointee = .noDataNow; return nil }
-            fed = true; status.pointee = .haveData; return buf
+            fed = true; status.pointee = .haveData; return mono
         }
         guard out.frameLength > 0, let p = out.int16ChannelData?[0] else { return }
         let n = Int(out.frameLength)
-        if micLevel < gateLevel { send(Data(count: n * 2)); return }   // gated → silence of equal length
+        var r: Float = 0; for i in 0..<n { let v = Float(p[i]) / 32768; r += v * v }
+        l.lock(); stats.lastSentRMS = sqrt(r / Float(n)); l.unlock()
+        if micLevel < gateLevel {   // gated → silence of equal length
+            l.lock(); stats.gatedChunks += 1; l.unlock(); send(Data(count: n * 2)); return
+        }
+        l.lock(); stats.sentChunks += 1; stats.sentBytes += n * 2; l.unlock()
         send(Data(bytes: p, count: n * 2))
+    }
+
+    func snapshot() -> Stats { l.lock(); defer { l.unlock() }; return stats }
+
+    private func monoFormat(_ rate: Double) -> AVAudioFormat {
+        AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false)!
+    }
+    private func converter(for fmt: AVAudioFormat) -> AVAudioConverter? {
+        if let c = converter, c.inputFormat.sampleRate == fmt.sampleRate, c.inputFormat.channelCount == 1 { return c }
+        converter = AVAudioConverter(from: fmt, to: sendFormat); return converter
     }
 
     /// Queue model audio (24 kHz PCM16 little-endian).

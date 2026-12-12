@@ -136,6 +136,8 @@ final class AppModel: ObservableObject {
     @Published var micLevel: Float = 0
     @Published var playLevel: Float = 0
     let voice = VoiceEngine()
+    /// Last input transcription from Gemini Live (shown in Diagnostics).
+    @Published var lastHeard = ""
     var live: LiveSession?
     private var meterTimer: Timer?
     private var userUtterance = "", modelUtterance = ""
@@ -610,7 +612,8 @@ final class AppModel: ObservableObject {
         voice.onMic = { [weak s, weak self] d in
             // Half-duplex guard on top of AEC: while Thozha speaks, only loud speech (barge-in) is sent.
             guard let self, let s else { return }
-            if self.voice.isSpeaking && self.voice.micLevel < 0.06 { return }
+            // Send silence (not nothing) so the provider's turn timing stays continuous.
+            if self.voice.isSpeaking && self.voice.micLevel < 0.02 { s.sendAudio(Data(count: d.count)); return }
             s.sendAudio(d)
         }
         live = s; voiceStatus = "Connecting…"; voiceOn = true
@@ -629,7 +632,7 @@ final class AppModel: ObservableObject {
         switch e {
         case .ready: voiceStatus = "Listening"; reconnects = 0
         case .audio(let d): voice.play(d); voiceStatus = "Speaking"
-        case .userText(let t): userUtterance += t
+        case .userText(let t): userUtterance += t; lastHeard = String(userUtterance.suffix(80))
         case .modelText(let t): modelUtterance += t
         case .interrupted: voice.interrupt(); voiceStatus = "Listening"; flushTurn(conv)
         case .turnComplete: voiceStatus = "Listening"; flushTurn(conv)

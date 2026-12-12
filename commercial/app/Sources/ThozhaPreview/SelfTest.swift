@@ -1,0 +1,285 @@
+import AVFoundation
+import AppKit
+import ThozhaCore
+
+/// Installed-app acceptance (`ThozhaPreview --selftest voice`). Runs inside the
+/// real Preview bundle so it uses Preview's own Keychain credential — the key is
+/// never read by another process, printed or written to the report.
+///
+/// Speech input is synthetic (macOS system voices rendered to 16 kHz PCM, the
+/// exact format the microphone path sends). This proves the pipeline, not
+/// accuracy with the owner's real voice. Delegated actions are recorded, never executed.
+@MainActor
+enum SelfTest {
+    static func stream(model: AppModel) async {
+        var rows: [[String: Any]] = []
+        let sp = GeminiProvider(secrets: model.secrets)
+        for effort in ["minimal", "low", "minimal", "low"] {
+            let s0 = Date(); let fb = FirstBox(); let n = ChunkBox()
+            var rep: ModelReply?; var err = ""
+            do { rep = try await sp.stream(system: "Reply in three sentences.", user: "Describe a lighthouse at night.", effort: effort) { _ in fb.mark(s0); n.inc() } }
+            catch { err = Redactor.redact("\(error)") }
+            rows.append(["error": String(err.prefix(300)), "health": Redactor.redact(String(describing: ProviderHealth.shared.snapshot("Gemini")).prefix(400).description), "effort": effort, "first_token_ms": fb.ms, "total_ms": Int(Date().timeIntervalSince(s0) * 1000),
+                         "chunks": n.n, "ok": rep != nil])
+        }
+        let url = model.paths.root.appendingPathComponent("selftest-stream.json")
+        if let d = try? JSONSerialization.data(withJSONObject: ["model": GeminiProvider.defaultModel, "runs": rows], options: [.prettyPrinted, .sortedKeys]) { try? d.write(to: url) }
+        NSApp.terminate(nil)
+    }
+
+    /// Real microphone → real VoiceEngine → real Gemini Live. A phrase is spoken
+    /// aloud through the speakers with `say`; the built-in mic must pick it up and
+    /// Gemini must transcribe it. No audio is retained; only counters and transcripts.
+    static func mic(model: AppModel) async {
+        var r: [String: Any] = ["kind": "real-microphone end-to-end", "source": "macOS `say` through speakers into built-in mic"]
+        guard let key = model.secrets.get("gemini"), !key.isEmpty else { r["error"] = "no key"; write(r, model, "selftest-mic.json"); NSApp.terminate(nil); return }
+        model.applyAudioPrefs()
+        let probe = LiveProbe(key: key, model: model.config.liveModel, voice: model.config.voice, system: "Reply in one short sentence.")
+        let ms = await probe.connect(); r["live_setup_ms"] = ms ?? -1
+        let v = VoiceEngine(); v.sensitivity = model.config.micSensitivity
+        v.inputDevice = AudioDevices.id(forUID: model.config.inputDeviceUID, input: true)
+        v.onMic = { [s = probe.s] d in s.sendAudio(d) }
+        do { try v.start() } catch { r["error"] = "mic start: \(error.localizedDescription)" }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let phrases = CommandLine.arguments.contains("quiet") ? ["What is the capital of France?"] :
+            ["What is the capital of France?", "Please tell me what two plus three equals."]
+        var turns: [[String: Any]] = []
+        for p in phrases {
+            let say = Process(); say.executableURL = URL(fileURLWithPath: "/usr/bin/say"); say.arguments = ["-v", "Samantha", p]
+            let row = await probe.listen(during: { try? say.run(); while say.isRunning { try? await Task.sleep(nanoseconds: 50_000_000) } }, wait: 12)
+            var x = row; x["spoken"] = p; turns.append(x)
+        }
+        let st = v.snapshot(); v.stop(); probe.close()
+        r["turns"] = turns
+        r["pipeline"] = ["buffers": st.buffers, "input_channels": st.inChannels, "input_rate": st.inRate,
+                         "chunks_sent_with_speech": st.sentChunks, "chunks_gated_silence": st.gatedChunks, "bytes_sent": st.sentBytes]
+        write(r, model, "selftest-mic.json"); NSApp.terminate(nil)
+    }
+
+    static func run(model: AppModel) async {
+        if CommandLine.arguments.contains("stream") { await stream(model: model); return }
+        if CommandLine.arguments.contains("mic") { await mic(model: model); return }
+        var r: [String: Any] = ["kind": "installed-app voice+agent selftest",
+                                "speech_source": "synthetic macOS voices (not a human)",
+                                "started": ISO8601DateFormatter().string(from: Date())]
+        guard let key = model.secrets.get("gemini"), !key.isEmpty else {
+            r["error"] = "no Gemini key in Preview Keychain"; write(r, model); NSApp.terminate(nil); return
+        }
+        r["reasoning_engine"] = model.providerName
+        r["live_model"] = model.config.liveModel
+
+        // Background agents via the user's selected engine, started first so voice overlaps them.
+        let agentStart = Date()
+        let ws = FileManager.default.temporaryDirectory.appendingPathComponent("thz-selftest-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: ws, withIntermediateDirectories: true)
+        let sup = Supervisor(tasks: model.tasks, provider: model.provider, memory: model.memory)
+        let conv = model.conversations.create(title: "Selftest (disposable)").id
+        let agentTask = Task.detached { () -> String in
+            await sup.run(objective: "Write a tiny Python file wordcount.py with a function count_words(text) and a short test file test_wordcount.py using unittest. Keep it minimal.",
+                          conversation: conv, workspace: ws)
+        }
+
+        var turns: [[String: Any]] = []
+        let probe = LiveProbe(key: key, model: model.config.liveModel, voice: model.config.voice,
+                              system: Identity.block(name: model.assistantName) + "\nSpeak briefly. " + VoicePersona.instruction(model.config) +
+                                " For operating apps, call delegate. To change your voice, call set_voice.")
+        let setup = await probe.connect()
+        r["live_setup_ms"] = setup ?? -1
+        if setup != nil {
+            let cases: [(String, String, String, Float)] = [
+                ("english", "Samantha", "What is your name, and who developed you?", 1),
+                ("tamil", "Vani", "உங்கள் பெயர் என்ன?", 1),
+                ("tanglish_delegate", "Rishi", "Thozha, TextEdit la oru pudhu document open pannu", 1),
+                ("voice_change", "Samantha", "Please switch to a feminine voice.", 1),
+                ("quiet_speech", "Samantha", "What day comes after Monday?", 0.08),
+            ]
+            for (label, v, text, gain) in cases {
+                var row = await probe.turn(pcm: speech(text, voice: v, gain: gain))
+                row["case"] = label; row["spoken_text"] = text; row["gain"] = gain
+                let running: [TaskRecord] = model.tasks.all.filter { (x: TaskRecord) in x.conversationID == conv && x.state.rawValue == "running" }
+                row["agents_running"] = !running.isEmpty
+                turns.append(row)
+            }
+            // Noise only: should not produce a model reply.
+            var noise = await probe.turn(pcm: noisePCM(seconds: 3, amp: 0.02), wait: 6)
+            noise["case"] = "noise_only"; turns.append(noise)
+            // Barge-in: start a long answer, then speak over it.
+            r["interruption"] = await probe.interruption(long: speech("Tell me a long story about the ocean, at least six sentences.", voice: "Samantha"),
+                                                         barge: speech("Stop. What is two plus two?", voice: "Samantha"))
+            // Session recovery: drop the socket, resume with the handle, check context survives.
+            r["recovery"] = await probe.recover(question: speech("What was the first thing I asked you?", voice: "Samantha"))
+            probe.close()
+        }
+        r["voice_turns"] = turns
+
+        // Real playback path through the app's VoiceEngine.
+        r["playback"] = await playbackCheck(model: model, pcm24k: probe.lastReplyAudio)
+
+        // Streaming (Gemini text) — time to first token, real request.
+        let s0 = Date(); let fb = FirstBox()
+        let sp = GeminiProvider(secrets: model.secrets)
+        if let rep = try? await sp.stream(system: "Reply in two sentences.", user: "Describe a lighthouse.", effort: "low", onDelta: { _ in
+            fb.mark(s0) }) {
+            r["streaming"] = ["first_token_ms": fb.ms, "total_ms": Int(Date().timeIntervalSince(s0) * 1000), "chars": rep.text.count]
+        } else { r["streaming"] = "failed" }
+
+        let parent = await agentTask.value
+        let t = model.tasks.get(parent)
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: ws.path)) ?? []
+        var testRun = "not run"
+        if files.contains("test_wordcount.py") {
+            let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            p.arguments = ["-m", "unittest", "-q"]; p.currentDirectoryURL = ws
+            p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+            try? p.run(); p.waitUntilExit(); testRun = "exit \(p.terminationStatus)"
+        }
+        let children: [TaskRecord] = model.tasks.children(of: parent)
+        let kids: [[String: String]] = children.map { (c: TaskRecord) in ["role": c.role, "state": c.state.rawValue] }
+        let owned: Bool = children.allSatisfy { (c: TaskRecord) in c.conversationID == conv }
+        var ag: [String: Any] = [:]
+        ag["state"] = t?.state.rawValue ?? "?"; ag["ms"] = Int(Date().timeIntervalSince(agentStart) * 1000)
+        ag["children"] = kids; ag["conversation_owned"] = owned; ag["artifacts"] = files.sorted(); ag["independent_unittest"] = testRun
+        r["agents"] = ag
+        try? FileManager.default.removeItem(at: ws)
+        write(r, model)
+        NSApp.terminate(nil)
+    }
+
+    static func write(_ r: [String: Any], _ m: AppModel, _ name: String = "selftest-voice.json") {
+        let url = m.paths.root.appendingPathComponent(name)
+        if let d = try? JSONSerialization.data(withJSONObject: r, options: [.prettyPrinted, .sortedKeys]) { try? d.write(to: url) }
+    }
+
+    /// Renders text with a macOS system voice to 16 kHz mono PCM16.
+    static func speech(_ text: String, voice: String, gain: Float = 1) -> Data {
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("thz-say-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: out) }
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+        p.arguments = ["-v", voice, "-o", out.path, "--file-format=WAVE", "--data-format=LEI16@16000", text]
+        try? p.run(); p.waitUntilExit()
+        guard let f = try? AVAudioFile(forReading: out), let buf = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.length)),
+              (try? f.read(into: buf)) != nil, let ch = buf.floatChannelData?[0] else { return Data() }
+        var d = Data(capacity: Int(buf.frameLength) * 2)
+        for i in 0..<Int(buf.frameLength) {
+            var v = Int16(max(-1, min(1, ch[i] * gain)) * 32767).littleEndian
+            withUnsafeBytes(of: &v) { d.append(contentsOf: $0) }
+        }
+        return d
+    }
+
+    static func noisePCM(seconds: Double, amp: Float) -> Data {
+        var d = Data(); for _ in 0..<Int(seconds * 16000) {
+            var v = Int16(Float.random(in: -amp...amp) * 32767).littleEndian; withUnsafeBytes(of: &v) { d.append(contentsOf: $0) } }
+        return d
+    }
+
+    static func playbackCheck(model: AppModel, pcm24k: Data) async -> [String: Any] {
+        guard !pcm24k.isEmpty else { return ["played": false, "reason": "no reply audio captured"] }
+        let v = model.voice
+        do { try v.startPlayback() } catch { return ["played": false, "reason": "\(error.localizedDescription)"] }
+        var peak: Float = 0
+        let clip = pcm24k.prefix(24000 * 2 * 3)
+        v.play(Data(clip))
+        for _ in 0..<40 { try? await Task.sleep(nanoseconds: 50_000_000); peak = max(peak, v.playLevel) }
+        let speaking = v.isSpeaking
+        v.interrupt(); let afterInterrupt = v.isSpeaking
+        v.stop()
+        return ["played": peak > 0, "peak_rms": peak, "was_speaking": speaking, "silent_after_interrupt": !afterInterrupt,
+                "seconds": Double(clip.count) / 48000]
+    }
+}
+
+/// Thin driver over LiveSession recording events for acceptance.
+@MainActor
+final class LiveProbe {
+    let s: LiveSession
+    var ready = false, done = false, interrupted = false, closed: String?
+    var userText = "", modelText = "", audio = Data(), tool: String?, firstAudio: Date?
+    var lastReplyAudio = Data()
+    init(key: String, model: String, voice: String, system: String) {
+        var c = LiveSession.Config(); c.model = model; c.voice = voice; c.system = system
+        c.tools = [LiveSession.delegateTool, LiveSession.setVoiceTool]
+        s = LiveSession(key: key, config: c)
+        s.onEvent = { [weak self] e in Task { @MainActor in self?.on(e) } }
+    }
+    private func on(_ e: LiveSession.Event) {
+        switch e {
+        case .ready: ready = true
+        case .audio(let d): audio.append(d); if firstAudio == nil { firstAudio = Date() }
+        case .userText(let t): userText += t
+        case .modelText(let t): modelText += t
+        case .interrupted: interrupted = true
+        case .turnComplete: done = true
+        case .toolCall(let id, let name, let args):
+            tool = "\(name) \(args)"
+            s.respondTool(id: id, name: name, result: ["status": name == "set_voice" ? "saved" : "started", "note": "selftest: recorded, not executed"])
+        case .closed(let w): closed = w; ready = false
+        }
+    }
+    func connect() async -> Int? {
+        let t = Date(); ready = false; closed = nil; s.connect()
+        for _ in 0..<100 where !ready && closed == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+        return ready ? Int(Date().timeIntervalSince(t) * 1000) : nil
+    }
+    private func reset() { done = false; interrupted = false; userText = ""; modelText = ""; audio = Data(); tool = nil; firstAudio = nil }
+    /// Streams PCM in real time (100 ms chunks), then trailing silence for end-of-turn detection.
+    private func stream(_ pcm: Data) async {
+        let chunk = 3200
+        var i = 0
+        while i < pcm.count { s.sendAudio(pcm.subdata(in: i..<min(i + chunk, pcm.count))); i += chunk; try? await Task.sleep(nanoseconds: 100_000_000) }
+        for _ in 0..<12 { s.sendAudio(Data(count: chunk)); try? await Task.sleep(nanoseconds: 100_000_000) }
+    }
+    /// Mic is streaming elsewhere; run `action` and collect what Gemini heard/answered.
+    func listen(during action: () async -> Void, wait: Double) async -> [String: Any] {
+        reset(); let t = Date()
+        await action()
+        let end = Date().addingTimeInterval(wait)
+        while !done && closed == nil && Date() < end { try? await Task.sleep(nanoseconds: 100_000_000) }
+        return ["heard": userText, "answer": modelText, "reply_audio_s": Double(audio.count) / 48_000,
+                "turn_complete": done, "ms": Int(Date().timeIntervalSince(t) * 1000), "closed": closed ?? ""]
+    }
+
+    func turn(pcm: Data, wait: Double = 20) async -> [String: Any] {
+        reset(); let t = Date()
+        await stream(pcm)
+        let endSpeech = Date()
+        for _ in 0..<Int(wait * 10) where !done && tool == nil && closed == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+        if tool != nil { for _ in 0..<60 where !done { try? await Task.sleep(nanoseconds: 100_000_000) } }
+        if !audio.isEmpty { lastReplyAudio = audio }
+        return ["heard": userText.trimmingCharacters(in: .whitespaces), "reply": modelText.trimmingCharacters(in: .whitespaces),
+                "reply_audio_s": Double(audio.count) / 48000, "tool": tool ?? "none",
+                "first_audio_after_speech_end_ms": firstAudio.map { Int($0.timeIntervalSince(endSpeech) * 1000) } ?? -1,
+                "turn_complete": done, "total_ms": Int(Date().timeIntervalSince(t) * 1000), "closed": closed ?? ""]
+    }
+    func interruption(long: Data, barge: Data) async -> [String: Any] {
+        reset(); await stream(long)
+        for _ in 0..<150 where firstAudio == nil && closed == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let before = audio.count
+        let b = Date()
+        // Barge-in streamed without resetting, so the interrupted flag is observed.
+        var i = 0; let chunk = 3200
+        while i < barge.count { s.sendAudio(barge.subdata(in: i..<min(i + chunk, barge.count))); i += chunk; try? await Task.sleep(nanoseconds: 100_000_000) }
+        let interruptedAt = interrupted ? Int(Date().timeIntervalSince(b) * 1000) : -1
+        for _ in 0..<12 { s.sendAudio(Data(count: chunk)); try? await Task.sleep(nanoseconds: 100_000_000) }
+        let gotInterrupt = interrupted
+        done = false; modelText = ""
+        for _ in 0..<200 where !done && closed == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+        return ["long_reply_audio_s_before_barge": Double(before) / 48000, "interrupted_event": gotInterrupt,
+                "interrupted_within_barge_ms": interruptedAt, "reply_after_barge": modelText]
+    }
+    func recover(question: Data) async -> [String: Any] {
+        s.close()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        guard let ms = await connect() else { return ["reconnected": false, "closed": closed ?? ""] }
+        let row = await turn(pcm: question)
+        return ["reconnected": true, "reconnect_ms": ms, "answer": row["reply"] ?? "", "heard": row["heard"] ?? ""]
+    }
+    func close() { s.close() }
+}
+
+final class ChunkBox: @unchecked Sendable { private let l = NSLock(); private(set) var n = 0; func inc() { l.lock(); n += 1; l.unlock() } }
+final class FirstBox: @unchecked Sendable {
+    private let l = NSLock(); private(set) var ms = -1
+    func mark(_ s: Date) { l.lock(); if ms < 0 { ms = Int(Date().timeIntervalSince(s) * 1000) }; l.unlock() }
+}
