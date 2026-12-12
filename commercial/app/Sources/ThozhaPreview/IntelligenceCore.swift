@@ -120,7 +120,8 @@ struct IntelligenceCoreView: NSViewRepresentable {
 
         let m = SCNMaterial(); m.lightingModel = .physicallyBased
         m.diffuse.contents = NSColor(white: 0.015, alpha: 1)
-        m.metalness.contents = 0.92; m.roughness.contents = 0.16
+        m.metalness.contents = 1.0; m.roughness.contents = 0.07
+        m.clearCoat.contents = 1.0; m.clearCoatRoughness.contents = 0.02   // glassy lacquer layer
         m.shaderModifiers = [.geometry: geometryShader, .surface: surfaceShader]
         m.setValue(0.0, forKey: "uMorph"); m.setValue(0.0, forKey: "uLevel"); m.setValue(0.0, forKey: "uForm")
         m.setValue(0.35, forKey: "uGlow"); m.setValue(0.0, forKey: "uWarm")
@@ -131,6 +132,15 @@ struct IntelligenceCoreView: NSViewRepresentable {
         let key = SCNNode(); key.light = SCNLight(); key.light?.type = .directional; key.light?.intensity = 260
         key.light?.color = NSColor(red: 0.96, green: 0.94, blue: 0.90, alpha: 1); key.eulerAngles = SCNVector3(-0.6, 0.5, 0)
         c.scene.rootNode.addChildNode(key)
+        // Studio rig: narrow pearl strip highlights (sharp speculars read as obsidian/liquid
+        // metal) and a cool back rim to separate the silhouette from the black.
+        for (pos, intensity, color) in [(SCNVector3(-3.2, 2.6, 3.0), 900.0, NSColor(white: 1, alpha: 1)),
+                                        (SCNVector3(3.4, -1.2, 2.2), 380.0, NSColor(red: 1, green: 0.78, blue: 0.5, alpha: 1)),
+                                        (SCNVector3(0.4, 1.8, -3.6), 700.0, NSColor(red: 0.72, green: 0.66, blue: 1, alpha: 1))] {
+            let n = SCNNode(); let l = SCNLight(); l.type = .spot; l.intensity = intensity; l.color = color
+            l.spotInnerAngle = 6; l.spotOuterAngle = 22
+            n.light = l; n.position = pos; n.look(at: SCNVector3Zero); c.scene.rootNode.addChildNode(n)
+        }
 
         // Sparse pearl particle field: particle density reflects granted capabilities.
         let p = c.particles

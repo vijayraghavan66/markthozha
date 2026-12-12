@@ -47,6 +47,21 @@ public struct IntentRouter: Sendable {
         return (try Self.decode(r.text), r)
     }
 
+    /// Streaming variant: `onChatText` receives the growing chat reply while the
+    /// router JSON is still arriving (only once the route is known to be chat).
+    public func routeStreaming(history: String, identity: String, runningApps: [String], memory: String,
+                               onChatText: @escaping @Sendable (String) -> Void) async throws -> (RoutedIntent, ModelReply) {
+        guard let sp = provider as? StreamingProvider else {
+            return try await route(history: history, identity: identity, runningApps: runningApps, memory: memory)
+        }
+        let buf = StreamBuffer()
+        let r = try await sp.stream(system: Self.system(identity: identity, runningApps: runningApps, memory: memory),
+                                    user: history, effort: "low") { d in
+            if let t = PartialReply.extract(buf.append(d)) { onChatText(t) }
+        }
+        return (try Self.decode(r.text), r)
+    }
+
     /// Tolerant decode: malformed JSON becomes a plain chat reply (never an action).
     public static func decode(_ text: String) throws -> RoutedIntent {
         if let s = text.firstIndex(of: "{"), let e = text.lastIndex(of: "}"),

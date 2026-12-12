@@ -21,6 +21,10 @@ final class AppModel: ObservableObject {
     @Published var revision = 0          // bump to refresh views after store mutations
     @Published var draft = ""
     @Published var busy = false
+    /// Live partial chat reply while a streaming provider is still sending (nil otherwise).
+    @Published var streamingText: String?
+    @Published var lastFirstTokenMs: Int?
+    @Published var lastReplyMs: Int?
     @Published var lastError: String?
     @Published var onboarded: Bool
     @Published var license: LicenseStatus = .noLicense
@@ -72,6 +76,20 @@ final class AppModel: ObservableObject {
     var hasAnthropicKey: Bool { (secrets.get("anthropic") ?? "").isEmpty == false }
     var hasAnyKey: Bool { reasoningReady || hasGeminiKey }
     var current: Conversation? { _ = revision; return conversations.get(currentID) }
+
+    // Island rim glow (configurable, persisted; defaults: pearl, 0.7, 12 pt, 0.6).
+    @AppStorage("glowIntensity") var glowIntensity: Double = 0.7
+    @AppStorage("glowSpread") var glowSpread: Double = 12
+    @AppStorage("glowSoftness") var glowSoftness: Double = 0.6
+    @AppStorage("glowHue") var glowHue: String = "pearl"
+    var glowColour: Color {
+        switch glowHue { case "amber": T.amber; case "violet": Color(red: 0.72, green: 0.62, blue: 1); default: T.pearl }
+    }
+    /// Opens the full workspace only on explicit request.
+    func openWorkspace() {
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.windows.first { $0.title == "Thozha Preview" }?.makeKeyAndOrderFront(nil)
+    }
 
     // MARK: setup / configuration (single source of truth: setup.json + Keychain)
     let setup: SetupStore
@@ -362,7 +380,16 @@ final class AppModel: ObservableObject {
         let ident = Identity.block(name: assistantName), mem = memory.contextBlock(forAgent: false)
         Task {
             do {
-                let (intent, _) = try await router.route(history: history, identity: ident, runningApps: apps, memory: mem)
+                let firstToken = Date(), t0 = Date()
+                var sawFirst = false
+                let (intent, _) = try await router.routeStreaming(history: history, identity: ident, runningApps: apps, memory: mem) { t in
+                    Task { @MainActor in
+                        if !sawFirst { sawFirst = true; self.lastFirstTokenMs = Int(Date().timeIntervalSince(firstToken) * 1000) }
+                        self.streamingText = t
+                    }
+                }
+                lastReplyMs = Int(Date().timeIntervalSince(t0) * 1000)
+                streamingText = nil
                 dispatch(intent, conversation: conv)
             } catch { lastError = "\(error)"; conversations.append(Message(role: .system, text: "Not sent to a model: \(error)"), to: conv) }
             busy = false; refresh()

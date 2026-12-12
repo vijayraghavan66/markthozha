@@ -351,25 +351,24 @@ struct Onboarding: View {
                 HStack {
                     Spacer(minLength: 0)
                     VStack(alignment: .leading, spacing: 0) {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 18) { content }
-                                .padding(.top, 8).padding(.bottom, 16)
-                                .id(stage)
-                                .transition(reduceMotion ? .opacity : .asymmetric(
-                                    insertion: .opacity.combined(with: .offset(y: 14)).combined(with: .scale(scale: 0.985, anchor: .top)),
-                                    removal: .opacity.combined(with: .offset(y: -10))))
-                        }.scrollIndicators(.never)
+                        // Hug short content; scroll only when a stage exceeds the window.
+                        ViewThatFits(in: .vertical) {
+                            stageBody
+                            ScrollView { stageBody }.scrollIndicators(.never)
+                        }
                         navigation.padding(.top, 10)
                     }
                     .padding(28)
                     .frame(width: stage == .welcome || stage == .done ? min(520, g.size.width * 0.44) : min(600, g.size.width * 0.52))
-                    .frame(maxHeight: g.size.height - 110)
                     .background(.ultraThinMaterial.opacity(0.55), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                     .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(
                         LinearGradient(colors: [T.pearl.opacity(0.16), T.pearl.opacity(0.03)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
+                    .frame(maxHeight: g.size.height - 140)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.trailing, 36)
                     .padding(.top, 74)
+                    .frame(maxHeight: .infinity, alignment: .center)
                 }
             }
         }
@@ -379,6 +378,15 @@ struct Onboarding: View {
     }
 
     func go(_ s: SetupStage) { m.stopPreview(); if m.micTesting { m.toggleMicTest() }; m.configure { $0.stage = s } }
+
+    var stageBody: some View {
+        VStack(alignment: .leading, spacing: 18) { content }
+            .padding(.top, 8).padding(.bottom, 16)
+            .id(stage)
+            .transition(reduceMotion ? .opacity : .asymmetric(
+                insertion: .opacity.combined(with: .offset(y: 14)).combined(with: .scale(scale: 0.985, anchor: .top)),
+                removal: .opacity.combined(with: .offset(y: -10))))
+    }
 
     @ViewBuilder var navigation: some View {
         HStack {
@@ -433,7 +441,16 @@ struct Onboarding: View {
         case .voice:
             Heading(kicker: "VOICE", title: "How should \(m.assistantName) sound?", sub: "Pick a voice, a speaking style and language. Previews use real Gemini Live audio once it's connected in the next step — you can come back here.")
             VoicePicker()
-            AudioPanel().padding(.top, 6)
+            AudioPanel()
+            VStack(alignment: .leading, spacing: 8) {
+                Text("ISLAND GLOW").font(.system(size: 10, weight: .bold)).foregroundStyle(T.muted)
+                Picker("Colour", selection: $m.glowHue) { Text("Pearl").tag("pearl"); Text("Amber").tag("amber"); Text("Violet").tag("violet") }
+                    .pickerStyle(.segmented)
+                Slider(value: $m.glowIntensity, in: 0...1) { Text("Intensity") }
+                Slider(value: $m.glowSpread, in: 2...24) { Text("Spread") }
+                Slider(value: $m.glowSoftness, in: 0...1) { Text("Softness") }
+                Text("Driven only by real microphone and playback level; fades fully in silence.").font(T.caption).foregroundStyle(T.muted)
+            }.padding(.top, 6)
         case .conversation:
             Heading(kicker: "CONVERSATION ENGINE", title: "Connect Gemini Live.", sub: "Gemini Live powers real-time voice conversation and interruptions. It's separate from the reasoning engine you choose next.")
             GlassCard { CredentialField(title: "Gemini API key", account: "gemini", placeholder: "AIza…", helpURL: "https://aistudio.google.com/apikey") }

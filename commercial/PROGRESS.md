@@ -98,3 +98,9 @@ Not verified (need the owner)
 - Real Gemini key in Preview, so voice previews, live voice, voice during background work, and voice-preference persistence in a live session are untested. No personal credential was copied.
 - Anthropic API path with a real key; Claude Code CLI (not installed on this Mac).
 - Microphone/Notifications/Automation prompts (left for the owner to accept).
+
+## C2.3 — streaming, island, bounded visual pass (this checkpoint)
+- Streaming replies (SSE) for OpenAI Responses, Gemini streamGenerateContent and Anthropic Messages; chat text renders while the router JSON is still arriving (route must be `chat` first). CLI providers deliver whole replies (no streaming mode). First-token and total latency recorded on the model. 4 new unit tests (50 total, 0 failures). **Not live-verified**: Preview has no API key in its Keychain.
+- Dynamic Island rewritten: exact notch geometry, independent horizontal extent (thinking dots / one agent glyph), click-through outside the visible shape, hover grace period, pin, typing keeps it open, Mini Thozha with Chat / Chats / Activity → task → agents → events → result → artifacts, back navigation, pause/resume/cancel, explicit "open workspace". Rim glow configurable (colour/intensity/spread/softness) and driven only by real RMS; smoothing loop stops in silence.
+- Bounded visual pass: clear-coat metal + strip lighting on the entity; setup panel now hugs content and centres (verified by screenshot `docs/evidence/c23/window.png`).
+- Measured: ~15% CPU / ~110–280 MB while onboarding 3D renders (SceneKit at 120 Hz dominates per `sample`).

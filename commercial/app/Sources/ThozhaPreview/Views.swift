@@ -161,7 +161,10 @@ struct ChatView: View {
                                 MessageRow(message: msg, assistantName: m.assistantName).id(msg.id)
                                     .transition(.opacity.combined(with: .offset(y: 6)))
                             }
-                            if m.busy {
+                            if let partial = m.streamingText, !partial.isEmpty {
+                                MessageRow(message: Message(role: .assistant, text: partial), assistantName: m.assistantName)
+                                    .id("streaming")
+                            } else if m.busy {
                                 HStack(spacing: 8) { ProgressView().controlSize(.small); Text("\(m.assistantName) is thinking…").font(T.caption).foregroundStyle(T.muted) }
                                     .id("thinking")
                             }

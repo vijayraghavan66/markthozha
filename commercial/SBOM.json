@@ -30,6 +30,7 @@
         "commercial/app/Sources/ThozhaCore/Setup.swift",
         "commercial/app/Sources/ThozhaCore/Skills.swift",
         "commercial/app/Sources/ThozhaCore/Store.swift",
+        "commercial/app/Sources/ThozhaCore/Streaming.swift",
         "commercial/app/Sources/ThozhaCore/Tasks.swift",
         "commercial/app/Sources/ThozhaLicenseTool/main.swift",
         "commercial/app/Sources/ThozhaPreview/AppModel.swift",
@@ -37,6 +38,7 @@
         "commercial/app/Sources/ThozhaPreview/Design.swift",
         "commercial/app/Sources/ThozhaPreview/IntelligenceCore.swift",
         "commercial/app/Sources/ThozhaPreview/Island.swift",
+        "commercial/app/Sources/ThozhaPreview/MessageViews.swift",
         "commercial/app/Sources/ThozhaPreview/PointerBridge.swift",
         "commercial/app/Sources/ThozhaPreview/SetupViews.swift",
         "commercial/app/Sources/ThozhaPreview/Views.swift",
@@ -46,6 +48,7 @@
         "commercial/app/Tests/ThozhaCoreTests/CoreTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/IntegrationTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/SetupTests.swift",
+        "commercial/app/Tests/ThozhaCoreTests/StreamingTests.swift",
         "commercial/pointer/Package.swift",
         "commercial/pointer/Sources/ThozhaPointer/main.swift"
       ]

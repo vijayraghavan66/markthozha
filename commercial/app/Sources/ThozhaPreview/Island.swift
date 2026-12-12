@@ -3,12 +3,19 @@ import SwiftUI
 import ThozhaCore
 
 /// Native Dynamic Island (spec F-ISLAND). Non-activating panel over the notch.
-/// Collapsed: pure black at notch size; one agent glyph appears beside it only
-/// when TaskStore reports running work. Hover expands to Mini Thozha.
+///
+/// Collapsed: exact notch geometry, pure black, nothing drawn in silence.
+/// Voice: full-contour pearl rim driven by real mic/playback RMS.
+/// Thinking / agents: horizontal extension only, one small glyph.
+/// Hover or click: vertical expansion into Mini Thozha (chat, conversations,
+/// activity → task → agent → events). The transparent panel never swallows
+/// clicks: mouse events are accepted only inside the visible island shape.
 @MainActor
 final class IslandController {
     private var panel: NSPanel?
     private let model: AppModel
+    private var monitors: [Any] = []
+    let geo = IslandGeometry()
 
     init(model: AppModel) { self.model = model }
 
@@ -18,109 +25,286 @@ final class IslandController {
             let w = r.minX - l.maxX, h = screen.safeAreaInsets.top
             return NSRect(x: f.minX + l.maxX, y: f.maxY - h, width: w, height: h)
         }
-        return NSRect(x: f.midX - 100, y: f.maxY - 32, width: 200, height: 32)
+        return NSRect(x: f.midX - 92, y: f.maxY - 32, width: 184, height: 32)
     }
 
     func show() {
         guard let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main else { return }
         let n = Self.notchRect(screen)
-        let size = NSSize(width: 520, height: 360)
+        let size = NSSize(width: IslandGeometry.expanded.width + 40, height: IslandGeometry.expanded.height + 30)
         let frame = NSRect(x: n.midX - size.width / 2, y: screen.frame.maxY - size.height, width: size.width, height: size.height)
         let p = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = false
         p.level = .statusBar; p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        p.ignoresMouseEvents = false; p.becomesKeyOnlyIfNeeded = true
-        p.contentView = NSHostingView(rootView: IslandView(notch: n.size).environmentObject(model))
+        p.becomesKeyOnlyIfNeeded = true; p.ignoresMouseEvents = true
+        geo.notch = n.size; geo.panelFrame = frame
+        p.contentView = NSHostingView(rootView: IslandView().environmentObject(model).environmentObject(geo))
         p.orderFrontRegardless()
         panel = p
+        installMonitors()
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.panel?.close(); self?.show() }
+            Task { @MainActor in self?.rebuild() }
         }
+    }
+
+    private func rebuild() { monitors.forEach(NSEvent.removeMonitor); monitors = []; panel?.close(); show() }
+
+    /// Hit-testing follows the visible shape: outside it the panel is click-through.
+    private func installMonitors() {
+        let handler: (NSEvent?) -> Void = { [weak self] _ in
+            guard let self, let panel = self.panel else { return }
+            let inside = self.geo.hotRect(in: panel.frame).contains(NSEvent.mouseLocation)
+            if panel.ignoresMouseEvents == inside { panel.ignoresMouseEvents = !inside }
+            if inside != self.geo.hovering { self.geo.setHover(inside) }
+        }
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged], handler: { e in handler(e) }) { monitors.append(g) }
+        if let l = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .mouseExited], handler: { e in handler(e); return e }) { monitors.append(l) }
+    }
+}
+
+/// Shared geometry/hover state (independent horizontal and vertical extents).
+@MainActor
+final class IslandGeometry: ObservableObject {
+    static let expanded = CGSize(width: 520, height: 380)
+    @Published var notch = CGSize(width: 184, height: 32)
+    @Published var hovering = false
+    @Published var pinned = false
+    @Published var horizontalExtra: CGFloat = 0
+    var panelFrame: NSRect = .zero
+    private var retract: DispatchWorkItem?
+
+    var expanded: Bool { hovering || pinned }
+    var size: CGSize {
+        expanded ? Self.expanded : CGSize(width: notch.width + horizontalExtra, height: notch.height)
+    }
+
+    func setHover(_ h: Bool) {
+        retract?.cancel()
+        if h { hovering = true; return }
+        // Short grace period so the pointer can cross the edge without collapse flicker.
+        let w = DispatchWorkItem { [weak self] in self?.hovering = false }
+        retract = w; DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: w)
+    }
+
+    /// Screen-space rect of the currently visible shape (top-centred in the panel).
+    func hotRect(in frame: NSRect) -> NSRect {
+        let s = size, pad: CGFloat = expanded ? 8 : 2
+        return NSRect(x: frame.midX - s.width / 2 - pad, y: frame.maxY - s.height - pad,
+                      width: s.width + pad * 2, height: s.height + pad)
     }
 }
 
 struct IslandView: View {
     @EnvironmentObject var m: AppModel
-    let notch: CGSize
-    @State var hover = false
-    @State var pulse = false
+    @EnvironmentObject var geo: IslandGeometry
     @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @State var smoothed: Double = 0
 
     var working: Bool { _ = m.revision; return m.tasks.agentsWorking }
+    var thinking: Bool { m.busy }
+    /// Real RMS from mic or playback; nothing is drawn in silence.
+    var level: Double { Double(max(m.micLevel, m.playLevel)) }
 
     var body: some View {
-        let collapsedW = notch.width + (working ? 44 : 0)
-        VStack {
+        let s = geo.size
+        let radius: CGFloat = geo.expanded ? 24 : min(10, geo.notch.height * 0.32)
+        let shape = UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius, style: .continuous)
+        let glow = min(1, sqrt(smoothed) * 2.4) * m.glowIntensity
+        VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                let level = Double(max(m.micLevel, m.playLevel))
-                let glow = min(1, sqrt(level) * 2.4)            // real RMS → perceptual glow
-                UnevenRoundedRectangle(bottomLeadingRadius: hover ? 22 : 10, bottomTrailingRadius: hover ? 22 : 10)
-                    .fill(Color.black)
-                    .frame(width: hover ? 500 : collapsedW, height: hover ? 340 : notch.height)
-                    .shadow(color: T.pearl.opacity(glow * 0.7), radius: 12 * glow * 0.6 + 0.01)
-                    .animation(.easeOut(duration: 0.12), value: glow)
-                if hover {
-                    MiniThozha().frame(width: 480, height: 300).padding(.top, notch.height + 4).transition(.opacity)
-                } else if working {
-                    HStack { Spacer()
-                        Image(systemName: "sparkle").font(.system(size: 11, weight: .semibold)).foregroundStyle(T.pearl)
-                            .opacity(pulse ? 1 : 0.45).scaleEffect(pulse ? 1 : 0.85)
-                            .padding(.trailing, 14) }
-                        .frame(width: collapsedW, height: notch.height)
-                        .onAppear { if !reduceMotion { withAnimation(.easeInOut(duration: 0.9).repeatForever()) { pulse = true } } }
+                shape.fill(Color.black).frame(width: s.width, height: s.height)
+                    // Full-contour rim: blurred pearl stroke; zero opacity in silence (no hard outline).
+                    .overlay(shape.stroke(m.glowColour.opacity(glow), lineWidth: 1.4)
+                        .blur(radius: CGFloat(m.glowSoftness) * 3))
+                    .shadow(color: m.glowColour.opacity(glow * 0.85), radius: CGFloat(m.glowSpread) * max(glow, 0.001))
+                if geo.expanded {
+                    MiniThozha().frame(width: s.width - 28, height: s.height - geo.notch.height - 14)
+                        .padding(.top, geo.notch.height + 4)
+                        .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+                } else {
+                    HStack(spacing: 0) {
+                        if thinking { ThinkingDots().padding(.leading, 12) }
+                        Spacer(minLength: 0)
+                        if working { AgentGlyph().padding(.trailing, 13) }
+                    }.frame(width: s.width, height: s.height)
                 }
             }
-            .contentShape(Rectangle().size(width: hover ? 500 : collapsedW, height: hover ? 340 : notch.height))
-            .onHover { h in withAnimation(reduceMotion ? nil : T.spring) { hover = h } }
-            Spacer()
+            .onTapGesture { if !geo.expanded { geo.pinned = true } }
+            Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .animation(reduceMotion ? nil : T.spring, value: working)
+        .onChange(of: working) { _, _ in updateExtra() }
+        .onChange(of: thinking) { _, _ in updateExtra() }
+        .onAppear { updateExtra() }
+        // Smoothing loop runs only while there is audio or a fading glow: zero work in silence.
+        .task(id: level > 0) {
+            while !Task.isCancelled {
+                // Attack fast, decay slow; snaps to 0 so it fully fades after silence.
+                let a = level > smoothed ? 0.45 : 0.08
+                smoothed += (level - smoothed) * a
+                if smoothed < 0.0005 { smoothed = 0 }
+                if level == 0 && smoothed == 0 { break }
+                try? await Task.sleep(nanoseconds: 16_666_667)
+            }
+        }
+        .animation(reduceMotion ? nil : T.spring, value: geo.expanded)
+        .animation(reduceMotion ? nil : T.spring, value: geo.horizontalExtra)
+    }
+
+    func updateExtra() {
+        geo.horizontalExtra = (working ? 40 : 0) + (thinking ? 40 : 0)
+    }
+}
+
+/// One minimal animated agent indicator (no counts, no labels).
+struct AgentGlyph: View {
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    var body: some View {
+        TimelineView(.animation(paused: reduceMotion)) { ctx in
+            let t = ctx.date.timeIntervalSinceReferenceDate
+            Image(systemName: "sparkle").font(.system(size: 11, weight: .semibold)).foregroundStyle(T.pearl)
+                .rotationEffect(.degrees(reduceMotion ? 0 : t.truncatingRemainder(dividingBy: 6) * 60))
+                .opacity(reduceMotion ? 1 : 0.6 + 0.4 * sin(t * 3))
+        }.accessibilityLabel("Agents working")
+    }
+}
+
+struct ThinkingDots: View {
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    var body: some View {
+        TimelineView(.animation(paused: reduceMotion)) { ctx in
+            let t = ctx.date.timeIntervalSinceReferenceDate
+            HStack(spacing: 3) {
+                ForEach(0..<3) { i in
+                    Circle().fill(T.pearl).frame(width: 3.5, height: 3.5)
+                        .opacity(reduceMotion ? 0.8 : 0.3 + 0.7 * max(0, sin(t * 5 - Double(i) * 0.7)))
+                }
+            }
+        }.accessibilityLabel("Thinking")
     }
 }
 
 struct MiniThozha: View {
     @EnvironmentObject var m: AppModel
-    @State var tab = 0
-    @State var open: String?
+    @EnvironmentObject var geo: IslandGeometry
+    enum Tab { case chat, conversations, activity }
+    @State var tab = Tab.chat
+    @State var path: [String] = []     // task IDs: parent → child
+    @FocusState var typing: Bool
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 14) {
-                Button("Chat") { tab = 0 }.buttonStyle(.plain).foregroundStyle(tab == 0 ? T.pearl : T.muted)
-                Button("Activity") { tab = 1; open = nil }.buttonStyle(.plain).foregroundStyle(tab == 1 ? T.pearl : T.muted)
+                tabButton("Chat", .chat); tabButton("Chats", .conversations); tabButton("Activity", .activity)
                 Spacer()
-                Text(m.current?.title ?? "").font(T.caption).foregroundStyle(T.muted).lineLimit(1)
+                if m.tasks.agentsWorking { AgentGlyph() }
+                Button { geo.pinned.toggle() } label: { Image(systemName: geo.pinned ? "pin.fill" : "pin") }
+                    .buttonStyle(.plain).foregroundStyle(geo.pinned ? T.amber : T.muted).help("Keep open")
+                Button { m.openWorkspace() } label: { Image(systemName: "macwindow") }
+                    .buttonStyle(.plain).foregroundStyle(T.muted).help("Open workspace")
             }.font(.system(size: 12, weight: .medium))
-            ScrollView {
-                VStack(alignment: .leading, spacing: 6) {
-                    if tab == 0 {
-                        ForEach((m.current?.messages ?? []).suffix(30)) { msg in
-                            Text(msg.text).font(.system(size: 12)).foregroundStyle(msg.role == .user ? T.pearl : T.muted)
-                                .frame(maxWidth: .infinity, alignment: msg.role == .user ? .trailing : .leading)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 7) {
+                        switch tab {
+                        case .chat: chat
+                        case .conversations: conversations
+                        case .activity: activity
                         }
-                    } else if let id = open, let t = m.tasks.get(id) {
-                        Button("‹ Back") { open = nil }.buttonStyle(.plain).foregroundStyle(T.amber)
-                        Text(t.objective).font(.system(size: 12, weight: .semibold))
-                        Text(t.state.rawValue).foregroundStyle(stateColour(t.state.rawValue)).font(T.caption)
-                        ForEach(m.tasks.children(of: id)) { c in Text("\(c.role): \(c.state.rawValue)").font(T.caption).foregroundStyle(stateColour(c.state.rawValue)) }
-                        if let r = t.result { Text(r).font(.system(size: 11)).foregroundStyle(T.muted) }
-                        if !t.state.isTerminal { Button("Cancel") { m.cancel(t.id) }.buttonStyle(PearlButton()) }
-                    } else {
-                        let ts = m.revision >= 0 ? m.tasks.all.filter { $0.parentID == nil }.sorted { $0.created > $1.created }.prefix(20) : []
-                        if ts.isEmpty { Text("No tasks").foregroundStyle(T.muted).font(T.caption) }
-                        ForEach(Array(ts)) { t in
-                            Button { open = t.id } label: {
-                                HStack { Circle().fill(stateColour(t.state.rawValue)).frame(width: 6, height: 6)
-                                    Text(t.objective).lineLimit(1).font(.system(size: 12)); Spacer() }
-                            }.buttonStyle(.plain)
-                        }
-                    }
-                }
+                        Color.clear.frame(height: 1).id("end")
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }.scrollIndicators(.never)
+                .onChange(of: m.current?.messages.count) { _, _ in proxy.scrollTo("end") }
+                .onChange(of: m.streamingText) { _, _ in proxy.scrollTo("end") }
+                .onAppear { proxy.scrollTo("end") }
             }
-            if tab == 0 {
-                TextField("Message", text: $m.draft).textFieldStyle(.plain).font(.system(size: 12)).padding(7)
-                    .background(T.graphite2, in: RoundedRectangle(cornerRadius: 8)).onSubmit { m.send() }
+            if tab == .chat {
+                TextField("Message \(m.assistantName)", text: $m.draft).textFieldStyle(.plain).font(.system(size: 12))
+                    .focused($typing).padding(8)
+                    .background(T.graphite2, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .onSubmit { m.send() }
+                    .onChange(of: typing) { _, t in if t { geo.pinned = true } }   // typing keeps the island open
             }
-        }.padding(.horizontal, 14).padding(.bottom, 10).foregroundStyle(T.pearl)
+        }.foregroundStyle(T.pearl)
+    }
+
+    func tabButton(_ title: String, _ t: Tab) -> some View {
+        Button(title) { tab = t; path = [] }.buttonStyle(.plain).foregroundStyle(tab == t ? T.pearl : T.muted)
+    }
+
+    @ViewBuilder var chat: some View {
+        Text(m.current?.title ?? "").font(T.caption).foregroundStyle(T.muted).lineLimit(1)
+        ForEach((m.current?.messages ?? []).suffix(30)) { msg in
+            Text(msg.text).font(.system(size: 12)).textSelection(.enabled)
+                .foregroundStyle(msg.role == .user ? T.pearl : (msg.role == .task ? T.amber : T.pearl.opacity(0.78)))
+                .padding(.horizontal, msg.role == .user ? 9 : 0).padding(.vertical, msg.role == .user ? 5 : 0)
+                .background(msg.role == .user ? T.graphite2 : .clear, in: RoundedRectangle(cornerRadius: 9))
+                .frame(maxWidth: .infinity, alignment: msg.role == .user ? .trailing : .leading)
+        }
+        if let s = m.streamingText { Text(s).font(.system(size: 12)).foregroundStyle(T.pearl.opacity(0.78)) }
+        else if m.busy { ThinkingDots() }
+    }
+
+    @ViewBuilder var conversations: some View {
+        Button { m.newConversation(); tab = .chat } label: { Label("New conversation", systemImage: "plus") }
+            .buttonStyle(.plain).foregroundStyle(T.amber).font(.system(size: 12))
+        ForEach(m.conversations.active.prefix(30)) { c in
+            Button { m.select(c.id); tab = .chat } label: {
+                HStack {
+                    Circle().fill(c.id == m.currentID ? T.amber : .clear).frame(width: 5, height: 5)
+                    Text(c.title).lineLimit(1).truncationMode(.tail).font(.system(size: 12))
+                    Spacer()
+                    Text(c.updated, style: .relative).font(.system(size: 10)).foregroundStyle(T.muted)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+        }
+    }
+
+    @ViewBuilder var activity: some View {
+        let _ = m.revision
+        if let id = path.last, let t = m.tasks.get(id) {
+            Button { path.removeLast() } label: { Label("Back", systemImage: "chevron.left") }
+                .buttonStyle(.plain).foregroundStyle(T.amber).font(.system(size: 11))
+            HStack { Circle().fill(stateColour(t.state.rawValue)).frame(width: 6, height: 6)
+                Text("\(t.role) · \(t.state.rawValue)").font(T.caption).foregroundStyle(stateColour(t.state.rawValue)) }
+            Text(t.objective).font(.system(size: 12, weight: .semibold)).lineLimit(4)
+            if t.conversationID != m.currentID, let c = m.conversations.get(t.conversationID) {
+                Text("↳ \(c.title)").font(.system(size: 10)).foregroundStyle(T.muted).lineLimit(1)
+            }
+            HStack(spacing: 8) {
+                if t.state == .running && t.role == "supervisor" { Button("Pause") { m.pause(t.id) }.buttonStyle(PearlButton()) }
+                if t.state == .paused { Button("Resume") { m.resume(t.id) }.buttonStyle(PearlButton()) }
+                if !t.state.isTerminal { Button("Cancel") { m.cancel(t.id) }.buttonStyle(PearlButton()) }
+            }
+            let kids = m.tasks.children(of: id)
+            if !kids.isEmpty { Text("AGENTS").font(.system(size: 9, weight: .bold)).foregroundStyle(T.muted) }
+            ForEach(kids) { c in taskRow(c) }
+            if !t.events.isEmpty { Text("EVENTS").font(.system(size: 9, weight: .bold)).foregroundStyle(T.muted) }
+            ForEach(Array(t.events.suffix(12).enumerated()), id: \.offset) { _, e in
+                Text("\(e.kind) · \(e.detail)").font(.system(size: 10, design: .monospaced)).foregroundStyle(T.muted).lineLimit(2)
+            }
+            if let r = t.result { Text("RESULT").font(.system(size: 9, weight: .bold)).foregroundStyle(T.muted)
+                Text(r).font(.system(size: 11)).foregroundStyle(T.pearl.opacity(0.85)).textSelection(.enabled) }
+            ForEach(t.artifacts, id: \.self) { a in
+                Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: a)]) } label: {
+                    Label((a as NSString).lastPathComponent, systemImage: "doc") }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(T.amber)
+            }
+        } else {
+            let ts = Array(m.tasks.all.filter { $0.parentID == nil }.sorted { $0.created > $1.created }.prefix(25))
+            if ts.isEmpty { Text("No tasks yet").foregroundStyle(T.muted).font(T.caption) }
+            ForEach(ts) { t in taskRow(t) }
+        }
+    }
+
+    func taskRow(_ t: TaskRecord) -> some View {
+        Button { path.append(t.id) } label: {
+            HStack(spacing: 8) {
+                Circle().fill(stateColour(t.state.rawValue)).frame(width: 6, height: 6)
+                Text(t.objective).lineLimit(1).font(.system(size: 12))
+                Spacer()
+                Text(t.state.rawValue).font(.system(size: 10)).foregroundStyle(T.muted)
+                Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(T.muted)
+            }.contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 }
