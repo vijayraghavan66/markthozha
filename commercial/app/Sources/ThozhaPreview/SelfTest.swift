@@ -277,9 +277,14 @@ enum SelfTest {
         for (utter, want) in cases {
             let t0 = Date()
             let handled = model.runLocal(utter, conversation: conv)
-            let id = model.tasks.all.last(where: { $0.conversation == conv })?.id
-            for _ in 0..<60 where id.flatMap({ model.tasks.get($0) })?.state.isTerminal != true { try? await Task.sleep(for: .milliseconds(100)) }
-            let fin = id.flatMap { model.tasks.get($0) }
+            let all: [TaskRecord] = model.tasks.all
+            let id: String? = all.filter { $0.conversationID == conv }.last?.id
+            var fin: TaskRecord? = nil
+            for _ in 0..<60 {
+                if let i = id { fin = model.tasks.get(i) }
+                if fin?.state.isTerminal == true { break }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
             let front = AppModel.finderFrontTarget()
             let confirms = want.map { w in front.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path == URL(fileURLWithPath: w).resolvingSymlinksInPath().path } ?? false }
             out.append(["utterance": utter.replacingOccurrences(of: tag, with: "<tag>"), "handled_natively": handled,
