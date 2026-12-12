@@ -192,7 +192,13 @@ struct ChatView: View {
             .frame(maxWidth: 760).padding(.horizontal, 28).padding(.bottom, 6)
             HStack(spacing: 8) {
                 if m.voiceOn { LevelBar(level: max(m.micLevel, m.playLevel)) }
-                Text(m.voiceOn ? m.voiceStatus : "Return to send · ⇧Return for a new line").font(T.caption).foregroundStyle(T.muted)
+                if let err = m.voiceError, !m.voiceOn {
+                    Text(err).font(T.caption).foregroundStyle(T.danger)
+                } else {
+                    Text(m.voiceOn ? m.voiceStatus : "Return to send · ⇧Return for a new line · mic button to talk").font(T.caption).foregroundStyle(T.muted)
+                }
+                Toggle("Listen on launch", isOn: Binding(get: { m.autoListen }, set: { m.setAutoListen($0) }))
+                    .toggleStyle(.switch).controlSize(.mini).font(T.caption).foregroundStyle(T.muted)
             }.padding(.bottom, 12)
         }
     }

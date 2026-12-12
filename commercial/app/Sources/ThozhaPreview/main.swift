@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             island = IslandController(model: model); island?.show()
         }
         NSApp.activate(ignoringOtherApps: true)
+        model.autoStartVoiceIfEnabled()
     }
 
     func applicationWillTerminate(_ notification: Notification) {

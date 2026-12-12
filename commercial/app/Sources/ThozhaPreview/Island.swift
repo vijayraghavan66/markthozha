@@ -219,11 +219,22 @@ struct MiniThozha: View {
                 .onAppear { proxy.scrollTo("end") }
             }
             if tab == .chat {
-                TextField("Message \(m.assistantName)", text: $m.draft).textFieldStyle(.plain).font(.system(size: 12))
-                    .focused($typing).padding(8)
-                    .background(T.graphite2, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    .onSubmit { m.send() }
-                    .onChange(of: typing) { _, t in if t { geo.pinned = true } }   // typing keeps the island open
+                HStack(spacing: 6) {
+                    TextField("Message \(m.assistantName)", text: $m.draft).textFieldStyle(.plain).font(.system(size: 12))
+                        .focused($typing).padding(8)
+                        .background(T.graphite2, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .onSubmit { m.send() }
+                        .onChange(of: typing) { _, t in if t { geo.pinned = true } }   // typing keeps the island open
+                    Button { m.toggleVoice() } label: {
+                        Image(systemName: m.voiceOn ? "waveform" : "mic").font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(m.voiceOn ? T.black : T.pearl).frame(width: 28, height: 28)
+                            .background(m.voiceOn ? T.pearl : T.graphite2, in: Circle())
+                    }.buttonStyle(.plain).help(m.voiceStatus)
+                        .accessibilityLabel(m.voiceOn ? "Stop listening" : "Start listening")
+                }
+                Text(m.voiceError.flatMap { m.voiceOn ? nil : $0 } ?? "Voice: \(m.voiceStatus)")
+                    .font(.system(size: 10)).lineLimit(2)
+                    .foregroundStyle(m.voiceError != nil && !m.voiceOn ? T.danger : T.muted)
             }
         }.foregroundStyle(T.pearl)
     }

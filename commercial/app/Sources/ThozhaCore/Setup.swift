@@ -54,6 +54,9 @@ public struct SetupState: Codable, Equatable, Sendable {
     public var micSensitivity = 0.5
     public var inputDeviceUID: String?
     public var outputDeviceUID: String?
+    /// User-controlled: start Gemini Live listening at launch. Optional so
+    /// existing setup.json files (without this key) still decode.
+    public var autoListen: Bool?
     public init() {}
 }
 

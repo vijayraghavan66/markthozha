@@ -610,18 +610,35 @@ final class AppModel: ObservableObject {
 
     func toggleVoice() { voiceOn ? stopVoice() : startVoice() }
 
+    /// Last actionable voice failure; stays visible after voice turns off.
+    @Published var voiceError: String?
+    var autoListen: Bool { config.autoListen ?? false }
+    func setAutoListen(_ on: Bool) { configure { $0.autoListen = on } }
+
+    /// Called at launch: only starts if the user explicitly enabled it.
+    func autoStartVoiceIfEnabled() {
+        guard autoListen, setup.state.completed, hasGeminiKey else { return }
+        startVoice()
+    }
+
     func startVoice() {
+        voiceError = nil
         permissions.refresh()
         guard permissions.microphone == .granted else {
-            voiceStatus = "Enable Microphone access in Thozha’s permission settings, then start voice again."
+            fail("Microphone access is not granted. Enable it in System Settings › Privacy & Security › Microphone, then start voice again.")
             return
         }
         connectVoice()
     }
 
+    private func fail(_ message: String) {
+        voiceStatus = message; voiceError = message
+        NSLog("Thozha voice: %@", message)
+    }
+
     private func connectVoice(resume: String? = nil) {
         guard let key = secrets.get("gemini"), !key.isEmpty else {
-            stopVoice(); voiceStatus = "Add a Gemini key in Settings"; return
+            stopVoice(); fail("No Gemini key is configured (or Keychain access was denied). Add it in Settings."); return
         }
         stopPreview(); if micTesting { toggleMicTest() }
         applyAudioPrefs()
@@ -643,7 +660,7 @@ final class AppModel: ObservableObject {
         live = s; voiceStatus = "Connecting…"; voiceOn = true
         firstNativeAudioMS = nil; turnSpeechAt = nil
         do { try voice.start() } catch {
-            stopVoice(); voiceStatus = "Microphone could not start (\((error as NSError).code))"; return
+            stopVoice(); fail("Microphone could not start (\((error as NSError).code)). Check the selected input device."); return
         }
         s.connect()
         voiceWatchdog = Task { [weak self] in
@@ -720,7 +737,7 @@ final class AppModel: ObservableObject {
             guard voiceOn else { return }
             let resume = voiceChange == nil && reconnects == 0 ? live?.resumptionHandle : nil
             reconnects += 1
-            guard reconnects <= 3 else { stopVoice(); voiceStatus = "Gemini Live disconnected (\(why))"; return }
+            guard reconnects <= 3 else { stopVoice(); fail("Gemini Live disconnected: \(why)"); return }
             voiceWatchdog?.cancel(); voiceRetry?.cancel(); voiceChange?.cancel(); voiceChange = nil
             voiceGeneration = UUID(); let generation = voiceGeneration
             flushTurn(conv); live?.close(); live = nil; voice.stop(); stopMeters()

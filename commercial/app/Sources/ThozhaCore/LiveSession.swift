@@ -78,14 +78,63 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
     private func disconnect() {
         let t = task, s = session
         task = nil; session = nil; ready = false; inFlight = 0
+        writing = false; pcmQueue.removeAll(); pcmPending.removeAll()
         t?.cancel(with: .normalClosure, reason: nil)
         s?.invalidateAndCancel()
     }
 
+    /// Ordered, bounded audio transport. Microphone buffers (~33 ms) are
+    /// coalesced into ~100 ms frames and written one at a time in order.
+    /// Audio captured before `setupComplete` is held (up to `maxQueuedBytes`)
+    /// and flushed once the session is ready, so the first words are not lost.
+    /// Only on sustained overflow is the *oldest* audio discarded, and counted.
+    public static let frameBytes = 3_200            // 100 ms @ 16 kHz PCM16
+    public static let maxQueuedBytes = 16_000 * 2 * 3   // 3 s
+    private var pcmPending = Data()
+    private var pcmQueue: [Data] = []
+    private var writing = false
+
     public func sendAudio(_ pcm16k: Data) {
         guard !pcm16k.isEmpty, pcm16k.count.isMultiple(of: 2) else { return }
-        sendJSON(["realtimeInput": ["audio": ["data": pcm16k.base64EncodedString(), "mimeType": "audio/pcm;rate=16000"]]], pcmBytes: pcm16k.count)
+        lock.lock(); defer { lock.unlock() }
+        guard task != nil else { return }
+        pcmPending.append(pcm16k)
+        while pcmPending.count >= Self.frameBytes {
+            pcmQueue.append(pcmPending.prefix(Self.frameBytes))
+            pcmPending.removeFirst(Self.frameBytes)
+        }
+        var queued = pcmQueue.reduce(0) { $0 + $1.count }
+        while queued > Self.maxQueuedBytes, !pcmQueue.isEmpty {
+            queued -= pcmQueue.removeFirst().count
+            stats.droppedChunks += 1
+        }
+        pumpAudio()
     }
+
+    /// Must hold `lock`.
+    private func pumpAudio() {
+        guard ready, !writing, !pcmQueue.isEmpty, let t = task else { return }
+        let frame = pcmQueue.removeFirst()
+        let msg: [String: Any] = ["realtimeInput": ["audio": ["data": frame.base64EncodedString(), "mimeType": "audio/pcm;rate=16000"]]]
+        guard let d = try? JSONSerialization.data(withJSONObject: msg) else { return }
+        writing = true
+        t.send(.string(String(decoding: d, as: UTF8.self))) { [weak self, weak t] error in
+            guard let self, let t else { return }
+            self.lock.withLock {
+                guard self.task === t else { return }
+                self.writing = false
+                if let error {
+                    self.stats.sendFailures += 1
+                    self.fail(t, "WebSocket write failed (\((error as NSError).code))")
+                    return
+                }
+                self.stats.writtenChunks += 1; self.stats.writtenBytes += frame.count
+                self.pumpAudio()
+            }
+        }
+    }
+
+    public var queuedAudioBytes: Int { lock.withLock { pcmQueue.reduce(pcmPending.count) { $0 + $1.count } } }
     public func sendText(_ text: String) {
         sendJSON(["realtimeInput": ["text": text]])
     }
@@ -94,22 +143,15 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
         sendJSON(["toolResponse": ["functionResponses": [["id": id, "name": name, "response": result]]]])
     }
 
-    private func sendJSON(_ o: [String: Any], pcmBytes: Int = 0) {
+    private func sendJSON(_ o: [String: Any]) {
         lock.lock(); defer { lock.unlock() }
-        if pcmBytes > 0, (!ready || inFlight >= 4) { stats.droppedChunks += 1; return }
         guard let t = task, let d = try? JSONSerialization.data(withJSONObject: o) else { return }
-        if pcmBytes > 0 { inFlight += 1 }
         t.send(.string(String(decoding: d, as: UTF8.self))) { [weak self, weak t] error in
-            guard let self, let t else { return }
+            guard let self, let t, let error else { return }
             self.lock.withLock {
                 guard self.task === t else { return }
-                if pcmBytes > 0 { self.inFlight -= 1 }
-                if let error {
-                    self.stats.sendFailures += 1
-                    self.fail(t, "WebSocket write failed (\((error as NSError).code))")
-                } else if pcmBytes > 0 {
-                    self.stats.writtenChunks += 1; self.stats.writtenBytes += pcmBytes
-                }
+                self.stats.sendFailures += 1
+                self.fail(t, "WebSocket write failed (\((error as NSError).code))")
             }
         }
     }
@@ -134,7 +176,7 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
     private func handle(_ data: Data, task t: URLSessionWebSocketTask) {
         for event in Self.parse(data, resume: &resumeHandle) {
             guard task === t else { return }
-            if case .ready = event { ready = true }
+            if case .ready = event { ready = true; pumpAudio() }
             if case .audio(let data) = event { stats.nativeAudioBytes += data.count }
             if case .closed(let reason) = event { fail(t, reason); return }
             handler?(event)
