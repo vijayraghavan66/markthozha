@@ -531,20 +531,45 @@ final class AppModel: ObservableObject {
                     try await off { try bc.open(url, newTab: false) }
                     (state, msg) = try await confirmTab(bc, url: url, verb: "Searched \(site ?? "Google") for “\(q)”:")
                 case .newTab(let b):
-                    let bc = browser(b); try await off { try bc.newTab() }; msg = "Opened a new \(bc.app) tab."
-                case .back(let b):
-                    let bc = browser(b); try await off { try bc.back() }; msg = "Went back."
-                case .forward(let b):
-                    let bc = browser(b); try await off { try bc.forward() }; msg = "Went forward."
+                    let bc = browser(b)
+                    let before = try await off { try bc.tabs().count }
+                    try await off { try bc.newTab() }
+                    let after = try await off { try bc.tabs().count }
+                    state = after == before + 1 ? .done : .unverified
+                    msg = state == .done ? "Opened a new \(bc.app) tab." : "Requested a new tab, but the tab count did not confirm it."
+                case .back(let b), .forward(let b):
+                    let bc = browser(b)
+                    let before = try await off { try bc.current() }
+                    guard let before else { throw LocalError.msg("No \(bc.app) tab is open.") }
+                    let backwards: Bool
+                    if case .back = action { backwards = true } else { backwards = false }
+                    try await off { if backwards { try bc.back() } else { try bc.forward() } }
+                    let deadline = ContinuousClock.now + .seconds(2)
+                    var changed = false
+                    repeat {
+                        if let current = try await off({ try bc.current() }), current.index == before.index,
+                           !current.url.isEmpty, current.url != before.url { changed = true; break }
+                        try await Task.sleep(for: .milliseconds(150))
+                    } while ContinuousClock.now < deadline
+                    state = changed ? .done : .unverified
+                    msg = changed ? (backwards ? "Went back." : "Went forward.") : "Requested a history change; the active tab's destination did not confirm it."
                 case .closeTab(let b):
                     let bc = browser(b)
-                    let cur = try await off { try bc.current() }
-                    guard let c = cur else { throw LocalError.msg("No \(bc.app) tab is open.") }
-                    try await off { try bc.close(tab: c.index) }; msg = "Closed “\(c.title)”."
+                    let before = try await off { try bc.tabs() }
+                    guard let c = before.first(where: { $0.active }) else { throw LocalError.msg("No \(bc.app) tab is open.") }
+                    try await off { try bc.close(tab: c.index) }
+                    let after = try await off { try bc.tabs() }
+                    let expectedURLs = before.filter { $0.index != c.index }.map(\.url)
+                    state = before.count > 1 && after.map(\.url) == expectedURLs ? .done : .unverified
+                    msg = state == .done ? "Closed “\(c.title)”." : "Requested to close the tab; its removal was not independently confirmed."
                 case .switchTab(let off_, let b):
                     let bc = browser(b)
-                    let tab = try await off { try bc.switchTab(offset: off_) }
-                    msg = tab.map { "Switched to “\($0.title)”." } ?? "There's only one tab."
+                    guard let tab = try await off({ try bc.switchTab(offset: off_) }) else {
+                        throw LocalError.msg("No other \(bc.app) tab is available.")
+                    }
+                    let after = try await off { try bc.current() }
+                    state = after?.index == tab.index && after?.url == tab.url ? .done : .unverified
+                    msg = state == .done ? "Switched to “\(tab.title)”." : "Requested a tab switch; the active tab did not confirm it."
                 }
             } catch let e as BrowserControllerError {
                 state = .failed
