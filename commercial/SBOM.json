@@ -75,6 +75,7 @@
         "commercial/app/Sources/ThozhaPreview/VoiceEngine.swift",
         "commercial/app/Sources/ThozhaPreview/main.swift",
         "commercial/app/Tests/ThozhaCoreTests/AcceptanceFailureTests.swift",
+        "commercial/app/Tests/ThozhaCoreTests/AgentCredentialIsolationTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/ArtifactInspectionTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/BackupTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/C4Tests.swift",
