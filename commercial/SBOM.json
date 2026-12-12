@@ -36,6 +36,7 @@
         "commercial/app/Sources/ThozhaLicenseTool/main.swift",
         "commercial/app/Sources/ThozhaPreview/AppModel.swift",
         "commercial/app/Sources/ThozhaPreview/AudioDevices.swift",
+        "commercial/app/Sources/ThozhaPreview/AudioLevels.swift",
         "commercial/app/Sources/ThozhaPreview/Design.swift",
         "commercial/app/Sources/ThozhaPreview/IntelligenceCore.swift",
         "commercial/app/Sources/ThozhaPreview/Island.swift",
@@ -50,8 +51,10 @@
         "commercial/app/Tests/ThozhaCoreTests/CoreTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/CredentialCacheTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/IntegrationTests.swift",
+        "commercial/app/Tests/ThozhaCoreTests/PlannerRobustnessTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/SetupTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/StreamingTests.swift",
+        "commercial/app/Tests/ThozhaCoreTests/VerificationTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/VoiceReliabilityTests.swift",
         "commercial/pointer/Package.swift",
         "commercial/pointer/Sources/ThozhaPointer/main.swift"
