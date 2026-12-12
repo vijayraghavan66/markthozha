@@ -1,0 +1,97 @@
+import XCTest
+import Darwin
+@testable import ThozhaCore
+
+final class DevelopmentSecretStoreTests: XCTestCase {
+    var dir: URL!
+    override func setUp() {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("devsec-\(UUID().uuidString)/Thozha Preview")
+    }
+    override func tearDown() { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
+
+    private func mode(_ path: String) -> mode_t { var st = stat(); lstat(path, &st); return st.st_mode & 0o777 }
+
+    func testSaveRetrievePersistAndPermissions() throws {
+        let s = try DevelopmentSecretStore(directory: dir)
+        XCTAssertNil(s.get("gemini"))
+        try s.set("test-value-1", for: "gemini")
+        try s.set("test-value-2", for: "openai")
+        XCTAssertEqual(s.get("gemini"), "test-value-1")
+        XCTAssertEqual(mode(dir.path), 0o700)
+        XCTAssertEqual(mode(s.fileURL.path), 0o600)
+        // New instance = restart: reads from disk.
+        let s2 = try DevelopmentSecretStore(directory: dir)
+        XCTAssertEqual(s2.get("openai"), "test-value-2")
+        s2.delete("openai")
+        XCTAssertNil(try DevelopmentSecretStore(directory: dir).get("openai"))
+        XCTAssertEqual(try DevelopmentSecretStore(directory: dir).accounts(), ["gemini"])
+        // No temp files left behind (atomic rename).
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".tmp") }
+        XCTAssertTrue(leftovers.isEmpty)
+        let rv = try s.fileURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(rv.isExcludedFromBackup, true)
+    }
+
+    func testOnlyAPIKeyAccountsAreStored() throws {
+        let s = try DevelopmentSecretStore(directory: dir)
+        XCTAssertThrowsError(try s.set("x", for: "license"))
+        XCTAssertNil(s.get("license"))
+    }
+
+    func testRefusesSymlinkedFile() throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let target = dir.deletingLastPathComponent().appendingPathComponent("elsewhere.json")
+        try #"{"credentials":{"gemini":"stolen"}}"#.write(to: target, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: dir.appendingPathComponent(DevelopmentSecretStore.fileName), withDestinationURL: target)
+        let s = try DevelopmentSecretStore(directory: dir)
+        XCTAssertNil(s.get("gemini"), "must not read through a symlink")
+        XCTAssertThrowsError(try s.set("v", for: "gemini"))
+        XCTAssertEqual(try String(contentsOf: target), #"{"credentials":{"gemini":"stolen"}}"#, "symlink target untouched")
+    }
+
+    func testRefusesRepositoryLocation() {
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        XCTAssertThrowsError(try DevelopmentSecretStore(directory: repo))
+    }
+
+    func testConcurrentAccess() throws {
+        let s = try DevelopmentSecretStore(directory: dir)
+        DispatchQueue.concurrentPerform(iterations: 200) { i in
+            let a = ["gemini", "openai", "anthropic"][i % 3]
+            try? s.set("v\(i)", for: a); _ = s.get(a)
+        }
+        let reread = try DevelopmentSecretStore(directory: dir)
+        XCTAssertEqual(reread.accounts().count, 3)
+        for a in ["gemini", "openai", "anthropic"] { XCTAssertEqual(reread.get(a), s.get(a)) }
+    }
+
+    func testReleaseGate() {
+        XCTAssertEqual(CredentialBackend.mode(edition: "preview", requested: false), .keychain)
+        XCTAssertEqual(CredentialBackend.mode(edition: "preview", requested: true), .development)
+        if case .rejected = CredentialBackend.mode(edition: "commercial", requested: true) {} else { XCTFail("commercial must reject") }
+        let paths = AppPaths(root: dir)
+        let (store, m) = CredentialBackend.make(paths: paths, edition: "commercial", requested: true)
+        XCTAssertTrue(store is CachedSecretStore, "commercial falls back to Keychain, never plaintext")
+        if case .rejected = m {} else { XCTFail() }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent(DevelopmentSecretStore.fileName).path))
+    }
+
+    func testNotInBackupAllowlist() {
+        XCTAssertFalse(BackupArchive.allowedFiles.contains(DevelopmentSecretStore.fileName))
+    }
+
+    func testVerifierSandboxCannotReadCredentialFile() async throws {
+        // Real file under the user's home (the verifier denies $HOME reads).
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let probeDir = home.appendingPathComponent("Library/Application Support/Thozha Preview Test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: probeDir) }
+        let s = try DevelopmentSecretStore(directory: probeDir)
+        try s.set("isolation-probe", for: "gemini")
+        let stage = FileManager.default.temporaryDirectory.appendingPathComponent("stage-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: stage) }
+        let r = await CodingSandbox.run(["/bin/cat", s.fileURL.path], stage: stage, timeout: 10, handle: nil)
+        XCTAssertNotEqual(r.code, 0)
+        XCTAssertFalse(r.output.contains("isolation-probe"))
+    }
+}

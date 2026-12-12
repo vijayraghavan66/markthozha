@@ -87,6 +87,10 @@ cat > "$ENT" <<ENTS
 ENTS
 codesign --force --options runtime --timestamp=none --entitlements "$ENT" -s "$IDENTITY" "$APP"
 codesign --verify --strict "$APP"
+# Development credential files must never be packaged (bundle or DMG).
+if find "$APP" -iname '*credentials*.json' | grep -q .; then
+  echo "Refusing to package: development credential file found in bundle." >&2; exit 1
+fi
 
 if [ "$MAKE_DMG" = 1 ]; then
   rm -f "$OUT/Thozha-Preview-$VERSION.dmg"

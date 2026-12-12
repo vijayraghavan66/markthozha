@@ -9,7 +9,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if CommandLine.arguments.contains("--offline-smoke") || CommandLine.arguments.contains("--ui-lifecycle-smoke") || CommandLine.arguments.contains("--browser-integration") {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("thozha-app-smoke-\(UUID().uuidString)")
             model = AppModel(paths: AppPaths(root: root), secrets: MemorySecretStore(), offlineFixture: true)
-        } else { model = AppModel() }
+        } else {
+            let paths = AppPaths.default()
+            let (store, mode) = CredentialBackend.make(paths: paths)
+            model = AppModel(paths: paths, secrets: store)
+            model.credentialMode = mode
+        }
         super.init()
     }
     var island: IslandController?

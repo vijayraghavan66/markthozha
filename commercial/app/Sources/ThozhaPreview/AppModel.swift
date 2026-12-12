@@ -89,6 +89,38 @@ final class AppModel: ObservableObject {
     }
 
     @Published private(set) var authorizingKey: String?
+    /// Which credential backend is active (development JSON store is preview-only, opt-in).
+    @Published var credentialMode: CredentialBackend.Mode = .keychain
+    var usingDevelopmentCredentials: Bool { secrets is DevelopmentSecretStore }
+    var credentialStoreName: String { usingDevelopmentCredentials ? "development credential file" : "Keychain" }
+
+    /// One-time, user-initiated copy of existing Keychain API keys into the development store.
+    /// Keychain entries are never deleted. Returns account names copied (never values).
+    func migrateKeychainToDevelopmentStore() async -> [String] {
+        guard let dev = secrets as? DevelopmentSecretStore else { return [] }
+        let copied: [String] = await Task.detached {
+            let kc = KeychainStore()
+            var out: [String] = []
+            for a in DevelopmentSecretStore.supportedAccounts.sorted() where (dev.get(a) ?? "").isEmpty {
+                if case .value(let v) = kc.read(a, allowInteraction: true), !v.isEmpty, (try? dev.set(v, for: a)) != nil { out.append(a) }
+            }
+            return out
+        }.value
+        refresh(); return copied
+    }
+
+    /// Copies development keys back into the Keychain (production path). The plaintext file is
+    /// only removed if the caller explicitly asks and every copy succeeded.
+    func migrateDevelopmentStoreToKeychain(eraseFile: Bool) async -> (copied: [String], erased: Bool) {
+        guard let dev = secrets as? DevelopmentSecretStore else { return ([], false) }
+        return await Task.detached {
+            let kc = KeychainStore(); var copied: [String] = []; var allOK = true
+            for a in dev.accounts() { if let v = dev.get(a) { if (try? kc.set(v, for: a)) != nil { copied.append(a) } else { allOK = false } } }
+            var erased = false
+            if eraseFile && allOK { erased = (try? dev.eraseFile()) != nil }
+            return (copied, erased)
+        }.value
+    }
 
     func keyAccessDenied(_ account: String) -> Bool {
         (secrets as? CachedSecretStore)?.status(account) == .denied
@@ -306,7 +338,7 @@ final class AppModel: ObservableObject {
         default: "Unknown provider"
         }
         if let err { return err }
-        do { try secrets.set(k, for: account) } catch { return "Couldn't save to the Keychain." }
+        do { try secrets.set(k, for: account) } catch { return "Couldn't save to the \(credentialStoreName)." }
         verified["key.\(account)"] = "ok"; refresh(); return nil
     }
     func deleteKey(_ account: String) { secrets.delete(account); verified["key.\(account)"] = nil; verified["infer.\(account)"] = nil; refresh() }

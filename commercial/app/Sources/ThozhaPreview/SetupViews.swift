@@ -53,7 +53,7 @@ struct CredentialField: View {
             HStack(spacing: 10) {
                 Button(checking ? "Checking…" : (configured ? "Replace" : "Connect"), action: save)
                     .buttonStyle(PearlButton(prominent: true)).disabled(checking || value.isEmpty)
-                if configured { Button("Remove") { m.deleteKey(account); status = "Removed from Keychain." }.buttonStyle(PearlButton()) }
+                if configured { Button("Remove") { m.deleteKey(account); status = "Removed from \(m.credentialStoreName)." }.buttonStyle(PearlButton()) }
                 if m.keyAccessDenied(account) {
                     Button(m.authorizingKey == account ? "Waiting for macOS…" : "Allow Keychain access") {
                         Task {
@@ -75,7 +75,7 @@ struct CredentialField: View {
         checking = true; status = ""
         Task {
             if let e = await m.saveKey(v, account: account) { status = e }
-            else { status = "Connected — stored in your Keychain."; value = ""; reveal = false }
+            else { status = m.usingDevelopmentCredentials ? "Connected — stored in the development credential file (unencrypted)." : "Connected — stored in your Keychain."; value = ""; reveal = false }
             checking = false
         }
     }
@@ -688,6 +688,7 @@ struct SettingsView: View {
         case .privacy:
             Heading(kicker: "PRIVACY & MEMORY", title: "Your data", sub: "Stored only in \(m.paths.root.path). Keys live in the Keychain under \(AppPaths.bundleID).credentials.")
             Text("Memory items: \(m.memory.all.count). Edit them in Memory. Instructions never grant permissions.").font(T.body)
+            DevelopmentCredentialsPanel()
             Button("Reveal data folder") { NSWorkspace.shared.activateFileViewerSelecting([m.paths.root]) }.buttonStyle(PearlButton())
         case .usage:
             Heading(kicker: "USAGE", title: "Spending", sub: "Estimates from token counts; your provider's bill is authoritative.")
@@ -714,6 +715,38 @@ struct FastPlannerPanel: View {
                 Toggle("Hand off to \(m.providerName) if the fast planner fails or hits the cap", isOn: Binding(get: { c.escalateToPrimary }, set: { v in m.configure { $0.fastPlanner = { var x = $0.fastPlanner ?? FastPlannerConfig(); x.escalateToPrimary = v; return x }($0) } }))
                 Text("Used today: \(m.fastPlannerBudget.usedToday) of \(c.dailyCallCap). Model: \(c.model).\(m.hasGeminiKey ? "" : " No Gemini key — fast planner inactive.")")
                     .font(T.caption).foregroundStyle(c.dailyCallCap == 0 ? .orange : T.muted)
+            }
+        }
+    }
+}
+
+/// Shown only when the development credential backend is active or was requested and rejected.
+struct DevelopmentCredentialsPanel: View {
+    @EnvironmentObject var m: AppModel
+    @State private var status = ""
+    @State private var busy = false
+    var body: some View {
+        switch m.credentialMode {
+        case .keychain: EmptyView()
+        case .rejected(let why): Text(why).font(T.caption).foregroundStyle(T.danger)
+        case .development:
+            GlassCard {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("⚠︎ Development credential storage is ON").font(.system(size: 13, weight: .semibold)).foregroundStyle(T.danger)
+                    Text("API keys are stored UNENCRYPTED in \(m.paths.root.appendingPathComponent(DevelopmentSecretStore.fileName).path) (0600). Use personal development keys only. Release builds refuse this mode. Codex/Claude CLI logins are unaffected.")
+                        .font(T.caption).foregroundStyle(T.muted)
+                    HStack {
+                        Button(busy ? "Working…" : "Copy keys from Keychain (one time)") {
+                            busy = true
+                            Task { let c = await m.migrateKeychainToDevelopmentStore(); status = c.isEmpty ? "Nothing copied (keys already present, absent, or access declined)." : "Copied: \(c.joined(separator: ", ")). Keychain entries kept."; busy = false }
+                        }.buttonStyle(PearlButton()).disabled(busy)
+                        Button("Move keys back to Keychain") {
+                            busy = true
+                            Task { let r = await m.migrateDevelopmentStoreToKeychain(eraseFile: true); status = "Copied to Keychain: \(r.copied.joined(separator: ", "))\(r.erased ? "; development file erased. Disable the development flag and relaunch." : ".")"; busy = false }
+                        }.buttonStyle(PearlButton()).disabled(busy)
+                    }
+                    if !status.isEmpty { Text(status).font(T.caption).foregroundStyle(T.muted) }
+                }
             }
         }
     }
