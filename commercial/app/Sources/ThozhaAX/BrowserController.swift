@@ -36,13 +36,17 @@ public struct BrowserController: Sendable {
 
     static func q(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
 
-    func run(_ source: String) throws -> String {
+    @discardableResult
+    func run(_ source: String) throws -> NSAppleEventDescriptor {
         guard isSafari || Self.chromium.contains(app) else { throw BrowserControllerError.unsupported(app) }
         var err: NSDictionary?
         guard let s = NSAppleScript(source: source) else { throw BrowserControllerError.script("compile") }
         let r = s.executeAndReturnError(&err)
-        if let e = err { throw BrowserControllerError.script((e[NSAppleScript.errorMessage] as? String) ?? "error") }
-        return r.stringValue ?? ""
+        if let e = err {
+            let code = (e[NSAppleScript.errorNumber] as? NSNumber)?.stringValue ?? "unknown"
+            throw BrowserControllerError.script("\(code): \(e[NSAppleScript.errorMessage] as? String ?? "unknown error")")
+        }
+        return r
     }
 
     /// Opens a URL. `newTab` adds a tab; otherwise navigates the active tab.
@@ -68,20 +72,24 @@ public struct BrowserController: Sendable {
         let title = isSafari ? "name" : "title"
         let src = """
         tell application \(a)
-        if (count windows) = 0 then return ""
-        set out to (\(cur) as string) & linefeed
+        if (count windows) = 0 then return {}
+        set out to {}
+        set activeIndex to \(cur)
+        set tabIndex to 0
         repeat with t in tabs of front window
-        set out to out & (\(title) of t) & tab & (URL of t) & linefeed
+        set tabIndex to tabIndex + 1
+        set end of out to {tabIndex, (\(title) of t), (URL of t), (tabIndex = activeIndex)}
         end repeat
         return out
         end tell
         """
-        let lines = try run(src).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        guard let first = lines.first, let active = Int(first) else { return [] }
-        return lines.dropFirst().enumerated().compactMap { i, l in
-            let p = l.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
-            guard p.count == 2 else { return nil }
-            return BrowserTab(index: i + 1, title: p[0], url: p[1], active: i + 1 == active)
+        let rows = try run(src)
+        guard rows.descriptorType == typeAEList else { throw BrowserControllerError.script("Invalid tab list") }
+        return try (0..<rows.numberOfItems).map { i in
+            guard let row = rows.atIndex(i + 1), let tab = Self.tab(from: row) else {
+                throw BrowserControllerError.script("Invalid tab at position \(i + 1)")
+            }
+            return tab
         }
     }
 
@@ -124,6 +132,32 @@ public struct BrowserController: Sendable {
         return ts.first { $0.index == target }
     }
 
-    /// Current tab as a checkable state (title + URL), independent of AX.
-    public func current() throws -> BrowserTab? { try tabs().first { $0.active } }
+    static func tab(from row: NSAppleEventDescriptor) -> BrowserTab? {
+        guard row.descriptorType == typeAEList, row.numberOfItems == 4,
+              let index = row.atIndex(1)?.int32Value, index > 0,
+              let active = row.atIndex(4)?.coerce(toDescriptorType: typeBoolean) else { return nil }
+        return BrowserTab(index: Int(index), title: row.atIndex(2)?.stringValue ?? "",
+                          url: row.atIndex(3)?.stringValue ?? "", active: active.booleanValue)
+    }
+
+    /// Read only the active tab. Unrelated tab contents, titles, or empty URL
+    /// fields must not interfere with navigation verification.
+    public func current() throws -> BrowserTab? {
+        let target = isSafari ? "current tab" : "active tab"
+        let index = isSafari ? "index of current tab of front window" : "active tab index of front window"
+        let title = isSafari ? "name" : "title"
+        let result = try run("""
+        tell application \(Self.q(app))
+        if (count windows) = 0 then return {}
+        set t to \(target) of front window
+        return {\(index), (\(title) of t), (URL of t), true}
+        end tell
+        """)
+        if result.descriptorType == typeAEList, result.numberOfItems == 0 { return nil }
+        guard let tab = Self.tab(from: result) else {
+            let types = (1...4).map { String(result.atIndex($0)?.descriptorType ?? 0, radix: 16) }.joined(separator: ",")
+            throw BrowserControllerError.script("Invalid active tab (\(result.numberOfItems) fields; types \(types))")
+        }
+        return tab
+    }
 }

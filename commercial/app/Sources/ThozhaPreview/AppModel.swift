@@ -84,6 +84,23 @@ final class AppModel: ObservableObject {
         }
     }
 
+    @Published private(set) var authorizingKey: String?
+
+    func keyAccessDenied(_ account: String) -> Bool {
+        (secrets as? CachedSecretStore)?.status(account) == .denied
+    }
+
+    func authorizeKey(_ account: String) async -> Bool {
+        guard authorizingKey == nil, let store = secrets as? CachedSecretStore,
+              store.status(account) == .denied else { return false }
+        authorizingKey = account
+        let authorized = await Task.detached { store.retry(account) }.value
+        authorizingKey = nil
+        if account == "license" { loadLicense() }
+        refresh()
+        return authorized
+    }
+
     var hasOpenAIKey: Bool { (secrets.get("openai") ?? "").isEmpty == false }
     var hasGeminiKey: Bool { (secrets.get("gemini") ?? "").isEmpty == false }
     var hasAnthropicKey: Bool { (secrets.get("anthropic") ?? "").isEmpty == false }
@@ -845,7 +862,9 @@ final class AppModel: ObservableObject {
 
     private func connectVoice(resume: String? = nil) {
         guard let key = secrets.get("gemini"), !key.isEmpty else {
-            stopVoice(); fail("No Gemini key is configured (or Keychain access was denied). Add it in Settings."); return
+            stopVoice()
+            fail(keyAccessDenied("gemini") ? "Gemini Keychain access needs approval. Use Allow Keychain access in Settings." : "No Gemini key is configured. Add it in Settings.")
+            return
         }
         stopPreview(); if micTesting { toggleMicTest() }
         applyAudioPrefs()

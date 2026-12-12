@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import LocalAuthentication
 
 /// Spec F-CRED. Credentials live only in the Keychain under the Preview's own
 /// service namespace — never in JSON, logs or the repository.
@@ -43,10 +44,15 @@ public struct KeychainStore: SecretStore {
 public enum KeychainRead: Sendable { case value(String), missing, denied(OSStatus) }
 
 extension KeychainStore {
-    public func read(_ account: String) -> KeychainRead {
+    public func read(_ account: String, allowInteraction: Bool = false) -> KeychainRead {
         var q = base(account)
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
+        if !allowInteraction {
+            let context = LAContext()
+            context.interactionNotAllowed = true
+            q[kSecUseAuthenticationContext as String] = context
+        }
         var out: CFTypeRef?
         let st = SecItemCopyMatching(q as CFDictionary, &out)
         switch st {
@@ -121,10 +127,20 @@ public final class CachedSecretStore: SecretStore, @unchecked Sendable {
         if (try? backing.set(value, for: account)) != nil { done.insert(account); d.set(Array(done), forKey: k) }
     }
 
-    /// Explicit user action ("Try again") after a denial.
-    public func retry(_ account: String) -> String? {
-        lock.lock(); state[account] = nil; cache[account] = nil; lock.unlock()
-        return get(account)
+    /// Explicit, potentially interactive read. Call off the UI thread.
+    /// Passive reads continue returning the cached denial while the prompt is open.
+    @discardableResult
+    public func retry(_ account: String) -> Bool {
+        let r = backing.read(account, allowInteraction: true)
+        lock.lock(); defer { lock.unlock() }
+        keychainReads += 1
+        // A concurrent save or delete must take precedence over the prompt.
+        guard state[account] == .denied else { return state[account] == .present }
+        switch r {
+        case .value(let value): cache[account] = value; state[account] = .present; return true
+        case .missing: state[account] = .missing; return false
+        case .denied: return false
+        }
     }
 }
 

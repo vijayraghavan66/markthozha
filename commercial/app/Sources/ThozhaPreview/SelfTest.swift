@@ -75,6 +75,30 @@ enum SelfTest {
         NSApp.terminate(nil)
     }
 
+    /// Real Safari dispatch via the workspace model. Uses a new browser tab and
+    /// disposable Preview state; no provider, credentials, or microphone.
+    static func browserIntegration(model: AppModel) async {
+        let text = "Open a new tab in Safari and go to YouTube"
+        let started = ContinuousClock.now
+        model.runLocalAction(.openURL(URL(string: "https://www.youtube.com/")!, browser: "Safari", newTab: true),
+                             text: text, conversation: model.currentID)
+        let deadline = started + .seconds(120)
+        while ContinuousClock.now < deadline {
+            if let task = model.tasks.all.first, task.state.isTerminal {
+                print("browser integration: \(task.state.rawValue) · \(task.result ?? "no result")")
+                fflush(stdout)
+                try? FileManager.default.removeItem(at: model.paths.root)
+                if task.state != .done { exit(1) }
+                NSApp.terminate(nil)
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        print("browser integration: timed out waiting for Safari or macOS Automation approval")
+        fflush(stdout)
+        exit(1)
+    }
+
     static func stream(model: AppModel) async {
         var rows: [[String: Any]] = []
         let sp = GeminiProvider(secrets: model.secrets)

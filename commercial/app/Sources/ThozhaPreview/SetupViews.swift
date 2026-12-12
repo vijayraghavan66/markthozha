@@ -28,8 +28,9 @@ struct CredentialField: View {
             HStack {
                 Text(title).font(.system(size: 13, weight: .semibold))
                 Spacer()
-                StatusPill(text: configured ? (m.verified["key.\(account)"] == "ok" ? "Verified" : "Saved") : "Not set",
-                           tone: configured ? .ok : .muted)
+                StatusPill(text: configured ? (m.verified["key.\(account)"] == "ok" ? "Verified" : "Saved")
+                           : (m.keyAccessDenied(account) ? "Access needed" : "Not set"),
+                           tone: configured ? .ok : (m.keyAccessDenied(account) ? .warn : .muted))
             }
             HStack(spacing: 8) {
                 Group {
@@ -53,6 +54,15 @@ struct CredentialField: View {
                 Button(checking ? "Checking…" : (configured ? "Replace" : "Connect"), action: save)
                     .buttonStyle(PearlButton(prominent: true)).disabled(checking || value.isEmpty)
                 if configured { Button("Remove") { m.deleteKey(account); status = "Removed from Keychain." }.buttonStyle(PearlButton()) }
+                if m.keyAccessDenied(account) {
+                    Button(m.authorizingKey == account ? "Waiting for macOS…" : "Allow Keychain access") {
+                        Task {
+                            status = await m.authorizeKey(account)
+                                ? "Connected — existing Keychain entry available."
+                                : "Keychain access was not granted. Your existing entry was not changed."
+                        }
+                    }.buttonStyle(PearlButton()).disabled(m.authorizingKey != nil || checking)
+                }
                 Link("Get a key ↗", destination: URL(string: helpURL)!).font(T.caption).foregroundStyle(T.muted)
                 Spacer()
             }

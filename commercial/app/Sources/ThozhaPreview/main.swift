@@ -6,7 +6,7 @@ import ThozhaCore
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model: AppModel
     override init() {
-        if CommandLine.arguments.contains("--offline-smoke") || CommandLine.arguments.contains("--ui-lifecycle-smoke") {
+        if CommandLine.arguments.contains("--offline-smoke") || CommandLine.arguments.contains("--ui-lifecycle-smoke") || CommandLine.arguments.contains("--browser-integration") {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("thozha-app-smoke-\(UUID().uuidString)")
             model = AppModel(paths: AppPaths(root: root), secrets: MemorySecretStore(), offlineFixture: true)
         } else { model = AppModel() }
@@ -37,6 +37,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         if CommandLine.arguments.contains("--ui-lifecycle-smoke") {
             Task { @MainActor in await SelfTest.uiLifecycle(model: model, window: w, island: island) }
+        } else if CommandLine.arguments.contains("--browser-integration") {
+            Task { @MainActor in await SelfTest.browserIntegration(model: model) }
         } else {
             model.autoStartVoiceIfEnabled()
         }
