@@ -46,28 +46,48 @@ struct Sidebar: View {
     @State var query = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Thozha").font(.system(size: 15, weight: .semibold)).padding(.top, 14)
-            ForEach(Pane.allCases) { p in
-                Button { pane = p } label: {
-                    Label(p.rawValue, systemImage: p.icon).frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 5).padding(.horizontal, 8)
-                        .background(pane == p ? T.graphite2 : .clear, in: RoundedRectangle(cornerRadius: 6))
-                }.buttonStyle(.plain).font(T.body)
+            HStack(spacing: 8) {
+                Circle().fill(LinearGradient(colors: [T.pearl, T.pearl.opacity(0.3)], startPoint: .topLeading, endPoint: .bottomTrailing)).frame(width: 9, height: 9)
+                Text(m.assistantName).font(.system(size: 14, weight: .semibold)).tracking(0.4)
+                Spacer()
+                Button { m.newConversation(); pane = .chat } label: { Image(systemName: "square.and.pencil") }
+                    .buttonStyle(.plain).foregroundStyle(T.muted).help("New conversation (⌘N)").keyboardShortcut("n", modifiers: .command)
+            }.padding(.top, 40).padding(.horizontal, 6)
+            VStack(spacing: 1) {
+                ForEach(Pane.allCases) { p in
+                    Button { pane = p } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: p.icon).frame(width: 16).foregroundStyle(pane == p ? T.pearl : T.muted)
+                            Text(p.rawValue).foregroundStyle(pane == p ? T.pearl : T.pearl.opacity(0.75))
+                            Spacer()
+                            if p == .activity, m.tasks.all.contains(where: { $0.parentID == nil && !$0.state.isTerminal }) {
+                                Circle().fill(T.amber).frame(width: 6, height: 6)
+                            }
+                        }
+                        .padding(.vertical, 6).padding(.horizontal, 8).contentShape(Rectangle())
+                        .background(pane == p ? Color.white.opacity(0.07) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }.buttonStyle(.plain).font(.system(size: 13))
+                }
             }
             if pane == .chat {
-                HStack { SectionHeader(text: "Chats"); Spacer()
-                    Button { m.newConversation() } label: { Image(systemName: "plus") }.buttonStyle(.plain) }
-                    .padding(.top, 8)
-                TextField("Search", text: $query).textFieldStyle(.plain).padding(6)
-                    .background(T.graphite, in: RoundedRectangle(cornerRadius: 6))
+                SectionHeader(text: "Conversations").padding(.top, 12).padding(.horizontal, 6)
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(T.muted)
+                    TextField("Search", text: $query).textFieldStyle(.plain).font(.system(size: 12.5))
+                }.padding(.horizontal, 8).padding(.vertical, 6)
+                    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 ScrollView(.vertical) {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(m.revision >= 0 ? m.conversations.search(query).filter { !$0.archived } : []) { c in
                             Button { m.select(c.id) } label: {
-                                Text(c.title).lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.vertical, 5).padding(.horizontal, 8)
-                                    .background(c.id == m.currentID ? T.graphite2 : .clear, in: RoundedRectangle(cornerRadius: 6))
-                            }.buttonStyle(.plain).font(T.body)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(c.title).lineLimit(1).truncationMode(.tail).font(.system(size: 12.5, weight: c.id == m.currentID ? .medium : .regular))
+                                    Text(c.messages.last.map { $0.at.formatted(.relative(presentation: .named)) } ?? "Empty")
+                                        .font(.system(size: 10.5)).foregroundStyle(T.muted)
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.vertical, 6).padding(.horizontal, 8).contentShape(Rectangle())
+                                    .background(c.id == m.currentID ? Color.white.opacity(0.07) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            }.buttonStyle(.plain)
                             .contextMenu {
                                 Button("Archive") { m.conversations.setArchived(c.id, true); m.currentID = m.conversations.currentOrFirst().id; m.refresh() }
                                 Button("Delete", role: .destructive) { m.conversations.delete(c.id); m.currentID = m.conversations.currentOrFirst().id; m.refresh() }
@@ -77,7 +97,54 @@ struct Sidebar: View {
                 }
             }
             Spacer()
-        }.padding(.horizontal, 12).background(T.graphite)
+        }.padding(.horizontal, 10).padding(.bottom, 12)
+        .background(.ultraThinMaterial.opacity(0.4)).background(T.graphite)
+    }
+}
+
+struct ChatHeader: View {
+    @EnvironmentObject var m: AppModel
+    var body: some View {
+        let running = m.revision >= 0 ? m.tasks.all.filter { $0.parentID == nil && !$0.state.isTerminal }.count : 0
+        HStack(spacing: 10) {
+            Text(m.current?.title ?? "New conversation").font(.system(size: 14, weight: .semibold)).lineLimit(1)
+            Spacer()
+            if running > 0 {
+                Label("\(running) running", systemImage: "bolt.fill").font(.system(size: 11, weight: .medium)).foregroundStyle(T.amber)
+                    .padding(.horizontal, 8).padding(.vertical, 3).background(T.amber.opacity(0.10), in: Capsule())
+            }
+            // Real provider currently answering (from the configured, verified provider object).
+            Label(m.providerName, systemImage: "cpu").font(.system(size: 11, weight: .medium)).foregroundStyle(T.muted)
+                .padding(.horizontal, 8).padding(.vertical, 3).background(T.graphite2, in: Capsule())
+                .help("Reasoning engine answering in this chat")
+            Label(m.hasGeminiKey ? "Gemini Live" : "Voice off", systemImage: m.voiceOn ? "waveform" : "mic.slash")
+                .font(.system(size: 11, weight: .medium)).foregroundStyle(m.voiceOn ? T.pearl : T.muted)
+                .padding(.horizontal, 8).padding(.vertical, 3).background(T.graphite2, in: Capsule())
+        }.padding(.horizontal, 24).padding(.vertical, 12)
+        .overlay(alignment: .bottom) { Rectangle().fill(T.hairline).frame(height: 1) }
+    }
+}
+
+struct ChatWelcome: View {
+    @EnvironmentObject var m: AppModel
+    let suggestions = ["Summarise what's on this web page", "Show me how to export this as PDF",
+                       "In TextEdit, start a note titled Ideas", "Research the best way to back up my Mac"]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(m.config.userName.isEmpty ? "Hello." : "Hello, \(m.config.userName).").font(.system(size: 30, weight: .semibold))
+            Text("Talk, type, or ask \(m.assistantName) to work in your apps. Long tasks run in the background — you can keep talking.")
+                .font(.system(size: 14)).foregroundStyle(T.muted).frame(maxWidth: 520, alignment: .leading)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                ForEach(suggestions, id: \.self) { s in
+                    Button { m.draft = s } label: {
+                        Text(s).font(.system(size: 12.5)).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12).background(T.graphite, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(T.hairline))
+                    }.buttonStyle(.plain)
+                }
+            }.frame(maxWidth: 560)
+            Text("Suggestions fill the composer; nothing runs until you send.").font(T.caption).foregroundStyle(T.muted)
+        }.padding(40).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 }
 
@@ -85,30 +152,24 @@ struct ChatView: View {
     @EnvironmentObject var m: AppModel
     var body: some View {
         VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        ForEach(m.current?.messages ?? []) { msg in
-                            HStack {
-                                if msg.role == .user { Spacer(minLength: 80) }
-                                Text(msg.text).textSelection(.enabled).font(T.body)
-                                    .padding(10)
-                                    .background(msg.role == .user ? T.graphite2 : (msg.role == .task ? T.amber.opacity(0.12) : .clear),
-                                                in: RoundedRectangle(cornerRadius: T.radius))
-                                    .foregroundStyle(msg.role == .system ? T.muted : T.pearl)
-                                if msg.role != .user { Spacer(minLength: 80) }
-                            }.id(msg.id)
-                        }
-                    }.padding(20)
-                }.onChange(of: m.current?.messages.count) { _, _ in
-                    if let last = m.current?.messages.last { withAnimation(T.spring) { proxy.scrollTo(last.id, anchor: .bottom) } }
+            ChatHeader()
+            if m.current?.messages.isEmpty ?? true { ChatWelcome() } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 18) {
+                            ForEach(m.current?.messages ?? []) { msg in
+                                MessageRow(message: msg, assistantName: m.assistantName).id(msg.id)
+                                    .transition(.opacity.combined(with: .offset(y: 6)))
+                            }
+                            if m.busy {
+                                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("\(m.assistantName) is thinking…").font(T.caption).foregroundStyle(T.muted) }
+                                    .id("thinking")
+                            }
+                        }.frame(maxWidth: 760).padding(.horizontal, 28).padding(.vertical, 22).frame(maxWidth: .infinity)
+                    }.onChange(of: m.current?.messages.count) { _, _ in
+                        if let last = m.current?.messages.last { withAnimation(T.spring) { proxy.scrollTo(last.id, anchor: .bottom) } }
+                    }
                 }
-            }
-            if m.current?.messages.isEmpty ?? true {
-                VStack(spacing: 6) {
-                    Text("What can I do for you?").font(.system(size: 22, weight: .semibold))
-                    Text("Ask anything, tell me to do something in an app, or ask me to show you how.").foregroundStyle(T.muted).font(T.body)
-                }.frame(maxHeight: .infinity)
             }
             HStack(spacing: 10) {
                 TextField(m.hasAnyKey || m.config.primary != nil ? "Message \(m.assistantName)" : "Connect an engine in Settings to start", text: $m.draft, axis: .vertical)
@@ -122,11 +183,14 @@ struct ChatView: View {
                         .foregroundStyle(m.voiceOn ? T.black : T.pearl).frame(width: 30, height: 30)
                         .background(m.voiceOn ? T.pearl : T.graphite2, in: Circle())
                 }.buttonStyle(.plain).help(m.voiceStatus)
-            }.padding(.horizontal, 14).padding(.vertical, 10)
-            .background(T.graphite, in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(T.hairline))
-            .padding(.horizontal, 20).padding(.bottom, 6)
-            Text(m.voiceOn ? m.voiceStatus : " ").font(T.caption).foregroundStyle(T.muted).padding(.bottom, 10)
+            }.padding(.horizontal, 16).padding(.vertical, 12)
+            .background(T.graphite, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(m.voiceOn ? T.pearl.opacity(0.18 + Double(min(1, sqrt(Double(max(m.micLevel, m.playLevel))) * 2)) * 0.5) : T.hairline))
+            .frame(maxWidth: 760).padding(.horizontal, 28).padding(.bottom, 6)
+            HStack(spacing: 8) {
+                if m.voiceOn { LevelBar(level: max(m.micLevel, m.playLevel)) }
+                Text(m.voiceOn ? m.voiceStatus : "Return to send · ⇧Return for a new line").font(T.caption).foregroundStyle(T.muted)
+            }.padding(.bottom, 12)
         }
     }
 }

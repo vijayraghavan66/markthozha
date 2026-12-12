@@ -199,6 +199,12 @@ final class AppModel: ObservableObject {
         return out
     }
 
+    /// Writes measured frame pacing (no user data) to the data folder for performance evidence.
+    func dumpFrameStats() {
+        let (n, med, p95, p99) = FrameStats.shared.summary()
+        let s = "{\"frames\":\(n),\"median_ms\":\(med),\"p95_ms\":\(p95),\"p99_ms\":\(p99)}"
+        try? s.write(to: paths.file("frame-stats.json"), atomically: true, encoding: .utf8)
+    }
     func restartOnboarding() { stopVoice(); setup.reopen(); onboarded = false; refresh() }
 
     // MARK: credentials

@@ -331,30 +331,51 @@ struct Onboarding: View {
     }
 
     var body: some View {
-        ZStack {
-            RadialGradient(colors: [Color(red: 0.07, green: 0.06, blue: 0.10), .black], center: .init(x: 0.28, y: 0.45), startRadius: 10, endRadius: 700)
-                .ignoresSafeArea()
-            HStack(spacing: 0) {
-                VStack {
-                    IntelligenceCoreView(state: coreState).frame(width: 360, height: 360)
-                        .accessibilityHidden(true)
-                    Text(m.assistantName).font(.system(size: 13, weight: .semibold)).tracking(5).foregroundStyle(T.pearl.opacity(0.75))
-                    StageRail(current: stage).padding(.top, 22)
-                }.frame(width: 400)
+        GeometryReader { g in
+            ZStack(alignment: .topLeading) {
+                Color.black.ignoresSafeArea()
+                // One continuous scene: the entity persists across every stage and is
+                // transformed by it (camera, form, material) instead of being replaced.
+                IntelligenceCoreView(state: coreState)
+                    .frame(width: g.size.width * 0.62, height: g.size.height)
+                    .offset(x: stage == .welcome || stage == .done ? g.size.width * 0.02 : -g.size.width * 0.06)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 0) {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 18) { content }
-                            .padding(.top, 54).padding(.trailing, 44).padding(.bottom, 20)
-                            .id(stage)
-                            .transition(reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
-                                                                               removal: .move(edge: .leading).combined(with: .opacity)))
-                    }.scrollIndicators(.never)
-                    navigation.padding(.trailing, 44).padding(.bottom, 26)
-                }.frame(maxWidth: .infinity)
+                    HStack(alignment: .center) {
+                        Text(m.assistantName.uppercased()).font(.system(size: 11, weight: .semibold)).tracking(6).foregroundStyle(T.pearl.opacity(0.8))
+                        Spacer()
+                        StageRail(current: stage)
+                    }.padding(.horizontal, 36).padding(.top, 26)
+                    Spacer(minLength: 0)
+                }
+                HStack {
+                    Spacer(minLength: 0)
+                    VStack(alignment: .leading, spacing: 0) {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 18) { content }
+                                .padding(.top, 8).padding(.bottom, 16)
+                                .id(stage)
+                                .transition(reduceMotion ? .opacity : .asymmetric(
+                                    insertion: .opacity.combined(with: .offset(y: 14)).combined(with: .scale(scale: 0.985, anchor: .top)),
+                                    removal: .opacity.combined(with: .offset(y: -10))))
+                        }.scrollIndicators(.never)
+                        navigation.padding(.top, 10)
+                    }
+                    .padding(28)
+                    .frame(width: stage == .welcome || stage == .done ? min(520, g.size.width * 0.44) : min(600, g.size.width * 0.52))
+                    .frame(maxHeight: g.size.height - 110)
+                    .background(.ultraThinMaterial.opacity(0.55), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(
+                        LinearGradient(colors: [T.pearl.opacity(0.16), T.pearl.opacity(0.03)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
+                    .padding(.trailing, 36)
+                    .padding(.top, 74)
+                }
             }
         }
         .animation(reduceMotion ? nil : T.spring, value: stage)
-        .onAppear { m.permissions.refresh() }
+        .onAppear { m.permissions.refresh(); FrameStats.shared.reset() }
+        .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in m.dumpFrameStats() }
     }
 
     func go(_ s: SetupStage) { m.stopPreview(); if m.micTesting { m.toggleMicTest() }; m.configure { $0.stage = s } }
@@ -459,17 +480,19 @@ struct Onboarding: View {
     }
 }
 
+/// Compact progress: segmented hairline track plus the current stage name.
 struct StageRail: View {
     let current: SetupStage
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(SetupStage.allCases, id: \.self) { s in
-                HStack(spacing: 8) {
-                    Circle().fill(s == current ? T.pearl : (s.rawValue < current.rawValue ? T.pearl.opacity(0.45) : T.hairline)).frame(width: 6, height: 6)
-                    Text(s.title).font(.system(size: 11, weight: s == current ? .semibold : .regular))
-                        .foregroundStyle(s == current ? T.pearl : T.muted)
+        HStack(spacing: 12) {
+            Text("\(current.rawValue + 1)/\(SetupStage.allCases.count)  ·  \(current.title)")
+                .font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(T.muted)
+            HStack(spacing: 4) {
+                ForEach(SetupStage.allCases, id: \.self) { s in
+                    Capsule().fill(s.rawValue <= current.rawValue ? T.pearl.opacity(s == current ? 0.95 : 0.4) : T.pearl.opacity(0.1))
+                        .frame(width: s == current ? 22 : 10, height: 3)
                 }
-            }
+            }.animation(T.spring, value: current)
         }.accessibilityElement(children: .combine).accessibilityLabel("Step \(current.rawValue + 1) of \(SetupStage.allCases.count): \(current.title)")
     }
 }
