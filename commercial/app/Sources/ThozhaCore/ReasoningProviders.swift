@@ -168,9 +168,15 @@ public struct CLIReasoningProvider: ReasoningProvider {
         }
         return a + ["-o", out, "-"]
     }
-    static func userModel() -> String? {
-        let p = NSHomeDirectory() + "/.codex/config.toml"
-        guard let t = try? String(contentsOfFile: p, encoding: .utf8) else { return nil }
+    static func userModel(environment: [String: String] = ProcessInfo.processInfo.environment,
+                          home: URL = FileManager.default.homeDirectoryForCurrentUser) -> String? {
+        let configured = environment["CODEX_HOME"].flatMap { $0.isEmpty ? nil : NSString(string: $0).expandingTildeInPath }
+        // The child runs in a temporary directory. A relative override cannot
+        // safely identify the same configuration from the parent process.
+        guard configured == nil || configured?.hasPrefix("/") == true else { return nil }
+        let root = configured.map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? home.appendingPathComponent(".codex", isDirectory: true)
+        guard let t = try? String(contentsOf: root.appendingPathComponent("config.toml"), encoding: .utf8) else { return nil }
         for line in t.split(separator: "\n") where line.hasPrefix("model ") || line.hasPrefix("model=") {
             let v = line.split(separator: "=", maxSplits: 1).last?.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
             if let v, !v.isEmpty { return v }

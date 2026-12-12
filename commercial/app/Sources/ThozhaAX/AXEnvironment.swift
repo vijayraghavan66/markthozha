@@ -190,8 +190,20 @@ public struct AXEnvironment: DesktopEnvironment {
             let sub: String = Self.attr(ref, kAXSubroleAttribute) ?? ""
             guard sub != "AXSecureTextField" else { return false }
             AXUIElementSetAttributeValue(ref, kAXFocusedAttribute as CFString, true as CFTypeRef)
+            let replacement = step.text ?? ""
+            var selectionSettable = DarwinBoolean(false)
+            if AXUIElementIsAttributeSettable(ref, kAXSelectedTextAttribute as CFString, &selectionSettable) == .success,
+               selectionSettable.boolValue,
+               AXUIElementSetAttributeValue(ref, kAXSelectedTextAttribute as CFString, replacement as CFTypeRef) == .success {
+                return true
+            }
             let cur: String = Self.attr(ref, kAXValueAttribute) ?? ""
-            return AXUIElementSetAttributeValue(ref, kAXValueAttribute as CFString, (cur + (step.text ?? "")) as CFTypeRef) == .success
+            if let selected: String = Self.attr(ref, kAXSelectedTextAttribute), !selected.isEmpty {
+                // A safe fallback only when the selection is the entire field.
+                guard selected == cur else { return false }
+                return AXUIElementSetAttributeValue(ref, kAXValueAttribute as CFString, replacement as CFTypeRef) == .success
+            }
+            return AXUIElementSetAttributeValue(ref, kAXValueAttribute as CFString, (cur + replacement) as CFTypeRef) == .success
         case "menu":
             guard let ra = Self.app(named: obs.app) else { return false }
             return AXRefCache.shared.pressMenu(step.target.components(separatedBy: " > "), appPID: ra.processIdentifier)

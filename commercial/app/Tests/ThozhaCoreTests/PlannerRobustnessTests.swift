@@ -71,6 +71,17 @@ final class PlannerRobustnessTests: XCTestCase {
         let r = await ObjectiveEngine(env: app, planner: FlakyPlanner(good: good)).run(objective: "x", app: nil)
         XCTAssertEqual(r.status, .verified)
     }
+    func testRepairDoesNotExceedPlannerBudget() async {
+        let app = FakeApp()
+        let planner = RawPlanner(replies: [#"{"steps":[]}"#])
+        let engine = ObjectiveEngine(env: app, planner: planner)
+        engine.maxPlannerCalls = 1
+        let result = await engine.run(objective: "new doc", app: nil)
+        XCTAssertEqual(result.status, .budget)
+        XCTAssertEqual(result.plannerCalls, 1)
+        XCTAssertEqual(planner.box.i, 1)
+        XCTAssertTrue(app.presses.isEmpty)
+    }
     func testDisplayedValueIsAFact() {
         let o = Observation(app: "Calculator", window: "Calculator",
                             elements: [UIElement(id: "e0", role: "statictext", label: "\u{200E}408")])

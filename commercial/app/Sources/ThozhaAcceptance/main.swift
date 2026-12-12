@@ -378,6 +378,18 @@ let mode = CommandLine.arguments.dropFirst().first ?? "all"
 let sem = DispatchSemaphore(value: 0)
 Task {
     if mode == "axprobe" { report["accessibility_trusted"] = AXEnvironment.trusted }
+    if mode == "provider" {
+        let t = Date()
+        do {
+            let reply = try await provider.complete(system: "Answer without tools. Return only the integer.",
+                                                    user: "Compute 19 * 7 - 8.", effort: "low")
+            report["provider_probe"] = ["verified": reply.text.trimmingCharacters(in: .whitespacesAndNewlines) == "125", "ms": ms(t)]
+        } catch {
+            report["provider_probe"] = ["verified": false, "ms": ms(t), "error": "\(error)"]
+        }
+    }
+    if mode == "team-desktop" { report["team_desktop"] = await teamDesktop(provider: provider, root: tmp.root) }
+    if mode == "team-agents" { report["team_agents"] = await teamAgents(provider: provider, paths: tmp) }
     if mode == "axfixture" { await axFixture() }
     if mode == "browserfetch" {
         do {
