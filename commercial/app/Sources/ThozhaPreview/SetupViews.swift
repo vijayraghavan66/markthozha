@@ -666,6 +666,7 @@ struct SettingsView: View {
             Slider(value: $psize, in: 0.6...2) { Text("Size") }.onChange(of: psize) { _, v in PointerBridge.shared.configure(["size": v]) }
             Slider(value: $pglow, in: 0...1) { Text("Glow") }.onChange(of: pglow) { _, v in PointerBridge.shared.configure(["glow": v]) }
             Slider(value: $pspeed, in: 0.3...3) { Text("Speed") }.onChange(of: pspeed) { _, v in PointerBridge.shared.configure(["speed": v]) }
+            Toggle("Show pointer during tasks", isOn: Binding(get: { PointerBridge.shared.enabled }, set: { PointerBridge.shared.enabled = $0 }))
             Toggle("Trail", isOn: $ptrail).onChange(of: ptrail) { _, v in PointerBridge.shared.configure(["trail": v]) }
             Toggle("Instruction panel", isOn: $ppanel).onChange(of: ppanel) { _, v in PointerBridge.shared.configure(["panel": v]) }
             Toggle("Reduce motion", isOn: $preduce).onChange(of: preduce) { _, v in PointerBridge.shared.configure(["reduce_motion": v]) }

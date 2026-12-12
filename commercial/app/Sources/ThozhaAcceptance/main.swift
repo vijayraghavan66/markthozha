@@ -167,6 +167,39 @@ func desktop() async {
     report["desktop"] = rows
 }
 
+/// Remaining real-app objectives (typing, Finder navigation, follow-up), each independently probed.
+func desktop2() async {
+    guard AXEnvironment.trusted else { report["desktop2"] = "accessibility not granted to this binary"; return }
+    let dir = NSHomeDirectory() + "/Desktop/ThozhaAcceptance"
+    try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    _ = osa(#"tell application "TextEdit" to make new document"#)
+    let sentence = "Thozha types this sentence."
+    let cases: [(String, String, String, () -> Bool)] = [
+        ("TextEdit", "Type the sentence: \(sentence)", "",
+         { osa(#"tell application "TextEdit" to return text of front document"#).contains(sentence) }),
+        ("TextEdit", "Make the text you just typed bold", "Previous objective: typed “\(sentence)” into the front TextEdit document.",
+         { osa(#"tell application "TextEdit" to return font of text of front document"#).localizedCaseInsensitiveContains("bold") }),
+        ("Finder", "Open the folder ThozhaAcceptance on the Desktop in the front Finder window", "",
+         { osa(#"tell application "Finder" to return POSIX path of (target of front window as alias)"#).hasSuffix("ThozhaAcceptance/") }),
+        ("Calculator", "Do that again: calculate 24 × 17", "Previous objective: calculated 24 × 17 in Calculator.",
+         { false }),   // replaced by an async AX read below
+    ]
+    var rows: [[String: Any]] = []
+    for (app, obj, ctx, check) in cases {
+        let e = ObjectiveEngine(env: AXEnvironment(), planner: ModelPlanner(provider: provider))
+        e.requestApproval = { _, _ in false }
+        let t = Date()
+        let r = await e.run(objective: obj, app: app, context: ctx)
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        var indep = check()
+        if app == "Calculator" { indep = ((try? await AXEnvironment().observe(app: "Calculator"))?.facts.contains("value:408")) ?? false }
+        rows.append(["app": app, "objective": obj, "status": r.status.rawValue, "summary": r.summary, "ms": ms(t),
+                     "independent_ok": indep, "planner_calls": r.plannerCalls, "observations": r.observations,
+                     "trace": r.trace.map { "\($0.step.action) \($0.step.target) \($0.step.text ?? "") → \($0.outcome.rawValue) (\($0.ms)ms)" }])
+    }
+    report["desktop2"] = rows
+}
+
 func agents() async {
     let ws = tmp.root.appendingPathComponent("agent-ws")
     let tasks = TaskStore(paths: tmp)
@@ -291,6 +324,7 @@ Task {
     if mode == "agents" || mode == "all" { await agents() }
     if mode == "desktop" { await desktop() }
     if mode == "calculator" { await calculator() }
+    if mode == "desktop2" { await desktop2() }
     if mode == "skills" || mode == "offline" { await skillReplay() }
     if mode == "browserctl" || mode == "offline" { await browserControl() }
     if mode == "guidedetect" || mode == "offline" { await guideDetect() }

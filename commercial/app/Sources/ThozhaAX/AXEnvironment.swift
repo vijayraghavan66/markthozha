@@ -119,9 +119,15 @@ public struct AXEnvironment: DesktopEnvironment {
             let enabled: Bool = attr(e, kAXEnabledAttribute) ?? true
             let sel: Bool = (attr(e, kAXSelectedAttribute) ?? false) || ((attr(e, kAXValueAttribute) as NSNumber?)?.intValue == 1 && role != "AXTextArea")
             let id = "e\(out.count)"
+            // Editable content for verification only; secure fields are never read.
+            let sub: String = attr(e, kAXSubroleAttribute) ?? ""
+            var content: String? = nil
+            if (role == "AXTextArea" || role == "AXTextField"), sub != "AXSecureTextField" {
+                content = (attr(e, kAXValueAttribute) as String?).map { String($0.prefix(4000)) }
+            }
             out.append(UIElement(id: id, role: role.replacingOccurrences(of: "AX", with: "").lowercased(),
                                  label: role == "AXTextArea" && label.isEmpty ? "text area" : label,
-                                 enabled: enabled, selected: sel, frame: frame))
+                                 enabled: enabled, selected: sel, frame: frame, value: content))
             refs[id] = e
         }
         let kids: [AXUIElement] = attr(e, kAXChildrenAttribute) ?? []
@@ -153,6 +159,19 @@ public struct AXEnvironment: DesktopEnvironment {
             guard let el = element, let ref = AXRefCache.shared.ref(el.id) else { return false }
             return AXUIElementPerformAction(ref, kAXPressAction as CFString) == .success
         case "type":
+            // Fallback: the app's currently focused editable element (sheets such as Finder's
+            // "Go to Folder" are often not in the observed window tree). Never a coordinate click.
+            if element == nil, let ra = Self.app(named: obs.app) {
+                let root = AXUIElementCreateApplication(ra.processIdentifier)
+                if let f: AXUIElement = Self.attr(root, kAXFocusedUIElementAttribute) {
+                    let sub: String = Self.attr(f, kAXSubroleAttribute) ?? ""
+                    var settable = DarwinBoolean(false)
+                    if sub != "AXSecureTextField",
+                       AXUIElementIsAttributeSettable(f, kAXValueAttribute as CFString, &settable) == .success, settable.boolValue {
+                        return AXUIElementSetAttributeValue(f, kAXValueAttribute as CFString, (step.text ?? "") as CFTypeRef) == .success
+                    }
+                }
+            }
             guard let ref = element.flatMap({ AXRefCache.shared.ref($0.id) }) ?? AXRefCache.shared.firstText() else { return false }
             AXUIElementSetAttributeValue(ref, kAXFocusedAttribute as CFString, true as CFTypeRef)
             let cur: String = Self.attr(ref, kAXValueAttribute) ?? ""
@@ -165,6 +184,15 @@ public struct AXEnvironment: DesktopEnvironment {
             if !ra.isActive { ra.activate(); try? await Task.sleep(nanoseconds: 150_000_000) }
             let text = (step.text?.isEmpty == false ? step.text : step.target) ?? ""
             let src = CGEventSource(stateID: .hidSystemState)
+            // Named keys and modifier combos ("return", "cmd+o", "cmd+shift+g").
+            if let (code, flags) = KeyNames.parse(text) {
+                guard let d = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: true),
+                      let up = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: false) else { return false }
+                d.flags = flags; up.flags = flags
+                d.postToPid(ra.processIdentifier); up.postToPid(ra.processIdentifier)
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                return true
+            }
             for ch in text {
                 let u = Array(String(ch).utf16)
                 guard let d = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true),
@@ -216,5 +244,33 @@ final class AXRefCache: @unchecked Sendable {
             cur = next
         }
         return false
+    }
+}
+
+/// Named keys / combos for the `key` action. Plain text returns nil (typed as characters).
+enum KeyNames {
+    static let codes: [String: CGKeyCode] = [
+        "return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "backspace": 51, "escape": 53, "esc": 53,
+        "left": 123, "right": 124, "down": 125, "up": 126, "home": 115, "end": 119, "pageup": 116, "pagedown": 121,
+        "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13,
+        "e": 14, "r": 15, "y": 16, "t": 17, "o": 31, "u": 32, "i": 34, "p": 35, "l": 37, "j": 38, "k": 40, "n": 45, "m": 46,
+    ]
+    static func parse(_ raw: String) -> (CGKeyCode, CGEventFlags)? {
+        let t = raw.lowercased().trimmingCharacters(in: .whitespaces)
+        let parts = t.split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
+        var flags = CGEventFlags()
+        for m in parts.dropLast() {
+            switch m {
+            case "cmd", "command": flags.insert(.maskCommand)
+            case "shift": flags.insert(.maskShift)
+            case "opt", "option", "alt": flags.insert(.maskAlternate)
+            case "ctrl", "control": flags.insert(.maskControl)
+            default: return nil
+            }
+        }
+        guard let last = parts.last, let code = codes[last] else { return nil }
+        // A single letter alone is ordinary text, not a named key.
+        if flags.isEmpty && last.count == 1 { return nil }
+        return (code, flags)
     }
 }

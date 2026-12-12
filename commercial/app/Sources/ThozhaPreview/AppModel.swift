@@ -593,10 +593,13 @@ final class AppModel: ObservableObject {
         engine.isCancelled = { [tasks] in tasks.get(taskID)?.state == .cancelled }
         engine.onStep = { [tasks] e in
             tasks.event(taskID, e.outcome.rawValue, "\(e.step.action) \(e.step.target)")
-            if let f = AXRefCacheFrames.frame(for: e.step.target) {
-                PointerBridge.shared.point(at: f, mode: "execute", title: "DOING IT", text: "\(e.step.action) \(e.step.target)")
-                PointerBridge.shared.click()
-            }
+        }
+        // Pointer follows every real dispatched step (press, type, key, menu), not only
+        // label-matched presses — keyboard/menu execution previously showed nothing.
+        engine.onBeforeStep = { step, el, obs in
+            guard PointerBridge.shared.enabled, let f = PointerTargeting.frame(for: step, element: el, in: obs) else { return }
+            PointerBridge.shared.point(at: f, mode: "execute", title: "DOING IT", text: PointerTargeting.caption(step))
+            if step.action == "press" || step.action == "menu" { PointerBridge.shared.click() }
         }
         engine.requestApproval = { step, why in
             await MainActor.run {

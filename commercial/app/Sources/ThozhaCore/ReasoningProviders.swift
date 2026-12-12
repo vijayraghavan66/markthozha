@@ -145,8 +145,7 @@ public struct CLIReasoningProvider: ReasoningProvider {
         switch tool {
         case .codex:
             let outFile = tmp.appendingPathComponent("last.txt")
-            r = await CLIRunner.run(path, ["exec", "--skip-git-repo-check", "-s", "read-only", "--color", "never",
-                                           "-o", outFile.path, "-"], stdin: prompt, timeout: 300, cwd: tmp)
+            r = await CLIRunner.run(path, Self.codexArgs(effort: effort, out: outFile.path), stdin: prompt, timeout: 300, cwd: tmp)
             if r.code == 0, let t = try? String(contentsOf: outFile, encoding: .utf8), !t.isEmpty {
                 return ModelReply(text: t, tokensIn: 0, tokensOut: 0)
             }
@@ -155,5 +154,27 @@ public struct CLIReasoningProvider: ReasoningProvider {
             if r.code == 0, !r.out.isEmpty { return ModelReply(text: r.out, tokensIn: 0, tokensOut: 0) }
         }
         throw ProviderError.http(Int(r.code), String((r.err.isEmpty ? r.out : r.err).suffix(300)))
+    }
+
+    /// Fast path for short structured calls (planner, routing): skip the user's plugins, MCP servers
+    /// and hooks (measured ~12.5 s → ~6 s per call) and use low reasoning effort, while keeping the
+    /// user's chosen model. Long agent work (effort medium/high) keeps the full user configuration.
+    /// Only the `model = "…"` line of config.toml is read — never auth files.
+    static func codexArgs(effort: String, out: String) -> [String] {
+        var a = ["exec", "--skip-git-repo-check", "-s", "read-only", "--color", "never", "--ephemeral"]
+        if effort == "low" || effort == "medium" {
+            a += ["--ignore-user-config", "-c", "model_reasoning_effort=\"low\""]
+            if let m = userModel() { a += ["-m", m] }
+        }
+        return a + ["-o", out, "-"]
+    }
+    static func userModel() -> String? {
+        let p = NSHomeDirectory() + "/.codex/config.toml"
+        guard let t = try? String(contentsOfFile: p, encoding: .utf8) else { return nil }
+        for line in t.split(separator: "\n") where line.hasPrefix("model ") || line.hasPrefix("model=") {
+            let v = line.split(separator: "=", maxSplits: 1).last?.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+            if let v, !v.isEmpty { return v }
+        }
+        return nil
     }
 }

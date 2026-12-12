@@ -38,7 +38,9 @@ final class PointerBridge: @unchecked Sendable {
 
     func send(_ cmd: [String: Any]) {
         guard ensure(), let d = try? JSONSerialization.data(withJSONObject: cmd) else { return }
-        l.lock(); input?.write(d + Data("\n".utf8)); l.unlock()
+        // Throwing write: if the overlay died, a legacy write() raises an ObjC exception (crash).
+        l.lock(); defer { l.unlock() }
+        do { try input?.write(contentsOf: d + Data("\n".utf8)) } catch { proc?.terminate(); proc = nil; input = nil }
     }
 
     /// Frame is AX global top-left coordinates [x, y, w, h].
@@ -48,9 +50,42 @@ final class PointerBridge: @unchecked Sendable {
         send(["cmd": "move", "x": frame[0] + frame[2] / 2, "y": frame[1] + frame[3] / 2, "mode": mode])
         if !text.isEmpty { send(["cmd": "guide", "title": title, "text": text, "kind": mode == "execute" ? "execute" : "guide"]) }
     }
+    /// User preference (Settings › Pointer). Defaults on.
+    var enabled: Bool {
+        get { UserDefaults.standard.object(forKey: "pointerEnabled") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "pointerEnabled"); if !newValue { hide() } }
+    }
     func click() { send(["cmd": "click"]) }
     func clear() { send(["cmd": "clear"]) }
     func hide() { send(["cmd": "hide"]) }
     func configure(_ kv: [String: Any]) { var c = kv; c["cmd"] = "config"; send(c) }
     func stop() { l.lock(); proc?.terminate(); proc = nil; l.unlock() }
+}
+
+/// Chooses an honest on-screen anchor for a step from the *same* observation the engine used.
+enum PointerTargeting {
+    static func frame(for step: PlanStep, element: UIElement?, in obs: Observation) -> [Double]? {
+        func ok(_ f: [Double]) -> Bool { f.count == 4 && f[2] > 0 && f[3] > 0 }
+        if let e = element, ok(e.frame) { return e.frame }
+        let els = obs.elements.filter { ok($0.frame) }
+        switch step.action {
+        case "type":
+            return els.first { $0.role == "textarea" || $0.role == "textfield" }?.frame
+        case "key":
+            // Where keystrokes land: a focused text input, else the app's value display.
+            return els.first { $0.role == "textarea" || $0.role == "textfield" }?.frame
+                ?? els.first { $0.role == "statictext" }?.frame
+        default:
+            return nil   // menu items have no stable on-screen frame until opened: panel only
+        }
+    }
+    static func caption(_ s: PlanStep) -> String {
+        switch s.action {
+        case "press": "Pressing “\(s.target)”"
+        case "menu": "Choosing \(s.target)"
+        case "type": "Typing “\(String((s.text ?? "").prefix(40)))”"
+        case "key": "Entering \(String((s.text ?? s.target).prefix(30)))"
+        default: s.action
+        }
+    }
 }
