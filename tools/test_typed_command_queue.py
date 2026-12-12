@@ -12,7 +12,7 @@ import main
 
 
 def _live(*, session=None):
-    live = main.JarvisLive.__new__(main.JarvisLive)
+    live = main.ThozhaLive.__new__(main.ThozhaLive)
     live._loop = None
     live.session = session
     live._wake_enabled = False
@@ -34,7 +34,7 @@ class TypedCommandQueueTests(unittest.TestCase):
         with patch("main.time.monotonic", return_value=100.0), \
              patch("main.asyncio.run_coroutine_threadsafe",
                    side_effect=AssertionError("there is no session to send to")):
-            main.JarvisLive._on_text_command(live, "Open Calculator")
+            main.ThozhaLive._on_text_command(live, "Open Calculator")
 
         self.assertEqual(live._pending_text_commands,
                          [(100.0, "Open Calculator", False)])

@@ -32,7 +32,7 @@ WHY THIS EXISTS
                   changed plugin called the way the app calls it.
 
     PROFILES  Knowledge about one kind of project that cannot be read from
-              files alone. There is one, for JARVIS itself, because people
+              files alone. There is one, for Thozha itself, because people
               improve the assistant with the assistant; adding another means
               adding a class to _PROFILES.
 """
@@ -590,7 +590,7 @@ def test_regressions(before: dict | None, after: dict | None) -> str:
 # ─────────────────────────────────────────────────────────────────────────────
 #  Profiles
 # ─────────────────────────────────────────────────────────────────────────────
-class _JarvisProfile:
+class _ThozhaProfile:
     """This assistant, improved by itself. Its rules cannot be read from the
     files alone: tools run on worker threads, Qt widgets may only be made on
     the main thread, and the screen is reached through thread-safe `player`
@@ -623,7 +623,7 @@ class _JarvisProfile:
             return ""
         lines = []
         for node in tree.body:
-            if not (isinstance(node, ast.ClassDef) and node.name == "JarvisUI"):
+            if not (isinstance(node, ast.ClassDef) and node.name == "ThozhaUI"):
                 continue
             for f in node.body:
                 if not isinstance(f, ast.FunctionDef) or f.name.startswith("_"):
@@ -715,7 +715,7 @@ class _JarvisProfile:
         return out
 
 
-_PROFILES = [_JarvisProfile()]
+_PROFILES = [_ThozhaProfile()]
 
 
 def static_problems(folder: Path, written: dict[str, str], stack: dict) -> dict[str, str]:

@@ -6,7 +6,7 @@ import unittest
 import time
 from types import SimpleNamespace
 
-from main import JarvisLive
+from main import ThozhaLive
 
 
 class _UI:
@@ -44,7 +44,7 @@ class _TranscriptOnlySession:
 
 class LiveWatchdogTests(unittest.IsolatedAsyncioTestCase):
     async def test_spoken_transcript_arms_answer_watchdog(self):
-        live = JarvisLive.__new__(JarvisLive)
+        live = ThozhaLive.__new__(ThozhaLive)
         live._goaway_event = asyncio.Event()
         live._goaway_pending = False
         live._goaway_seconds = 20.0
@@ -55,7 +55,7 @@ class LiveWatchdogTests(unittest.IsolatedAsyncioTestCase):
         live._last_out_logged = ""
         live._session_log = []
         live._dashboard = None
-        live._asst_name = "JARVIS"
+        live._asst_name = "Thozha"
         live.ui = _UI()
         live.session = _TranscriptOnlySession()
         live.audio_in_queue = asyncio.Queue()
@@ -69,7 +69,7 @@ class LiveWatchdogTests(unittest.IsolatedAsyncioTestCase):
             await task
 
     async def test_goaway_waits_for_active_turn_then_requests_context_reconnect(self):
-        live = JarvisLive.__new__(JarvisLive)
+        live = ThozhaLive.__new__(ThozhaLive)
         live._goaway_event = asyncio.Event()
         live._goaway_event.set()
         live._goaway_seconds = 30.0

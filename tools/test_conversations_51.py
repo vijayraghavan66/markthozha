@@ -215,7 +215,7 @@ class GlobalContextTests(unittest.TestCase):
         self.mem["preferences"]["coffee"] = {"value": "filter coffee"}
         with mock.patch("core.workflows.WorkflowStore.reviewed_instructions",
                         lambda self_, **k: []):
-            snap = main.JarvisLive._reviewed_instruction_snapshot()
+            snap = main.ThozhaLive._reviewed_instruction_snapshot()
         self.assertEqual(snap.get("preference: coffee"), "[preference] filter coffee")
 
     def test_forget_anywhere(self):

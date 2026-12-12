@@ -13,7 +13,7 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(identity.assistant_name({"assistant_name": "JARVIS"}), "Thozha")
         self.assertEqual(identity.assistant_name({"assistant_name": "Jarvis"}), "Thozha")
         self.assertEqual(identity.assistant_name({"assistant_name": "  Nova "}), "Nova")
-        self.assertEqual(identity.owner_name({}), "Vijay")
+        self.assertEqual(identity.owner_name({}), "Vijay Raghavan P")
 
     def test_rejects_garbage_names(self):
         for bad in ("", "  ", "<script>", "a" * 60, "!!"):
@@ -22,12 +22,13 @@ class IdentityTests(unittest.TestCase):
     def test_provenance_separates_app_and_models(self):
         b = identity.provenance_block("Nova", "Vijay")
         self.assertIn("Your name is Nova", b)
-        self.assertIn("developed and customised by Vijay", b)
+        self.assertIn("developed and maintained by Vijay", b)
         self.assertIn("Google Gemini", b)
         self.assertIn("OpenAI GPT/Codex", b)
         self.assertIn("never claim Google or OpenAI developed", b)
         self.assertIn("NOT Jarvis", b)
         self.assertIn("Mark LVIII", b)
+        self.assertIn("CREDITS.md", b)
 
     def test_set_name_persists_and_resets(self):
         store = {}
@@ -47,7 +48,7 @@ class IdentityTests(unittest.TestCase):
             self.assertEqual(config_manager.get_assistant_name(), "Nova")
             self.assertEqual(edition.name(), "Nova")
             self.assertEqual(default_context()["assistant_name"], "Nova")
-            self.assertEqual(default_context()["owner_name"], "Vijay")
+            self.assertEqual(default_context()["owner_name"], "Vijay Raghavan P")
         with mock.patch("memory.config_manager.load_api_keys", return_value={}):
             from core.tasks.engine import default_context
             self.assertEqual(default_context()["assistant_name"], "Thozha")
@@ -62,7 +63,7 @@ class IdentityTests(unittest.TestCase):
         except Exception as exc:  # signature drift should fail loudly
             self.fail(f"_system_prompt failed: {exc!r}")
         self.assertIn("Your name is Nova", prompt)
-        self.assertIn("developed and customised by Vijay", prompt)
+        self.assertIn("developed and maintained by Vijay", prompt)
 
     def test_self_tool_set_name_notifies_ui(self):
         from actions import thozha_self

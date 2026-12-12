@@ -55,7 +55,7 @@ class LiveAsyncCapabilityTests(unittest.TestCase):
         async def run_case(stale):
             owner = Session()
             current = Session() if stale else owner
-            jarvis = main.JarvisLive.__new__(main.JarvisLive)
+            jarvis = main.ThozhaLive.__new__(main.ThozhaLive)
             jarvis.session = current
             async def execute(_fc, *, nonblocking=False):
                 self.assertTrue(nonblocking)

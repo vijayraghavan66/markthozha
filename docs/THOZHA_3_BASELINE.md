@@ -82,7 +82,7 @@ The existing Thozha repository remains untouched. Its inspected `main` is
 the newer `codex/web-*` branches, and `sahaa/autonomous-workspace` were
 enumerated and reviewed from a separate temporary checkout. No Thozha source
 was copied because root ownership/license boundaries remain unclear; the
-Android and Jarvis Link components also still need physical acceptance.
+Android and Thozha Link components also still need physical acceptance.
 
 The personal Thozha 3.0 implementation remains in its separate `thozha-3.0`
 branch and `vijayraghavan66/markthozha` repository. It descends directly from

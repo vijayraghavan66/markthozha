@@ -27,7 +27,7 @@ class TypedActivityTests(unittest.TestCase):
         with patch("main.time.monotonic", return_value=123.0), \
                 patch("main.asyncio.run_coroutine_threadsafe",
                       side_effect=schedule):
-            main.JarvisLive._on_text_command(app, "Please search the web.")
+            main.ThozhaLive._on_text_command(app, "Please search the web.")
         self.assertEqual(app._last_user_speech, 123.0)
 
 

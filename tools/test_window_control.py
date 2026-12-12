@@ -27,7 +27,7 @@ if sys.platform != "win32":
     print("SKIPPED - the window checks here are Windows only")
     sys.exit(0)
 
-# Measured as the app is: Jarvis's window (Qt) is per-monitor DPI aware.
+# Measured as the app is: Thozha's window (Qt) is per-monitor DPI aware.
 try:
     ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
 except Exception:

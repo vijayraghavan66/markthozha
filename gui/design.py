@@ -1,5 +1,5 @@
 """Thozha design system — one source of tokens for the island, the workspace,
-settings surfaces and HeyClicky.
+settings surfaces and Thozha Pointer.
 
 Direction ("quiet instrument"): neutral graphite/paper surfaces, one warm
 accent (Thozha amber) used only for *live* things (voice, running work, focus),

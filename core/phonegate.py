@@ -2,7 +2,7 @@
 core/phonegate.py — confirmations asked on the phone, for plugins that ask.
 
 In Torvis a step requested from the phone is confirmed there with buttons.
-Jarvis has no phone service, so no request ever comes from a phone: nothing is
+Thozha has no phone service, so no request ever comes from a phone: nothing is
 active, nothing can be asked there, and a plugin falls back to asking on the
 screen (core/confirm) — which is what every plugin does when `active()` is
 empty. These are the same names, doing nothing, so a plugin written for both

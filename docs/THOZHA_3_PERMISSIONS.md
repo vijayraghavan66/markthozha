@@ -56,7 +56,7 @@ multi-step visual reasoning.
 ## Physical input and OS privacy
 
 Physical Pointer Fallback and Keyboard Fallback are separate settings; neither
-is required for the passive HeyClicky ghost cursor. macOS Accessibility,
+is required for the passive Thozha Pointer ghost cursor. macOS Accessibility,
 Screen Recording, and Microphone statuses are displayed read-only. Thozha never
 resets, grants, or tricks TCC. Opening an app uses Launch Services and does not
 need Accessibility; controlling its buttons does.

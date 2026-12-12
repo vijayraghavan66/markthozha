@@ -11,7 +11,7 @@ import main
 
 class ShutdownConfirmationTests(unittest.TestCase):
     def test_shutdown_tool_waits_for_owner_confirmation_before_closing(self):
-        live = main.JarvisLive.__new__(main.JarvisLive)
+        live = main.ThozhaLive.__new__(main.ThozhaLive)
         live.ui = SimpleNamespace(muted=True, set_state=Mock(), write_log=Mock())
         live.session = None
         live._action_registry = SimpleNamespace(scheduling=lambda _name: None)

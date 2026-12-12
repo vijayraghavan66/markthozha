@@ -24,7 +24,7 @@ class DummyWindow(QWidget):
     def show_workspace(self):
         pass
 ui.MainWindow = DummyWindow
-instance = ui.JarvisUI("unused")
+instance = ui.ThozhaUI("unused")
 QTimer.singleShot(100, lambda: os.kill(os.getpid(), signal.SIGINT))
 instance.root.mainloop()
 print("QT_EXITED_CLEANLY")

@@ -7,7 +7,7 @@ import io
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from main import JarvisLive, _tool_log_summary, _tool_result_log_summary
+from main import ThozhaLive, _tool_log_summary, _tool_result_log_summary
 from actions import computer_control, open_app
 
 
@@ -38,7 +38,7 @@ class SensitiveLoggingTests(unittest.TestCase):
 
     def test_error_log_and_reply_do_not_repeat_exception_content(self):
         secret = "private-token-like-error-detail"
-        live = JarvisLive.__new__(JarvisLive)
+        live = ThozhaLive.__new__(ThozhaLive)
         logs = []
         speech = []
         live.ui = SimpleNamespace(write_log=logs.append)

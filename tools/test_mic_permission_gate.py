@@ -14,7 +14,7 @@ class MicrophonePermissionGateTests(unittest.TestCase):
         host.ui = Mock()
         host._microphone_permission = lambda: permission
         with patch.object(main.sd, "InputStream", side_effect=AssertionError("mic must not open")):
-            asyncio.run(main.JarvisLive._listen_audio(host))
+            asyncio.run(main.ThozhaLive._listen_audio(host))
         host.ui.set_mic_available.assert_called_once()
         args = host.ui.set_mic_available.call_args.args
         self.assertFalse(args[0])
@@ -44,7 +44,7 @@ class MicrophonePermissionGateTests(unittest.TestCase):
                 patch.object(main.sd, "InputStream", return_value=FakeStream()), \
                 patch.object(main.asyncio, "sleep", side_effect=stop_after_open):
             with self.assertRaises(asyncio.CancelledError):
-                asyncio.run(main.JarvisLive._listen_audio(host))
+                asyncio.run(main.ThozhaLive._listen_audio(host))
 
         calls = host.ui.set_mic_available.call_args_list
         self.assertEqual(len(calls), 2)

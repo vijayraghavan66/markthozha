@@ -1,10 +1,10 @@
 """
-core/paths.py — where Jarvis keeps its files, under the names plugins use.
+core/paths.py — where Thozha keeps its files, under the names plugins use.
 
     from core.paths import data_dir, data, resource, APP_ID
 
 Plugins written for Torvis (the same plugin file runs in both) find their
-storage through these names. Here they mean what Jarvis already does
+storage through these names. Here they mean what Thozha already does
 everywhere else (memory/config_manager.get_base_dir): the project folder when
 run from source, the folder beside the executable when packaged. Nothing moves:
 this module only names the places that already exist.
@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 # The program's name on disk and in file names (".jarvis_profiles", "jarvis_screenshot.png").
-APP_ID = "Jarvis"
+APP_ID = "Thozha"
 LEGACY_APP_IDS: tuple[str, ...] = ()
 
 _SOURCE_ROOT = Path(__file__).resolve().parent.parent

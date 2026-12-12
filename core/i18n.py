@@ -4,7 +4,7 @@ core/i18n.py — interface sentences for plugins, under the names they use.
     from core.i18n import t
     t("confirm.send_email", to="Ana")      -> "Send an email to Ana"
 
-Jarvis's own interface is in English. Plugins written for Torvis (the same
+Thozha's own interface is in English. Plugins written for Torvis (the same
 plugin file runs in both) ask for their sentences by key; the keys they use
 are in locales/en.json, and a key that is not there comes back as itself —
 visible, so a missing sentence is reported rather than hidden.
@@ -82,6 +82,6 @@ def t(key: str, /, **values) -> str:
 
 
 def phrase(text: str, tag: str | None = None) -> str:
-    """An English phrase in the interface language. Jarvis has no catalog of
+    """An English phrase in the interface language. Thozha has no catalog of
     free phrases, so it stays English (always readable)."""
     return text

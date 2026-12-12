@@ -3,7 +3,7 @@ core/service.py — the subscription's own speech and language servers, for
 plugins that ask.
 
 Torvis can use its subscription's servers for listening, thinking and
-speaking. Jarvis has none: `linked()` is False, so a plugin written for both
+speaking. Thozha has none: `linked()` is False, so a plugin written for both
 (the Video summarizer, for one) uses the user's own providers instead — the
 same path Torvis takes when no subscription is signed in.
 """

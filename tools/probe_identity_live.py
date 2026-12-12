@@ -1,5 +1,5 @@
 """Live identity acceptance: send identity questions over a REAL Gemini Live
-session configured with the app's own system instruction (JarvisLive._build_config)
+session configured with the app's own system instruction (ThozhaLive._build_config)
 and print the answers (from output transcription). Also checks rename + revert.
 
     QT_QPA_PLATFORM=offscreen .venv/bin/python tools/probe_identity_live.py [--name Friday]
@@ -22,7 +22,7 @@ class _Reg(SimpleNamespace):
 
 
 def build_cfg():
-    live = M.JarvisLive.__new__(M.JarvisLive)
+    live = M.ThozhaLive.__new__(M.ThozhaLive)
     live._plugin_registry = _Reg()
     live._tuned_live = None
     live._enhanced_live = None

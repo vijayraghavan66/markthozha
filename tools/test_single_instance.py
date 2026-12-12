@@ -34,7 +34,7 @@ class SingleInstanceTests(unittest.TestCase):
 
     def test_duplicate_launch_exits_before_creating_ui(self):
         with patch.object(main, "_acquire_instance_lock", return_value=None), \
-                patch.object(main, "JarvisUI", side_effect=AssertionError("duplicate UI created")):
+                patch.object(main, "ThozhaUI", side_effect=AssertionError("duplicate UI created")):
             self.assertIsNone(main.main())
 
 

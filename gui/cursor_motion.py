@@ -1,4 +1,4 @@
-"""Qt-free motion and choreography for the HeyClicky ghost cursor.
+"""Qt-free motion and choreography for the Thozha Pointer ghost cursor.
 
 Two pieces, both pure so they can be tested without a display:
 

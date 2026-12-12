@@ -1043,7 +1043,7 @@ class SettingsPage(QWidget):
             ("Providers", "Gemini Live for conversation, GPT via Codex for complex work.", "Manage…",
              g("_open_providers")),
         ])
-        section("Desktop interaction & HeyClicky", [
+        section("Desktop interaction & Thozha Pointer", [
             ("Permissions", "What Thozha may do without asking.", "Open…", g("_open_permissions")),
             ("Screenshot pointer fallback", "Allow physical pointer clicks when Accessibility can’t "
              "reach a control.", "Toggle", g("_toggle_screen_pointer_fallback")),

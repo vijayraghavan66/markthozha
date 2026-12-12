@@ -297,8 +297,8 @@ class CodexCLIComputerUseTests(unittest.TestCase):
     def test_explicit_target_is_refocused_once_only_when_thozha_regained_focus(self):
         target = Element(1, "button", "2", "", 100, 100, 30, 30)
         calc = self._view(pid=120, elements=[target])
-        hud = View(os_name="mac", source="ax", degraded=False, app="JARVIS",
-                   title="JARVIS", pid=os.getpid(), bounds=(0, 0, 640, 360),
+        hud = View(os_name="mac", source="ax", degraded=False, app="Thozha",
+                   title="Thozha", pid=os.getpid(), bounds=(0, 0, 640, 360),
                    window_rect=(0, 0, 640, 360), elements=[])
         views = iter((calc, hud, calc, calc, calc))
         frames = iter((self._solid_frame((10, 10, 10)),

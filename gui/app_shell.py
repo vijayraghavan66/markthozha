@@ -94,7 +94,7 @@ def show_about(parent=None):
     box.setInformativeText(
         "Your personal assistant for macOS — Gemini Live conversation, "
         "Codex execution, and native desktop guidance.\n\n"
-        "Based on Mark LVIII. Non-commercial licence; see LICENSE.\n"
+        "Maintained by Vijay Raghavan P. Includes third-party code under CC BY-NC 4.0 — see CREDITS.md and LICENSE.\n"
         f"Running from: {PROJECT}")
     box.exec()
 

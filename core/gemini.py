@@ -949,14 +949,14 @@ def parse_json(raw: str, default=None):
 
 # ── Names plugins written for Torvis ask for ──────────────────────────────────
 # Torvis can route requests through its subscription server (the "relay").
-# Jarvis has none: every request goes to the user's own key or provider.
+# Thozha has none: every request goes to the user's own key or provider.
 
 def relay() -> None:
-    """The subscription server: there is none in Jarvis."""
+    """The subscription server: there is none in Thozha."""
     return None
 
 
 def rest_request(path: str, **kwargs):
     """A request to the subscription server. Plugins call this only after
     relay() said there is one, which is never the case here."""
-    raise RuntimeError("no subscription server in Jarvis - this request needs one")
+    raise RuntimeError("no subscription server in Thozha - this request needs one")

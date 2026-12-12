@@ -45,7 +45,7 @@ Current release: **v5.5.1** (`release/5.5`, see `docs/RELEASE-5.5.1.md`) · Feat
 | Conflict resolution UI, versioned history view | ❌ planned | |
 
 ## Phases 5–10
-Not started in 5.1: objective-completion evidence in `desktop_agent`, HeyClicky refinements, voice/transcription with owner audio, Teach Mode demonstrations, supervisor resume/scheduling, connected devices, repo-wide security review.
+Not started in 5.1: objective-completion evidence in `desktop_agent`, Thozha Pointer refinements, voice/transcription with owner audio, Teach Mode demonstrations, supervisor resume/scheduling, connected devices, repo-wide security review.
 
 ## Known defects (pre-existing, unchanged by 5.1)
 - `test_native_safety` (17), `test_codex_computer_use` (3), `test_screen_transfer_consent` (2), `test_computer_use_openai` (1), `test_qt_sigint_shutdown` (1) fail on the baseline before 5.1 too.
@@ -78,7 +78,7 @@ Android, LAN/remote access and smart-home work are **paused**. Source, APK, pair
 **Identity (implemented, automated + live-model verified).** `core/identity.py` is
 the single source of name/owner/provenance. Gemini Live instruction, background
 GPT agents, cloud prompts, edition shim, UI and `thozha_self set_name` all read
-it. Inherited "JARVIS" config values resolve to Thozha. Live probe
+it. Inherited "Thozha" config values resolve to Thozha. Live probe
 (`tools/probe_identity_live.py`, real Gemini Live session with the app's own
 instruction): answers "Thozha / developed by Vijay / Gemini + GPT-Codex", and
 after rename "Friday / Vijay", then restored. Rename in the installed app
@@ -105,7 +105,7 @@ Tamil/Tanglish is NOT verified.
 
 **Pending owner acceptance:** voice identity questions in the installed app,
 spoken rename, a spoken complex objective with the island watched, real-voice
-Tamil/Tanglish recognition. Not started this round: HeyClicky, Teach Mode 6.0,
+Tamil/Tanglish recognition. Not started this round: Thozha Pointer, Teach Mode 6.0,
 autonomous operator work.
 
 ## 5.5 — Generalized computer intelligence (after 36d81d6)

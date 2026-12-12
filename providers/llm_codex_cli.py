@@ -279,7 +279,7 @@ def _prompt(messages: list[dict], tools: list[dict] | None) -> str:
 
     functions = [row for row in (_function_schema(t) for t in (tools or [])) if row]
     return (
-        "You are the text-model engine inside Mark LVIII, a desktop assistant. "
+        "You are the text-model engine inside Thozha, a desktop assistant. "
         "Text-only describes your conversation modality; it does NOT mean that "
         "you lack Mark tools. Follow the system and developer instructions. "
         "When a listed Mark function is needed, call it by returning a function "

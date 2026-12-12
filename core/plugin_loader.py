@@ -1,7 +1,7 @@
 """
 Plugin discovery, validation, collision detection, and dispatch.
 
-Discovery runs once (JarvisLive.__init__ calls discover_plugins()); the resulting
+Discovery runs once (ThozhaLive.__init__ calls discover_plugins()); the resulting
 PluginRegistry is cached for the process lifetime. Enable/disable state is re-read
 from config on every call to get_tool_declarations() / run() / list_for_ui(), so
 toggling a plugin does not require restarting the app or re-importing anything.
@@ -69,7 +69,7 @@ class PluginRecord:
     #          is in force. Nothing is deleted: Gemini still gets the full text.
     tier: Optional[str] = None
     brief: Optional[str] = None
-    # The plugin does something JARVIS already does itself (e.g. Torvis's
+    # The plugin does something Thozha already does itself (e.g. Torvis's
     # dev_agent): not loaded, and not a fault either.
     builtin: bool = False
 
@@ -338,7 +338,7 @@ def discover_plugins(plugins_dir: Path, core_tool_names: set[str],
 
             if rec.valid and rec.name in core_tool_names:
                 rec = PluginRecord(name=rec.name, file=path.name, builtin=True,
-                                    error=f"'{rec.name}' is built into JARVIS already — "
+                                    error=f"'{rec.name}' is built into Thozha already — "
                                           f"the plugin file is not needed.")
             elif rec.valid and rec.name in valid:
                 other = valid[rec.name].file

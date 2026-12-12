@@ -17,7 +17,7 @@ class VoiceBargeInTests(unittest.TestCase):
     def _host(self, *, speech=True, run=5, required=5):
         callbacks = []
         logs = []
-        host = main.JarvisLive.__new__(main.JarvisLive)
+        host = main.ThozhaLive.__new__(main.ThozhaLive)
         host._echo = SimpleNamespace(
             is_user_speech=Mock(return_value=speech), _run=run,
             required_blocks=required)

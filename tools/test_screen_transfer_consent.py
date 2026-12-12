@@ -11,7 +11,7 @@ import main
 
 class ScreenTransferConsentTests(unittest.TestCase):
     def test_screen_process_returns_hud_confirmation_before_capture(self):
-        live = main.JarvisLive.__new__(main.JarvisLive)
+        live = main.ThozhaLive.__new__(main.ThozhaLive)
         live._vision_busy = False
         live._vision_last_time = 0.0
         live._loop = SimpleNamespace(is_closed=lambda: False)
@@ -44,7 +44,7 @@ class ScreenTransferConsentTests(unittest.TestCase):
     def test_gemini_session_grant_passes_its_exact_scope_to_capture(self):
         import asyncio
 
-        live = main.JarvisLive.__new__(main.JarvisLive)
+        live = main.ThozhaLive.__new__(main.ThozhaLive)
         live._vision_busy = False
         live._vision_last_time = 0.0
         live.session = object()
@@ -71,7 +71,7 @@ class ScreenTransferConsentTests(unittest.TestCase):
             authorization_scope=scope)
 
     def test_no_bound_confirmation_interface_fails_closed(self):
-        live = main.JarvisLive.__new__(main.JarvisLive)
+        live = main.ThozhaLive.__new__(main.ThozhaLive)
         live._loop = SimpleNamespace(is_closed=lambda: False)
         live.session = object()
         live.ui = SimpleNamespace(write_log=lambda *_args: None)
@@ -82,7 +82,7 @@ class ScreenTransferConsentTests(unittest.TestCase):
         self.assertIn("not done", result)
 
     def test_missing_live_session_does_not_create_a_confirmation(self):
-        live = main.JarvisLive.__new__(main.JarvisLive)
+        live = main.ThozhaLive.__new__(main.ThozhaLive)
         live._loop = None
         live.session = None
         with patch.object(main.confirm_gate, "pending_title", return_value=""), \
@@ -93,7 +93,7 @@ class ScreenTransferConsentTests(unittest.TestCase):
         request.assert_not_called()
 
     def test_camera_approval_names_the_camera_as_the_source(self):
-        live = main.JarvisLive.__new__(main.JarvisLive)
+        live = main.ThozhaLive.__new__(main.ThozhaLive)
         live._loop = SimpleNamespace(is_closed=lambda: False)
         live.session = object()
         pending = {}

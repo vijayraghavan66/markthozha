@@ -114,6 +114,6 @@ queued/running jobs. An optional `conversation_id` is explicitly rejected
 because chat-context continuation is not implemented. The local Wi-Fi TLS
 gateway and actual Android-device acceptance remain open. The source checkout's
 untracked OpenAPI file and existing Thozha project were not modified. Android
-and Jarvis Link code remain unreused unless their ownership/license boundary
+and Thozha Link code remain unreused unless their ownership/license boundary
 is confirmed or the integration is independently implemented against the
 user's API contract.

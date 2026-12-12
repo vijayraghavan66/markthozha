@@ -50,7 +50,7 @@ cat > "$CONTENTS/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSMultipleInstancesProhibited</key><true/>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSHumanReadableCopyright</key><string>Thozha — personal build. Based on Mark LVIII (non-commercial licence, see LICENSE).</string>
+  <key>NSHumanReadableCopyright</key><string>Thozha — maintained by Vijay Raghavan P. Includes third-party code (non-commercial licence, see LICENSE).</string>
   <key>ThozhaProjectPath</key><string>${PROJECT_PATH}</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>Thozha uses the microphone for voice conversation while the assistant is open.</string>

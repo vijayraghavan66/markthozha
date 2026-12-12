@@ -3,8 +3,8 @@ core/edition.py — which program this is, for plugins that ask.
 
 Plugins written for Torvis (the same plugin file runs in both) check
 `edition.is_product()` to switch off what only the paid product has (the relay,
-the licence, the phone service). Jarvis is the open-source program: never the
-product, named Jarvis, no relay.
+the licence, the phone service). Thozha is the open-source program: never the
+product, named Thozha, no relay.
 """
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ def name() -> str:
 
 
 def mark() -> str:
-    return "Mark LVIII"
+    return "Thozha"
 
 
 def relay() -> dict:

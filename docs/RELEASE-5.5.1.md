@@ -70,5 +70,5 @@ User data is not versioned with the code, so rolling back code does not roll bac
 ## Branching model from this release
 
 - `release/5.5`: stable. Only verified fixes, each followed by the full suite and a patch tag (`v5.5.2`, ...).
-- `develop`: all new features (HeyClicky, Teach Mode, ...). Merged into a new `release/x.y` branch only after acceptance.
+- `develop`: all new features (Thozha Pointer, Teach Mode, ...). Merged into a new `release/x.y` branch only after acceptance.
 - Local `main` is the upstream Mark-LVIII mirror (`87ae1c6`, checked out in `~/Projects/Mark-LVIII`) and was deliberately left untouched.

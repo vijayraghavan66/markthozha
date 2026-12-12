@@ -1,4 +1,4 @@
-"""Pure tests for HeyClicky 2.0 motion and choreography (no display)."""
+"""Pure tests for Thozha Pointer 2.0 motion and choreography (no display)."""
 import unittest
 
 from gui.cursor_motion import (Beat, Choreographer, CursorSettings, Spring2D,

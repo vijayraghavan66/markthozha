@@ -7,7 +7,7 @@ WHY THESE ARE NOT KEYBOARD SHORTCUTS
     computer_settings did "minimise" as Win+Down and "snap left" as Win+Left:
     a chord sent to whichever window had focus. While somebody is talking to
     the assistant that is very often the assistant - the same bug that once
-    made "close the app" close Jarvis itself (computer_control._close_app).
+    made "close the app" close Thozha itself (computer_control._close_app).
     And "minimise Spotify" could not say WHICH window. So here the user names
     the application; its own windows are found (never the assistant's), the
     change is made to those windows, and read back afterwards: a window that

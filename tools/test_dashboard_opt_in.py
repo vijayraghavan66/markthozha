@@ -53,7 +53,7 @@ class DashboardOptInTests(unittest.TestCase):
             with patch("memory.config_manager.update_config") as update, \
                     patch("dashboard.server.DashboardServer", FakeDashboard):
                 self.assertEqual(FakeDashboard.instances, 0)
-                self.assertTrue(await main.JarvisLive._start_dashboard(host))
+                self.assertTrue(await main.ThozhaLive._start_dashboard(host))
                 update.assert_called_once_with(dashboard_https=True)
                 self.assertEqual(FakeDashboard.instances, 1)
             for task in host._tasks:

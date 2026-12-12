@@ -35,7 +35,7 @@ import os
 import sys
 import types
 
-# Jarvis is built on PyQt6 (ui.py, gui/ import it directly). Plugins that ask
+# Thozha is built on PyQt6 (ui.py, gui/ import it directly). Plugins that ask
 # for core.qt must get the SAME binding: two Qt copies in one process crash
 # on the first widget they share. So PyQt6 first here; PySide6 only when
 # PyQt6 is missing (or QT_API says so).

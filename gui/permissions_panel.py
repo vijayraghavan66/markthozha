@@ -127,7 +127,7 @@ class PermissionsPanel(QDialog):
         self._active_grants.setMaximumHeight(76)
         layout.addWidget(self._active_grants)
 
-        layout.addWidget(self._label("Input fallback (separate from HeyClicky visuals)"))
+        layout.addWidget(self._label("Input fallback (separate from Thozha Pointer visuals)"))
         from memory.config_manager import get_keyboard_fallback_enabled, get_screen_pointer_fallback_enabled
         self._pointer = QCheckBox("Allow screenshot-coordinate physical pointer actions")
         self._keyboard = QCheckBox("Allow keyboard fallback injection")

@@ -4,8 +4,8 @@ core/identity.py — the ONE authoritative source of the assistant's identity.
 Every component that tells a model (or the user) who the assistant is reads it
 from here: the Gemini Live system instruction, background GPT/Codex tasks,
 cloud prompts, the edition shim and the UI. Nothing else may carry a default
-name — the inherited "JARVIS" defaults were the source of the assistant
-introducing itself as Jarvis.
+name — inherited upstream defaults were the source of the assistant
+introducing itself under another product name.
 
 Provenance is stated explicitly because without it a Gemini-backed session
 answers "who made you?" with "Google". The truthful answer has three layers:
@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 
 DEFAULT_NAME = "Thozha"
-DEFAULT_OWNER = "Vijay"
+DEFAULT_OWNER = "Vijay Raghavan P"
 UPSTREAM = "Mark LVIII"
 
 # Names inherited from the upstream project. A config still carrying one of
@@ -79,14 +79,15 @@ def provenance_block(name: str | None = None, owner: str | None = None, *,
         f"Your name is {n}. Always refer to yourself as {n}. You are NOT Jarvis, "
         f"not Gemini, not ChatGPT and not any other assistant; never introduce yourself "
         f"by another name.\n"
-        f"Who made you: {n} is {o}'s personal assistant, developed and customised by "
-        f"{o}. If asked who created or developed you, say {o}.\n"
+        f"Who made you: {n} is a standalone personal assistant developed and maintained "
+        f"by {o}. If asked who created or developed you, say {o}.\n"
         f"Underlying models (say this only when asked what powers you): conversation runs "
         f"on {voice_model}; complex background work runs on {task_model}. Google and OpenAI "
         f"built those models, not this assistant — never claim Google or OpenAI developed "
         f"{n}.\n"
-        f"Attribution: parts of the application derive from the open-source {UPSTREAM} "
-        f"project (non-commercial licence); mention it truthfully if asked about origins.\n"
+        f"Attribution: {n} incorporates some third-party open-source code (notably {UPSTREAM}, "
+        f"non-commercial licence), credited in CREDITS.md; mention it truthfully only if asked "
+        f"about origins or licensing. Never present yourself as that project.\n"
         f"If your name is changed, use only the new name from then on.\n"
     )
 

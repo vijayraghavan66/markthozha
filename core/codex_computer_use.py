@@ -179,7 +179,7 @@ def _planner_prompt(task: str, history: list[str], accessibility: str = "", *,
            "not raise the target app or move the physical pointer; do not switch apps or reason "
            "about controls in the foreground app.\n"
            if target_window_only else
-           "If the target app is behind JARVIS, switch to it with a visible app-switch action, then "
+           "If the target app is behind Thozha, switch to it with a visible app-switch action, then "
            "inspect the next screenshot before acting.\n")
         + "For macOS text insertion, use `type` with the exact focused editable element's id, name and "
         "role from the Accessibility snapshot. It is inserted through AXSelectedText without keystrokes. "
@@ -694,11 +694,11 @@ class CodexCLIComputerUse:
                     restored = self.refocus(player, target_app, target_pid)
                     if not _matches_explicit_target(restored, target_app, target_pid):
                         raise ComputerUseError(
-                            f"JARVIS was foreground and could not safely restore {target_app} "
+                            f"Thozha was foreground and could not safely restore {target_app} "
                             f"(pid {target_pid}); no AX action was sent."
                         )
                     focus_recovery_used = True
-                    history.append(f"Restored explicit target app {target_app} after JARVIS regained focus.")
+                    history.append(f"Restored explicit target app {target_app} after Thozha regained focus.")
                     continue
                 monitor = None
                 if planned_view is not None:
@@ -862,14 +862,14 @@ class CodexCLIComputerUse:
                             if _matches_explicit_target(restored, target_app, target_pid):
                                 focus_recovery_used = True
                                 history.append(
-                                    f"Restored explicit target app {target_app} after JARVIS regained focus; replanning from fresh state."
+                                    f"Restored explicit target app {target_app} after Thozha regained focus; replanning from fresh state."
                                 )
                                 continue
                         raise ComputerUseError(
                             f"Foreground changed during Codex planning from "
                             f"{_foreground_description(planned_view)} to "
                             f"{_foreground_description(fresh_view)}; no AX action was sent. "
-                            "No automatic refocus was attempted unless JARVIS itself regained focus "
+                            "No automatic refocus was attempted unless Thozha itself regained focus "
                             "for an explicit target_app. Bring the intended app forward and retry."
                         )
                     result = _dispatch_accessible_click(
@@ -1033,14 +1033,14 @@ class CodexCLIComputerUse:
             return False
 
     def _refocus_explicit_target(self, player, app_name: str, target_pid: int):
-        """Reactivate one user-authorized app only when JARVIS itself is frontmost."""
+        """Reactivate one user-authorized app only when Thozha itself is frontmost."""
         dispatch = getattr(player, "run_tool", None) if player is not None else None
         if not callable(dispatch):
             return None
         log = getattr(player, "write_log", None)
         if callable(log):
             try:
-                log(f"SYS: JARVIS regained focus; restoring the requested {app_name} window once.")
+                log(f"SYS: Thozha regained focus; restoring the requested {app_name} window once.")
             except Exception:
                 pass
         try:

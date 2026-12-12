@@ -51,7 +51,7 @@ On macOS 27.2, Apple M5 / 16 GB, using the project's Python interpreter:
 
 #### Live HUD pass on the Mac
 
-Ran the feature checkout's real `JarvisUI` and `MainWindow` under Cocoa, with local-only temporary settings and no voice session, model calls, or screenshot uploads. A local driver submitted typed requests on a worker and delivered real pointer events through the HUD. The browser used an isolated Chrome profile and a local HTML fixture; TextEdit used disposable documents. This was a source HUD run, not a packaged app run.
+Ran the feature checkout's real `ThozhaUI` and `MainWindow` under Cocoa, with local-only temporary settings and no voice session, model calls, or screenshot uploads. A local driver submitted typed requests on a worker and delivered real pointer events through the HUD. The browser used an isolated Chrome profile and a local HTML fixture; TextEdit used disposable documents. This was a source HUD run, not a packaged app run.
 
 | Scenario | Independently observed result |
 | --- | --- |
@@ -59,7 +59,7 @@ Ran the feature checkout's real `JarvisUI` and `MainWindow` under Cocoa, with lo
 | Window and app switching | AX confirmed focus moved to the requested TextEdit document (13 ms); foreground PID confirmed Calculator opened (99 ms) and switched back to TextEdit (82 ms). |
 | Region selection | The HUD shortcut opened the selector; a Qt-driven drag produced a 170 × 120 local preview. Escape closed a second selector. The keyboard and drag events were driven in the real HUD, not by hand. |
 | Visual click and Retina mapping | A real 850 × 660 point Chrome window captured at 1700 × 1320 pixels. The screenshot-derived control center yielded one trusted browser click at CSS `(215, 117)`, one point from `(216, 118)` on each axis. The fresh window screenshot verified the toggled state (377 ms). |
-| HeyClicky movement and click | The real HUD painted seven distinct cursor positions and a click ripple while the native click-through window was listed on screen by WindowServer. The one trusted click reached foreground Chrome through the overlay. |
+| Thozha Pointer movement and click | The real HUD painted seven distinct cursor positions and a click ripple while the native click-through window was listed on screen by WindowServer. The one trusted click reached foreground Chrome through the overlay. |
 | Browser scrolling | One trusted native wheel event moved the fixture by exactly 120 CSS pixels. Scroll feedback was painted and the after-frame matched (271 ms). |
 | Interruption and overlay cleanup | Escape delivered through the live HUD stopped Calculator after one AX dispatch. The overlay hid and its frame timer stopped; progress reported `cancelled`. This proves the HUD cancellation route, not a manually generated HID event. |
 | Lock safety | The live assistant input lock refused a new request before dispatch. A separate regression checks reported macOS console-lock state; the live OS lock screen was not triggered because remote recovery was not confirmed. |
