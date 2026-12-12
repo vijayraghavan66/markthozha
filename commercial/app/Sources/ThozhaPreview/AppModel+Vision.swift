@@ -19,14 +19,19 @@ extension AppModel {
         tasks.setState(t.id, .running); refresh()
         let started = Date()
         do {
-            let jpeg = try await ScreenVision.captureJPEG()
-            let r = try await GeminiProvider(secrets: secrets).describe(image: jpeg, question: question)
+            let scope = ScreenVision.scope(for: question)
+            let (jpeg, excluded) = try await ScreenVision.captureJPEG(scope: scope)
+            // Visible disclosure: the user always sees when screen pixels were sent externally.
+            let note = "Screen capture sent to Gemini (\(scope.rawValue)\(excluded.isEmpty ? "" : "; excluded: \(excluded.joined(separator: ", "))"); not stored)."
+            conversations.append(Message(role: .system, text: note), to: conversation)
+            lastExternalDisclosure = note
+            let r = try await GeminiProvider(secrets: secrets).describe(image: jpeg, question: ProviderBoundary.scrub(question))
             let ms = Int(Date().timeIntervalSince(started) * 1000)
             let text = r.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { throw ProviderError.malformed }
-            tasks.setState(t.id, .done, result: "Described the screen (\(jpeg.count / 1024) KB capture, discarded) · \(ms) ms")
+            tasks.setState(t.id, .done, result: "Described the screen (\(scope.rawValue), \(jpeg.count / 1024) KB capture, discarded) · \(ms) ms")
             refresh()
-            return ["status": "ok", "description": text, "frontmost_app": caps.frontmostApp ?? "", "ms": ms]
+            return ["status": "ok", "description": text, "capture_scope": scope.rawValue, "frontmost_app": caps.frontmostApp ?? "", "ms": ms]
         } catch {
             tasks.setState(t.id, .failed, result: "\(error)"); refresh()
             return ["status": "failed", "error": "I couldn't look at the screen: \(error)"]

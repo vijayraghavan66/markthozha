@@ -1,5 +1,6 @@
 import XCTest
 @testable import ThozhaAX
+import ThozhaCore
 
 /// P0 privacy: provider-bound observation contains only request-relevant, non-sensitive context.
 /// Fixtures are synthetic; no real tabs are read.
@@ -50,5 +51,30 @@ final class ObservationPrivacyTests: XCTestCase {
         let s = fixture().scoped(to: "what's 2 plus 2")
         XCTAssertTrue(s.browsers.isEmpty)
         XCTAssertEqual(s.windows.map(\.title), ["ChatGPT"])
+    }
+}
+
+/// Provider boundary: URL parameters, secrets and focused values never leave the machine.
+final class ProviderBoundaryTests: XCTestCase {
+    func testURLParamsStripped() {
+        XCTAssertEqual(ProviderBoundary.sanitizeURL("https://u:p@chatgpt.com/c/123?token=abc&q=salary#x"), "https://chatgpt.com/c/123")
+        let s = ProviderBoundary.scrub("see https://example.org/a?session=zzz and bearer abcdefghijklmnopqrstuv")
+        XCTAssertFalse(s.contains("session=")); XCTAssertFalse(s.contains("abcdefghijklmnop"))
+    }
+    func testNestedToolResultScrubbed() {
+        let r = ProviderBoundary.scrubResult(["tabs": [["url": "https://x.com/?k=1", "title": "ghp_ABCDEFGHIJKLMNOPQRSTUVWX"]]])
+        let t = ((r["tabs"] as? [Any])?.first as? [String: Any])
+        XCTAssertEqual(t?["url"] as? String, "https://x.com/")
+        XCTAssertEqual(t?["title"] as? String, "[redacted]")
+    }
+    func testScopedSnapshotDropsQueryAndFieldValue() {
+        var s = DesktopSnapshot()
+        s.activeApp = "Dia"
+        s.focus = .init(role: "textarea", label: "Message", value: "private draft")
+        s.browsers = [.init(app: "Dia", tabs: [.init(index: 1, title: "ChatGPT", url: "https://chatgpt.com/?q=private", active: true)], error: nil)]
+        let a = s.scoped(to: "is chatgpt open")
+        XCTAssertEqual(a.browsers.first?.tabs.first?.url, "https://chatgpt.com/")
+        XCTAssertNil(a.focus?.value)
+        XCTAssertEqual(s.scoped(to: "what did I type in the composer").focus?.value, "private draft")
     }
 }

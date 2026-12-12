@@ -29,6 +29,8 @@ final class AppModel: ObservableObject {
     @Published var lastFirstTokenMs: Int?
     @Published var lastReplyMs: Int?
     @Published var lastError: String?
+    /// Most recent disclosure of data sent to an external provider (screen capture, observed state).
+    @Published var lastExternalDisclosure: String?
     @Published var onboarded: Bool
     @Published var license: LicenseStatus = .noLicense
     @Published var licenseActivationError: String?

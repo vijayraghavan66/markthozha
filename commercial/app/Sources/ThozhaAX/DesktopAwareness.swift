@@ -69,6 +69,8 @@ public struct DesktopSnapshot: Sendable {
                     || (t.active && mentionsBrowser && terms.contains { ["active", "current", "this", "open"].contains($0) })
             }
             r.omittedCount = b.tabs.count - r.tabs.count
+            // URL parameters (search terms, session ids, tokens) never leave the machine.
+            r.tabs = r.tabs.map { var t = $0; t.url = ProviderBoundary.sanitizeURL(t.url); t.title = ObservationPolicy.redact(t.title); return t }
             return r
         }
         if !broad && !mentionsBrowser { s.browsers = s.browsers.filter { !$0.tabs.isEmpty } }
@@ -80,6 +82,10 @@ public struct DesktopSnapshot: Sendable {
             if !wantsWindow { s.windows = s.windows.filter(\.focused).map { .init(title: ObservationPolicy.redact($0.title), focused: true) } }
         }
         if let v = s.focus?.value, ObservationPolicy.looksSecret(v) { s.focus?.value = nil }
+        // Field contents only when the request is about the focused field / typing.
+        if !broad, !terms.contains(where: { ["field", "typed", "text", "composer", "box", "input", "draft", "wrote", "written"].contains($0) }) {
+            s.focus?.value = nil
+        }
         if let sel = s.selectedText, ObservationPolicy.looksSecret(sel) || !terms.contains(where: { ["selected", "selection", "this", "highlighted"].contains($0) }) {
             s.selectedText = nil
         }
@@ -101,7 +107,7 @@ public struct DesktopSnapshot: Sendable {
             lines.append("\(b.app): \(act); relevant: \(others.isEmpty ? "none" : others.joined(separator: ", ")); \(b.omittedCount) unrelated tabs withheld")
         }
         lines.append("Observation scope: \(scope)")
-        return lines.joined(separator: "\n")
+        return ProviderBoundary.scrub(lines.joined(separator: "\n"))
     }
 }
 

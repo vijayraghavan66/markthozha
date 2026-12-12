@@ -227,7 +227,8 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
         return true
     }
     @discardableResult public func respondTool(id: String, name: String, result: [String: Any]) -> Bool {
-        sendJSON(["toolResponse": ["functionResponses": [["id": id, "name": name, "response": result]]]])
+        // Provider boundary: every tool result is scrubbed (URL params, secrets) before it leaves the machine.
+        sendJSON(["toolResponse": ["functionResponses": [["id": id, "name": name, "response": ProviderBoundary.scrubResult(result)]]]])
     }
 
     /// Queue bounded control messages until the provider has accepted setup.
