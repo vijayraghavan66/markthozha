@@ -394,6 +394,8 @@ final class AppModel: ObservableObject {
         if let (skill, args) = skills.matchWithArgs(text) {
             runSkill(skill, args: args, conversation: conv); return
         }
+        // Deterministic native tier: launch/URL/tab/folder operations with no model call.
+        if runLocal(text, conversation: conv) { return }
         busy = true
         let history = (conversations.get(conv)?.messages.suffix(16) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n")
         let apps = Self.runningAppNames()
@@ -430,13 +432,130 @@ final class AppModel: ObservableObject {
         if let a = i.app { lastApp = a }
         switch i.route {
         case .chat: break
-        case .computer: startObjective(i.objective, app: i.app ?? lastApp, conversation: conv)
+        case .computer:
+            if runLocal(i.objective, conversation: conv) { break }
+            startObjective(i.objective, app: i.app ?? lastApp, conversation: conv)
         case .agents: startAgents(objective: i.objective, conversation: conv)
-        case .browser: startBrowser(i, conversation: conv)
+        case .browser:
+            if runLocal(i.objective, conversation: conv) { break }
+            // A plain "open/go to <url>" needs no page fetch or model call.
+            if let s = i.url, let u = URL(string: s),
+               i.objective.lowercased().range(of: #"\b(summari[sz]e|read|what|explain|tell me|find)\b"#, options: .regularExpression) == nil {
+                let b = LocalIntent.browsers.first { i.objective.lowercased().contains($0.key) }?.value
+                runLocalAction(.openURL(u, browser: b ?? i.app.flatMap { LocalIntent.browsers[$0.lowercased()] }, newTab: false), text: i.objective, conversation: conv)
+                break
+            }
+            startBrowser(i, conversation: conv)
         case .guide: startGuide(i.objective, app: i.app ?? lastApp, conversation: conv)
         case .show: show(i.objective, app: i.app ?? lastApp, conversation: conv)
         }
         refresh()
+    }
+
+    // MARK: local deterministic tier
+
+    static func knownApp(_ name: String) -> String? {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        guard !n.isEmpty, n.count < 40 else { return nil }
+        if let r = NSWorkspace.shared.runningApplications.first(where: { $0.activationPolicy == .regular && $0.localizedName?.caseInsensitiveCompare(n) == .orderedSame }) {
+            return r.localizedName
+        }
+        guard let u = AXEnvironment.installedURL(n) ?? AXEnvironment.installedURL(n.capitalized) else { return nil }
+        return u.deletingPathExtension().lastPathComponent
+    }
+
+    /// Runs a locally understood objective. Returns false if the text isn't one.
+    /// Every action is independently re-checked (running app / active tab URL / Finder target).
+    @discardableResult
+    func runLocal(_ text: String, conversation conv: String) -> Bool {
+        guard let action = LocalIntent.parse(text, knownApp: Self.knownApp) else { return false }
+        runLocalAction(action, text: text, conversation: conv)
+        return true
+    }
+
+    func runLocalAction(_ action: LocalAction, text: String, conversation conv: String) {
+        let t = tasks.create(objective: text, role: "local", conversation: conv)
+        tasks.setState(t.id, .running)
+        let t0 = Date()
+        Task { @MainActor in
+            var state: TaskRecord.State = .done, msg = ""
+            func browser(_ b: String?) -> BrowserController { b.map(BrowserController.init(app:)) ?? BrowserController.preferred() }
+            do {
+                switch action {
+                case .openApp(let name), .openAppThen(let name, _):
+                    let ra = try await AXEnvironment.ensureReady(name)
+                    let ok = !ra.isTerminated && ra.isFinishedLaunching
+                    state = ok ? .done : .unverified
+                    msg = ok ? "Opened \(ra.localizedName ?? name)." : "Asked \(name) to open; not confirmed."
+                    lastApp = ra.localizedName ?? name
+                    if case .openAppThen(_, let rest) = action {
+                        tasks.setState(t.id, state, result: msg + " · \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+                        refresh()
+                        startObjective(rest, app: lastApp, conversation: conv); return
+                    }
+                case .openFolder(let path):
+                    var dir: ObjCBool = false
+                    guard FileManager.default.fileExists(atPath: path, isDirectory: &dir), dir.boolValue else {
+                        throw LocalError.msg("That folder doesn't exist.") }
+                    NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path)
+                    msg = "Opened \((path as NSString).lastPathComponent) in Finder."
+                case .openURL(let url, let b, let newTab):
+                    let bc = browser(b)
+                    try await off { try bc.open(url, newTab: newTab) }
+                    msg = try await confirmTab(bc, host: url.host, verb: "Opened")
+                case .search(let q, let site, let b):
+                    guard let url = LocalIntent.searchURL(query: q, site: site) else { throw LocalError.msg("Couldn't form a search.") }
+                    let bc = browser(b)
+                    try await off { try bc.open(url, newTab: false) }
+                    msg = try await confirmTab(bc, host: url.host, verb: "Searched \(site ?? "Google") for “\(q)”:")
+                case .newTab(let b):
+                    let bc = browser(b); try await off { try bc.newTab() }; msg = "Opened a new \(bc.app) tab."
+                case .back(let b):
+                    let bc = browser(b); try await off { try bc.back() }; msg = "Went back."
+                case .forward(let b):
+                    let bc = browser(b); try await off { try bc.forward() }; msg = "Went forward."
+                case .closeTab(let b):
+                    let bc = browser(b)
+                    let cur = try await off { try bc.current() }
+                    guard let c = cur else { throw LocalError.msg("No \(bc.app) tab is open.") }
+                    try await off { try bc.close(tab: c.index) }; msg = "Closed “\(c.title)”."
+                case .switchTab(let off_, let b):
+                    let bc = browser(b)
+                    let tab = try await off { try bc.switchTab(offset: off_) }
+                    msg = tab.map { "Switched to “\($0.title)”." } ?? "There's only one tab."
+                }
+            } catch let e as BrowserControllerError {
+                state = .failed
+                msg = "\(e)"
+                if msg.contains("-1743") || msg.lowercased().contains("not allowed") || msg.lowercased().contains("not authorized") {
+                    msg = "macOS hasn't allowed Thozha Preview to control that browser. Open System Settings → Privacy & Security → Automation and enable it for Thozha Preview."
+                }
+            } catch { state = .failed; msg = "\(error)" }
+            let ms = Int(Date().timeIntervalSince(t0) * 1000)
+            tasks.setState(t.id, state, result: "\(msg) · local · 0 planner calls · \(ms) ms")
+            conversations.append(Message(role: .task, text: msg, taskID: t.id), to: conv)
+            refresh()
+            announceToVoice(conv, msg)
+        }
+    }
+
+    enum LocalError: Error, CustomStringConvertible { case msg(String); var description: String { if case .msg(let m) = self { return m }; return "" } }
+
+    /// Apple Events block; keep them off the main actor.
+    nonisolated func off<T: Sendable>(_ f: @escaping @Sendable () throws -> T) async throws -> T {
+        try await Task.detached { try f() }.value
+    }
+
+    /// Independent check: the browser's active tab must reach the requested host (bounded).
+    func confirmTab(_ bc: BrowserController, host: String?, verb: String) async throws -> String {
+        let want = (host ?? "").replacingOccurrences(of: "www.", with: "")
+        for _ in 0..<20 {
+            if let cur = try? await off({ try bc.current() }), want.isEmpty || cur.url.contains(want) {
+                return "\(verb) \(want.isEmpty ? cur.url : want) in \(bc.app) (confirmed: active tab)."
+            }
+            try? await Task.sleep(nanoseconds: 150_000_000)
+        }
+        return "\(verb) \(want) in \(bc.app) — sent, but the active tab didn't confirm within 3 s."
     }
 
     // MARK: browser

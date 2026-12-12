@@ -101,6 +101,29 @@ public struct BrowserController: Sendable {
                              : "tell application \(a) to go back active tab of front window")
     }
 
+    public func forward() throws {
+        let a = Self.q(app)
+        _ = try run(isSafari ? "tell application \(a) to do JavaScript \"history.forward()\" in current tab of front window"
+                             : "tell application \(a) to go forward active tab of front window")
+    }
+
+    /// Empty new tab (browser start page).
+    public func newTab() throws {
+        let a = Self.q(app)
+        _ = try run(isSafari
+            ? "tell application \(a)\nactivate\nif (count windows) = 0 then make new document\ntell front window to set current tab to (make new tab)\nend tell"
+            : "tell application \(a)\nactivate\nif (count windows) = 0 then make new window\ntell front window to make new tab\nend tell")
+    }
+
+    /// Activates the tab `offset` positions from the current one (wrapping).
+    public func switchTab(offset: Int) throws -> BrowserTab? {
+        let ts = try tabs()
+        guard let cur = ts.first(where: { $0.active }), ts.count > 1 else { return nil }
+        let n = ts.count, target = ((cur.index - 1 + offset) % n + n) % n + 1
+        try activate(tab: target)
+        return ts.first { $0.index == target }
+    }
+
     /// Current tab as a checkable state (title + URL), independent of AX.
     public func current() throws -> BrowserTab? { try tabs().first { $0.active } }
 }

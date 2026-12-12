@@ -200,6 +200,15 @@ public final class ObjectiveEngine: @unchecked Sendable {
         var plannerCalls = 0, observations = 0, consecutiveFailures = 0, repeatRefusals = 0
         var initialObs: Observation? = nil
         var doneSignatures = Set<String>()
+        // Every observation taken after this run acted. A repeated objective (e.g. the same
+        // calculation again) is genuinely completed if the proof went away at some point
+        // during our own actions and came back — that is not stale pre-existing content.
+        var actedObservations: [Observation] = []
+        func proven(_ proof: String, _ now: Observation, _ base: Observation?) -> Bool {
+            guard now.has(proof) else { return false }
+            if now.newlyHas(proof, since: base) { return true }
+            return !trace.isEmpty && actedObservations.contains { !$0.has(proof) }
+        }
         func finish(_ s: ObjectiveResult.Status, _ m: String) -> ObjectiveResult {
             ObjectiveResult(status: s, summary: m, trace: trace, plannerCalls: plannerCalls, observations: observations)
         }
@@ -256,14 +265,14 @@ public final class ObjectiveEngine: @unchecked Sendable {
                     if let proof = (plan.completion ?? step.expect)?.lowercased(), obs.has(proof) {
                         // Proof must be new since the objective began — unless nothing was done
                         // because the objective was already satisfied.
-                        if obs.newlyHas(proof, since: baseline) || trace.isEmpty { return finish(.verified, "Completed: \(proof)") }
+                        if proven(proof, obs, baseline) || trace.isEmpty { return finish(.verified, "Completed: \(proof)") }
                     }
                     return finish(.unverified, "Planner reported completion without observable proof (claimed: \(Redactor.redact(String((plan.completion ?? step.expect ?? "none").prefix(80)))))")
                 }
                 if step.action == "fail" { return finish(.failed, plan.reason ?? "Planner could not find a way to proceed") }
 
                 // Fresh validation before every step after the first.
-                if idx > 0 { if let o = try? await env.observe(app: app) { obs = o; observations += 1 } else { replan = true; break } }
+                if idx > 0 { if let o = try? await env.observe(app: app) { obs = o; observations += 1; if !trace.isEmpty { actedObservations.append(o) } } else { replan = true; break } }
                 let sig = "\(step.action)|\(step.target)|\(step.text ?? "")"
                 // Repeats inside one plan are intentional (e.g. "5", "5"); plain input keys are idempotent-safe.
                 // The guard only stops re-running a step that an *earlier* plan already performed.
@@ -306,7 +315,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 doneSignatures.insert(sig); planSignatures.insert(sig)
                 var outcome = StepOutcome.executed
                 if let exp = step.expect?.lowercased(), let after = try? await env.observe(app: app) {
-                    observations += 1; obs = after
+                    observations += 1; obs = after; actedObservations.append(after)
                     outcome = after.has(exp) ? .verified : .unverified
                 }
                 record(.init(step: step, outcome: outcome, ms: ms, note: ""))
@@ -320,7 +329,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
             // Final objective check: completion fact must be newly present.
             if !replan, let proof = plan.completion?.lowercased(), let o = try? await env.observe(app: app) {
                 observations += 1
-                if o.newlyHas(proof, since: baseline) { return finish(.verified, "Completed: \(proof)") }
+                if proven(proof, o, baseline) { return finish(.verified, "Completed: \(proof)") }
             }
         }
         return finish(.budget, "Execution budget reached without verified completion")
