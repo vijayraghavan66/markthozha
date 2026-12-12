@@ -11,7 +11,7 @@ let env = ProcessInfo.processInfo.environment
 let secrets = MemorySecretStore()
 if let k = env["THOZHA_GEMINI_KEY"] { try? secrets.set(k, for: "gemini") }
 if let k = env["THOZHA_OPENAI_KEY"] { try? secrets.set(k, for: "openai") }
-let offlineModes: Set<String> = ["skills", "browserctl", "guidedetect", "offline", "axprobe", "axfixture", "browserfetch", "awareness", "diaprobe"]
+let offlineModes: Set<String> = ["skills", "browserctl", "guidedetect", "offline", "axprobe", "axfixture", "browserfetch", "awareness", "diaprobe", "scrollclick"]
 let requestedMode = CommandLine.arguments.dropFirst().first ?? "all"
 struct NoKey: ReasoningProvider { let name = "none"; func complete(system: String, user: String, effort: String) async throws -> ModelReply { throw ProviderError.missingKey("any") } }
 let cliBase: ReasoningProvider? = env["THOZHA_USE_CODEX"] == "1" ? CLIReasoningProvider(tool: .codex) : nil
@@ -454,6 +454,7 @@ Task {
         }
     }
     if mode == "dia" { report["dia"] = await diaAcceptance() }
+    if mode == "scrollclick" { report["scrollclick"] = await scrollClickAcceptance() }
     if mode == "skills" || mode == "offline" { await skillReplay() }
     if mode == "browserctl" || mode == "offline" { await browserControl() }
     if mode == "guidedetect" || mode == "offline" { await guideDetect() }

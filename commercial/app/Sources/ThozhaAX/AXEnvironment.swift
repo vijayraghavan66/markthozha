@@ -175,6 +175,46 @@ public struct AXEnvironment: DesktopEnvironment {
 
     /// Finds an attached sheet or a dialog window and its default button (AXDefaultButton).
     /// The button is guaranteed to be bindable through `refs` (appended if the tree walk missed it).
+    /// Fresh global (top-left origin, points) centre of a live element, only if it lies on a display.
+    static func liveCenter(_ ref: AXUIElement) -> CGPoint? {
+        guard let pv: AXValue = attr(ref, kAXPositionAttribute), let sv: AXValue = attr(ref, kAXSizeAttribute) else { return nil }
+        var p = CGPoint.zero, s = CGSize.zero
+        AXValueGetValue(pv, .cgPoint, &p); AXValueGetValue(sv, .cgSize, &s)
+        guard s.width > 1, s.height > 1 else { return nil }
+        var rect = CGRect(origin: p, size: s)
+        // Clip to the visible part of the enclosing window (long documents/web pages extend past it).
+        if let win: AXUIElement = attr(ref, kAXWindowAttribute),
+           let wp: AXValue = attr(win, kAXPositionAttribute), let ws: AXValue = attr(win, kAXSizeAttribute) {
+            var q = CGPoint.zero, z = CGSize.zero
+            AXValueGetValue(wp, .cgPoint, &q); AXValueGetValue(ws, .cgSize, &z)
+            rect = rect.intersection(CGRect(origin: q, size: z))
+            guard !rect.isNull, rect.width > 1, rect.height > 1 else { return nil }
+        }
+        let c = CGPoint(x: rect.midX, y: rect.midY)
+        var count: UInt32 = 0
+        var ids = [CGDirectDisplayID](repeating: 0, count: 8)
+        guard CGGetDisplaysWithPoint(c, 8, &ids, &count) == .success, count > 0 else { return nil }
+        return c
+    }
+
+    /// Coordinate click at a revalidated element centre. Confirms via hit-testing that the
+    /// element (or a descendant) is what is actually under that point before clicking.
+    static func clickCenter(of ref: AXUIElement, app ra: NSRunningApplication) async -> Bool {
+        if !isFrontmost(ra) { ra.activate(); try? await Task.sleep(nanoseconds: 200_000_000) }
+        guard let c = liveCenter(ref) else { return false }
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(c.x), Float(c.y), &hit) == .success, let h = hit else { return false }
+        var node: AXUIElement? = h, ok = false
+        for _ in 0..<8 { guard let n = node else { break }; if CFEqual(n, ref) { ok = true; break }; node = attr(n, kAXParentAttribute) }
+        guard ok else { return false }   // something else (overlay, popover) covers the target
+        let src = CGEventSource(stateID: .hidSystemState)
+        guard let d = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: c, mouseButton: .left),
+              let u = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: c, mouseButton: .left) else { return false }
+        d.post(tap: .cghidEventTap); try? await Task.sleep(nanoseconds: 40_000_000); u.post(tap: .cghidEventTap)
+        try? await Task.sleep(nanoseconds: 120_000_000)
+        return true
+    }
+
     static func modalDialog(in win: AXUIElement, refs: inout [String: AXUIElement], elements: inout [UIElement],
                             observationID: String) -> ModalDialog? {
         var candidate: AXUIElement? = nil
@@ -224,8 +264,8 @@ public struct AXEnvironment: DesktopEnvironment {
         let label = [value, attr(e, kAXTitleAttribute) as String?, attr(e, kAXDescriptionAttribute), attr(e, kAXHelpAttribute)]
             .compactMap { $0 }.first { !$0.isEmpty } ?? ""
         let interesting: Set<String> = ["AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton",
-                                        "AXTextField", "AXTextArea", "AXLink", "AXTab", "AXCell", "AXStaticText", "AXRow"]
-        if interesting.contains(role), !label.isEmpty || role == "AXTextArea" || role == "AXTextField" {
+                                        "AXTextField", "AXTextArea", "AXLink", "AXTab", "AXCell", "AXStaticText", "AXRow", "AXScrollArea"]
+        if interesting.contains(role), !label.isEmpty || role == "AXTextArea" || role == "AXTextField" || role == "AXScrollArea" {
             var frame = [0.0, 0, 0, 0]
             if let pv: AXValue = attr(e, kAXPositionAttribute), let sv: AXValue = attr(e, kAXSizeAttribute) {
                 var p = CGPoint.zero, s = CGSize.zero
@@ -243,7 +283,7 @@ public struct AXEnvironment: DesktopEnvironment {
             if (role == "AXTextArea" || role == "AXTextField"), sub != "AXSecureTextField" {
                 content = (attr(e, kAXValueAttribute) as String?).map { String($0.prefix(4000)) }
             }
-            var shown = role == "AXTextArea" && label.isEmpty ? "text area" : label
+            var shown = role == "AXTextArea" && label.isEmpty ? "text area" : (role == "AXScrollArea" && label.isEmpty ? "scroll area" : label)
             if browser, !web, role == "AXTextArea" || role == "AXTextField" { shown = "browser address bar (not page content)" }
             else if browser, web, role == "AXTextArea" || role == "AXTextField",
                     let ph: String = attr(e, kAXPlaceholderValueAttribute), !ph.isEmpty, shown == "text area" { shown = "page field: \(ph)" }
@@ -277,10 +317,31 @@ public struct AXEnvironment: DesktopEnvironment {
 
     public func perform(_ step: PlanStep, on element: UIElement?, in obs: Observation) async throws -> Bool {
         switch step.action {
-        case "press":
+        case "press", "click":
             guard let el = element, let ra = Self.target(for: obs),
                   let ref = AXRefCache.shared.ref(el.id, appPID: ra.processIdentifier) else { return false }
-            return AXUIElementPerformAction(ref, kAXPressAction as CFString) == .success
+            if step.action == "press", AXUIElementPerformAction(ref, kAXPressAction as CFString) == .success { return true }
+            // Visual fallback: controls that ignore AXPress (some web/custom views). The frame is
+            // re-read from the live element (never the stale observation) and must be on screen.
+            return await Self.clickCenter(of: ref, app: ra)
+        case "scroll":
+            guard let ra = Self.target(for: obs) else { return false }
+            let dir = (step.text ?? "down").lowercased()
+            let lines: Int32 = dir.contains("up") ? 8 : -8
+            let horizontal = dir.contains("left") || dir.contains("right")
+            var ref: AXUIElement? = element.flatMap { AXRefCache.shared.ref($0.id, appPID: ra.processIdentifier) }
+            if ref == nil {
+                let root = AXUIElementCreateApplication(ra.processIdentifier)
+                ref = Self.attr(root, kAXFocusedWindowAttribute)
+            }
+            guard let ref, let c = Self.liveCenter(ref) else { return false }
+            if !Self.isFrontmost(ra) { ra.activate(); try? await Task.sleep(nanoseconds: 150_000_000) }
+            guard let e = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2,
+                                  wheel1: horizontal ? 0 : lines, wheel2: horizontal ? (dir.contains("left") ? 8 : -8) : 0, wheel3: 0) else { return false }
+            e.location = c
+            e.post(tap: .cghidEventTap)
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            return true
         case "type":
             // Fallback: the app's currently focused editable element (sheets such as Finder's
             // "Go to Folder" are often not in the observed window tree). Never a coordinate click.

@@ -1,0 +1,22 @@
+{
+  "provider" : "none",
+  "scrollclick" : {
+    "click" : {
+      "dispatch" : true,
+      "ms" : 1184,
+      "still_fixture" : true
+    },
+    "scroll" : {
+      "after" : 0.016148566814695196,
+      "before" : 0,
+      "dispatch" : true,
+      "ms" : 478,
+      "verified" : true
+    }
+  },
+  "usage" : {
+    "calls" : 0,
+    "tokens_in" : 0,
+    "tokens_out" : 0
+  }
+}
