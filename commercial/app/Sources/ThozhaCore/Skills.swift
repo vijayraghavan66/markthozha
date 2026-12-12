@@ -43,7 +43,8 @@ public final class SkillStore: @unchecked Sendable {
             }
             return PlanStep(action: e.action, target: e.target)
         }
-        let s = Skill(id: newID("skill"), name: name, app: events.first?.app ?? "", parameters: params,
+        let apps = Set(events.filter { !$0.secure }.map(\.app))
+        let s = Skill(id: newID("skill"), name: name, app: apps.count == 1 ? (apps.first ?? "") : "", parameters: params,
                       steps: steps, status: .proposed, version: 1, history: [], runs: 0, verifiedRuns: 0)
         mutate { $0.append(s) }; return s
     }
@@ -57,7 +58,9 @@ public final class SkillStore: @unchecked Sendable {
         let events = trace.filter { ok.contains($0.outcome) }.map {
             DemoEvent(app: app, action: $0.step.action, target: $0.step.target, typed: $0.step.text)
         }
-        guard !events.isEmpty else { return nil }
+        // Key events can contain literal text or shortcuts; replaying them with
+        // the text omitted would silently produce a different workflow.
+        guard !events.isEmpty, events.allSatisfy({ ["press", "menu", "type", "open_app"].contains($0.action) }) else { return nil }
         var s = propose(name: name, from: events)
         // Keep expectations from the verified run so replay can check each step.
         let expects = trace.filter { ok.contains($0.outcome) }.map { $0.step.expect }
@@ -67,7 +70,10 @@ public final class SkillStore: @unchecked Sendable {
         return s
     }
 
-    public func approve(_ id: String) { mutate { s in if let i = s.firstIndex(where: { $0.id == id }) { s[i].status = .active } } }
+    public func approve(_ id: String) { mutate { s in if let i = s.firstIndex(where: { $0.id == id }),
+        !s[i].app.isEmpty, !s[i].name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        s[i].steps.count <= 40, s[i].steps.allSatisfy({ ["press", "menu", "type", "open_app"].contains($0.action) }),
+        (try? PlanValidator.validate(Plan(steps: s[i].steps))) != nil { s[i].status = .active } } }
     public func disable(_ id: String) { mutate { s in if let i = s.firstIndex(where: { $0.id == id }) { s[i].status = .disabled } } }
     public func delete(_ id: String) { mutate { $0.removeAll { $0.id == id } } }
 
@@ -83,17 +89,25 @@ public final class SkillStore: @unchecked Sendable {
     /// Concrete steps for execution; only active skills may run.
     public func instantiate(_ skill: Skill, _ args: [String: String]) throws -> [PlanStep] {
         guard skill.status == .active else { throw SkillError.notActive }
-        return try skill.steps.map { st in
+        // The caller may hold a snapshot from before disable, edit or deletion.
+        guard let current = all.first(where: { $0.id == skill.id }), current.status == .active,
+              current.version == skill.version else { throw SkillError.notActive }
+        let steps = try current.steps.map { st in
             var c = st
             if var t = c.text {
-                for p in skill.parameters where t.contains("{\(p)}") {
+                for p in current.parameters where t.contains("{\(p)}") {
                     guard let v = args[p] else { throw SkillError.missingParameter(p) }
                     t = t.replacingOccurrences(of: "{\(p)}", with: v)
+                }
+                if t.range(of: #"\{[A-Za-z][A-Za-z0-9_]*\}"#, options: .regularExpression) != nil {
+                    throw SkillError.invalidImport("unresolved parameter")
                 }
                 c.text = t
             }
             return c
         }
+        do { try PlanValidator.validate(Plan(steps: steps)) } catch { throw SkillError.invalidImport("invalid steps") }
+        return steps
     }
 
     public func match(_ request: String) -> Skill? { matchWithArgs(request)?.skill }
@@ -104,11 +118,16 @@ public final class SkillStore: @unchecked Sendable {
     /// argument. Ambiguous matches (two skills equally long) return nil so the
     /// request falls through to normal routing rather than guessing.
     public func matchWithArgs(_ request: String) -> (skill: Skill, args: [String: String])? {
-        let l = request.lowercased()
         var best: [(Skill, Range<String.Index>)] = []
         for s in all where s.status == .active {
-            let n = NSRegularExpression.escapedPattern(for: s.name.lowercased())
-            guard let r = l.range(of: "(?<![\\p{L}\\p{N}])\(n)(?![\\p{L}\\p{N}])", options: .regularExpression) else { continue }
+            let n = NSRegularExpression.escapedPattern(for: s.name)
+            guard !n.isEmpty, let r = request.range(of: "(?<![\\p{L}\\p{N}])\(n)(?![\\p{L}\\p{N}])", options: [.regularExpression, .caseInsensitive]) else { continue }
+            let prefix = request[..<r.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard ["", "please", "thozha", "please thozha", "run", "run my", "please run", "please run my"].contains(prefix) else { continue }
+            if s.parameters.isEmpty {
+                let suffix = request[r.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard ["", "please", ".", "!"].contains(suffix) else { continue }
+            }
             if let b = best.first, s.name.count < b.0.name.count { continue }
             if let b = best.first, s.name.count > b.0.name.count { best = [] }
             best.append((s, r))

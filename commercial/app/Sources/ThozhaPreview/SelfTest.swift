@@ -11,6 +11,26 @@ import ThozhaCore
 /// accuracy with the owner's real voice. Delegated actions are recorded, never executed.
 @MainActor
 enum SelfTest {
+    /// Exercises the real bundled AppModel and stores with disposable data and
+    /// in-memory secrets. It never connects a provider or opens the microphone.
+    static func offline(model: AppModel) {
+        let id = model.currentID
+        let marker = "offline fixture \(UUID().uuidString)"
+        let appended = model.conversations.append(Message(role: .user, text: marker), to: id)
+        let reloaded = ConversationStore(paths: model.paths).get(id)?.messages.contains { $0.text == marker } == true
+        let task = model.tasks.create(objective: "offline fixture", role: "test", conversation: id)
+        model.tasks.setState(task.id, .done, result: "fixture")
+        let taskReloaded = TaskStore(paths: model.paths).get(task.id)?.state == .done
+        let helper = PointerBridge.shared.available
+        let ok = appended && reloaded && taskReloaded && helper && model.tasks.persistenceFailure == nil
+        let result: [String: Any] = ["kind": "bundled offline AppModel smoke", "conversation_reload": reloaded,
+                                     "task_reload": taskReloaded, "pointer_bundled": helper, "passed": ok]
+        if let data = try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]),
+           let line = String(data: data, encoding: .utf8) { print(line) }
+        try? FileManager.default.removeItem(at: model.paths.root)
+        fflush(stdout)
+        exit(ok ? 0 : 1)
+    }
     static func stream(model: AppModel) async {
         var rows: [[String: Any]] = []
         let sp = GeminiProvider(secrets: model.secrets)

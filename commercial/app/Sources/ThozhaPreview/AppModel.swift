@@ -7,7 +7,7 @@ import ThozhaAX
 /// Single source of truth for the UI. Everything shown is read from the stores.
 @MainActor
 final class AppModel: ObservableObject {
-    let paths = AppPaths.default()
+    let paths: AppPaths
     let conversations: ConversationStore
     let memory: MemoryStore
     let tasks: TaskStore
@@ -17,8 +17,7 @@ final class AppModel: ObservableObject {
     let ledger: UsageLedger
     /// One process-wide cached credential manager (see CachedSecretStore): renders,
     /// timers and providers never hit the Keychain more than once per account.
-    let credentialStore = CachedSecretStore()
-    var secrets: SecretStore { credentialStore }
+    let secrets: SecretStore
 
     @Published var currentID: String = ""
     @Published var revision = 0          // bump to refresh views after store mutations
@@ -34,7 +33,9 @@ final class AppModel: ObservableObject {
     @Published var licenseActivationError: String?
     @Published var recovered: (requeued: [String], interrupted: [String]) = ([], [])
 
-    init() {
+    init(paths: AppPaths = .default(), secrets: SecretStore = CachedSecretStore(), offlineFixture: Bool = false) {
+        self.paths = paths
+        self.secrets = secrets
         conversations = ConversationStore(paths: paths)
         memory = MemoryStore(paths: paths)
         tasks = TaskStore(paths: paths)
@@ -45,10 +46,10 @@ final class AppModel: ObservableObject {
         // Earlier previews wrote an "onboarded" marker without a full setup; the
         // new guided setup must still run (existing data is kept).
         onboarded = setup.state.completed
-        if setup.state.assistantName == "Thozha", let legacy = UserDefaults.standard.string(forKey: "assistantName"), !legacy.isEmpty {
+        if !offlineFixture, setup.state.assistantName == "Thozha", let legacy = UserDefaults.standard.string(forKey: "assistantName"), !legacy.isEmpty {
             setup.update { $0.assistantName = legacy }
         }
-        if let v = UserDefaults.standard.string(forKey: "voiceName"), setup.state.voice == "Puck", VoiceCatalog.isValid(v) {
+        if !offlineFixture, let v = UserDefaults.standard.string(forKey: "voiceName"), setup.state.voice == "Puck", VoiceCatalog.isValid(v) {
             setup.update { $0.voice = v }
         }
         if setup.state.primary == nil, (secrets.get("openai") ?? "").isEmpty == false {
@@ -69,8 +70,7 @@ final class AppModel: ObservableObject {
         if tasks.persistenceFailure == nil {
             for id in recovered.requeued where tasks.get(id)?.role == "supervisor" { resumeObjective(id) }
         }
-        startRoutines()
-        recheckCLIAtLaunch()
+        if !offlineFixture { startRoutines(); recheckCLIAtLaunch() }
     }
 
     func resumeObjective(_ id: String) {
@@ -807,7 +807,9 @@ final class AppModel: ObservableObject {
         voiceConversation = currentID
         var cfg = LiveSession.Config()
         cfg.voice = config.voice; cfg.model = config.liveModel
-        let history = (conversations.get(currentID)?.messages.suffix(10) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n")
+        // A resumed provider session already owns its prior context. Only seed
+        // history when creating a new session, avoiding duplicate conversation.
+        let history = resume == nil ? (conversations.get(currentID)?.messages.suffix(10) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n") : ""
         cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. " + VoicePersona.instruction(config) + " If the user asks to change your voice, language or speaking style, call the set_voice tool. For operating apps, web pages, background work, teaching or pointing, call the delegate tool and keep talking; never claim a delegated task is finished.\n" + memory.contextBlock(forAgent: false) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)")
         cfg.tools = [LiveSession.delegateTool, LiveSession.setVoiceTool]
         let generation = UUID(); voiceGeneration = generation

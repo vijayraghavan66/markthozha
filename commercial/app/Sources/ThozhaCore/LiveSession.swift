@@ -119,7 +119,7 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
         stats.droppedChunks += pcmQueue.count + (pcmPending.isEmpty ? 0 : 1) + (inFlight > 0 ? 1 : 0)
         stats.droppedBytes += pcmQueue.reduce(pcmPending.count + inFlight) { $0 + $1.count }
         inFlight = 0
-        writing = false; pcmQueue.removeAll(); pcmPending.removeAll(); pendingControls.removeAll()
+        writing = false; endRequested = false; pcmQueue.removeAll(); pcmPending.removeAll(); pendingControls.removeAll()
         t?.cancel()
         s?.invalidateAndCancel()
     }
@@ -134,11 +134,18 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
     private var pcmPending = Data()
     private var pcmQueue: [Data] = []
     private var writing = false
+    private var endRequested = false
 
     public func sendAudio(_ pcm16k: Data) {
         guard !pcm16k.isEmpty, pcm16k.count.isMultiple(of: 2) else { return }
         lock.lock(); defer { lock.unlock() }
         guard task != nil else { return }
+        // The end marker must follow all audio from the closed stream. A
+        // caller may start a new stream once the marker has been written.
+        guard !endRequested else {
+            stats.droppedChunks += 1; stats.droppedBytes += pcm16k.count
+            return
+        }
         pcmPending.append(pcm16k)
         while pcmPending.count >= Self.frameBytes {
             pcmQueue.append(pcmPending.prefix(Self.frameBytes))
@@ -156,7 +163,29 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
 
     /// Must hold `lock`.
     private func pumpAudio() {
-        guard ready, !writing, !pcmQueue.isEmpty, let t = task else { return }
+        guard ready, !writing, let t = task else { return }
+        if pcmQueue.isEmpty {
+            if endRequested {
+                // Keep the stream closed to new audio until the marker's
+                // local write finishes, not merely until send() is called.
+                let marker = #"{"realtimeInput":{"audioStreamEnd":true}}"#
+                writing = true
+                t.send(.string(marker)) { [weak self, weak t] error in
+                    guard let self, let t else { return }
+                    self.lock.withLock {
+                        guard self.task === t else { return }
+                        self.writing = false
+                        if let error {
+                            self.stats.sendFailures += 1
+                            self.fail(t, "WebSocket write failed (\((error as NSError).code))")
+                        } else {
+                            self.endRequested = false
+                        }
+                    }
+                }
+            }
+            return
+        }
         let frame = pcmQueue.removeFirst()
         let msg: [String: Any] = ["realtimeInput": ["audio": ["data": frame.base64EncodedString(), "mimeType": "audio/pcm;rate=16000"]]]
         guard let d = try? JSONSerialization.data(withJSONObject: msg) else { return }
@@ -182,7 +211,16 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
     @discardableResult public func sendText(_ text: String) -> Bool {
         sendJSON(["realtimeInput": ["text": text]])
     }
-    @discardableResult public func endAudioStream() -> Bool { sendJSON(["realtimeInput": ["audioStreamEnd": true]]) }
+    /// Flush even a partial frame, then put the end marker after the last
+    /// locally completed audio write. Intended for a paused/stopped mic.
+    @discardableResult public func endAudioStream() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard task != nil, !endRequested else { return false }
+        if !pcmPending.isEmpty { pcmQueue.append(pcmPending); pcmPending.removeAll() }
+        endRequested = true
+        pumpAudio()
+        return true
+    }
     @discardableResult public func respondTool(id: String, name: String, result: [String: Any]) -> Bool {
         sendJSON(["toolResponse": ["functionResponses": [["id": id, "name": name, "response": result]]]])
     }

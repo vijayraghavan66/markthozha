@@ -1,14 +1,25 @@
 import SwiftUI
 import AppKit
+import ThozhaCore
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let model = AppModel()
+    let model: AppModel
+    override init() {
+        if CommandLine.arguments.contains("--offline-smoke") {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("thozha-app-smoke-\(UUID().uuidString)")
+            model = AppModel(paths: AppPaths(root: root), secrets: MemorySecretStore(), offlineFixture: true)
+        } else { model = AppModel() }
+        super.init()
+    }
     var island: IslandController?
     var window: NSWindow?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         NSApp.mainMenu = Self.buildMainMenu()
+        if CommandLine.arguments.contains("--offline-smoke") {
+            SelfTest.offline(model: model); return
+        }
         if CommandLine.arguments.contains("--selftest") {
             let m = model; Task { @MainActor in await SelfTest.run(model: m) }; return
         }

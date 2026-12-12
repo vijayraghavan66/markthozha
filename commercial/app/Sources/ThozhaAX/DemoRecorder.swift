@@ -14,6 +14,7 @@ public final class DemoRecorder {
     private var observer: AXObserver?
     private var observedPID: pid_t = 0
     private var typingTarget: String?
+    private var typingApp: String?
     private let ownPID = ProcessInfo.processInfo.processIdentifier
 
     public init() {}
@@ -42,14 +43,14 @@ public final class DemoRecorder {
     }
 
     private func flushTyping() {
-        if let t = typingTarget, let app = NSWorkspace.shared.frontmostApplication?.localizedName {
+        if let t = typingTarget, let app = typingApp {
             events.append(DemoEvent(app: app, action: "type", target: t, typed: nil, secure: false))
         }
-        typingTarget = nil
+        typingTarget = nil; typingApp = nil
     }
 
     private func click(at cocoa: NSPoint) {
-        guard let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != ownPID else { return }
+        guard recording, let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != ownPID else { return }
         watchMenus(front.processIdentifier)
         // Cocoa (bottom-left) → AX global (top-left).
         let h = NSScreen.screens.first?.frame.height ?? 0
@@ -63,8 +64,9 @@ public final class DemoRecorder {
         let subrole: String = AXEnvironment.attr(e, kAXSubroleAttribute) ?? ""
         flushTyping()
         if role == "AXTextField" || role == "AXTextArea" {
-            if subrole == "AXSecureTextField" { events.append(DemoEvent(app: front.localizedName ?? "", action: "type", target: label, secure: true)); return }
-            typingTarget = label.isEmpty ? "text area" : label
+            // A click alone does not prove the user typed. Observe the focused
+            // field only when a subsequent key event actually arrives.
+            _ = subrole
             return
         }
         guard !label.isEmpty else { return }
@@ -72,13 +74,14 @@ public final class DemoRecorder {
     }
 
     private func keystroke() {
-        guard typingTarget == nil, let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != ownPID else { return }
+        guard recording, let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != ownPID else { return }
         let root = AXUIElementCreateApplication(front.processIdentifier)
-        guard let f: AXUIElement = AXEnvironment.attr(root, kAXFocusedUIElementAttribute) else { return }
+        guard let f: AXUIElement = AXEnvironment.attr(root, kAXFocusedUIElementAttribute) else { flushTyping(); return }
         let role: String = AXEnvironment.attr(f, kAXRoleAttribute) ?? ""
         let sub: String = AXEnvironment.attr(f, kAXSubroleAttribute) ?? ""
-        guard role == "AXTextField" || role == "AXTextArea", sub != "AXSecureTextField" else { return }
-        typingTarget = (AXEnvironment.attr(f, kAXTitleAttribute) as String?).flatMap { $0.isEmpty ? nil : $0 } ?? "text area"
+        guard role == "AXTextField" || role == "AXTextArea", sub != "AXSecureTextField", let app = front.localizedName else { flushTyping(); return }
+        let target = (AXEnvironment.attr(f, kAXTitleAttribute) as String?).flatMap { $0.isEmpty ? nil : $0 } ?? "text area"
+        if typingTarget != target || typingApp != app { flushTyping(); typingTarget = target; typingApp = app }
     }
 
     private func watchMenus(_ pid: pid_t) {

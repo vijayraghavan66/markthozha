@@ -46,6 +46,31 @@ final class C4Tests: XCTestCase {
         XCTAssertNil(s.matchWithArgs("open log"), "two equally specific skills: don't guess")
     }
 
+    func testSkillRevocationAndExplicitInvocation() throws {
+        let s = SkillStore(paths: tmp())
+        let k = s.propose(name: "open log", from: [DemoEvent(app: "Finder", action: "menu", target: "File > New")])
+        s.approve(k.id)
+        let snapshot = try XCTUnwrap(s.match("open log"))
+        XCTAssertNil(s.match("don't open log"))
+        XCTAssertNil(s.match("open log and delete it"))
+        s.disable(k.id)
+        XCTAssertThrowsError(try s.instantiate(snapshot, [:]))
+        s.approve(k.id)
+        let active = try XCTUnwrap(s.match("open log"))
+        s.edit(k.id, steps: [PlanStep(action: "menu", target: "File > Open")])
+        XCTAssertThrowsError(try s.instantiate(active, [:]))
+    }
+
+    func testCannotApproveMixedAppOrInvalidSkills() {
+        let s = SkillStore(paths: tmp())
+        let mixed = s.propose(name: "mixed", from: [DemoEvent(app: "Finder", action: "menu", target: "File > New"), DemoEvent(app: "TextEdit", action: "press", target: "Save")])
+        s.approve(mixed.id)
+        XCTAssertEqual(s.all.first { $0.id == mixed.id }?.status, .proposed)
+        let invalid = s.propose(name: "invalid", from: [DemoEvent(app: "Finder", action: "menu", target: "")])
+        s.approve(invalid.id)
+        XCTAssertEqual(s.all.first { $0.id == invalid.id }?.status, .proposed)
+    }
+
     func testVerifiedTraceBecomesProposedSkillWithExpectations() throws {
         let s = SkillStore(paths: tmp())
         let tr = [TraceEntry(step: PlanStep(action: "menu", target: "File > New", expect: "window:untitled 2"), outcome: .verified, ms: 5, note: ""),

@@ -5,6 +5,7 @@ private final class FakeLiveSocket: LiveSocket, @unchecked Sendable {
     var messages: [[String: Any]] = []
     var receiveHandler: (@Sendable (Result<URLSessionWebSocketTask.Message, Error>) -> Void)?
     var audioCompletions: [@Sendable (Error?) -> Void] = []
+    var endCompletions: [@Sendable (Error?) -> Void] = []
     var canceled = false
     var failSetup = false
     func resume() {}
@@ -18,6 +19,8 @@ private final class FakeLiveSocket: LiveSocket, @unchecked Sendable {
         if failSetup && object["setup"] != nil { completion(NSError(domain: "test", code: 9)); return }
         if let input = object["realtimeInput"] as? [String: Any], input["audio"] != nil {
             audioCompletions.append(completion)
+        } else if let input = object["realtimeInput"] as? [String: Any], input["audioStreamEnd"] != nil {
+            endCompletions.append(completion)
         } else { completion(nil) }
     }
     func receive(completion: @escaping @Sendable (Result<URLSessionWebSocketTask.Message, Error>) -> Void) {
@@ -28,9 +31,68 @@ private final class FakeLiveSocket: LiveSocket, @unchecked Sendable {
         handler?(.success(.string(json)))
     }
     func completeAudio(_ error: Error? = nil) { audioCompletions.removeFirst()(error) }
+    func completeEnd(_ error: Error? = nil) { endCompletions.removeFirst()(error) }
 }
 
 final class VoiceReliabilityTests: XCTestCase {
+    func testEndAudioFlushesPartialFrameBeforeEndMarker() throws {
+        let socket = FakeLiveSocket()
+        let live = LiveSession(config: .init(), socket: socket)
+        live.connect()
+        let partial = Data(repeating: 7, count: 1200)
+        live.sendAudio(partial)
+        XCTAssertTrue(live.endAudioStream())
+        XCTAssertFalse(live.endAudioStream())
+        socket.deliver(#"{"setupComplete":{}}"#)
+        XCTAssertEqual(socket.messages.count, 2) // setup, then audio
+        let input = try XCTUnwrap(socket.messages[1]["realtimeInput"] as? [String: Any])
+        let blob = try XCTUnwrap(input["audio"] as? [String: Any])
+        XCTAssertEqual(Data(base64Encoded: try XCTUnwrap(blob["data"] as? String)), partial)
+        socket.completeAudio()
+        let end = try XCTUnwrap(socket.messages.last?["realtimeInput"] as? [String: Any])
+        XCTAssertEqual(end["audioStreamEnd"] as? Bool, true)
+        live.sendAudio(Data(count: LiveSession.frameBytes))
+        XCTAssertEqual(live.transportStats.droppedBytes, LiveSession.frameBytes)
+        XCTAssertEqual(socket.audioCompletions.count, 0)
+        socket.completeEnd()
+        live.sendAudio(Data(count: LiveSession.frameBytes))
+        XCTAssertEqual(socket.audioCompletions.count, 1)
+        live.close()
+    }
+
+    func testEndMarkerWriteFailureClosesSession() {
+        let socket = FakeLiveSocket()
+        let live = LiveSession(config: .init(), socket: socket)
+        live.connect(); socket.deliver(#"{"setupComplete":{}}"#)
+        XCTAssertTrue(live.endAudioStream())
+        socket.completeEnd(NSError(domain: "test", code: 77))
+        XCTAssertFalse(live.isOpen)
+        XCTAssertTrue(socket.canceled)
+        XCTAssertEqual(live.transportStats.sendFailures, 1)
+    }
+
+    func testCallbacksFromClosedSocketAreIgnored() {
+        let socket = FakeLiveSocket()
+        let live = LiveSession(config: .init(), socket: socket)
+        live.connect()
+        let staleReceive = socket.receiveHandler
+        live.close()
+        staleReceive?(.success(.string(#"{"setupComplete":{}}"#)))
+        XCTAssertFalse(live.isOpen)
+        XCTAssertTrue(socket.canceled)
+    }
+
+    func testResumptionHandleSurvivesPlannedDisconnect() {
+        let socket = FakeLiveSocket()
+        let live = LiveSession(config: .init(), socket: socket)
+        live.connect(); socket.deliver(#"{"setupComplete":{}}"#)
+        socket.deliver(#"{"sessionResumptionUpdate":{"resumable":true,"newHandle":"opaque-handle"}}"#)
+        socket.deliver(#"{"goAway":{"timeLeft":"1s"}}"#)
+        XCTAssertFalse(live.isOpen)
+        XCTAssertEqual(live.resumptionHandle, "opaque-handle")
+        XCTAssertTrue(socket.canceled)
+    }
+
     func testSetupWriteFailureDoesNotBeginReceiving() {
         let socket = FakeLiveSocket(); socket.failSetup = true
         let live = LiveSession(config: .init(), socket: socket)

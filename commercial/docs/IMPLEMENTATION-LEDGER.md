@@ -38,3 +38,12 @@ Independent provenance/legal and employment-IP review, provider commercial terms
 - A fake WebSocket exercises the shared Live transport setup gating, ordering and failures; no live Gemini session or microphone was used in those tests.
 - The shared `BrowserReader.fetch` path fetched `https://example.com/` and extracted its current title and body in a no-provider fixture. DNS/TLS behavior was exercised for that one public host; redirect behavior and browser UI remain unverified. Redirects are currently rejected, DNS resolution has no explicit deadline, and proxy-only environments may fail. Address filtering needs independent security review.
 - A disposable sandbox issuer fixture verified key permissions, refused key replacement, accepted a valid issued license and returned a nonzero status for an invalid token. Commercial-labeled builds remain blocked; no production licensing or payments are claimed.
+
+## Continued work after c00f421
+
+- Teach/skills changes revalidate current skill status/version and constrain automatic matching; the recorder avoids treating a click as typing and rejects secure-field input. Real human demonstrations and complex input methods remain pending.
+- The native Preview has an explicit offline smoke path under development, using a fresh temporary directory and in-memory credentials. It is intended to test the bundled AppModel and stores without connecting a provider or touching Preview data; it is not a voice or UI acceptance test.
+- Distribution and setup documentation are now marked as drafts with current limitations. No notarized installer, updater or production payment system is represented as complete.
+- After the continued changes, `swift test --scratch-path /tmp/thozha-integration-extended` passed 104 tests. The official build-only pipeline produced an isolated local-signed `c00f421-dirty` bundle, and the read-only bundle audit passed with no failures and correctly reported no Apple Team ID.
+- The exact bundled executable ran `--offline-smoke` with a newly generated temporary data directory and in-memory secrets. Conversation and task reload checks and bundled Pointer presence passed; process exit was zero. macOS emitted a `sandbox_extension_issue_file_to_process` warning on launch. This test does not exercise the workspace UI, microphone, Gemini, Pointer display, or installed app.
+- Live transport now tests partial-frame termination, local end-marker completion, stale callbacks and resumption-handle retention using a fake socket; this is not a real provider test.
