@@ -174,6 +174,9 @@ enum SelfTest {
         let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
         _ = try? await NSWorkspace.shared.open([page], withApplicationAt: safari, configuration: cfg)
         try? await Task.sleep(for: .seconds(2))
+        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Safari").first?.activate()
+        try? await Task.sleep(for: .seconds(1))
+        r["front_app_at_capture"] = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
         let d1 = await model.lookAtScreen("Name the buttons in this window.", conversation: conv)
         let desc = d1["description"] as? String ?? ""
         r["describe_screen"] = ["status": d1["status"] ?? "", "error": d1["error"] ?? "", "ms": d1["ms"] ?? -1,
