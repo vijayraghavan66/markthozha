@@ -245,7 +245,9 @@ extension AppModel {
                     else if !DesktopClick.hitMatches(target: target, groundedLabel: hit.label, hitLabel: h!.label, hitRole: h!.role)
                               && !(h!.label.isEmpty && DesktopClick.geometryMatches(hitFrame: h!.frame, hitRole: h!.role,
                                                                                     grounded: DesktopClick.frameRect(box: hit.box, in: cap.bounds))) {
+                        let gf = DesktopClick.frameRect(box: hit.box, in: cap.bounds)
                         stale = "the control under the point (“\(h!.label.prefix(30))”) doesn't match “\(hit.label.prefix(30))”"
+                        tasks.event(taskID, "identity", "hit \(h!.role) frame \(h!.frame.map { "\(Int($0.width))×\(Int($0.height))" } ?? "nil") vs grounded \(Int(gf.width))×\(Int(gf.height))")
                     }
                 }
                 if let stale {

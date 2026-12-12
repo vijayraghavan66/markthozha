@@ -205,7 +205,7 @@ enum SelfTest {
                 PointerBridge.shared.hide()
             }
             let fin = (res["task_id"] as? String).flatMap { model.tasks.get($0) }
-            clicks.append(["target": target, "final_state": fin?.state.rawValue ?? "", "final_result": String((fin?.result ?? "").prefix(200)), "status": res["status"] ?? "", "result": res["result"] ?? res["error"] ?? "", "strategies": res["strategies"] ?? [],
+            clicks.append(["events": (fin?.events ?? []).suffix(6).map { "\($0.kind): \($0.detail.prefix(140))" }, "target": target, "final_state": fin?.state.rawValue ?? "", "final_result": String((fin?.result ?? "").prefix(200)), "status": res["status"] ?? "", "result": res["result"] ?? res["error"] ?? "", "strategies": res["strategies"] ?? [],
                            "ms": Int(Date().timeIntervalSince(t0c) * 1000), "page_title_confirms": title.lowercased().contains(expect)])
             try? await Task.sleep(for: .milliseconds(400))
         }
@@ -225,7 +225,11 @@ enum SelfTest {
         DesktopInputLock.shared.release("selftest-holder")
         r["competing_objective"] = ["status": busy["status"] ?? "", "owner": busy["owner"] ?? ""]
         // Ambiguity: "Fixture" matches nothing uniquely → refuse rather than guess.
-        let amb = await model.clickControl("button", app: "Safari", showOnly: false, conversation: conv, userUtterance: "click the button")
+        let amb = await model.clickControl("Fixture", app: "Safari", showOnly: false, conversation: conv, userUtterance: "click Fixture")
+        if let id = amb["task_id"] as? String {
+            for _ in 0..<120 where model.tasks.get(id)?.state.isTerminal != true { try? await Task.sleep(for: .milliseconds(500)) }
+            r["ambiguous_final"] = String((model.tasks.get(id)?.result ?? "").prefix(200))
+        }
         r["ambiguous"] = ["status": amb["status"] ?? "", "result": amb["result"] ?? amb["error"] ?? ""]
         // 2. Tab switching through the Live `browser` tool with model-style references.
         let bc = BrowserController(app: "Safari")
