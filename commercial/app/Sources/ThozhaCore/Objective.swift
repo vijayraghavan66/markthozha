@@ -190,6 +190,8 @@ public final class ObjectiveEngine: @unchecked Sendable {
     public var onStep: (@Sendable (TraceEntry) -> Void)?
     /// Fired just before a validated step is dispatched (presentation only, e.g. the pointer).
     public var onBeforeStep: (@Sendable (PlanStep, UIElement?, Observation) -> Void)?
+    /// Fired after the platform accepts an action, not after objective verification.
+    public var onActionAccepted: (@Sendable (PlanStep, UIElement?, Observation) -> Void)?
     /// Fired before each consequential step; return true only after a real user approval.
     public var requestApproval: (@Sendable (PlanStep, String) async -> Bool)?
 
@@ -318,6 +320,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
                     record(.init(step: step, outcome: .failed, ms: ms, note: "action failed"))
                     consecutiveFailures += 1; replan = true; break
                 }
+                onActionAccepted?(step, el, beforeStep)
                 doneSignatures.insert(sig); planSignatures.insert(sig)
                 acted = true
                 var outcome = StepOutcome.executed
@@ -404,6 +407,7 @@ extension ObjectiveEngine {
             let ok = (try? await env.perform(step, on: el, in: obs)) ?? false
             let ms = Int(Date().timeIntervalSince(t0) * 1000)
             var outcome: StepOutcome = ok ? .executed : .failed
+            if ok { onActionAccepted?(step, el, obs) }
             if ok, let exp = step.expect?.lowercased(), let after = try? await env.observe(app: app) {
                 observations += 1; outcome = after.newlyHas(exp, since: obs) ? .verified : .unverified
             }

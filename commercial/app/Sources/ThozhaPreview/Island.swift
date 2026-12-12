@@ -15,6 +15,9 @@ final class IslandController {
     private var panel: NSPanel?
     private let model: AppModel
     private var monitors: [Any] = []
+    private var screenObserver: NSObjectProtocol?
+    private(set) var rebuildCount = 0
+    var isVisible: Bool { panel?.isVisible == true }
     let geo = IslandGeometry()
 
     init(model: AppModel) { self.model = model }
@@ -29,6 +32,14 @@ final class IslandController {
     }
 
     func show() {
+        guard panel == nil else { return }
+        if screenObserver == nil {
+            screenObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in self?.rebuild() }
+            }
+        }
         guard let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main else { return }
         let n = Self.notchRect(screen)
         let size = NSSize(width: IslandGeometry.expanded.width + 40, height: IslandGeometry.expanded.height + 30)
@@ -42,12 +53,27 @@ final class IslandController {
         p.orderFrontRegardless()
         panel = p
         installMonitors()
-        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.rebuild() }
-        }
     }
 
-    private func rebuild() { monitors.forEach(NSEvent.removeMonitor); monitors = []; panel?.close(); show() }
+    private func closePanel() {
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors.removeAll()
+        panel?.close()
+        panel = nil
+    }
+
+    func stop() {
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        screenObserver = nil
+        closePanel()
+    }
+
+    private func rebuild() {
+        guard screenObserver != nil else { return }
+        rebuildCount += 1
+        closePanel()
+        show()
+    }
 
     /// Hit-testing follows the visible shape: outside it the panel is click-through.
     private func installMonitors() {

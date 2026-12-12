@@ -31,6 +31,50 @@ enum SelfTest {
         fflush(stdout)
         exit(ok ? 0 : 1)
     }
+    /// Uses the real workspace and Island windows, with no provider, microphone or user data.
+    static func uiLifecycle(model: AppModel, window: NSWindow, island: IslandController?) async {
+        let original = model.currentID
+        model.newConversation()
+        let second = model.currentID
+        let cycles = 20
+        var healthy = window.isVisible && island?.isVisible == true && second != original
+        for i in 0..<cycles {
+            model.select(i.isMultiple(of: 2) ? original : second)
+            NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+            // Drive the normal view subscription at 30 Hz, without claiming microphone or speaker evidence.
+            for step in 0..<4 {
+                model.levels.update(mic: step.isMultiple(of: 2) ? 0.15 : 0.02, play: step.isMultiple(of: 2) ? 0 : 0.1)
+                try? await Task.sleep(for: .milliseconds(33))
+            }
+            healthy = healthy && island?.isVisible == true && island?.rebuildCount == i + 1
+        }
+        // Exercise Preview's actual helper launch and IPC against a safe point in its fixture window.
+        let midpoint = window.frame
+        let top = NSScreen.screens.first?.frame.maxY ?? 0
+        let x = midpoint.midX, y = top - midpoint.midY
+        let pointer = PointerBridge.shared
+        pointer.point(at: [x - 20, y - 20, 40, 40], mode: "show", title: "Fixture", text: "Pointer IPC check")
+        var arrived = false
+        for _ in 0..<40 {
+            let event = pointer.lastEvent
+            if event["event"] as? String == "arrived", let px = event["x"] as? Double, let py = event["y"] as? Double,
+               hypot(px - x, py - y) < 2 { arrived = true; break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        pointer.hide(); pointer.stop()
+        healthy = healthy && arrived
+        island?.stop()
+        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        try? await Task.sleep(for: .milliseconds(50))
+        let rebuilt = island?.rebuildCount ?? 0
+        healthy = healthy && rebuilt == cycles && island?.isVisible == false && model.currentID == second
+        print("UI lifecycle fixture: passed=\(healthy) rebuilds=\(rebuilt) level_updates=\(cycles * 4) pointer_arrived=\(arrived) synthetic=true")
+        try? FileManager.default.removeItem(at: model.paths.root)
+        fflush(stdout)
+        if !healthy { exit(1) }
+        NSApp.terminate(nil)
+    }
+
     static func stream(model: AppModel) async {
         var rows: [[String: Any]] = []
         let sp = GeminiProvider(secrets: model.secrets)

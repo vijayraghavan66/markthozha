@@ -10,7 +10,9 @@ final class PointerBridge: @unchecked Sendable {
     private var input: FileHandle?
     private let l = NSLock()
     private var presentationGeneration: UInt64 = 0
-    private(set) var lastEvent: [String: Any] = [:]
+    private var event: [String: Any] = [:]
+    var lastEvent: [String: Any] { l.withLock { event } }
+    private var stdoutBuffer = Data()
 
     var binary: URL? {
         let b = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/ThozhaPointer")
@@ -33,13 +35,22 @@ final class PointerBridge: @unchecked Sendable {
         out.fileHandleForReading.readabilityHandler = { [weak self] h in
             let data = h.availableData
             if data.isEmpty { h.readabilityHandler = nil; return }
-            for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
-                if let o = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] {
-                    self?.l.lock(); self?.lastEvent = o; self?.l.unlock()
+            guard let self else { return }
+            self.l.withLock {
+                guard (self.proc?.standardOutput as? Pipe)?.fileHandleForReading === h else { return }
+                self.stdoutBuffer.append(data)
+                while let newline = self.stdoutBuffer.firstIndex(of: 10) {
+                    let line = Data(self.stdoutBuffer[..<newline])
+                    self.stdoutBuffer.removeSubrange(...newline)
+                    if let decoded = try? JSONSerialization.jsonObject(with: line) as? [String: Any] {
+                        self.event = decoded
+                    }
                 }
+                if self.stdoutBuffer.count > 64 * 1024 { self.stdoutBuffer.removeAll() }
             }
         }
         do { try p.run() } catch { NSLog("Thozha Pointer failed to start: %@", error.localizedDescription); return false }
+        stdoutBuffer.removeAll(); event.removeAll()
         proc = p; input = inp.fileHandleForWriting
         return true
     }
@@ -69,7 +80,10 @@ final class PointerBridge: @unchecked Sendable {
         get { UserDefaults.standard.object(forKey: "pointerEnabled") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "pointerEnabled"); if !newValue { hide() } }
     }
-    func click() { send(["cmd": "click"]) }
+    func click(at frame: [Double]) {
+        guard frame.count == 4, frame.allSatisfy(\.isFinite), frame[2] > 0, frame[3] > 0 else { return }
+        send(["cmd": "click", "x": frame[0] + frame[2] / 2, "y": frame[1] + frame[3] / 2])
+    }
     func beginPresentation() { l.lock(); presentationGeneration &+= 1; l.unlock() }
     /// A timer from an older presentation must not hide a newer pointer.
     func hideAfter(_ seconds: TimeInterval) {

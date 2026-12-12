@@ -6,7 +6,7 @@ import ThozhaCore
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model: AppModel
     override init() {
-        if CommandLine.arguments.contains("--offline-smoke") {
+        if CommandLine.arguments.contains("--offline-smoke") || CommandLine.arguments.contains("--ui-lifecycle-smoke") {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("thozha-app-smoke-\(UUID().uuidString)")
             model = AppModel(paths: AppPaths(root: root), secrets: MemorySecretStore(), offlineFixture: true)
         } else { model = AppModel() }
@@ -35,13 +35,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             island = IslandController(model: model); island?.show()
         }
         NSApp.activate(ignoringOtherApps: true)
-        model.autoStartVoiceIfEnabled()
+        if CommandLine.arguments.contains("--ui-lifecycle-smoke") {
+            Task { @MainActor in await SelfTest.uiLifecycle(model: model, window: w, island: island) }
+        } else {
+            model.autoStartVoiceIfEnabled()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         model.stopPreview()
         if model.micTesting { model.toggleMicTest() }
         model.stopVoice()
+        island?.stop()
         PointerBridge.shared.stop()
     }
 

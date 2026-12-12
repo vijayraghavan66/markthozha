@@ -12,7 +12,11 @@ final class VoiceEngine: @unchecked Sendable {
     private let outFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 24_000, channels: 1, interleaved: false)!
     private let sendFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)!
     private var converter: AVAudioConverter?
-    var onMic: (@Sendable (Data) -> Void)?
+    private var micSink: (@Sendable (Data) -> Void)?
+    var onMic: (@Sendable (Data) -> Void)? {
+        get { l.withLock { micSink } }
+        set { l.withLock { micSink = newValue } }
+    }
     /// Called on the main queue when a running capture engine needs rebuilding.
     var onConfigurationChange: (@Sendable () -> Void)?
     /// Real RMS levels (0–1) for the island glow and meters.
@@ -26,7 +30,11 @@ final class VoiceEngine: @unchecked Sendable {
     private let l = NSLock()
     /// 0…1. Higher = quieter speech is passed through. Below the gate the
     /// stream carries silence (same length) so the provider's turn detection still works.
-    var sensitivity: Double = 0.5
+    private var micSensitivity: Double = 0.5
+    var sensitivity: Double {
+        get { l.withLock { micSensitivity } }
+        set { l.withLock { micSensitivity = newValue } }
+    }
     /// Nil means the system default. A configured UID must resolve to a current
     /// device; silently falling back can make the app listen on the wrong mic.
     var inputDeviceUID: String?
@@ -158,7 +166,7 @@ final class VoiceEngine: @unchecked Sendable {
         }
         guard out.frameLength > 0, let p = out.int16ChannelData?[0] else { return }
         let n = Int(out.frameLength)
-        let gain = l.withLock { filter.gain(rms: rms, seconds: Double(n) / 16_000, sensitivity: sensitivity, playing: pending > 0) }
+        let gain = l.withLock { filter.gain(rms: rms, seconds: Double(n) / 16_000, sensitivity: micSensitivity, playing: pending > 0) }
         var r: Float = 0
         for i in 0..<n {
             if gain < 1 { p[i] = Int16(Float(p[i]) * gain) }

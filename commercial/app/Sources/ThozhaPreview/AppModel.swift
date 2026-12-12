@@ -169,7 +169,7 @@ final class AppModel: ObservableObject {
     let recorder = DemoRecorder()
     @Published var teaching = false
     var guideCancel = false
-    var lastApp: String?
+    private var lastAppByConversation: [String: String] = [:]
 
     func refresh() { revision += 1 }
 
@@ -445,7 +445,8 @@ final class AppModel: ObservableObject {
     /// Single entry point for text and voice: the same executors, the same conversation.
     func dispatch(_ i: RoutedIntent, conversation conv: String) {
         if !i.reply.isEmpty { conversations.append(Message(role: .assistant, text: i.reply), to: conv) }
-        if let a = i.app { lastApp = a }
+        if i.route != .chat, let a = i.app { lastAppByConversation[conv] = a }
+        let lastApp = lastAppByConversation[conv]
         switch i.route {
         case .chat: break
         case .computer:
@@ -504,11 +505,12 @@ final class AppModel: ObservableObject {
                     let ok = !ra.isTerminated && ra.isFinishedLaunching
                     state = ok ? .done : .unverified
                     msg = ok ? "Opened \(ra.localizedName ?? name)." : "Asked \(name) to open; not confirmed."
-                    lastApp = ra.localizedName ?? name
+                    let app = ra.bundleIdentifier ?? ra.localizedName ?? name
+                    lastAppByConversation[conv] = app
                     if case .openAppThen(_, let rest) = action {
                         tasks.setState(t.id, state, result: msg + " · \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
                         refresh()
-                        startObjective(rest, app: lastApp, conversation: conv); return
+                        startObjective(rest, app: app, conversation: conv); return
                     }
                 case .openFolder(let path):
                     var dir: ObjCBool = false
@@ -764,12 +766,16 @@ final class AppModel: ObservableObject {
         engine.onStep = { [tasks] e in
             tasks.event(taskID, e.outcome.rawValue, "\(e.step.action) \(e.step.target)")
         }
+        engine.onActionAccepted = { step, el, obs in
+            guard step.action == "press", PointerBridge.shared.enabled,
+                  let frame = PointerTargeting.frame(for: step, element: el, in: obs) else { return }
+            PointerBridge.shared.click(at: frame)
+        }
         // Pointer follows every real dispatched step (press, type, key, menu), not only
         // label-matched presses — keyboard/menu execution previously showed nothing.
         engine.onBeforeStep = { step, el, obs in
             guard PointerBridge.shared.enabled, let f = PointerTargeting.frame(for: step, element: el, in: obs) else { return }
             PointerBridge.shared.point(at: f, mode: "execute", title: "DOING IT", text: PointerTargeting.caption(step))
-            if step.action == "press" || step.action == "menu" { PointerBridge.shared.click() }
         }
         engine.requestApproval = { step, why in
             await MainActor.run {
@@ -1008,11 +1014,13 @@ final class AppModel: ObservableObject {
 
     func startObjective(_ objective: String, app: String?, conversation: String) {
         guard AXEnvironment.trusted else { needAX(conversation); return }
-        // Target app: explicit name from routing, else the most recent non-Thozha regular app.
-        guard let target = app ?? Self.runningAppNames().first(where: { NSWorkspace.shared.frontmostApplication?.localizedName == $0 }) ?? lastApp else {
+        // A contextual request belongs to its originating chat, not whichever chat ran last.
+        let foreground = currentID == conversation
+            ? Self.runningAppNames().first(where: { NSWorkspace.shared.frontmostApplication?.localizedName == $0 }) : nil
+        guard let target = app ?? lastAppByConversation[conversation] ?? foreground else {
             conversations.append(Message(role: .assistant, text: "Which app should I use?"), to: conversation); refresh(); return
         }
-        lastApp = target
+        lastAppByConversation[conversation] = target
         let t = tasks.create(objective: objective, role: "computer", conversation: conversation)
         tasks.setState(t.id, .running)
         let engine = makeEngine(taskID: t.id)

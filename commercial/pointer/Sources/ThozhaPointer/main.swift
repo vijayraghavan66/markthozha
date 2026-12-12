@@ -328,7 +328,12 @@ final class Overlay: NSObject {
             state.guideText = msg["text"] as? String ?? ""
             state.guideKind = msg["kind"] as? String ?? "guide"
         case "click":
-            state.ripples.append(Ripple(center: state.pos, start: CACurrentMediaTime()))
+            guard state.visible else { return }
+            // A visual click belongs to the control, not the cursor's in-flight position.
+            let point: CGPoint
+            if let x = num("x"), let y = num("y"), x.isFinite, y.isFinite { point = CGPoint(x: x, y: y) }
+            else { point = state.target }
+            state.ripples.append(Ripple(center: point, start: CACurrentMediaTime()))
         case "clear":
             state.highlight = nil; state.guideText = ""; state.guideTitle = ""
         case "hide":
