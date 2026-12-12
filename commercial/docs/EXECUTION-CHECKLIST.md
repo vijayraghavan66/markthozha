@@ -55,3 +55,9 @@ IP/licensing clearance · employment authorization · provider terms · Develope
 ### 863682e
 - [x] Verifier sandbox (integration evidence) · [x] cancel during verification (integration) · [x] repair from failed test (integration, real Codex) · [x] workspace escape refused · [x] concurrent writer refused · [x] cross-conversation task refused (code; unit-level only)
 - [ ] Desktop self-healing scenarios in signed app · [ ] Dia tab scenarios · [ ] voice acceptance · [ ] Personal vs Commercial timing comparison · [ ] 48 s Gemini request investigation · [ ] initial-build-failure recovery (repair path covers it, not separately demonstrated) · [ ] resume-without-duplication evidence
+
+### Parity sprint (04d533f)
+- [x] Personal vs Commercial, same 10 desktop objectives, same independent checks: Personal 9/10, Commercial 10/10
+- [x] Signed-app click and tab fixtures rerun on 63108db
+- [ ] Dia existing-tab scenarios (needs safe personal Dia window)
+- [ ] Human voice acceptance (EN/Tamil/Tanglish)

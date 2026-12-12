@@ -1,0 +1,184 @@
+{
+  "ambiguous" : {
+    "result" : "Several controls match “Fixture”; not guessing. Which one?",
+    "status" : "failed"
+  },
+  "ambiguous_final" : "Several controls match “Fixture”; not guessing. Which one? · 191 ms",
+  "clicks" : [
+    {
+      "events" : [
+        "created: computer",
+        "state: running",
+        "observe: AX match: button “Quiet Harbor”",
+        "state: done"
+      ],
+      "final_result" : "Clicked “Quiet Harbor” in Safari (accessibility); confirmed: window changed to “Fixture harbor pressed”. · 642 ms",
+      "final_state" : "done",
+      "ms" : 851,
+      "page_title_confirms" : true,
+      "result" : "Clicked “Quiet Harbor” in Safari (accessibility); confirmed: window changed to “Fixture harbor pressed”.",
+      "status" : "done",
+      "strategies" : [
+        "ax_press"
+      ],
+      "target" : "Quiet Harbor"
+    },
+    {
+      "events" : [
+        "created: computer",
+        "state: running",
+        "observe: AX match: link “Open meadow notes”",
+        "state: done"
+      ],
+      "final_result" : "Clicked “Open meadow notes” in Safari (accessibility); confirmed: window changed to “Fixture meadow link”. · 353 ms",
+      "final_state" : "done",
+      "ms" : 454,
+      "page_title_confirms" : true,
+      "result" : "Clicked “Open meadow notes” in Safari (accessibility); confirmed: window changed to “Fixture meadow link”.",
+      "status" : "done",
+      "strategies" : [
+        "ax_press"
+      ],
+      "target" : "Open meadow notes"
+    },
+    {
+      "events" : [
+        "created: computer",
+        "state: running",
+        "observe: AX match: button “Blue Lantern”",
+        "state: done"
+      ],
+      "final_result" : "Clicked “Blue Lantern” in Safari (accessibility); confirmed: window changed to “Fixture lantern pressed”. · 438 ms",
+      "final_state" : "done",
+      "ms" : 549,
+      "page_title_confirms" : true,
+      "result" : "Clicked “Blue Lantern” in Safari (accessibility); confirmed: window changed to “Fixture lantern pressed”.",
+      "status" : "done",
+      "strategies" : [
+        "ax_press"
+      ],
+      "target" : "Blue Lantern"
+    },
+    {
+      "events" : [
+        "recover: not found after scrolling; restored scroll position",
+        "observe: no AX match; trying authorized visual grounding",
+        "identity: unlabeled target: pixel identity diff 0.000 in a fresh capture (local only, not sent)",
+        "grounded: vision → (419, 399) “Orbit Seven”; under point: WebArea “”",
+        "executed: clicked WebArea “”",
+        "state: done"
+      ],
+      "final_result" : "Clicked “Orbit Seven” in Safari (visual); confirmed: window changed to “Fixture orbit pressed”. · 4356 ms",
+      "final_state" : "done",
+      "ms" : 4465,
+      "page_title_confirms" : true,
+      "result" : "Clicked “Orbit Seven” in Safari (visual); confirmed: window changed to “Fixture orbit pressed”.",
+      "status" : "done",
+      "strategies" : [
+        "scroll",
+        "visual"
+      ],
+      "target" : "Orbit Seven"
+    },
+    {
+      "events" : [
+        "created: computer",
+        "state: running",
+        "observe: AX match: button “Hidden Compass”",
+        "state: done"
+      ],
+      "final_result" : "Clicked “Hidden Compass” in Safari (accessibility); confirmed: window changed to “Fixture compass pressed”. · 361 ms",
+      "final_state" : "done",
+      "ms" : 471,
+      "page_title_confirms" : true,
+      "result" : "Clicked “Hidden Compass” in Safari (accessibility); confirmed: window changed to “Fixture compass pressed”.",
+      "status" : "done",
+      "strategies" : [
+        "ax_press"
+      ],
+      "target" : "Hidden Compass"
+    },
+    {
+      "pointer_available" : true,
+      "status" : "done",
+      "target" : "Quiet Harbor (show only)"
+    }
+  ],
+  "competing_objective" : {
+    "owner" : "selftest-holder",
+    "status" : "busy"
+  },
+  "describe_screen" : {
+    "capture_scope" : "front app only",
+    "error" : "",
+    "mentions_fixture_button" : true,
+    "ms" : 1767,
+    "status" : "ok"
+  },
+  "finished" : "2026-12-12T16:33:13Z",
+  "focus_tab" : [
+    {
+      "active_confirms" : true,
+      "query" : "Example Domain in Safari",
+      "result" : "Switched to “Example Domain” in Safari (confirmed: active tab). · local · 0 planner calls · 627 ms",
+      "status" : "done"
+    },
+    {
+      "active_confirms" : true,
+      "query" : "wikipedia",
+      "result" : "Switched to “Wikipedia” in Safari (confirmed: active tab). · local · 0 planner calls · 637 ms",
+      "status" : "done"
+    },
+    {
+      "active_confirms" : true,
+      "query" : "the example.com tab",
+      "result" : "Switched to “Example Domain” in Safari (confirmed: active tab). · local · 0 planner calls · 654 ms",
+      "status" : "done"
+    }
+  ],
+  "front_app_at_capture" : "Safari",
+  "gemini_latency" : {
+    "calls" : [
+      {
+        "effort" : "minimal",
+        "ms" : 299,
+        "ok" : true
+      },
+      {
+        "effort" : "minimal",
+        "ms" : 704,
+        "ok" : true
+      },
+      {
+        "effort" : "minimal",
+        "ms" : 671,
+        "ok" : true
+      },
+      {
+        "effort" : "low",
+        "ms" : 459,
+        "ok" : true
+      },
+      {
+        "effort" : "medium",
+        "ms" : 517,
+        "ok" : true
+      }
+    ],
+    "model" : "gemini-3.5-flash-lite"
+  },
+  "kind" : "signed-app failure regression (fixtures)",
+  "minimal_effort_call" : {
+    "ms" : 499,
+    "ok" : true
+  },
+  "started" : "2026-12-12T16:32:39Z",
+  "visual_without_user_request" : {
+    "result" : "“Orbit Seven” isn't exposed to Accessibility, and your request didn't ask me to look at the screen for it, so I didn't send a screenshot; continuing the same task with planning (menus, navigation).",
+    "status" : "running",
+    "strategies" : [
+      "scroll"
+    ]
+  },
+  "visual_without_user_request_final" : "“Orbit Seven” is not visible, and the listed controls and menus do not identify it. The objective says to stop if ambiguous. · 0 steps · 1 planner calls · tiers primary · 9841 ms · first action – · pl"
+}
