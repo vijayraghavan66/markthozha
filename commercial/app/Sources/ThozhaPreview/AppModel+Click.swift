@@ -56,18 +56,18 @@ extension AppModel {
         // Cancellation also covers losing desktop ownership; every check heartbeats the lock.
         let cancelled: () -> Bool = { [tasks] in
             tasks.get(t.id)?.state == .cancelled || (!showOnly && !DesktopInputLock.shared.heartbeat(t.id)) }
-        var handedOff = false
-        var strategies: [String] = []
+        // Reference box: `finish` and the helpers share this state without overlapping inout access.
+        let run = ClickRun()
         func finish(_ state: TaskRecord.State, _ msg: String, _ extra: [String: Any] = [:]) -> [String: Any] {
             let ms = Int(Date().timeIntervalSince(t0) * 1000)
-            if !handedOff { DesktopInputLock.shared.release(t.id) }
-            if !cancelled() && !handedOff { tasks.setState(t.id, state, result: "\(msg) · \(ms) ms") }
+            if !run.handedOff { DesktopInputLock.shared.release(t.id) }
+            if !cancelled() && !run.handedOff { tasks.setState(t.id, state, result: "\(msg) · \(ms) ms") }
             refresh()
-            var r: [String: Any] = ["status": cancelled() ? "cancelled" : (handedOff ? "running" : state.rawValue), "result": msg, "app": app,
-                                    "ms": ms, "task_id": t.id, "strategies": strategies]
+            var r: [String: Any] = ["status": cancelled() ? "cancelled" : (run.handedOff ? "running" : state.rawValue), "result": msg, "app": app,
+                                    "ms": ms, "task_id": t.id, "strategies": run.strategies]
             extra.forEach { r[$0] = $1 }
             executionHistory.recordClick(conv, objective: "\(showOnly ? "show" : "click") \(target)", app: app, outcome: "\(state.rawValue): \(msg)")
-            ExecutionLearning.shared.record(.init(capability: "click", app: app, strategies: strategies, outcome: state.rawValue,
+            ExecutionLearning.shared.record(.init(capability: "click", app: app, strategies: run.strategies, outcome: state.rawValue,
                                                   failure: state == .done ? nil : String(msg.prefix(80)), ms: ms))
             return r
         }
@@ -83,7 +83,7 @@ extension AppModel {
                 for i in 0..<3 {
                     if cancelled() { return finish(.cancelled, "Cancelled") }
                     guard try await ax.perform(PlanStep(action: "scroll", target: "", text: "down"), on: nil, in: obs) else { break }
-                    strategies.append("scroll")
+                    run.strategies.append("scroll")
                     tasks.event(t.id, "recover", "scrolled \(i + 1)× looking for “\(target.prefix(40))”")
                     try? await Task.sleep(for: .milliseconds(200))
                     let o2 = try await ax.observe(app: app)
@@ -112,7 +112,7 @@ extension AppModel {
                     let p = CGPoint(x: el.frame[0] + el.frame[2] / 2, y: el.frame[1] + el.frame[3] / 2)
                     if let h = DesktopClick.hitTest(p), h.pid == pid,
                        DesktopClick.hitMatches(target: target, groundedLabel: el.label, hitLabel: h.label, hitRole: h.role), !cancelled() {
-                        strategies.append("pointer_click_learned")
+                        run.strategies.append("pointer_click_learned")
                         tasks.event(t.id, "strategy", "learned: AXPress is ineffective in \(app); pointer click first")
                         PointerBridge.shared.click(at: el.frame)
                         let c = await DesktopClick.click(at: p, app: app, isCancelled: cancelled)
@@ -128,7 +128,7 @@ extension AppModel {
                     }
                 }
                 PointerBridge.shared.click(at: el.frame)
-                strategies.append("ax_press")
+                run.strategies.append("ax_press")
                 let accepted = try await DesktopClick.press(el, in: obs)
                 if let ev = await effect(before: before, app: app, label: el.label, role: el.role) {
                     PointerBridge.shared.hideAfter(2)
@@ -150,7 +150,7 @@ extension AppModel {
                 }
                 tasks.event(t.id, "diagnose", accepted ? "AX press accepted but produced no effect; switching method" : "AX press refused; rebinding on fresh state")
                 if !accepted, case .unique(let el2) = rebound, !cancelled() {
-                    strategies.append("ax_rebind")
+                    run.strategies.append("ax_rebind")
                     if try await DesktopClick.press(el2, in: o2), let ev = await effect(before: before, app: app, label: el2.label, role: el2.role) {
                         PointerBridge.shared.hideAfter(2)
                         return finish(.done, "Clicked “\(el2.label)” in \(app) (accessibility, rebound); confirmed: \(ev).", ["verified": true])
@@ -163,7 +163,7 @@ extension AppModel {
                     let p = CGPoint(x: el3.frame[0] + el3.frame[2] / 2, y: el3.frame[1] + el3.frame[3] / 2)
                     if let h = DesktopClick.hitTest(p), h.pid == pid,
                        DesktopClick.hitMatches(target: target, groundedLabel: el3.label, hitLabel: h.label, hitRole: h.role) {
-                        strategies.append("pointer_click")
+                        run.strategies.append("pointer_click")
                         let c = await DesktopClick.click(at: p, app: app, isCancelled: cancelled)
                         if c.ok, let ev = await effect(before: before, app: app, label: el3.label, role: el3.role) {
                             PointerBridge.shared.hideAfter(2)
@@ -174,11 +174,11 @@ extension AppModel {
                 }
                 PointerBridge.shared.hideAfter(1)
                 return await visual(target, app: app, before: before, showOnly: false, conv: conv, taskID: t.id,
-                                    authorized: visualAuthorized, cancelled: cancelled, strategies: &strategies, handedOff: &handedOff, finish: finish)
+                                    authorized: visualAuthorized, cancelled: cancelled, run: run, finish: finish)
             case .none:
                 tasks.event(t.id, "observe", "no AX match\(preferVisual ? " (learned: visual works better here)" : ""); trying authorized visual grounding")
                 return await visual(target, app: app, before: before, showOnly: showOnly, conv: conv, taskID: t.id,
-                                    authorized: visualAuthorized, cancelled: cancelled, strategies: &strategies, handedOff: &handedOff, finish: finish)
+                                    authorized: visualAuthorized, cancelled: cancelled, run: run, finish: finish)
             }
         } catch {
             return finish(.failed, "\(error)")
@@ -186,16 +186,16 @@ extension AppModel {
     }
 
     private func visual(_ target: String, app: String, before: DesktopClick.State, showOnly: Bool, conv: String, taskID: String,
-                        authorized: Bool, cancelled: @escaping () -> Bool, strategies: inout [String], handedOff: inout Bool,
+                        authorized: Bool, cancelled: @escaping () -> Bool, run: ClickRun,
                         finish: (TaskRecord.State, String, [String: Any]) -> [String: Any]) async -> [String: Any] {
         guard CGPreflightScreenCaptureAccess(), visionAvailable else {
-            return escalate(target, app: app, showOnly: showOnly, conv: conv, taskID: taskID, handedOff: &handedOff,
+            return escalate(target, app: app, showOnly: showOnly, conv: conv, taskID: taskID, run: run,
                             reason: "not exposed to Accessibility and visual grounding is unavailable (Screen Recording or Gemini key)", finish: finish)
         }
         // Screenshot authorization comes from the user's own latest utterance, not the tool call.
         guard authorized else {
             tasks.event(taskID, "refused", "visual grounding not authorized by the user's request")
-            return escalate(target, app: app, showOnly: showOnly, conv: conv, taskID: taskID, handedOff: &handedOff,
+            return escalate(target, app: app, showOnly: showOnly, conv: conv, taskID: taskID, run: run,
                             reason: "isn't exposed to Accessibility, and your request didn't ask me to look at the screen for it, so I didn't send a screenshot", finish: finish)
         }
         // Authorization: this path is reached only from the user's own click/show request for
@@ -213,11 +213,11 @@ extension AppModel {
                     return finish(.failed, "The page became sensitive; screenshot not sent.", [:]) }
                 let note = "Window capture of \(app) sent to Gemini to locate “\(target.prefix(40))” (not stored)."
                 conversations.append(Message(role: .system, text: note), to: conv); lastExternalDisclosure = note
-                strategies.append(attempt == 0 ? "visual" : "visual_regrounded")
+                run.strategies.append(attempt == 0 ? "visual" : "visual_regrounded")
                 let located = try await GeminiProvider(secrets: secrets).locate(image: cap.0, target: ProviderBoundary.scrub(target))
                 if cancelled() { return finish(.cancelled, "Cancelled", [:]) }
                 guard let hit = located else {
-                    return escalate(target, app: app, showOnly: showOnly, conv: conv, taskID: taskID, handedOff: &handedOff,
+                    return escalate(target, app: app, showOnly: showOnly, conv: conv, taskID: taskID, run: run,
                                     reason: "couldn't find a single matching control visually", finish: finish)
                 }
                 // Freshness after the model call: process, window identity, geometry, and CONTENT.
@@ -263,12 +263,12 @@ extension AppModel {
 
     /// The SAME task continues in the ObjectiveEngine (observe → plan → act → verify → replan),
     /// e.g. the control may live behind a menu, a section or a tab. Show-only never escalates.
-    private func escalate(_ target: String, app: String, showOnly: Bool, conv: String, taskID: String, handedOff: inout Bool, reason: String,
+    private func escalate(_ target: String, app: String, showOnly: Bool, conv: String, taskID: String, run: ClickRun, reason: String,
                           finish: (TaskRecord.State, String, [String: Any]) -> [String: Any]) -> [String: Any] {
         guard !showOnly, codingBackend != nil else { return finish(.failed, "“\(target)” \(reason).", [:]) }
         tasks.event(taskID, "replan", "direct methods exhausted (\(reason)); continuing with planning executor")
         DesktopInputLock.shared.release(taskID)   // transferred to the engine run on the same task
-        handedOff = true
+        run.handedOff = true
         startObjective("Click “\(target)” in \(app). It may be inside a menu, another section or tab, or need scrolling. Stop if ambiguous.",
                        app: app, conversation: conv, continuing: taskID)
         return finish(.running, "“\(target)” \(reason); continuing the same task with planning (menus, navigation).", ["task_id": taskID])
@@ -303,3 +303,6 @@ extension AppModel {
         return a.runModal() == .alertFirstButtonReturn
     }
 }
+
+/// Mutable per-click state shared by the strategy helpers and `finish`.
+final class ClickRun { var strategies: [String] = []; var handedOff = false }
