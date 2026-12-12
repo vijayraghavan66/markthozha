@@ -1256,8 +1256,14 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func startObjective(_ objective: String, app: String?, conversation: String, continuing existing: String? = nil) {
+    func startObjective(_ rawObjective: String, app rawApp: String?, conversation: String, continuing existing: String? = nil) {
         guard AXEnvironment.trusted else { needAX(conversation); return }
+        // Personal follow-up contract: "do that again", "change it back", "now save it" bind to
+        // this conversation's last executed objective (app revalidated by observation).
+        var objective = rawObjective, app = rawApp
+        if existing == nil, let f = executionHistory.resolveFollowUp(rawObjective, conversation: conversation) {
+            objective = f.objective; if app == nil { app = f.app }
+        }
         // A contextual request belongs to its originating chat, not whichever chat ran last.
         let foreground = currentID == conversation
             ? Self.runningAppNames().first(where: { NSWorkspace.shared.frontmostApplication?.localizedName == $0 }) : nil

@@ -61,6 +61,29 @@ public final class ExecutionHistory: @unchecked Sendable {
 
     public func lastApp(_ conversation: String) -> String? { recent(conversation).last?.app }
 
+    static let followUpPattern = try! NSRegularExpression(
+        pattern: #"\b(that|this|it|the other|second|third|next|previous|again|back|continue|same|instead|different (approach|way)|another way|what happened|there|adhu|athu|innoru|marupadiyum|thirumba|again)\b"#,
+        options: [.caseInsensitive])
+    static let repeatPattern = try! NSRegularExpression(pattern: #"\b(again|once more|repeat|one more|marupadiyum|thirumba)\b"#, options: [.caseInsensitive])
+
+    /// Personal 5.5.1 follow-up contract (`actions/desktop_agent.py`): a short contextual request
+    /// binds to THIS conversation's most recent objective — not a list for the planner to guess
+    /// from — and "again" means perform it exactly once more, with new evidence. Returns the
+    /// rewritten objective and the app to reuse (revalidated by observation; never a stale pid).
+    public func resolveFollowUp(_ goal: String, conversation: String) -> (objective: String, app: String?, isRepeat: Bool)? {
+        let g = goal.trimmingCharacters(in: .whitespacesAndNewlines)
+        let r = NSRange(g.startIndex..., in: g)
+        guard g.split(separator: " ").count <= 14, Self.followUpPattern.firstMatch(in: g, range: r) != nil,
+              let last = recent(conversation).last else { return nil }
+        var out = "\(g)\n(Follow-up. Previous objective: \(last.objective.prefix(300)); last result: \(last.status.prefix(160))"
+            + (last.steps.isEmpty ? ")" : "; its steps: \(last.steps.prefix(240)))")
+        let rep = Self.repeatPattern.firstMatch(in: g, range: r) != nil
+        if rep {
+            out += "\n(The user wants the previous objective performed exactly ONCE more now. The window already showing its earlier result is not completion; perform it one time, then answer done citing the new evidence. Do not repeat it more than once.)"
+        }
+        return (out, last.app.isEmpty ? nil : last.app, rep)
+    }
+
     /// Planner/voice context block. Empty when nothing ran in this conversation.
     public func contextBlock(_ conversation: String, max: Int = 4) -> String {
         let items = recent(conversation).suffix(max)

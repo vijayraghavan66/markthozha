@@ -120,7 +120,12 @@ public struct AXEnvironment: DesktopEnvironment {
     /// Wait for usable Accessibility state only when an objective needs it.
     public static func ensureReady(_ name: String, timeout: TimeInterval = 8) async throws -> NSRunningApplication {
         guard trusted else { throw ObservationError.accessibilityDenied }
+        let wasRunning = app(named: name).map { $0.isFinishedLaunching && !$0.isTerminated } ?? false
         let r = try await launch(name)
+        // An already-running app with no window (TextEdit after closing every document) is a
+        // legitimate state, observable through its menus. Waiting the full timeout for a window
+        // there cost ~9 s on EVERY observation (measured); only a fresh launch waits.
+        if wasRunning { return r }
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             let root = AXUIElementCreateApplication(r.processIdentifier)

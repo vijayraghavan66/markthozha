@@ -231,6 +231,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
 
     public func run(objective: String, app: String?, context: String = "") async -> ObjectiveResult {
         var trace: [TraceEntry] = []
+        var effectEvidence: [String] = []
         var plannerCalls = 0, observations = 0, consecutiveFailures = 0, repeatRefusals = 0
         var initialObs: Observation? = nil
         let runStartFile = Date().addingTimeInterval(-1)
@@ -319,6 +320,10 @@ public final class ObjectiveEngine: @unchecked Sendable {
                         // A pre-existing result cannot prove this objective ran.
                         if proven(proof, obs, baseline) { return finish(.verified, "Completed: \(proof)") }
                     }
+                    if let proof = (plan.completion ?? step.expect)?.lowercased(), let last = trace.last,
+                       last.outcome == .verified, !last.note.isEmpty, let ev = Self.equivalentProof(proof, now: obs, before: baseline) {
+                        return finish(.verified, "Completed: \(ev) (\(last.note))")
+                    }
                     return finish(.unverified, "Planner reported completion without observable proof (claimed: \(Redactor.redact(String((plan.completion ?? step.expect ?? "none").prefix(80)))))")
                 }
                 if step.action == "fail" { return finish(.failed, plan.reason ?? "Planner could not find a way to proceed") }
@@ -399,11 +404,29 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 doneSignatures.insert(sig); planSignatures.insert(sig)
                 acted = true
                 var outcome = StepOutcome.executed
+                var note = ""
                 if let exp = step.expect?.lowercased(), let after = try? await env.observe(app: app) {
                     observations += 1; obs = after; actedObservations.append(after)
                     outcome = after.newlyHas(exp, since: beforeStep) ? .verified : .unverified
                 }
-                record(.init(step: step, outcome: outcome, ms: ms, note: ""))
+                // Personal `_run_menu` parity: a menu command or press is verified by its OWN observable
+                // effect (window title, check marks, menu titles flipping, controls appearing), polled
+                // briefly — not only by the planner's guessed expectation string. Without this, correct
+                // actions read as "unverified" and caused replans of already-performed commands.
+                if outcome != .verified, ["menu", "press", "click"].contains(step.action) {
+                    for i in 0..<8 {
+                        if i > 0 || step.expect == nil { try? await Task.sleep(nanoseconds: 120_000_000) }
+                        guard let after = try? await env.observe(app: app) else { continue }
+                        observations += 1
+                        if let ev = Self.stepEffect(before: beforeStep, after: after, step: step) {
+                            obs = after; actedObservations.append(after); outcome = .verified; note = "effect: \(ev)"; break
+                        }
+                    }
+                    if outcome == .verified, let ev = note.split(separator: ":", maxSplits: 1).last {
+                        effectEvidence.append(ev.trimmingCharacters(in: .whitespaces))
+                    }
+                }
+                record(.init(step: step, outcome: outcome, ms: ms, note: note))
                 consecutiveFailures = 0
                 // An intermediate expectation miss doesn't abort the batch: the next step is revalidated
                 // against a fresh observation and the completion fact decides success. Only the last
@@ -431,6 +454,13 @@ public final class ObjectiveEngine: @unchecked Sendable {
             if !replan, let proof = plan.completion?.lowercased(), let o = try? await env.observe(app: app) {
                 observations += 1
                 if proven(proof, o, baseline) { return finish(.verified, "Completed: \(proof)") }
+                // The planner guessed the proof's exact wording (e.g. "window:untitled 3" vs the real
+                // "Untitled 28"). Accept the same KIND of fact when it newly holds and this batch's own
+                // last step produced a verified effect — never on pre-existing state.
+                if let last = trace.last, last.outcome == .verified, !last.note.isEmpty,
+                   let ev = Self.equivalentProof(proof, now: o, before: baseline) {
+                    return finish(.verified, "Completed: \(ev) (\(last.note))")
+                }
                 // Repeated objective whose result equals the pre-existing state: accept only
                 // direct action evidence from this run — every step of this batch was accepted
                 // by the platform and one of our own type steps wrote the proof text, which is
@@ -548,6 +578,63 @@ extension ObjectiveEngine {
         // .unverified here means the platform accepted the step but its own expectation was already true.
         guard tail.allSatisfy({ [.executed, .verified, .unverified].contains($0.outcome) }) else { return false }
         return tail.contains { $0.step.action == "type" && ($0.step.text ?? "").lowercased().contains(want) }
+    }
+
+    /// Same-kind proof that newly holds: "window:untitled …" → a new window whose title shares the
+    /// first word; "checked:a > b" → a newly checked menu with the same last component.
+    static func equivalentProof(_ proof: String, now: Observation, before: Observation?) -> String? {
+        guard let colon = proof.firstIndex(of: ":") else { return nil }
+        let kind = proof[..<colon], body = proof[proof.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+        switch kind {
+        case "window":
+            guard let first = body.split(separator: " ").first.map(String.init), first.count >= 3 else { return nil }
+            if now.window.lowercased().hasPrefix(first), now.window != before?.window { return "window:\(now.window.lowercased())" }
+            // A newly created item named like the claim minus its counter ("untitled folder 8" →
+            // a new "untitled folder 9" row): a NEW label only, never one that already existed.
+            let stem = body.replacingOccurrences(of: #"\s*\d+$"#, with: "", options: .regularExpression)
+            guard stem.count >= 5 else { return nil }
+            let old = Set((before?.elements ?? []).map { $0.label.lowercased() })
+            if let hit = now.elements.first(where: { let l = $0.label.lowercased(); return l.hasPrefix(stem) && !old.contains(l) }) {
+                return "new item “\(hit.label)”"
+            }
+            return nil
+        case "checked":
+            let leaf = body.components(separatedBy: ">").last?.trimmingCharacters(in: .whitespaces) ?? body
+            let hit = now.checkedMenus.subtracting(before?.checkedMenus ?? []).first {
+                ($0.components(separatedBy: ">").last?.trimmingCharacters(in: .whitespaces).lowercased() ?? "") == leaf }
+            return hit.map { "checked:\($0.lowercased())" }
+        default: return nil
+        }
+    }
+
+    /// Observable effect of ONE menu/press step (Personal `_run_menu` / `target_effect`
+    /// behaviour). Whole-window churn is not accepted: only window identity, check marks,
+    /// menu titles that flipped (Make Plain ↔ Rich Text), a dialog, the pressed control's
+    /// own selection/enabled state, or controls appearing/disappearing in bulk.
+    public static func stepEffect(before b: Observation, after a: Observation, step: PlanStep) -> String? {
+        if a.window != b.window { return "window is now “\(a.window.prefix(50))”" }
+        if a.dialog != b.dialog { return a.dialog == nil ? "dialog closed" : "dialog “\(a.dialog!.title.prefix(40))” opened" }
+        let newly = a.checkedMenus.subtracting(b.checkedMenus)
+        if let m = newly.sorted().first { return "menu “\(m)” is now checked" }
+        if b.checkedMenus.subtracting(a.checkedMenus).first != nil, step.action == "menu" { return "a check mark moved" }
+        if step.action == "menu" {
+            let bk = Set(b.menus.keys), ak = Set(a.menus.keys)
+            if !bk.isEmpty, !ak.isEmpty, bk.contains(step.target), !ak.contains(step.target) {
+                return "“\(step.target)” flipped (toggle took effect)"
+            }
+        }
+        let bw = b.elements.filter { $0.role == "window" }.count, aw = a.elements.filter { $0.role == "window" }.count
+        if aw != bw { return "window count \(bw)→\(aw)" }
+        if step.action != "menu" {
+            let t = step.target.lowercased()
+            let was = b.elements.first { $0.label.lowercased() == t }, now = a.elements.first { $0.label.lowercased() == t }
+            if let was, let now {
+                if was.selected != now.selected { return "“\(now.label.prefix(40))” \(now.selected ? "became selected" : "was deselected")" }
+                if was.enabled != now.enabled { return "“\(now.label.prefix(40))” became \(now.enabled ? "enabled" : "disabled")" }
+            } else if was != nil && now == nil { return "“\(step.target.prefix(40))” went away" }
+        }
+        if abs(a.elements.count - b.elements.count) >= 3 { return "controls changed (\(b.elements.count)→\(a.elements.count))" }
+        return nil
     }
 
     /// Semantic target rebinding against a *fresh* observation: exact label, then a role
