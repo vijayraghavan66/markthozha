@@ -1,0 +1,51 @@
+#!/bin/bash
+# Builds, signs and installs "Thozha Preview" alongside (never over) the personal Thozha.app.
+# Isolation: bundle id com.vijayraghavan.thozha.preview, data in
+# ~/Library/Application Support/Thozha Preview, Keychain service <bundle id>.credentials.
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+APP_SRC="$HERE/app"
+OUT="$HERE/build"
+APP="$OUT/Thozha Preview.app"
+DEST="${THOZHA_PREVIEW_DEST:-$HOME/Applications}"
+IDENTITY="${THOZHA_SIGN_IDENTITY:-Thozha 3.0 Local Code Signing}"
+VERSION="0.1.0"
+BUILD="$(git -C "$HERE" rev-parse --short HEAD)"
+SANDBOX_KEYS="${THOZHA_LICENSE_KEYS:-$HOME/.thozha-vendor/sandbox}"
+
+python3 "$HERE/tools/provenance_check.py"
+(cd "$APP_SRC" && swift build -c release --arch arm64)
+BIN="$APP_SRC/.build/arm64-apple-macosx/release"
+
+rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$BIN/ThozhaPreview" "$APP/Contents/MacOS/Thozha Preview"
+if [ ! -f "$SANDBOX_KEYS/sandbox.pub" ]; then "$BIN/thozha-license" keygen "$SANDBOX_KEYS" >/dev/null; fi
+cp "$SANDBOX_KEYS/sandbox.pub" "$APP/Contents/Resources/license.pub"   # public key only
+cat > "$APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>com.vijayraghavan.thozha.preview</string>
+  <key>CFBundleName</key><string>Thozha Preview</string>
+  <key>CFBundleDisplayName</key><string>Thozha Preview</string>
+  <key>CFBundleExecutable</key><string>Thozha Preview</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$BUILD</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSArchitecturePriority</key><array><string>arm64</string></array>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSHumanReadableCopyright</key><string>© Vijay Raghavan P. Preview build — not for sale.</string>
+</dict></plist>
+PLIST
+codesign --force --options runtime --timestamp=none -s "$IDENTITY" "$APP"
+codesign --verify --strict "$APP"
+
+if [ "${1:-}" = "--dmg" ]; then
+  rm -f "$OUT/Thozha-Preview-$VERSION.dmg"
+  hdiutil create -volname "Thozha Preview" -srcfolder "$APP" -ov -format UDZO "$OUT/Thozha-Preview-$VERSION.dmg" >/dev/null
+  shasum -a 256 "$OUT/Thozha-Preview-$VERSION.dmg" > "$OUT/Thozha-Preview-$VERSION.dmg.sha256"
+  echo "DMG: $OUT/Thozha-Preview-$VERSION.dmg"
+fi
+mkdir -p "$DEST"; rm -rf "$DEST/Thozha Preview.app"; cp -R "$APP" "$DEST/"
+echo "Installed: $DEST/Thozha Preview.app ($VERSION/$BUILD)"

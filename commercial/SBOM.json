@@ -1,0 +1,52 @@
+{
+  "product": "Thozha Preview",
+  "components": [
+    {
+      "name": "Thozha commercial sources",
+      "path": "commercial/app, commercial/pointer",
+      "licence": "Proprietary (Vijay Raghavan P)",
+      "files": [
+        "commercial/app/Package.swift",
+        "commercial/app/Sources/ThozhaAX/AXEnvironment.swift",
+        "commercial/app/Sources/ThozhaCore/Agents.swift",
+        "commercial/app/Sources/ThozhaCore/Authorization.swift",
+        "commercial/app/Sources/ThozhaCore/Conversations.swift",
+        "commercial/app/Sources/ThozhaCore/Keychain.swift",
+        "commercial/app/Sources/ThozhaCore/License.swift",
+        "commercial/app/Sources/ThozhaCore/Memory.swift",
+        "commercial/app/Sources/ThozhaCore/Objective.swift",
+        "commercial/app/Sources/ThozhaCore/Providers.swift",
+        "commercial/app/Sources/ThozhaCore/Skills.swift",
+        "commercial/app/Sources/ThozhaCore/Store.swift",
+        "commercial/app/Sources/ThozhaCore/Tasks.swift",
+        "commercial/app/Sources/ThozhaLicenseTool/main.swift",
+        "commercial/app/Sources/ThozhaPreview/AppModel.swift",
+        "commercial/app/Sources/ThozhaPreview/Design.swift",
+        "commercial/app/Sources/ThozhaPreview/Island.swift",
+        "commercial/app/Sources/ThozhaPreview/Views.swift",
+        "commercial/app/Sources/ThozhaPreview/main.swift",
+        "commercial/app/Tests/ThozhaCoreTests/CoreTests.swift",
+        "commercial/pointer/Package.swift",
+        "commercial/pointer/Sources/ThozhaPointer/main.swift"
+      ]
+    },
+    {
+      "name": "Apple system frameworks",
+      "licence": "Apple SDK licence (system-provided, not redistributed)",
+      "items": [
+        "AVFoundation",
+        "AppKit",
+        "ApplicationServices",
+        "Combine",
+        "CoreGraphics",
+        "CryptoKit",
+        "Foundation",
+        "QuartzCore",
+        "Security",
+        "Speech",
+        "SwiftUI"
+      ]
+    }
+  ],
+  "third_party_packages": []
+}

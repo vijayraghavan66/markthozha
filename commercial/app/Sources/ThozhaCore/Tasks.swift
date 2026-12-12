@@ -1,0 +1,102 @@
+import Foundation
+
+/// Spec F-TASK. Authoritative task/agent state. The UI only renders this; no
+/// component may display progress that is not recorded here.
+public struct TaskRecord: Codable, Equatable, Sendable, Identifiable {
+    public enum State: String, Codable, Sendable {
+        case queued, running, awaitingApproval, verifying, done, unverified, failed, cancelled, interrupted
+        public var isTerminal: Bool { [.done, .unverified, .failed, .cancelled, .interrupted].contains(self) }
+    }
+    public struct Event: Codable, Equatable, Sendable { public var at: Date; public var kind: String; public var detail: String }
+    public var id: String
+    public var parentID: String?
+    public var conversationID: String
+    public var role: String           // supervisor, research, development, verification, general, computer
+    public var objective: String
+    public var state: State
+    public var dependsOn: [String]
+    public var created: Date
+    public var updated: Date
+    public var events: [Event]
+    public var result: String?
+    public var artifacts: [String]
+    public var checkpoint: String?    // opaque JSON for resumable steps
+    public var resumable: Bool        // false => needs user review after restart
+    public var tokensIn: Int
+    public var tokensOut: Int
+}
+
+public final class TaskStore: @unchecked Sendable {
+    private let store: JSONStore<[TaskRecord]>
+    private var tasks: [TaskRecord]
+    private let lock = NSLock()
+    public var onChange: (@Sendable () -> Void)?
+
+    public init(paths: AppPaths) {
+        store = JSONStore(url: paths.file("tasks.json"))
+        tasks = store.load(default: [])
+    }
+
+    private func mutate<T>(_ body: (inout [TaskRecord]) -> T) -> T {
+        lock.lock()
+        let r = body(&tasks); try? store.save(tasks)
+        lock.unlock()
+        onChange?()
+        return r
+    }
+
+    public var all: [TaskRecord] { lock.lock(); defer { lock.unlock() }; return tasks }
+    public func get(_ id: String) -> TaskRecord? { all.first { $0.id == id } }
+    public func children(of id: String) -> [TaskRecord] { all.filter { $0.parentID == id } }
+    public var running: [TaskRecord] { all.filter { !$0.state.isTerminal } }
+
+    @discardableResult
+    public func create(objective: String, role: String, conversation: String, parent: String? = nil,
+                       dependsOn: [String] = [], resumable: Bool = false) -> TaskRecord {
+        let now = Date()
+        let t = TaskRecord(id: newID("task"), parentID: parent, conversationID: conversation, role: role,
+                           objective: objective, state: .queued, dependsOn: dependsOn, created: now, updated: now,
+                           events: [.init(at: now, kind: "created", detail: role)], result: nil, artifacts: [],
+                           checkpoint: nil, resumable: resumable, tokensIn: 0, tokensOut: 0)
+        mutate { $0.append(t) }
+        return t
+    }
+
+    public func update(_ id: String, _ body: (inout TaskRecord) -> Void) {
+        mutate { ts in
+            guard let i = ts.firstIndex(where: { $0.id == id }) else { return }
+            // Terminal states are final; late events cannot resurrect a task.
+            let wasTerminal = ts[i].state.isTerminal
+            var copy = ts[i]; body(&copy)
+            if wasTerminal { copy.state = ts[i].state }
+            copy.updated = Date(); ts[i] = copy
+        }
+    }
+
+    public func event(_ id: String, _ kind: String, _ detail: String) {
+        update(id) { $0.events.append(.init(at: Date(), kind: kind, detail: Redactor.redact(detail))) }
+    }
+
+    public func setState(_ id: String, _ s: TaskRecord.State, result: String? = nil) {
+        update(id) { t in t.state = s; if let r = result { t.result = Redactor.redact(r) }
+            t.events.append(.init(at: Date(), kind: "state", detail: s.rawValue)) }
+    }
+
+    /// Called at launch. Anything that was mid-flight is not silently resumed:
+    /// resumable tasks go back to queued; others become `interrupted` for review.
+    @discardableResult
+    public func recoverAfterRestart() -> (requeued: [String], interrupted: [String]) {
+        var rq: [String] = [], ir: [String] = []
+        mutate { ts in
+            for i in ts.indices where !ts[i].state.isTerminal && ts[i].state != .queued {
+                if ts[i].resumable { ts[i].state = .queued; rq.append(ts[i].id) }
+                else { ts[i].state = .interrupted; ir.append(ts[i].id) }
+                ts[i].events.append(.init(at: Date(), kind: "restart", detail: ts[i].state.rawValue))
+            }
+        }
+        return (rq, ir)
+    }
+
+    /// Island summary: derived only from real records.
+    public var agentsWorking: Bool { running.contains { $0.state == .running || $0.state == .verifying } }
+}
