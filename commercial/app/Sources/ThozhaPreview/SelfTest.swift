@@ -272,7 +272,11 @@ enum SelfTest {
             ("open that folder again", NSHomeDirectory() + "/Downloads"),
             ("open the folder named thz-missing-\(tag) on my Desktop", nil),
             ("open the folder thz-dup-\(tag)", nil),
+            ("Desktop la \(names[0]) folder open pannu", desk + "/" + names[0]),
+            ("டெஸ்க்டாப்பில் \(names[1]) ஃபோல்டரைத் திற", desk + "/" + names[1]),
+            ("open the folder named \(names[0])/inner on my Desktop", desk + "/" + names[0] + "/inner"),
         ]
+        try? FileManager.default.createDirectory(atPath: desk + "/" + names[0] + "/inner", withIntermediateDirectories: true)
         var out: [[String: Any]] = []
         for (utter, want) in cases {
             let t0 = Date()
