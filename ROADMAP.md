@@ -200,3 +200,13 @@ objectives incl. 4 new held-out ones written after the executor; agent-side prof
 - The plan is only used when the planner chooses to batch; `type_then_italic` batched one
   step and replanned once.
 - Finder "new folder" is still reported `unverified` (the effect is outside the scoped window).
+
+## Branding cleanup (develop, after v5.5.1)
+
+- Product branding is exclusively **Thozha**; developer/maintainer **Vijay Raghavan P** (`core/identity.py`).
+- JARVIS / Mark LVIII → Thozha in UI, prompts, logs, About box, Info.plist copyright; HeyClicky → **Thozha Pointer**.
+- New `README.md` (replaces inherited `readme.md`); new `CREDITS.md` with Mark LVIII (CC BY-NC 4.0, FatihMakes) attribution and modification notice; `LICENSE` and model notices untouched.
+- Kept for compatibility (deliberately not renamed): `~/.jarvis_profiles`, `~/Desktop/JarvisProjects`, `JARVISReminder_*` launchd jobs, `JARVIS-DASHBOARD-v1` salt, dashboard storage keys, `openjarvis-pairing-v1` companion protocol, Windows `JARVIS_AI` autostart key, pretrained `hey_jarvis` wake-word model; `JarvisLive`/`JarvisUI` remain as aliases for plugins.
+- Verified: 107/107 modules; installed app shows Thozha name/copyright, bundle ID and signing identity unchanged; live Gemini probe answers name and "developed by Vijay Raghavan P" correctly, rename to another name and back works.
+
+## 5.6 — Thozha Pointer redesign: next, awaiting design direction
