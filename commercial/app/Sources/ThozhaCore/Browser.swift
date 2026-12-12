@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 /// Spec F-BROWSER. Browser objectives in the same framework:
 /// - read/extract: fetch the page over HTTPS and summarise it (content fenced as untrusted);
@@ -9,21 +10,93 @@ public struct PageText: Sendable { public var url: String; public var title: Str
 
 public enum BrowserReader {
     public static func allowed(_ url: URL) -> Bool {
-        guard let s = url.scheme?.lowercased(), s == "https" || s == "http", let h = url.host?.lowercased() else { return false }
-        // No local-network or loopback fetches from model-chosen URLs (SSRF guard).
-        if h == "localhost" || h.hasSuffix(".local") || h.hasPrefix("127.") || h.hasPrefix("10.") || h.hasPrefix("192.168.") || h == "0.0.0.0" || h.hasPrefix("169.254.") { return false }
-        if h.hasPrefix("172."), let o = Int(h.split(separator: ".").dropFirst().first ?? ""), (16...31).contains(o) { return false }
+        guard let c = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let s = c.scheme?.lowercased(), s == "https" || s == "http",
+              let h = c.host?.lowercased(), !h.isEmpty, c.user == nil, c.password == nil,
+              !h.contains("%"), !h.hasSuffix("."), h != "localhost", !h.hasSuffix(".localhost"), !h.hasSuffix(".local"),
+              c.port.map({ (1...65535).contains($0) }) ?? true else { return false }
+        // Literal addresses can be checked without DNS. DNS names are checked
+        // again against all resolved addresses immediately before the request.
+        if let publicIP = publicAddress(h) { return publicIP }
+        // Reject unusual numeric representations (e.g. 2130706433, 0177.0.0.1).
+        if h.allSatisfy({ $0.isNumber || $0 == "." }) || h.lowercased().hasPrefix("0x") || h.contains(":") { return false }
         return true
     }
 
-    public static func fetch(_ url: URL, session: URLSession = .shared) async throws -> PageText {
+    /// Uses the system curl with a pinned, prevalidated DNS answer. The URL
+    /// retains its hostname, so curl still validates the TLS certificate and
+    /// sends the correct SNI. Proxies and redirects are disabled; neither may
+    /// bypass address checks. A rejected redirect is reported as an error.
+    public static func fetch(_ url: URL) async throws -> PageText {
         guard allowed(url) else { throw ProviderError.http(0, "URL not permitted") }
-        var r = URLRequest(url: url); r.timeoutInterval = 20
-        r.setValue("Mozilla/5.0 (Macintosh) ThozhaPreview/0.2", forHTTPHeaderField: "User-Agent")
-        let (d, resp) = try await session.data(for: r)
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        guard code == 200 else { throw ProviderError.http(code, "page") }
-        return extract(String(decoding: d.prefix(3_000_000), as: UTF8.self), url: url.absoluteString)
+        let html = try await Task.detached { try pinnedFetch(url) }.value
+        return extract(html, url: url.absoluteString)
+    }
+
+    /// `nil` means not a syntactically valid IP literal.
+    static func publicAddress(_ host: String) -> Bool? {
+        var v4 = in_addr()
+        if host.withCString({ inet_pton(AF_INET, $0, &v4) }) == 1 {
+            let n = UInt32(bigEndian: v4.s_addr), a = Int((n >> 24) & 255), b = Int((n >> 16) & 255), c = Int((n >> 8) & 255)
+            if a == 0 || a == 10 || a == 127 || a >= 224 || (a == 100 && (64...127).contains(b)) ||
+                (a == 169 && b == 254) || (a == 172 && (16...31).contains(b)) ||
+                (a == 192 && (b == 168 || (b == 0 && (c == 0 || c == 2)) || (b == 88 && c == 99))) ||
+                (a == 198 && ((18...19).contains(b) || (b == 51 && c == 100))) || (a == 203 && b == 0 && c == 113) { return false }
+            return true
+        }
+        var v6 = in6_addr()
+        if host.withCString({ inet_pton(AF_INET6, $0, &v6) }) == 1 {
+            let b = withUnsafeBytes(of: v6) { Array($0) }
+            // Only global unicast, excluding documentation and special-use 2001::/23.
+            guard b[0] & 0xe0 == 0x20 else { return false }
+            if b[0] == 0x20 && b[1] == 0x01 && ((b[2] == 0x0d && b[3] == 0xb8) || (b[2] == 0 && b[3] < 2)) { return false }
+            return true
+        }
+        return nil
+    }
+
+    static func pinnedFetch(_ url: URL) throws -> String {
+        guard allowed(url), let host = URLComponents(url: url, resolvingAgainstBaseURL: false)?.host else { throw ProviderError.http(0, "URL not permitted") }
+        let port = url.port ?? (url.scheme?.lowercased() == "https" ? 443 : 80)
+        var hints = addrinfo(); hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM; hints.ai_flags = AI_ADDRCONFIG
+        var head: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host, String(port), &hints, &head) == 0, let first = head else { throw ProviderError.http(0, "DNS resolution failed") }
+        defer { freeaddrinfo(first) }
+        var addresses: [String] = [], p: UnsafeMutablePointer<addrinfo>? = first
+        while let current = p {
+            var buf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard getnameinfo(current.pointee.ai_addr, current.pointee.ai_addrlen, &buf, socklen_t(buf.count), nil, 0, NI_NUMERICHOST) == 0 else { throw ProviderError.http(0, "DNS resolution failed") }
+            let address = String(cString: buf)
+            guard publicAddress(address) == true else { throw ProviderError.http(0, "DNS returned a non-public address") }
+            addresses.append(address); p = current.pointee.ai_next
+        }
+        guard let address = addresses.first else { throw ProviderError.http(0, "DNS returned no usable addresses") }
+        let pinned = address.contains(":") ? "[\(address)]" : address
+        let process = Process(); process.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+        // Do not inherit proxy, TLS override, or curl configuration environment.
+        process.environment = ["PATH": "/usr/bin:/bin", "HOME": "/var/empty", "LANG": "C"]
+        // No --location: redirects are not followed. No --insecure: system TLS validation remains enabled.
+        process.arguments = ["--disable", "--silent", "--show-error", "--noproxy", "*", "--max-time", "20", "--max-filesize", "3000000", "--proto", "=http,https", "--resolve", "\(host):\(port):\(pinned)", "--write-out", "\nTHOZHA_HTTP_STATUS:%{http_code}", "--", url.absoluteString]
+        let output = Pipe(), errors = Pipe(); process.standardOutput = output; process.standardError = errors
+        do { try process.run() } catch { throw ProviderError.http(0, "Network client unavailable") }
+        var data = Data()
+        while true {
+            let chunk = output.fileHandleForReading.readData(ofLength: 65536)
+            if chunk.isEmpty { break }
+            data.append(chunk)
+            if data.count > 3_000_100 { process.terminate(); break }
+        }
+        process.waitUntilExit()
+        let errorText = String(decoding: errors.fileHandleForReading.readDataToEndOfFile().prefix(500), as: UTF8.self)
+        guard process.terminationStatus == 0, data.count <= 3_000_100 else {
+            NSLog("Thozha browser fetch failed: %@", Redactor.redact(errorText))
+            throw ProviderError.http(0, "Page fetch failed or exceeded size limit")
+        }
+        let response = String(decoding: data, as: UTF8.self), marker = "\nTHOZHA_HTTP_STATUS:"
+        guard let range = response.range(of: marker, options: .backwards), let status = Int(response[range.upperBound...]), status == 200 else {
+            throw ProviderError.http(0, "Page returned an error or a redirect (redirects are disabled)")
+        }
+        return String(response[..<range.lowerBound])
     }
 
     /// Minimal HTML → text: drops script/style/nav, tags, collapses whitespace.

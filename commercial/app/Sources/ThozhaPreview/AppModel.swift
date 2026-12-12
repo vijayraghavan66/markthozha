@@ -31,6 +31,7 @@ final class AppModel: ObservableObject {
     @Published var lastError: String?
     @Published var onboarded: Bool
     @Published var license: LicenseStatus = .noLicense
+    @Published var licenseActivationError: String?
     @Published var recovered: (requeued: [String], interrupted: [String]) = ([], [])
 
     init() {
@@ -159,6 +160,8 @@ final class AppModel: ObservableObject {
     private var turnSpeechAt: Date?
     private var meterTimer: Timer?
     private var userUtterance = "", modelUtterance = ""
+    private var pendingVoiceOutcomes: [String] = []
+    private var announcementTask: Task<Void, Never>?
     private var voiceConversation = ""
     private var reconnects = 0
 
@@ -834,6 +837,7 @@ final class AppModel: ObservableObject {
 
     func stopVoice() {
         voiceGeneration = UUID()
+        announcementTask?.cancel(); announcementTask = nil; pendingVoiceOutcomes.removeAll()
         voiceWatchdog?.cancel(); voiceRetry?.cancel(); voiceChange?.cancel(); voiceChange = nil
         if voiceOn { flushTurn(voiceConversation) }
         voiceOn = false; live?.close(); if let live { lastTransport = live.transportStats }; live = nil; voice.stop(); voice.onMic = nil
@@ -855,7 +859,11 @@ final class AppModel: ObservableObject {
         case .interrupted: voice.interrupt(); voiceStatus = "Listening"; flushTurn(conv)
         case .turnComplete:
             voiceStatus = "Listening"; flushTurn(conv); reconnects = 0
+            scheduleVoiceOutcome()
             if voiceChange != nil { restartWithVoicePreferences() }
+        case .toolCallCancellation:
+            conversations.append(Message(role: .system, text: "The voice provider withdrew a tool call. A task already submitted may still be running; check Activity for its state."), to: conv)
+            refresh()
         case .toolCall(let id, let name, let args) where name == "set_voice":
             flushTurn(conv)
             let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
@@ -943,8 +951,26 @@ final class AppModel: ObservableObject {
     /// Delivers an authoritative task outcome to the live voice session of the *originating*
     /// conversation, so Thozha can say it naturally. Marked as system data, not user speech.
     func announceToVoice(_ conversation: String, _ outcome: String) {
-        guard voiceOn, let live, voiceConversation == conversation else { return }
-        live.sendText("[System task result — tell the user briefly in your own words; do not claim more than this says]: \(Redactor.redact(outcome))")
+        guard voiceOn, voiceConversation == conversation else { return }
+        // The result is already recorded in its originating chat. Wait for a
+        // completed conversation turn rather than injecting into active speech.
+        pendingVoiceOutcomes.append(String(Redactor.redact(outcome).prefix(500)))
+        if pendingVoiceOutcomes.count > 5 { pendingVoiceOutcomes.removeFirst() }
+    }
+
+    private func scheduleVoiceOutcome() {
+        guard !pendingVoiceOutcomes.isEmpty else { return }
+        announcementTask?.cancel()
+        let generation = voiceGeneration
+        announcementTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            guard let self, self.voiceGeneration == generation, self.voiceOn,
+                  self.voiceStatus == "Listening", self.userUtterance.isEmpty,
+                  !self.voice.isSpeaking, self.voice.micLevel < self.voice.gateLevel,
+                  let live = self.live, live.isOpen, !self.pendingVoiceOutcomes.isEmpty else { return }
+            let outcome = self.pendingVoiceOutcomes.removeFirst()
+            live.sendText("[System task result — tell the user briefly in your own words; do not claim more than this says]: \(outcome)")
+        }
     }
 
     func startObjective(_ objective: String, app: String?, conversation: String) {
@@ -1020,9 +1046,18 @@ final class AppModel: ObservableObject {
     }
 
     func activate(_ token: String) {
+        licenseActivationError = nil
         guard let pk = licensePublicKey else { license = .malformed; return }
         let s = LicenseCodec.verify(token, publicKey: pk)
-        if s.isUsable { try? secrets.set(token.trimmingCharacters(in: .whitespacesAndNewlines), for: "license") }
+        guard s.isUsable else {
+            licenseActivationError = "That sandbox license is invalid or expired. The previous license has not changed."
+            return
+        }
+        do { try secrets.set(token.trimmingCharacters(in: .whitespacesAndNewlines), for: "license") }
+        catch {
+            licenseActivationError = "Could not save the license in Keychain. The previous license has not changed."
+            return
+        }
         license = s
     }
 }

@@ -45,4 +45,34 @@ final class ArtifactInspectionTests: XCTestCase {
         XCTAssertEqual(tasks.get(id)?.state, .unverified)
         XCTAssertEqual(tasks.children(of: id).last?.state, .unverified)
     }
+
+    final class DelayedProvider: ReasoningProvider, @unchecked Sendable {
+        let name = "delayed"
+        let started: XCTestExpectation
+        init(started: XCTestExpectation) { self.started = started }
+        func complete(system: String, user: String, effort: String) async throws -> ModelReply {
+            if system.contains("Split the objective") {
+                return ModelReply(text: #"{"subtasks":[{"role":"development","objective":"create"}]}"#, tokensIn: 0, tokensOut: 0)
+            }
+            started.fulfill()
+            try await Task.sleep(for: .milliseconds(250))
+            return ModelReply(text: "FILE: late.txt\nlate output\nEND FILE", tokensIn: 0, tokensOut: 0)
+        }
+    }
+    func testCancellationDuringProviderCallDoesNotPublishLateArtifact() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = AppPaths(root: root), started = expectation(description: "child started")
+        let tasks = TaskStore(paths: paths), workspace = root.appendingPathComponent("workspace")
+        let supervisor = Supervisor(tasks: tasks, provider: DelayedProvider(started: started), memory: MemoryStore(paths: paths))
+        let run = Task { await supervisor.run(objective: "write", conversation: "c", workspace: workspace) }
+        await fulfillment(of: [started], timeout: 2)
+        let parent = try XCTUnwrap(tasks.all.first { $0.role == "supervisor" })
+        tasks.setState(parent.id, .cancelled)
+        _ = await run.value
+        XCTAssertEqual(tasks.get(parent.id)?.state, .cancelled)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: workspace.appendingPathComponent("late.txt").path))
+        XCTAssertEqual(tasks.children(of: parent.id).first?.state, .cancelled)
+    }
 }

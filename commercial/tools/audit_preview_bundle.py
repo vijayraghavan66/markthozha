@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Read-only integrity report for a built Preview bundle; not notarization proof.
+
+Runs macOS codesign against the exact bundle supplied. Never launches it, reads
+user data, accesses Keychain, or inspects the contents of arbitrary resources.
+"""
+from __future__ import annotations
+import argparse
+import base64
+import binascii
+import hashlib
+import json
+import os
+import plistlib
+import subprocess
+import sys
+from pathlib import Path
+
+EXPECTED_ID = "com.vijayraghavan.thozha.preview"
+REQUIRED_ENTITLEMENTS = {"com.apple.security.device.audio-input", "com.apple.security.automation.apple-events"}
+FORBIDDEN_NAMES = {"sandbox.key", "private.key", "license.key"}
+
+
+def validate_metadata(plist, entitlements):
+    failures = []
+    if plist.get("CFBundleIdentifier") != EXPECTED_ID:
+        failures.append("Unexpected bundle identifier")
+    if plist.get("CFBundleExecutable") != "Thozha Preview":
+        failures.append("Unexpected executable name")
+    if not isinstance(plist.get("CFBundleVersion"), str) or not plist.get("CFBundleVersion"):
+        failures.append("Missing build checkpoint")
+    if plist.get("ThozhaEdition") != "preview":
+        failures.append("Only sandbox Preview bundles are currently supported")
+    for key in sorted(REQUIRED_ENTITLEMENTS):
+        if entitlements.get(key) is not True:
+            failures.append(f"Missing entitlement: {key}")
+    return failures
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def run(args):
+    return subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+
+
+def audit(app):
+    app = app.absolute()
+    result = {"app": str(app), "checks": {}, "warnings": [], "failures": []}
+    failures = result["failures"]
+    info = app / "Contents/Info.plist"
+    executable = app / "Contents/MacOS/Thozha Preview"
+    helper = app / "Contents/Helpers/ThozhaPointer"
+    public_key = app / "Contents/Resources/license.pub"
+    if app.is_symlink() or not app.is_dir():
+        failures.append("Application bundle is missing or a symbolic link")
+        return result
+    try:
+        with info.open("rb") as stream:
+            metadata = plistlib.load(stream)
+        if not isinstance(metadata, dict):
+            raise ValueError("not a property list dictionary")
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        failures.append("Cannot read bundle Info.plist")
+        return result
+    result["checks"]["identifier"] = metadata.get("CFBundleIdentifier")
+    result["checks"]["checkpoint"] = metadata.get("CFBundleVersion")
+    result["checks"]["edition"] = metadata.get("ThozhaEdition")
+    if str(metadata.get("CFBundleVersion", "")).endswith("-dirty"):
+        result["warnings"].append("Build includes tracked changes and is not identified by its checkpoint alone")
+    for label, path, executable_required in (("main", executable, True), ("pointer", helper, True), ("license_public_key", public_key, False)):
+        if path.is_symlink() or not path.is_file() or (executable_required and not os.access(path, os.X_OK)):
+            failures.append(f"Missing, non-executable or symlinked {label}")
+        else:
+            try:
+                result["checks"][label + "_sha256"] = digest(path)
+            except OSError:
+                failures.append(f"Cannot read {label}")
+    if public_key.is_file() and not public_key.is_symlink():
+        try:
+            if public_key.stat().st_size > 1024 or len(base64.b64decode(public_key.read_bytes().strip(), validate=True)) != 32:
+                raise ValueError("invalid public key")
+        except (OSError, ValueError, binascii.Error):
+            failures.append("Invalid sandbox verification public key")
+    # This name check is a useful gate, not a guarantee that secrets are absent.
+    try:
+        for root, dirs, files in os.walk(app, followlinks=False):
+            for name in files:
+                if name.lower() in FORBIDDEN_NAMES:
+                    failures.append("Private-key filename found inside bundle")
+    except OSError:
+        failures.append("Cannot enumerate bundle")
+    verified = run(["/usr/bin/codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app)])
+    result["checks"]["signature_valid"] = verified.returncode == 0
+    if verified.returncode:
+        failures.append("Deep strict signature verification failed")
+    ent = run(["/usr/bin/codesign", "-d", "--entitlements", ":-", str(app)])
+    try:
+        entitlements = plistlib.loads(ent.stdout) if ent.returncode == 0 else {}
+        if not isinstance(entitlements, dict):
+            entitlements = {}
+    except (ValueError, plistlib.InvalidFileException):
+        entitlements = {}
+    result["checks"]["required_entitlements"] = {k: entitlements.get(k) is True for k in sorted(REQUIRED_ENTITLEMENTS)}
+    failures.extend(validate_metadata(metadata, entitlements))
+    detail = run(["/usr/bin/codesign", "-dv", "--verbose=2", str(app)])
+    detail_text = detail.stderr.decode("utf-8", errors="replace")
+    result["checks"]["signing_authorities"] = [s.removeprefix("Authority=") for s in detail_text.splitlines() if s.startswith("Authority=")]
+    result["checks"]["team_identifier"] = next((s.removeprefix("TeamIdentifier=") for s in detail_text.splitlines() if s.startswith("TeamIdentifier=")), "unknown")
+    if result["checks"]["team_identifier"] in ("not set", "unknown"):
+        result["warnings"].append("No Apple Team ID found; local signing does not establish Developer ID distribution")
+    result["warnings"].append("This report does not establish notarization, runtime behavior, legal provenance, or absence of embedded secrets")
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("app", type=Path, help="Path to an already built Preview .app")
+    args = parser.parse_args()
+    report = audit(args.app)
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 1 if report["failures"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -101,6 +101,12 @@ public final class Supervisor: @unchecked Sendable {
                     : "You are a \(sub.role) agent. Produce the deliverable as plain text. If writing a file, start a line with FILE: name, then the content, then END FILE.",
                     "Objective: \(sub.objective)\nPrevious results:\n\(prior.suffix(6000))\n" +
                     UntrustedContent.fence(inspected.map(\.reviewText).joined(separator: "\n"), source: "artifact"))
+                // Cancellation can arrive while a provider call is in flight.
+                // Do not publish its late artifacts or advance the checkpoint.
+                if tasks.get(parent.id)?.state == .cancelled {
+                    tasks.setState(child.id, .cancelled, result: "Cancelled before output was applied")
+                    return parent.id
+                }
                 if stopForPersistenceFailure(parent.id) { return parent.id }
                 // A reviewer must not modify the deliverables it is reviewing.
                 let files = sub.role == "verification" ? [] : try Self.writeFiles(out, into: workspace)

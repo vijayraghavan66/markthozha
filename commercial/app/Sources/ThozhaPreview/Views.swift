@@ -340,6 +340,7 @@ struct LicenseView: View {
             }
             TextEditor(text: $token).font(.system(size: 11, design: .monospaced)).frame(height: 90).scrollContentBackground(.hidden).background(T.graphite)
             Button("Activate") { m.activate(token) }.buttonStyle(PearlButton(prominent: true))
+            if let error = m.licenseActivationError { Text(error).font(T.caption).foregroundStyle(T.danger) }
             Spacer()
         }.padding(20)
     }

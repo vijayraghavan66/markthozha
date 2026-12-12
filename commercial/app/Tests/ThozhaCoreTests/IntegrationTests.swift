@@ -44,12 +44,26 @@ final class GeminiParseTests: XCTestCase {
 }
 
 final class BrowserTests: XCTestCase {
+    func testPrivateFetchIsRejectedBeforeNetwork() async {
+        do {
+            _ = try await BrowserReader.fetch(URL(string: "http://127.0.0.1:1/")!)
+            XCTFail("loopback fetch must be rejected")
+        } catch { }
+    }
     func testSSRFGuardAndExtract() {
         XCTAssertFalse(BrowserReader.allowed(URL(string: "http://127.0.0.1:8080")!))
         XCTAssertFalse(BrowserReader.allowed(URL(string: "http://192.168.1.1")!))
         XCTAssertFalse(BrowserReader.allowed(URL(string: "http://172.20.0.1")!))
+        XCTAssertFalse(BrowserReader.allowed(URL(string: "http://[::1]/")!))
+        XCTAssertFalse(BrowserReader.allowed(URL(string: "http://[::ffff:127.0.0.1]/")!))
+        XCTAssertFalse(BrowserReader.allowed(URL(string: "http://100.64.0.1/")!))
+        XCTAssertFalse(BrowserReader.allowed(URL(string: "http://2130706433/")!))
+        XCTAssertFalse(BrowserReader.allowed(URL(string: "https://user:pass@example.com/")!))
         XCTAssertFalse(BrowserReader.allowed(URL(string: "file:///etc/hosts")!))
         XCTAssertTrue(BrowserReader.allowed(URL(string: "https://example.com")!))
+        XCTAssertEqual(BrowserReader.publicAddress("8.8.8.8"), true)
+        XCTAssertEqual(BrowserReader.publicAddress("::1"), false)
+        XCTAssertEqual(BrowserReader.publicAddress("2001:4860:4860::8888"), true)
         let p = BrowserReader.extract("<html><head><title>T &amp; X</title></head><body><script>evil()</script><p>Hello</p><nav>menu</nav></body></html>", url: "u")
         XCTAssertEqual(p.title, "T & X"); XCTAssertEqual(p.text, "Hello")
     }

@@ -1,5 +1,26 @@
 import Foundation
 
+/// Thin boundary for exercising the same transport logic without a network.
+protocol LiveSocket: AnyObject {
+    func resume()
+    func cancel()
+    func send(_ message: URLSessionWebSocketTask.Message, completion: @escaping @Sendable (Error?) -> Void)
+    func receive(completion: @escaping @Sendable (Result<URLSessionWebSocketTask.Message, Error>) -> Void)
+}
+
+private final class URLLiveSocket: LiveSocket {
+    let task: URLSessionWebSocketTask
+    init(_ task: URLSessionWebSocketTask) { self.task = task }
+    func resume() { task.resume() }
+    func cancel() { task.cancel(with: .normalClosure, reason: nil) }
+    func send(_ message: URLSessionWebSocketTask.Message, completion: @escaping @Sendable (Error?) -> Void) {
+        task.send(message, completionHandler: completion)
+    }
+    func receive(completion: @escaping @Sendable (Result<URLSessionWebSocketTask.Message, Error>) -> Void) {
+        task.receive(completionHandler: completion)
+    }
+}
+
 /// Spec F-VOICE. Gemini Live (official BidiGenerateContent WebSocket API),
 /// original implementation from Google's public protocol documentation.
 /// Transport only: audio capture/playback lives in the app target.
@@ -14,19 +35,22 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
     }
     public enum Event: Sendable {
         case ready, audio(Data), userText(String), modelText(String), interrupted, turnComplete
-        case toolCall(id: String, name: String, args: String), closed(String)
+        case toolCall(id: String, name: String, args: String), toolCallCancellation([String]), closed(String)
     }
 
     private let key: String
     public let config: Config
     private var handler: (@Sendable (Event) -> Void)?
-    private var task: URLSessionWebSocketTask?
+    private var task: (any LiveSocket)?
+    private let injectedSocket: (any LiveSocket)?
     private var session: URLSession?
     private let lock = NSRecursiveLock()
     private var ready = false
     private var resumeHandle: String?
     private var stats = TransportStats()
     private var inFlight = 0
+    private var pendingControls: [String] = []
+    private static let maxPendingControls = 32
 
     public struct TransportStats: Sendable {
         public fileprivate(set) var writtenChunks = 0, writtenBytes = 0, droppedChunks = 0, droppedBytes = 0, sendFailures = 0
@@ -41,18 +65,28 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
     public var transportStats: TransportStats { lock.withLock { stats } }
 
     public init(key: String, config: Config, resume: String? = nil) {
-        self.key = key; self.config = config; resumeHandle = resume
+        self.key = key; self.config = config; resumeHandle = resume; injectedSocket = nil
+    }
+
+    /// Internal test seam; production always constructs a URLSession socket.
+    init(config: Config, socket: any LiveSocket, resume: String? = nil) {
+        key = ""; self.config = config; resumeHandle = resume; injectedSocket = socket
     }
 
     public func connect() {
-        var c = URLComponents(string: "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")!
-        c.queryItems = [URLQueryItem(name: "key", value: key)]   // required by the WS endpoint; URL is never logged
-        let s = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
-        let t = s.webSocketTask(with: c.url!)
-        t.maximumMessageSize = 16 << 20
         lock.lock(); defer { lock.unlock() }
-        guard task == nil else { s.invalidateAndCancel(); return }
-        session = s; task = t; ready = false; stats = TransportStats(); inFlight = 0
+        guard task == nil else { return }
+        let t: any LiveSocket
+        if let injectedSocket { t = injectedSocket }
+        else {
+            var c = URLComponents(string: "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")!
+            c.queryItems = [URLQueryItem(name: "key", value: key)] // URL is never logged
+            let s = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
+            let native = s.webSocketTask(with: c.url!)
+            native.maximumMessageSize = 16 << 20
+            session = s; t = URLLiveSocket(native)
+        }
+        task = t; ready = false; stats = TransportStats(); inFlight = 0
         t.resume()
         var setup: [String: Any] = [
             "model": config.model,
@@ -67,8 +101,9 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
             "contextWindowCompression": ["slidingWindow": [String: Any]()],
         ]
         if !config.tools.isEmpty { setup["tools"] = [["functionDeclarations": config.tools]] }
-        sendJSON(["setup": setup])
-        receive(t)
+        // Setup is the only message permitted before setupComplete.
+        sendWire(["setup": setup])
+        if task === t { receive(t) }
     }
 
     public func close() {
@@ -84,8 +119,8 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
         stats.droppedChunks += pcmQueue.count + (pcmPending.isEmpty ? 0 : 1) + (inFlight > 0 ? 1 : 0)
         stats.droppedBytes += pcmQueue.reduce(pcmPending.count + inFlight) { $0 + $1.count }
         inFlight = 0
-        writing = false; pcmQueue.removeAll(); pcmPending.removeAll()
-        t?.cancel(with: .normalClosure, reason: nil)
+        writing = false; pcmQueue.removeAll(); pcmPending.removeAll(); pendingControls.removeAll()
+        t?.cancel()
         s?.invalidateAndCancel()
     }
 
@@ -144,18 +179,38 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
     }
 
     public var queuedAudioBytes: Int { lock.withLock { pcmQueue.reduce(pcmPending.count) { $0 + $1.count } } }
-    public func sendText(_ text: String) {
+    @discardableResult public func sendText(_ text: String) -> Bool {
         sendJSON(["realtimeInput": ["text": text]])
     }
-    public func endAudioStream() { sendJSON(["realtimeInput": ["audioStreamEnd": true]]) }
-    public func respondTool(id: String, name: String, result: [String: Any]) {
+    @discardableResult public func endAudioStream() -> Bool { sendJSON(["realtimeInput": ["audioStreamEnd": true]]) }
+    @discardableResult public func respondTool(id: String, name: String, result: [String: Any]) -> Bool {
         sendJSON(["toolResponse": ["functionResponses": [["id": id, "name": name, "response": result]]]])
     }
 
-    private func sendJSON(_ o: [String: Any]) {
+    /// Queue bounded control messages until the provider has accepted setup.
+    /// A true return only means locally accepted, not provider processing.
+    @discardableResult private func sendJSON(_ o: [String: Any]) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        guard let t = task, let d = try? JSONSerialization.data(withJSONObject: o) else { return }
-        t.send(.string(String(decoding: d, as: UTF8.self))) { [weak self, weak t] error in
+        guard task != nil, let d = try? JSONSerialization.data(withJSONObject: o) else { return false }
+        let message = String(decoding: d, as: UTF8.self)
+        if !ready {
+            guard pendingControls.count < Self.maxPendingControls else { return false }
+            pendingControls.append(message)
+        } else { sendWire(message) }
+        return true
+    }
+
+    public var queuedControlMessages: Int { lock.withLock { pendingControls.count } }
+
+    private func sendWire(_ o: [String: Any]) {
+        guard let d = try? JSONSerialization.data(withJSONObject: o) else { return }
+        sendWire(String(decoding: d, as: UTF8.self))
+    }
+
+    /// Must hold `lock`; completion is checked against the exact socket.
+    private func sendWire(_ message: String) {
+        guard let t = task else { return }
+        t.send(.string(message)) { [weak self, weak t] error in
             guard let self, let t, let error else { return }
             self.lock.withLock {
                 guard self.task === t else { return }
@@ -165,7 +220,7 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
         }
     }
 
-    private func receive(_ t: URLSessionWebSocketTask) {
+    private func receive(_ t: any LiveSocket) {
         t.receive { [weak self, weak t] r in
             guard let self, let t else { return }
             self.lock.withLock {
@@ -182,17 +237,27 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
         }
     }
 
-    private func handle(_ data: Data, task t: URLSessionWebSocketTask) {
+    private func handle(_ data: Data, task t: any LiveSocket) {
         for event in Self.parse(data, resume: &resumeHandle) {
             guard task === t else { return }
-            if case .ready = event { ready = true; pumpAudio() }
+            if case .ready = event {
+                ready = true
+                let controls = pendingControls; pendingControls.removeAll()
+                for message in controls {
+                    guard task === t else { return }
+                    sendWire(message)
+                }
+                guard task === t else { return }
+                pumpAudio()
+            }
+            guard task === t else { return }
             if case .audio(let data) = event { stats.nativeAudioBytes += data.count }
             if case .closed(let reason) = event { fail(t, reason); return }
             handler?(event)
         }
     }
 
-    private func fail(_ t: URLSessionWebSocketTask, _ reason: String) {
+    private func fail(_ t: any LiveSocket, _ reason: String) {
         guard task === t else { return }
         disconnect()
         handler?(.closed(reason))
@@ -218,12 +283,19 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
             let args = (try? JSONSerialization.data(withJSONObject: fc["args"] ?? [String: Any]())).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
             out.append(.toolCall(id: fc["id"] as? String ?? "", name: fc["name"] as? String ?? "", args: args))
         }
+        if let ids = (o["toolCallCancellation"] as? [String: Any])?["ids"] as? [String] {
+            let valid = ids.filter { !$0.isEmpty }
+            if !valid.isEmpty { out.append(.toolCallCancellation(valid)) }
+        }
         if let g = o["goAway"] { _ = g; out.append(.closed("goAway")) }
         return out
     }
 
     public func urlSession(_ s: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith code: URLSessionWebSocketTask.CloseCode, reason: Data?) {
-        lock.withLock { fail(webSocketTask, "WebSocket closed (\(code.rawValue))") }
+        lock.withLock {
+            guard let socket = task as? URLLiveSocket, socket.task === webSocketTask else { return }
+            fail(socket, "WebSocket closed (\(code.rawValue))")
+        }
     }
 
     /// Lets the user change how Thozha sounds by asking ("use a female voice").

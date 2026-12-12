@@ -11,6 +11,12 @@ IDENTITY="${THOZHA_SIGN_IDENTITY:-Thozha 3.0 Local Code Signing}"
 VERSION="0.1.0"
 BUILD="$(git -C "$HERE" rev-parse --short HEAD)"
 SANDBOX_KEYS="${THOZHA_LICENSE_KEYS:-$HOME/.thozha-vendor/sandbox}"
+# The current bundle and verification paths only support sandbox licensing.
+# Refuse to mislabel a sandbox-key build as a commercial release.
+if [ "${THOZHA_EDITION:-preview}" = "commercial" ]; then
+  echo "Commercial builds are blocked until production licensing and signing are configured." >&2
+  exit 1
+fi
 BUILD_ONLY=0
 MAKE_DMG=0
 for arg in "$@"; do

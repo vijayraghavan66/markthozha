@@ -11,7 +11,7 @@ let env = ProcessInfo.processInfo.environment
 let secrets = MemorySecretStore()
 if let k = env["THOZHA_GEMINI_KEY"] { try? secrets.set(k, for: "gemini") }
 if let k = env["THOZHA_OPENAI_KEY"] { try? secrets.set(k, for: "openai") }
-let offlineModes: Set<String> = ["skills", "browserctl", "guidedetect", "offline"]
+let offlineModes: Set<String> = ["skills", "browserctl", "guidedetect", "offline", "axprobe", "axfixture", "browserfetch"]
 let requestedMode = CommandLine.arguments.dropFirst().first ?? "all"
 struct NoKey: ReasoningProvider { let name = "none"; func complete(system: String, user: String, effort: String) async throws -> ModelReply { throw ProviderError.missingKey("any") } }
 let cliBase: ReasoningProvider? = env["THOZHA_USE_CODEX"] == "1" ? CLIReasoningProvider(tool: .codex) : nil
@@ -237,6 +237,65 @@ func osa(_ s: String) -> String {
     return String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
+/// Disposable production-AX smoke check. No model, credentials or user documents.
+func axFixture() async {
+    guard AXEnvironment.trusted else { report["ax_fixture"] = ["error": "Accessibility not granted"]; return }
+    let ax = AXEnvironment()
+    var out: [String: Any] = [:]
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("thozha-ax-fixture-\(UUID().uuidString)")
+    let filename = "Thozha-AX-\(UUID().uuidString).txt"
+    let file = dir.appendingPathComponent(filename)
+    let windowToken = file.deletingPathExtension().lastPathComponent
+    do {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try "Disposable fixture: ".write(to: file, atomically: true, encoding: .utf8)
+        guard let url = AXEnvironment.installedURL("TextEdit") else { throw ObservationError.appNotFound("TextEdit") }
+        let config = NSWorkspace.OpenConfiguration(); config.activates = true
+        _ = try await NSWorkspace.shared.open([file], withApplicationAt: url, configuration: config)
+        var observation: Observation?
+        for _ in 0..<30 {
+            let o = try await ax.observe(app: "TextEdit")
+            if o.window.contains(windowToken) { observation = o; break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        guard let before = observation, let el = before.elements.first(where: { $0.role == "textarea" }) else {
+            throw ObservationError.notReady("disposable TextEdit document")
+        }
+        let marker = "AX integration confirmed"
+        let typed = try await ax.perform(PlanStep(action: "type", target: el.label, text: marker), on: el, in: before)
+        let after = try await ax.observe(app: "TextEdit")
+        guard after.window.contains(windowToken) else { throw ObservationError.notReady("fixture lost focus") }
+        let saved = try await ax.perform(PlanStep(action: "key", target: "", text: "cmd+s"), on: nil, in: after)
+        var contents = ""
+        for _ in 0..<30 {
+            contents = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+            if contents.contains(marker) { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let independentlySaved = contents == "Disposable fixture: " + marker
+        out["textedit"] = ["typed_dispatch": typed, "save_dispatch": saved, "saved_file_verified": independentlySaved]
+        // Close only after checking both the fixture identity and its saved bytes.
+        if independentlySaved, let latest = try? await ax.observe(app: "TextEdit"), latest.window.contains(windowToken) {
+            _ = try? await ax.perform(PlanStep(action: "key", target: "", text: "cmd+w"), on: nil, in: latest)
+        }
+    } catch { out["textedit"] = ["error": "\(error)"] }
+    // Calculator has state shared with the user; only test a process we launch.
+    if NSWorkspace.shared.runningApplications.contains(where: { $0.localizedName == "Calculator" }) {
+        out["calculator"] = ["skipped": "Calculator was already running"]
+    } else {
+        do {
+            let app = try await AXEnvironment.ensureReady("Calculator")
+            let o = try await ax.observe(app: "Calculator")
+            guard let seven = o.elements.first(where: { $0.role == "button" && $0.label == "7" }) else { throw ObservationError.notReady("Calculator 7 button") }
+            let pressed = try await ax.perform(PlanStep(action: "press", target: "7"), on: seven, in: o)
+            let after = try await ax.observe(app: "Calculator")
+            out["calculator"] = ["press_dispatch": pressed, "display_observed": after.has("value:7"), "note": "postcondition uses a fresh production AX observation"]
+            _ = app.terminate()
+        } catch { out["calculator"] = ["error": "\(error)"] }
+    }
+    report["ax_fixture"] = out
+}
+
 /// Reviewed-skill replay with zero provider calls, independently probed.
 func skillReplay() async {
     guard AXEnvironment.trusted else { report["skills"] = "accessibility not granted"; return }
@@ -318,6 +377,16 @@ func guideDetect() async {
 let mode = CommandLine.arguments.dropFirst().first ?? "all"
 let sem = DispatchSemaphore(value: 0)
 Task {
+    if mode == "axprobe" { report["accessibility_trusted"] = AXEnvironment.trusted }
+    if mode == "axfixture" { await axFixture() }
+    if mode == "browserfetch" {
+        do {
+            let page = try await BrowserReader.fetch(URL(string: "https://example.com/")!)
+            report["browser_fetch"] = ["url": page.url, "title": page.title,
+                                       "contains_expected_text": page.text.localizedCaseInsensitiveContains("documentation examples"),
+                                       "redirects": "unsupported"]
+        } catch { report["browser_fetch"] = ["error": "\(error)", "redirects": "unsupported"] }
+    }
     if mode == "routing" || mode == "all" { await routing(); await identity() }
     if mode == "live" || mode == "all" { await live() }
     if mode == "browser" || mode == "all" { await browser() }

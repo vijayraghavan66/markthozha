@@ -206,6 +206,7 @@ final class LiveProbe {
         case .userText(let t): userText += t
         case .modelText(let t): modelText += t
         case .interrupted: interrupted = true
+        case .toolCallCancellation: interrupted = true
         case .turnComplete: done = true
         case .toolCall(let id, let name, let args):
             tool = "\(name) \(args)"

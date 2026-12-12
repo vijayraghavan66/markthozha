@@ -39,15 +39,24 @@ public enum LicenseCodec {
         return "THZ1." + (try encoder().encode(lic)).base64EncodedString()
     }
 
-    public static func verify(_ token: String, publicKey: Curve25519.Signing.PublicKey, now: Date = Date()) -> LicenseStatus {
+    /// Preview uses sandbox licenses by default. A commercial issuer must pass
+    /// false and embed a separately managed production verification key.
+    public static func verify(_ token: String, publicKey: Curve25519.Signing.PublicKey, now: Date = Date(), expectedSandbox: Bool = true) -> LicenseStatus {
         let t = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard t.hasPrefix("THZ1."), let outer = Data(base64Encoded: String(t.dropFirst(5))),
+        guard t.utf8.count <= 16_384, t.hasPrefix("THZ1."), let outer = Data(base64Encoded: String(t.dropFirst(5))),
               let lic = try? decoder().decode(SignedLicense.self, from: outer),
               let payload = Data(base64Encoded: lic.payload), let sig = Data(base64Encoded: lic.signature)
         else { return .malformed }
         guard publicKey.isValidSignature(sig, for: payload) else { return .invalidSignature }
         guard let e = try? decoder().decode(Entitlement.self, from: payload) else { return .malformed }
-        if let exp = e.expires, exp < now { return .expired(e) }
+        guard e.sandbox == expectedSandbox,
+              !e.licenseID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              e.licenseID.utf8.count <= 256, e.email.utf8.count <= 320,
+              (1...1000).contains(e.maxDevices), e.issued <= now.addingTimeInterval(300) else { return .malformed }
+        if let exp = e.expires {
+            guard exp > e.issued else { return .malformed }
+            if exp <= now { return .expired(e) }
+        } else if e.plan != .perpetual { return .malformed }
         return .valid(e)
     }
 
