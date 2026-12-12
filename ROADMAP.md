@@ -3,7 +3,7 @@
 Implementation and verification are tracked separately.
 **Implemented** = code merged with automated tests. **Verified live** = observed in the installed app.
 
-Branch: `thozha-5.0-ambient` · Remote: `markthozha` · App: `~/Applications/Thozha.app`
+Current release: **v5.5.1** (`release/5.5`, see `docs/RELEASE-5.5.1.md`) · Feature development: `develop` · Historical: `thozha-5.0-ambient` · Rollback baseline: `4750063` · Remote: `markthozha` · App: `~/Applications/Thozha.app`
 
 ## Phase 1 — Stability
 | Item | Implemented | Verified live |
