@@ -39,6 +39,95 @@ public struct KeychainStore: SecretStore {
     public func delete(_ account: String) { SecItemDelete(base(account) as CFDictionary) }
 }
 
+/// Outcome of a single raw Keychain read, so callers can tell "absent" from "denied".
+public enum KeychainRead: Sendable { case value(String), missing, denied(OSStatus) }
+
+extension KeychainStore {
+    public func read(_ account: String) -> KeychainRead {
+        var q = base(account)
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: CFTypeRef?
+        let st = SecItemCopyMatching(q as CFDictionary, &out)
+        switch st {
+        case errSecSuccess:
+            if let d = out as? Data, let s = String(data: d, encoding: .utf8) { return .value(s) }
+            return .missing
+        case errSecItemNotFound: return .missing
+        default: return .denied(st)   // user cancelled / auth failed / interaction not allowed
+        }
+    }
+}
+
+/// Spec F-CRED-2. The single credential manager for the whole process.
+/// - Each account is read from the Keychain at most once per session (one possible prompt).
+/// - Concurrent first reads of the same account share one Keychain call (no duplicate dialogs).
+/// - A denial is remembered for the session: no re-prompting from renders, timers or providers.
+/// - set/delete update the cache immediately; `retry` is the only way to ask again after a denial.
+/// Values live only in process memory; nothing is logged.
+public final class CachedSecretStore: SecretStore, @unchecked Sendable {
+    public enum State: Sendable, Equatable { case unknown, present, missing, denied }
+    private let backing: KeychainStore
+    private let lock = NSLock()
+    private let readLock = NSLock()          // serialises actual Keychain reads
+    private var cache: [String: String] = [:]
+    private var state: [String: State] = [:]
+    public private(set) var keychainReads = 0 // diagnostics: count only, never values
+
+    public init(backing: KeychainStore = KeychainStore()) { self.backing = backing }
+
+    public func status(_ account: String) -> State { lock.lock(); defer { lock.unlock() }; return state[account] ?? .unknown }
+
+    public func get(_ account: String) -> String? {
+        lock.lock()
+        if let s = state[account], s != .unknown { let v = cache[account]; lock.unlock(); return v }
+        lock.unlock()
+        readLock.lock(); defer { readLock.unlock() }
+        lock.lock()   // another thread may have resolved it while we waited
+        if let s = state[account], s != .unknown { let v = cache[account]; lock.unlock(); return v }
+        lock.unlock()
+        let r = backing.read(account)
+        lock.lock(); defer { lock.unlock() }
+        keychainReads += 1
+        switch r {
+        case .value(let v):
+            cache[account] = v; state[account] = .present
+            return v
+        case .missing: state[account] = .missing; return nil
+        case .denied: state[account] = .denied; return nil
+        }
+    }
+
+    public func set(_ value: String, for account: String) throws {
+        try backing.set(value, for: account)
+        lock.lock(); cache[account] = value; state[account] = .present; lock.unlock()
+    }
+
+    public func delete(_ account: String) {
+        backing.delete(account)
+        lock.lock(); cache[account] = nil; state[account] = .missing; lock.unlock()
+    }
+
+    /// Items written by another binary (tests, the self-test harness, an older ad-hoc build)
+    /// carry that binary in their access list, so the app is prompted on every read.
+    /// After one successful (user-approved) read, rewrite the item once from this app so its
+    /// own signed identity becomes the trusted owner. Same value, same service/account.
+    public var adoptKey: String? = "\(AppPaths.bundleID).kc-adopted.v1"
+    private func adoptIfNeeded(_ account: String, _ value: String) {
+        guard let k = adoptKey else { return }
+        let d = UserDefaults.standard
+        var done = Set(d.stringArray(forKey: k) ?? [])
+        guard !done.contains(account) else { return }
+        if (try? backing.set(value, for: account)) != nil { done.insert(account); d.set(Array(done), forKey: k) }
+    }
+
+    /// Explicit user action ("Try again") after a denial.
+    public func retry(_ account: String) -> String? {
+        lock.lock(); state[account] = nil; cache[account] = nil; lock.unlock()
+        return get(account)
+    }
+}
+
 public final class MemorySecretStore: SecretStore, @unchecked Sendable {
     private var d: [String: String] = [:]; private let l = NSLock()
     public init() {}

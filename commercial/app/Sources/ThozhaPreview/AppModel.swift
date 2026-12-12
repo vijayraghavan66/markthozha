@@ -15,7 +15,10 @@ final class AppModel: ObservableObject {
     let routines: RoutineStore
     var routineTimer: Timer?
     let ledger: UsageLedger
-    let secrets: SecretStore = KeychainStore()
+    /// One process-wide cached credential manager (see CachedSecretStore): renders,
+    /// timers and providers never hit the Keychain more than once per account.
+    let credentialStore = CachedSecretStore()
+    var secrets: SecretStore { credentialStore }
 
     @Published var currentID: String = ""
     @Published var revision = 0          // bump to refresh views after store mutations

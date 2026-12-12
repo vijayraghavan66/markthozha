@@ -10,3 +10,10 @@
 | 6 | Production licence key pair generated offline (sandbox key only today) | Vijay | open |
 | 7 | Live payment provider account and authorisation | Vijay | open |
 | 8 | Real-app, real-API, clean-machine acceptance | engineering | open |
+
+## Keychain prompt per local rebuild (P0 follow-up)
+The self-signed "Thozha 3.0 Local Code Signing" certificate has no Apple Team ID, so macOS
+records Keychain access by the binary's cdhash (`partition_id: cdhash:…`). Every rebuild has a
+new cdhash, so the first credential read after each rebuild asks once ("Always Allow").
+In-process caching (`CachedSecretStore`) removes the repeated prompts within a session.
+A Developer ID certificate (Team ID → `teamid:` partition) removes the per-rebuild prompt.
