@@ -356,7 +356,7 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
     /// Function declaration letting voice hand work to the same executors as text.
     public static let delegateTool: [String: Any] = [
         "name": "delegate",
-        "description": "Hand an action to Thozha's executors: multi-step work inside a Mac app such as typing, menus, saving (computer), reading or operating web page content (browser), in-depth research or non-code documents (agents), teaching step by step (guide), pointing at a control (show), or explaining an on-screen control without operating it (explain). Software/coding work goes to coding_agent, not here. Returns the task_id and state; work continues in the background.",
+        "description": "Hand an action to Thozha's executors. Opening an app, a folder (\"open the X folder on my Desktop\", Downloads), a URL or an existing tab is route computer/browser and runs natively without screenshots. Also: multi-step work inside a Mac app such as typing, menus, saving (computer), reading or operating web page content (browser), in-depth research or non-code documents (agents), teaching step by step (guide), pointing at a control (show), or explaining an on-screen control without operating it (explain). Software/coding work goes to coding_agent, not here. Returns the task_id and state; work continues in the background.",
         "parameters": ["type": "OBJECT", "properties": [
             "route": ["type": "STRING", "enum": ["computer", "browser", "agents", "guide", "show", "explain"]],
             "objective": ["type": "STRING", "description": "Self-contained task, follow-ups resolved"],

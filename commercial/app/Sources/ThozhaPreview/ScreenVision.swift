@@ -15,9 +15,10 @@ enum ScreenVision {
     }
 
     enum VisionError: Error, CustomStringConvertible {
-        case permission, noDisplay, encode, sensitive(String)
+        case permission, noDisplay, encode, sensitive(String), noWindow(String)
         var description: String {
             switch self {
+            case .noWindow(let a): "\(a) has no ordinary window on screen (it may be showing only the Desktop, minimized, or on another Space)"
             case .sensitive(let a): "\(a) is excluded from screen observation for privacy, so nothing was captured"
             case .permission: "Screen Recording permission is not granted to Thozha Preview"
             case .noDisplay: "No display is available to capture"
@@ -88,7 +89,10 @@ enum ScreenVision {
         let wins = content.windows.filter { $0.owningApplication?.applicationName.caseInsensitiveCompare(app) == .orderedSame
             && $0.windowLayer == 0 && $0.frame.width > 120 && $0.frame.height > 80 }
         // Windows are front-to-back; the first normal-layer window is the one the user sees.
-        guard let w = wins.first else { throw VisionError.noDisplay }
+        // Root cause of "no display available … in Finder": an app with no ordinary on-screen
+        // window (Finder showing only the Desktop, a windowless or minimized app) was reported as
+        // a missing display. It is a distinct, recoverable observation case.
+        guard let w = wins.first else { throw VisionError.noWindow(app) }
         let filter = SCContentFilter(desktopIndependentWindow: w)
         let cfg = SCStreamConfiguration()
         let scale = min(2.0, 1600 / max(w.frame.width, 1))

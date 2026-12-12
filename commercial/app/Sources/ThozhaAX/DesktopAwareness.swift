@@ -76,7 +76,10 @@ public struct DesktopSnapshot: Sendable {
         if !broad && !mentionsBrowser { s.browsers = s.browsers.filter { !$0.tabs.isEmpty } }
         if let a = activeApp, ObservationPolicy.isSensitiveApp(a) {
             s.windows = []; s.focus = nil; s.selectedText = nil
-            s.notes.append("Active app is excluded from observation.")
+            // Say exactly why, so "can you see my VS Code?" gets a truthful answer instead of
+            // looking like a perception failure. IDEs/terminals are excluded by default because
+            // they show source code, credentials and terminal output.
+            s.notes.append("\(a) is open and frontmost, but it is on the privacy exclusion list (IDEs, terminals, password managers, chat and mail are excluded by default), so its window titles and contents are not read or captured. The user can remove it from the exclusions in Settings → Privacy & Memory.")
         } else if !broad {
             let wantsWindow = terms.contains { ["window", "screen", "app", "application", "using", "focused", "this", "selected", "selection"].contains($0) }
             if !wantsWindow { s.windows = s.windows.filter(\.focused).map { .init(title: ObservationPolicy.redact($0.title), focused: true) } }

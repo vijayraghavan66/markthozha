@@ -7,6 +7,9 @@ import Foundation
 public enum LocalAction: Equatable, Sendable {
     case openApp(String)
     case openFolder(String)                         // absolute path
+    /// A named folder that did not resolve to exactly one directory (missing or ambiguous);
+    /// executed natively so the user gets the real reason, never a screenshot attempt.
+    case openNamedFolder(name: String, parent: String?)
     case openURL(URL, browser: String?, newTab: Bool)
     case search(query: String, site: String?, browser: String?)
     case newTab(browser: String?)
@@ -101,6 +104,13 @@ public enum LocalIntent {
             let target = r[0].lowercased()
             if let f = folders[target.replacingOccurrences(of: "my ", with: "").replacingOccurrences(of: "the ", with: "")] {
                 return .openFolder(f.isEmpty ? home : home + "/" + f)
+            }
+        }
+        // "open the folder named X on my Desktop" / "open X folder in Downloads" / "open the X folder".
+        if let named = FolderResolver.parseNamed(t) {
+            switch FolderResolver.resolve(name: named.name, parent: named.parent, home: home) {
+            case .found(let p): return .openFolder(p)
+            case .missing, .ambiguous: return .openNamedFolder(name: named.name, parent: named.parent)
             }
         }
         // "open calculator and calculate 24 x 17" → launch locally, plan the rest.

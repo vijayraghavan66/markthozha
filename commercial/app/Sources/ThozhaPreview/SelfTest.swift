@@ -249,7 +249,54 @@ enum SelfTest {
         NSApp.terminate(nil)
     }
 
+    /// Signed-app native folder acceptance through the production typed/voice local path
+    /// (`runLocal`, the same function `dispatch` and the click tool's native redirect use).
+    /// Disposable Desktop folders only; their contents are never listed or read.
+    static func folders(model: AppModel) async {
+        var r: [String: Any] = ["kind": "signed-app native folder acceptance (disposable fixtures; typed path, not voice)",
+                                "started": ISO8601DateFormatter().string(from: Date()),
+                                "screen_recording_granted": CGPreflightScreenCaptureAccess()]
+        let previous = model.currentID
+        model.newConversation(); let conv = model.currentID
+        let desk = NSHomeDirectory() + "/Desktop"
+        let tag = String(UUID().uuidString.prefix(4)).lowercased()
+        let names = ["450-thz-fixture-\(tag)", "Thz Fixture \(tag) Spaces", "தோழா-fixture-\(tag)"]
+        for n in names { try? FileManager.default.createDirectory(atPath: desk + "/" + n, withIntermediateDirectories: true) }
+        try? FileManager.default.createDirectory(atPath: desk + "/thz-dup-\(tag)", withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(atPath: NSHomeDirectory() + "/Documents/thz-dup-\(tag)", withIntermediateDirectories: true)
+        let cases: [(String, String?)] = [
+            ("open the folder named \(names[0]) on my Desktop", desk + "/" + names[0]),
+            ("open the \(names[1]) folder on my desktop", desk + "/" + names[1]),
+            ("open the folder named \(names[2]) on my Desktop", desk + "/" + names[2]),
+            ("open downloads", NSHomeDirectory() + "/Downloads"),
+            ("open that folder again", NSHomeDirectory() + "/Downloads"),
+            ("open the folder named thz-missing-\(tag) on my Desktop", nil),
+            ("open the folder thz-dup-\(tag)", nil),
+        ]
+        var out: [[String: Any]] = []
+        for (utter, want) in cases {
+            let t0 = Date()
+            let handled = model.runLocal(utter, conversation: conv)
+            let id = model.tasks.all.last(where: { $0.conversation == conv })?.id
+            for _ in 0..<60 where id.flatMap({ model.tasks.get($0) })?.state.isTerminal != true { try? await Task.sleep(for: .milliseconds(100)) }
+            let fin = id.flatMap { model.tasks.get($0) }
+            let front = AppModel.finderFrontTarget()
+            let confirms = want.map { w in front.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path == URL(fileURLWithPath: w).resolvingSymlinksInPath().path } ?? false }
+            out.append(["utterance": utter.replacingOccurrences(of: tag, with: "<tag>"), "handled_natively": handled,
+                        "state": fin?.state.rawValue ?? "", "result": String((fin?.result ?? "").replacingOccurrences(of: tag, with: "<tag>").prefix(220)),
+                        "independent_finder_check": confirms as Any? ?? "n/a (expected failure/ambiguity)", "ms": Int(Date().timeIntervalSince(t0) * 1000)])
+        }
+        r["cases"] = out
+        for n in names + ["thz-dup-\(tag)"] { try? FileManager.default.removeItem(atPath: desk + "/" + n) }
+        try? FileManager.default.removeItem(atPath: NSHomeDirectory() + "/Documents/thz-dup-\(tag)")
+        r["finished"] = ISO8601DateFormatter().string(from: Date())
+        model.select(previous)
+        write(r, model, "selftest-folders.json")
+        NSApp.terminate(nil)
+    }
+
     static func run(model: AppModel) async {
+        if CommandLine.arguments.contains("folders") { await folders(model: model); return }
         if CommandLine.arguments.contains("stream") { await stream(model: model); return }
         if CommandLine.arguments.contains("mic") { await mic(model: model); return }
         if CommandLine.arguments.contains("failures") { await failures(model: model); return }

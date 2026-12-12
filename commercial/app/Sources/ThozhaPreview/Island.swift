@@ -92,6 +92,10 @@ final class IslandController {
 @MainActor
 final class IslandGeometry: ObservableObject {
     static let expanded = CGSize(width: 520, height: 380)
+    /// Visible width of each side wing outside the notch when an indicator is shown.
+    static let wing: CGFloat = 34
+    /// Current wing width (animates with horizontalExtra; indicators stay centred in it).
+    var wingWidth: CGFloat { max(0, horizontalExtra / 2) }
     @Published var notch = CGSize(width: 184, height: 32)
     @Published var hovering = false
     @Published var pinned = false
@@ -140,11 +144,16 @@ struct IslandView: View {
                         .padding(.top, geo.notch.height + 4)
                         .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
                 } else {
+                    // Indicators live only in the wings outside the physical notch. Each wing is
+                    // IslandGeometry.wing wide and the indicator is centred in it, so no part can
+                    // sit under the camera housing. (Root cause of the clipping: the extension was
+                    // split across BOTH sides — 20 pt per side for thinking alone — while the dots
+                    // were drawn 12–29 pt from the left edge, i.e. 9 pt inside the notch.)
                     HStack(spacing: 0) {
-                        if thinking { ThinkingDots().padding(.leading, 12) }
+                        ZStack { if thinking { ThinkingDots() } }.frame(width: geo.wingWidth)
                         Spacer(minLength: 0)
-                        if working { AgentGlyph().padding(.trailing, 13) }
-                    }.frame(width: s.width, height: s.height)
+                        ZStack { if working { AgentGlyph() } }.frame(width: geo.wingWidth)
+                    }.frame(width: s.width, height: s.height).clipped()
                 }
             }
             .onTapGesture { if !geo.expanded { geo.pinned = true } }
@@ -160,7 +169,8 @@ struct IslandView: View {
     }
 
     func updateExtra() {
-        geo.horizontalExtra = (working ? 40 : 0) + (thinking ? 40 : 0)
+        // Symmetric wings (the island is centred on the notch): any indicator opens both.
+        geo.horizontalExtra = (working || thinking) ? IslandGeometry.wing * 2 : 0
     }
 }
 

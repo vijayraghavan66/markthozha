@@ -236,6 +236,8 @@ final class AppModel: ObservableObject {
     @Published var teaching = false
     var guideCancel = false
     var lastAppByConversation: [String: String] = [:]
+    /// Last folder actually opened per conversation ("open that folder again").
+    var lastFolderByConversation: [String: String] = [:]
     /// What actually ran in each conversation; feeds planner and live-voice follow-ups.
     let executionHistory = ExecutionHistory()
 
@@ -597,6 +599,11 @@ final class AppModel: ObservableObject {
     /// Every action is independently re-checked (running app / active tab URL / Finder target).
     @discardableResult
     func runLocal(_ text: String, conversation conv: String) -> Bool {
+        // "open that folder (again)" → this conversation's last opened folder, revalidated on disk.
+        if let last = lastFolderByConversation[conv],
+           text.lowercased().range(of: #"^(?:please )?(?:open|show|go to) (?:that|the same|this) folder(?: again)?\W*$|^open it again\W*$"#, options: .regularExpression) != nil {
+            runLocalAction(.openFolder(last), text: text, conversation: conv); return true
+        }
         guard let action = LocalIntent.parse(text, knownApp: Self.knownApp) else { return false }
         runLocalAction(action, text: text, conversation: conv)
         return true
@@ -638,14 +645,18 @@ final class AppModel: ObservableObject {
                         startObjective(rest, app: app, conversation: conv); return
                     }
                 case .openFolder(let path):
-                    var dir: ObjCBool = false
-                    guard FileManager.default.fileExists(atPath: path, isDirectory: &dir), dir.boolValue else {
-                        throw LocalError.msg("That folder doesn't exist.") }
-                    guard NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path) else {
-                        throw LocalError.msg("Finder did not accept the folder request.")
+                    (state, msg) = try await openFolderVerified(path)
+                    lastFolderByConversation[conv] = path
+                case .openNamedFolder(let name, let parent):
+                    switch FolderResolver.resolve(name: name, parent: parent) {
+                    case .found(let p):
+                        (state, msg) = try await openFolderVerified(p); lastFolderByConversation[conv] = p
+                    case .missing(let searched):
+                        throw LocalError.msg("I couldn't find a folder named “\(name)” in \(searched.joined(separator: ", ")). I only check those locations directly, not your whole disk.")
+                    case .ambiguous(let ps):
+                        state = .failed
+                        msg = "There are several folders named “\(name)”: " + ps.map { ($0 as NSString).abbreviatingWithTildeInPath }.joined(separator: "; ") + ". Which one?"
                     }
-                    state = .unverified
-                    msg = "Asked Finder to open \((path as NSString).lastPathComponent); the visible folder was not independently confirmed."
                 case .openURL(let url, let b, let newTab):
                     let bc = browser(b)
                     try await off { try bc.open(url, newTab: newTab) }
@@ -715,6 +726,57 @@ final class AppModel: ObservableObject {
     }
 
     enum LocalError: Error, CustomStringConvertible { case msg(String); var description: String { if case .msg(let m) = self { return m }; return "" } }
+
+    /// Opens a known directory in Finder and confirms Finder's front window shows it.
+    /// No screen capture and no model call. Verification: Finder's own scripting answer for
+    /// the front window's target; if Automation for Finder isn't granted, the front Finder
+    /// window's Accessibility title must equal the folder's display name.
+    func openFolderVerified(_ path: String) async throws -> (TaskRecord.State, String) {
+        let url = URL(fileURLWithPath: path)
+        var dir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &dir), dir.boolValue else {
+            throw LocalError.msg("“\(url.lastPathComponent)” doesn't exist or isn't a folder.") }
+        guard FileManager.default.isReadableFile(atPath: path) else {
+            throw LocalError.msg("macOS denied access to “\(url.lastPathComponent)”.") }
+        let name = FileManager.default.displayName(atPath: path)
+        let want = url.resolvingSymlinksInPath().standardizedFileURL.path
+        let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
+        guard let finder = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.finder") else {
+            throw LocalError.msg("Finder isn't available.") }
+        _ = try await NSWorkspace.shared.open([url], withApplicationAt: finder, configuration: cfg)
+        let deadline = ContinuousClock.now + .seconds(3)
+        repeat {
+            let front = try? await off { Self.finderFrontTarget() }
+            if let f = front ?? nil, URL(fileURLWithPath: f).resolvingSymlinksInPath().standardizedFileURL.path == want {
+                return (.done, "Opened “\(name)” in Finder (confirmed: Finder's front window shows it).")
+            }
+            if front == nil || front! == nil, let title = Self.finderFrontWindowTitleAX(), title == name {
+                return (.done, "Opened “\(name)” in Finder (confirmed: front Finder window is “\(title)”).")
+            }
+            try await Task.sleep(for: .milliseconds(120))
+        } while ContinuousClock.now < deadline
+        return (.unverified, "Asked Finder to open “\(name)”, but its front window did not confirm that folder.")
+    }
+
+    /// POSIX path of Finder's front window target, or nil if none / not authorized.
+    nonisolated static func finderFrontTarget() -> String? {
+        let src = "tell application id \"com.apple.finder\" to if (count of Finder windows) > 0 then return POSIX path of (target of front Finder window as alias)"
+        var err: NSDictionary?
+        let r = NSAppleScript(source: src)?.executeAndReturnError(&err)
+        guard err == nil, let s = r?.stringValue, !s.isEmpty else { return nil }
+        return s
+    }
+
+    static func finderFrontWindowTitleAX() -> String? {
+        guard let f = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first else { return nil }
+        let app = AXUIElementCreateApplication(f.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, 0.5)
+        var w: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &w) == .success, let win = w else { return nil }
+        var t: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(win as! AXUIElement, kAXTitleAttribute as CFString, &t) == .success else { return nil }
+        return t as? String
+    }
 
     /// Apple Events block; keep them off the main actor.
     nonisolated func off<T: Sendable>(_ f: @escaping @Sendable () throws -> T) async throws -> T {
@@ -1111,6 +1173,16 @@ final class AppModel: ObservableObject {
             let generation = voiceGeneration
             Task { @MainActor in
                 let target = (o["target"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                // Capability selection by outcome: if the user's own words are a native objective
+                // (open a known folder/app/tab), do that instead of clicking/screenshotting.
+                let utter = self.lastUserUtterance(conv)
+                if (o["show_only"] as? Bool) != true, let action = LocalIntent.parse(utter, knownApp: Self.knownApp) {
+                    let tid = self.runLocalAction(action, text: utter, conversation: conv)
+                    guard self.voiceGeneration == generation else { return }
+                    self.live?.respondTool(id: id, name: name, result: ["status": "native", "task_id": tid,
+                        "note": "Handled natively (no click or screenshot needed); the verified result will be announced."])
+                    return
+                }
                 let r = target.isEmpty ? ["status": "rejected", "error": "target required"]
                     : await self.clickControl(target, app: o["app"] as? String, showOnly: (o["show_only"] as? Bool) == true, conversation: conv,
                                              userUtterance: self.lastUserUtterance(conv))
