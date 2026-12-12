@@ -1,0 +1,11 @@
+# Commercial Provenance Register
+
+| Module | Author | Written from | Inherited code used | Checks |
+|---|---|---|---|---|
+| `commercial/pointer/Sources/ThozhaPointer/main.swift` | Vijay Raghavan P (AI-assisted) | `POINTER-SPEC.md` | None. Different language (Swift), only Apple frameworks, no Qt | Written new on 2026-12-12. No import of the project's Python code. |
+| `commercial/pointer/pointer_client.py` | Vijay Raghavan P (AI-assisted) | ADR-003 protocol | None. Standard library only | `grep` shows no `core`/`gui`/`main` imports |
+| `commercial/pointer/acceptance.py` | Vijay Raghavan P (AI-assisted) | — | None. Uses pyobjc (MIT) | Test harness, not shipped |
+
+The pointer's design came from *behaviour* seen in the personal edition (spring motion, a hotspot, highlighting). The personal edition's `gui/ghost_cursor.py` and `gui/cursor_motion.py` are Vijay's own new files anyway (they don't exist in Mark LVIII), so no third-party expression was copied.
+
+**Note on AI-assisted code:** if you register copyright, describe your own creative contribution accurately and keep this register.

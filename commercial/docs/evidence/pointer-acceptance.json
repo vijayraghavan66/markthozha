@@ -1,0 +1,67 @@
+{
+  "targets": [
+    {
+      "role": "AXButton",
+      "mode": "guide",
+      "hotspot_on_target": true,
+      "dispatch_ms": 0.07,
+      "travel_ms": 480
+    },
+    {
+      "role": "AXButton",
+      "mode": "execute",
+      "hotspot_on_target": true,
+      "dispatch_ms": 0.04,
+      "travel_ms": 256
+    },
+    {
+      "role": "AXButton",
+      "mode": "guide",
+      "hotspot_on_target": true,
+      "dispatch_ms": 0.04,
+      "travel_ms": 762
+    },
+    {
+      "role": "AXButton",
+      "mode": "execute",
+      "hotspot_on_target": true,
+      "dispatch_ms": 0.05,
+      "travel_ms": 381
+    },
+    {
+      "role": "AXButton",
+      "mode": "guide",
+      "hotspot_on_target": true,
+      "dispatch_ms": 0.04,
+      "travel_ms": 452
+    },
+    {
+      "role": "AXButton",
+      "mode": "execute",
+      "hotspot_on_target": true,
+      "dispatch_ms": 0.07,
+      "travel_ms": 244
+    },
+    {
+      "role": "AXTextArea",
+      "mode": "guide",
+      "hotspot_on_target": true,
+      "dispatch_ms": 0.04,
+      "travel_ms": 627
+    }
+  ],
+  "all_hotspots_exact": true,
+  "max_dispatch_ms": 0.07,
+  "interrupted_retarget_arrived": true,
+  "reduced_motion_arrived": true,
+  "frontmost_before": "com.apple.TextEdit",
+  "frontmost_after": "com.apple.TextEdit",
+  "focus_preserved": true,
+  "frame_stats": {
+    "event": "stats",
+    "p50_ms": 8.333333331393078,
+    "hz": 120,
+    "frames": 673,
+    "p99_ms": 8.333333345944993
+  }
+}
