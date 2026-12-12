@@ -35,8 +35,12 @@ public final class DevelopmentSecretStore: SecretStore, @unchecked Sendable {
     private var cache: [String: String]?
     public private(set) var lastError: StoreError?
 
-    public init(directory: URL) throws {
-        self.directory = directory
+    /// Accounts other than the three API keys (e.g. the signed license token) go here,
+    /// unchanged (the production Keychain store). Nil = not stored.
+    public let fallback: SecretStore?
+
+    public init(directory: URL, fallback: SecretStore? = nil) throws {
+        self.directory = directory; self.fallback = fallback
         if let reason = Self.forbiddenLocation(directory) { throw StoreError.insecurePath(reason) }
     }
 
@@ -53,19 +57,23 @@ public final class DevelopmentSecretStore: SecretStore, @unchecked Sendable {
     // MARK: SecretStore
 
     public func get(_ account: String) -> String? {
+        guard Self.supportedAccounts.contains(account) else { return fallback?.get(account) }
         lock.lock(); defer { lock.unlock() }
-        guard Self.supportedAccounts.contains(account) else { return nil }
         return loadLocked()[account]
     }
 
     public func set(_ value: String, for account: String) throws {
-        guard Self.supportedAccounts.contains(account) else { throw StoreError.unsupportedAccount }
+        guard Self.supportedAccounts.contains(account) else {
+            guard let fallback else { throw StoreError.unsupportedAccount }
+            return try fallback.set(value, for: account)
+        }
         lock.lock(); defer { lock.unlock() }
         var d = loadLocked(); d[account] = value
         try writeLocked(d); cache = d
     }
 
     public func delete(_ account: String) {
+        guard Self.supportedAccounts.contains(account) else { fallback?.delete(account); return }
         lock.lock(); defer { lock.unlock() }
         var d = loadLocked(); guard d[account] != nil else { return }
         d[account] = nil
@@ -173,7 +181,7 @@ public enum CredentialBackend {
     /// Returns the store to use. A rejected request uses the secure Keychain store — never plaintext.
     public static func make(paths: AppPaths, edition: String = edition(), requested: Bool = requested()) -> (SecretStore, Mode) {
         let m = mode(edition: edition, requested: requested)
-        if m == .development, let dev = try? DevelopmentSecretStore(directory: paths.root) { return (dev, m) }
+        if m == .development, let dev = try? DevelopmentSecretStore(directory: paths.root, fallback: CachedSecretStore()) { return (dev, m) }
         if m == .development { return (CachedSecretStore(), .rejected("Development credential path is not allowed; using the Keychain.")) }
         return (CachedSecretStore(), m)
     }

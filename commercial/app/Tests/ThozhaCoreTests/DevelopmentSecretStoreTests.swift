@@ -36,6 +36,11 @@ final class DevelopmentSecretStoreTests: XCTestCase {
         let s = try DevelopmentSecretStore(directory: dir)
         XCTAssertThrowsError(try s.set("x", for: "license"))
         XCTAssertNil(s.get("license"))
+        let fb = MemorySecretStore()
+        let s2 = try DevelopmentSecretStore(directory: dir, fallback: fb)
+        try s2.set("tok", for: "license")
+        XCTAssertEqual(fb.get("license"), "tok"); XCTAssertEqual(s2.get("license"), "tok")
+        XCTAssertNil(try DevelopmentSecretStore(directory: dir).get("license"), "license never written to the JSON file")
     }
 
     func testRefusesSymlinkedFile() throws {
