@@ -468,8 +468,9 @@ final class AppModel: ObservableObject {
         Task {
             do {
                 // Answer "which site is open / is ChatGPT open" from observed state, never a guess.
-                let snap = await DesktopAwareness.snapshot()
-                let mem = baseMem + "\nObserved computer state (\(snap.elapsedMS) ms ago; answer questions about open apps, tabs or websites only from this):\n"
+                // P0 privacy: only request-relevant apps/tabs reach the provider; unrelated tabs are withheld.
+                let snap = await DesktopAwareness.snapshot().scoped(to: text, broad: Self.requestsBroadObservation(text))
+                let mem = baseMem + "\nObserved computer state (\(snap.elapsedMS) ms ago, \(snap.scope); answer questions about open apps, tabs or websites only from this; if a needed tab was withheld, say so and ask the user to name it):\n"
                     + UntrustedContent.fence(snap.promptSummary, source: "computer state")
                 let firstToken = Date(), t0 = Date()
                 var sawFirst = false
@@ -485,6 +486,16 @@ final class AppModel: ObservableObject {
             } catch { lastError = "\(error)"; conversations.append(Message(role: .system, text: "Not sent to a model: \(error)"), to: conv) }
             busy = false; refresh()
         }
+    }
+
+    /// Broad observation (all tabs/windows) only when the user explicitly asks for it.
+    static func requestsBroadObservation(_ text: String) -> Bool {
+        let l = text.lowercased()
+        return ["all my tabs", "all tabs", "every tab", "list my tabs", "all open tabs", "all windows", "everything open"].contains(where: l.contains)
+    }
+
+    func lastUserUtterance(_ conv: String) -> String {
+        conversations.get(conv)?.messages.last(where: { $0.role == .user })?.text ?? ""
     }
 
     static func runningAppNames() -> [String] {
@@ -1001,7 +1012,9 @@ final class AppModel: ObservableObject {
             let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
             let generation = voiceGeneration
             Task { @MainActor in
+                let query = (o["query"] as? String) ?? (o["about"] as? String) ?? ""
                 let snap = await DesktopAwareness.snapshot(includeTabs: (o["include_tabs"] as? Bool) ?? true)
+                    .scoped(to: query, broad: (o["broad"] as? Bool) == true && Self.requestsBroadObservation(self.lastUserUtterance(conv)))
                 guard self.voiceGeneration == generation else { return }
                 self.live?.respondTool(id: id, name: name, result: UntrustedContent.toolWrap(snap.toolResult()))
             }

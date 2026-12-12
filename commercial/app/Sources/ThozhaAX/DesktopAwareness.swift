@@ -14,8 +14,10 @@ public struct DesktopSnapshot: Sendable {
         public var app: String
         public var tabs: [BrowserTab]
         public var error: String?
+        public var omittedCount = 0
         public var active: BrowserTab? { tabs.first(where: \.active) }
     }
+    public var scope = "unfiltered (local only)"
     public var runningApps: [String] = []
     public var activeApp: String?
     public var windows: [Window] = []
@@ -43,22 +45,113 @@ public struct DesktopSnapshot: Sendable {
             return r
         }
         if !notes.isEmpty { o["notes"] = notes }
+        o["observation_scope"] = scope
+        let withheld = browsers.reduce(0) { $0 + $1.omittedCount }
+        if withheld > 0 { o["tabs_withheld"] = withheld }
         return o
     }
 
+    /// Provider-bound view (P0 privacy). Keeps only what is relevant to `request`:
+    /// tabs whose title/host match a request term (or a browser named in it), never
+    /// sensitive domains/apps, never selected text or focused values that look secret.
+    /// `broad` = the user explicitly authorized wider observation for this request.
+    public func scoped(to request: String, broad: Bool = false) -> DesktopSnapshot {
+        var s = self
+        let terms = ObservationPolicy.terms(request)
+        let mentionsBrowser = browsers.contains { terms.contains($0.app.lowercased()) }
+            || terms.contains { ["tab", "tabs", "browser", "website", "site", "page", "webpage"].contains($0) }
+        s.browsers = browsers.map { b in
+            var r = b
+            r.tabs = b.tabs.filter { t in
+                guard !ObservationPolicy.isSensitive(url: t.url, title: t.title) else { return false }
+                if broad { return true }
+                return ObservationPolicy.matches(t, terms: terms)
+                    || (t.active && mentionsBrowser && terms.contains { ["active", "current", "this", "open"].contains($0) })
+            }
+            r.omittedCount = b.tabs.count - r.tabs.count
+            return r
+        }
+        if !broad && !mentionsBrowser { s.browsers = s.browsers.filter { !$0.tabs.isEmpty } }
+        if let a = activeApp, ObservationPolicy.isSensitiveApp(a) {
+            s.windows = []; s.focus = nil; s.selectedText = nil
+            s.notes.append("Active app is excluded from observation.")
+        } else if !broad {
+            let wantsWindow = terms.contains { ["window", "screen", "app", "application", "using", "focused", "this", "selected", "selection"].contains($0) }
+            if !wantsWindow { s.windows = s.windows.filter(\.focused).map { .init(title: ObservationPolicy.redact($0.title), focused: true) } }
+        }
+        if let v = s.focus?.value, ObservationPolicy.looksSecret(v) { s.focus?.value = nil }
+        if let sel = s.selectedText, ObservationPolicy.looksSecret(sel) || !terms.contains(where: { ["selected", "selection", "this", "highlighted"].contains($0) }) {
+            s.selectedText = nil
+        }
+        s.runningApps = runningApps.filter { !ObservationPolicy.isSensitiveApp($0) }
+        s.scope = broad ? "broad (explicitly authorized)" : "relevant only"
+        return s
+    }
+
     /// One-paragraph context for the router/planner prompts (untrusted screen text is fenced by callers).
+    /// Call on a `scoped(to:)` snapshot before sending to any external provider.
     public var promptSummary: String {
         var lines = ["Active app: \(activeApp ?? "unknown")"]
         if let w = windows.first(where: \.focused) ?? windows.first { lines.append("Front window: \(w.title)") }
         if let f = focus { lines.append("Focused: \(f.role) “\(f.label)”") }
         for b in browsers {
             if let e = b.error { lines.append("\(b.app): tabs unavailable (\(e))"); continue }
-            let act = b.active.map { "active “\($0.title)” \($0.url)" } ?? "no active tab"
-            let others = b.tabs.filter { !$0.active }.prefix(15).map { URL(string: $0.url)?.host ?? $0.title }
-            lines.append("\(b.app): \(b.tabs.count) tabs, \(act); others: \(others.joined(separator: ", "))")
+            let act = b.active.map { "active “\($0.title)” \($0.url)" } ?? "active tab not relevant (withheld)"
+            let others = b.tabs.filter { !$0.active }.prefix(15).map { "#\($0.index) “\($0.title)” \(URL(string: $0.url)?.host ?? "")" }
+            lines.append("\(b.app): \(act); relevant: \(others.isEmpty ? "none" : others.joined(separator: ", ")); \(b.omittedCount) unrelated tabs withheld")
         }
+        lines.append("Observation scope: \(scope)")
         return lines.joined(separator: "\n")
     }
+}
+
+/// Provider-bound context filtering rules. Defaults are conservative; user-configurable
+/// exclusions are read from `ObservationPolicy.userExcludedDomains/Apps` (UserDefaults).
+public enum ObservationPolicy {
+    static let defaultSensitiveDomains = ["bank", "paypal", "stripe.com/dashboard", "1password", "bitwarden", "lastpass",
+        "okta", "onelogin", "accounts.google", "login.", "signin", "auth.", "sso.", "vault", "mail.google", "outlook.office",
+        "zoho", "slack.com", "atlassian", "jira", "confluence", "github.com/orgs", "gitlab", "sharepoint", "workday",
+        "health", "patient", "localhost", "127.0.0.1", ".internal", ".corp", ".local", "intranet"]
+    static let defaultSensitiveApps = ["1Password", "Keychain Access", "Bitwarden", "LastPass", "Passwords", "Zoho", "Cliq",
+        "Slack", "Microsoft Outlook", "Microsoft Teams", "Terminal", "iTerm2", "Xcode", "Visual Studio Code", "Code", "Zoho Code"]
+    public static var userExcludedDomains: [String] { UserDefaults.standard.stringArray(forKey: "privacy.excludedDomains") ?? [] }
+    public static var userExcludedApps: [String] { UserDefaults.standard.stringArray(forKey: "privacy.excludedApps") ?? [] }
+
+    static let stop: Set<String> = ["the", "a", "an", "is", "are", "in", "on", "to", "of", "my", "me", "and", "or", "for", "it",
+        "open", "what", "which", "can", "you", "please", "with", "do", "does", "there", "any", "go", "show", "i", "at"]
+    public static func terms(_ s: String) -> Set<String> {
+        let words = s.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "." }.map(String.init)
+        var t = Set(words.filter { $0.count > 1 })
+        t.formUnion(["open", "this"].filter { words.contains($0) })
+        return t
+    }
+    static func matches(_ t: BrowserTab, terms: Set<String>) -> Bool {
+        let host = (URL(string: t.url)?.host ?? "").lowercased().replacingOccurrences(of: "www.", with: "")
+        let title = t.title.lowercased()
+        let browserNames: Set<String> = ["dia", "safari", "chrome", "arc", "edge", "brave", "browser", "tab", "tabs", "active", "current", "website", "site", "page"]
+        let hostTokens = Set(host.split(separator: ".").map(String.init))
+        let titleTokens = Set(title.split { !$0.isLetter && !$0.isNumber }.map(String.init))
+        return terms.contains { w in
+            guard !stop.contains(w), !browserNames.contains(w), w.count >= 3 else { return false }
+            return hostTokens.contains(w) || host == w || titleTokens.contains(w)
+        }
+    }
+    public static func isSensitive(url: String, title: String) -> Bool {
+        let u = url.lowercased()
+        return (defaultSensitiveDomains + userExcludedDomains.map { $0.lowercased() }).contains { u.contains($0) }
+            || ["password", "sign in", "log in", "bank"].contains { title.lowercased().contains($0) }
+    }
+    public static func isSensitiveApp(_ name: String) -> Bool {
+        (defaultSensitiveApps + userExcludedApps).contains { $0.caseInsensitiveCompare(name) == .orderedSame }
+    }
+    /// Heuristic secret detector: API keys, tokens, card numbers, private keys, passwords.
+    public static func looksSecret(_ s: String) -> Bool {
+        let l = s.lowercased()
+        if ["password", "passwd", "secret", "api_key", "apikey", "token", "bearer ", "-----begin", "private key"].contains(where: l.contains) { return true }
+        let patterns = [#"\b(sk|pk|rk|ghp|gho|xox[abp]|AIza)[-_A-Za-z0-9]{16,}"#, #"\b(?:\d[ -]?){13,19}\b"#, #"[A-Za-z0-9+/=_-]{40,}"#]
+        return patterns.contains { s.range(of: $0, options: .regularExpression) != nil }
+    }
+    static func redact(_ title: String) -> String { looksSecret(title) ? "[redacted]" : title }
 }
 
 public enum DesktopAwareness {

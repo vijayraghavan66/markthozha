@@ -381,8 +381,10 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
     /// Read-only computer awareness: apps, windows, focused control, selection, browser tabs.
     public static let observeComputerTool: [String: Any] = [
         "name": "observe_computer",
-        "description": "Observe the computer right now: running apps, the active app and its windows, the focused control and selected text, and every open tab (title and URL) in running browsers such as Dia, Safari and Chrome. Call this before answering anything about what is open, which website is showing, or whether a site/app/tab is open. Never guess.",
+        "description": "Observe the computer right now: running apps, the active app and its windows, the focused control and selected text, and browser tabs relevant to the query in running browsers such as Dia, Safari and Chrome. For privacy only tabs matching `query` are returned; unrelated tabs are withheld and counted. Call this before answering anything about what is open, which website is showing, or whether a site/app/tab is open. Never guess.",
         "parameters": ["type": "OBJECT", "properties": [
+            "query": ["type": "STRING", "description": "What the user is asking about, e.g. 'is ChatGPT open in Dia' or 'active website'. Required for relevant tabs."],
+            "broad": ["type": "BOOLEAN", "description": "True only if the user explicitly asked for all tabs/windows"],
             "include_tabs": ["type": "BOOLEAN", "description": "Include browser tabs (default true)"]]],
     ]
 

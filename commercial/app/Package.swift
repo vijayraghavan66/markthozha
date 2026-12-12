@@ -24,6 +24,6 @@ let package = Package(
                           path: "Sources/ThozhaBackupTool"),
         .executableTarget(name: "ThozhaAcceptance", dependencies: ["ThozhaCore", "ThozhaAX"],
                           path: "Sources/ThozhaAcceptance"),
-        .testTarget(name: "ThozhaCoreTests", dependencies: ["ThozhaCore"], path: "Tests/ThozhaCoreTests"),
+        .testTarget(name: "ThozhaCoreTests", dependencies: ["ThozhaCore", "ThozhaAX"], path: "Tests/ThozhaCoreTests"),
     ]
 )
