@@ -151,6 +151,8 @@ struct ActivityView: View {
                         HStack { Text(t.state.rawValue).foregroundStyle(stateColour(t.state.rawValue))
                             Text("tokens \(t.tokensIn)/\(t.tokensOut)").foregroundStyle(T.muted)
                             Spacer()
+                            if t.role == "supervisor" && t.state == .running { Button("Pause") { m.pause(t.id) }.buttonStyle(PearlButton()) }
+                            if t.state == .paused { Button("Resume") { m.resume(t.id) }.buttonStyle(PearlButton(prominent: true)) }
                             if !t.state.isTerminal { Button("Cancel") { m.cancel(t.id) }.buttonStyle(PearlButton()) } }
                         if let r = t.result { Text(r).textSelection(.enabled).font(T.body) }
                         SectionHeader(text: "Agents")
@@ -224,6 +226,7 @@ struct SkillsView: View {
                         if s.status != .active { Button("Approve") { m.skills.approve(s.id); m.refresh() }.buttonStyle(PearlButton(prominent: true)) }
                         if s.status == .active { Button("Disable") { m.skills.disable(s.id); m.refresh() }.buttonStyle(PearlButton()) }
                         if s.status == .active && s.parameters.isEmpty { Button("Run") { m.runSkill(s, conversation: m.currentID) }.buttonStyle(PearlButton()) }
+                        if !s.parameters.isEmpty { Text("say “\(s.name): …”").font(T.caption).foregroundStyle(T.muted) }
                         Button("Delete") { m.skills.delete(s.id); m.refresh() }.buttonStyle(.link) }
                     ForEach(Array(s.steps.enumerated()), id: \.offset) { i, st in
                         Text("\(i + 1). \(st.action) \(st.target)\(st.text.map { " “\($0)”" } ?? "")").font(.system(size: 11, design: .monospaced)).foregroundStyle(T.muted)
@@ -318,6 +321,38 @@ struct LicenseView: View {
     }
 }
 
+struct RoutinesPanel: View {
+    @EnvironmentObject var m: AppModel
+    @State var kind: Routine.Kind = .lowDisk
+    @State var value = "10"; @State var text = ""
+    var body: some View {
+        let d = m.revision >= 0 ? m.routines.snapshot : RoutineStore.Doc()
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Picker("", selection: $kind) { ForEach(Routine.Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.frame(width: 170)
+                TextField(kind == .scheduledMessage ? "HH:MM" : kind == .lowDisk ? "GB" : "hours", text: $value).frame(width: 70).textFieldStyle(.roundedBorder)
+                if kind == .scheduledMessage || kind == .appCrashed { TextField(kind == .appCrashed ? "App name" : "Reminder text", text: $text).textFieldStyle(.roundedBorder) }
+                Button("Add") {
+                    let th: Double = kind == .scheduledMessage
+                        ? Double(value.split(separator: ":").compactMap { Int($0) }.enumerated().reduce(0) { $0 + ($1.offset == 0 ? $1.element * 60 : $1.element) })
+                        : Double(value) ?? 0
+                    m.routines.add(kind, name: kind.rawValue, threshold: th, text: text); m.refresh()
+                }.buttonStyle(PearlButton(prominent: true))
+                Toggle("Pause all", isOn: Binding(get: { d.paused }, set: { m.routines.setPaused($0); m.refresh() }))
+            }
+            ForEach(d.routines) { r in
+                HStack {
+                    Toggle(isOn: Binding(get: { r.enabled }, set: { m.routines.setEnabled(r.id, $0); m.refresh() })) {
+                        Text("\(r.kind.rawValue) · \(Int(r.threshold))\(r.text.isEmpty ? "" : " · \(r.text)")\(r.lastFired.map { " · last \($0.formatted(date: .omitted, time: .shortened))" } ?? "")")
+                    }
+                    Button("Remove") { m.routines.remove(r.id); m.refresh() }.buttonStyle(.link)
+                }.font(T.caption)
+            }
+            if !d.history.isEmpty { Text("History: " + d.history.suffix(3).map(\.message).joined(separator: " · ")).font(T.caption).foregroundStyle(T.muted) }
+        }
+    }
+}
+
 struct DiagnosticsView: View {
     @EnvironmentObject var m: AppModel
     var body: some View {
@@ -329,7 +364,18 @@ struct DiagnosticsView: View {
                 Text("OpenAI key: \(m.hasOpenAIKey ? "configured" : "missing")")
                 Text("Conversations: \(m.conversations.all.count) · tasks: \(m.tasks.all.count) · memory: \(m.memory.all.count) · skills: \(m.skills.all.count)")
                 Text("Recovered at launch: \(m.recovered.requeued.count) requeued, \(m.recovered.interrupted.count) interrupted")
+                Text("Gemini key: \(m.hasGeminiKey ? "configured" : "missing") · voice: \(m.voiceStatus)")
             }.font(.system(size: 12, design: .monospaced)).foregroundStyle(T.muted)
+            SectionHeader(text: "Provider health (this session)")
+            let health = m.revision >= 0 ? ProviderHealth.shared.all : [:]
+            if health.isEmpty { Text("No provider calls yet.").font(T.caption).foregroundStyle(T.muted) }
+            ForEach(health.keys.sorted(), id: \.self) { k in
+                let s = health[k]!
+                Text("\(k): \(s.calls) calls · \(s.successes) ok · \(s.rateLimited) rate-limited · \(s.serverErrors) server errors · \(s.retries) retries · last \(s.lastStatus) in \(s.lastLatencyMs) ms\(ProviderHealth.shared.blockedUntil(k) != nil ? " · PAUSED (cooling down)" : "")")
+                    .font(.system(size: 12, design: .monospaced)).foregroundStyle(T.muted)
+            }
+            SectionHeader(text: "Routines (notify only — never act)")
+            RoutinesPanel()
             Spacer()
         }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
     }

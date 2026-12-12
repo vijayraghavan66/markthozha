@@ -8,6 +8,9 @@ public struct GuideStep: Codable, Equatable, Sendable {
     public var target: String          // exact control label or "Menu > Item"
     public var expect: String?         // fact that proves the user did it
     public var finished: Bool?
+    public init(instruction: String, target: String, expect: String?, finished: Bool?) {
+        self.instruction = instruction; self.target = target; self.expect = expect; self.finished = finished
+    }
 }
 
 public protocol GuidePresenter: Sendable {

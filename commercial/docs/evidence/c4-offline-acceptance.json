@@ -1,0 +1,12 @@
+{
+  "checkpoint_base": "c5beb3a",
+  "provider_calls": 0,
+  "skill_replay_textedit": [
+    {"run": 1, "status": "unverified", "ms": 311, "planner_calls": 0, "independent_docs": "19 -> 20"},
+    {"run": 2, "status": "unverified", "ms": 146, "planner_calls": 0, "independent_docs": "20 -> 21"},
+    {"run": 3, "status": "unverified", "ms": 115, "planner_calls": 0, "independent_docs": "21 -> 22"}
+  ],
+  "skill_replay_note": "Each replay created exactly one document (independent AppleScript count). Status is 'unverified' because the hand-built test skill carried no expectation fact; skills proposed from verified runs keep their expectations.",
+  "guide_detect_textedit": {"false_positive_without_action": false, "detected_after_action": true, "detect_ms": 597, "user_action": "AppleScript stand-in, not a human"},
+  "browser_control_safari": {"result": "FAILED", "error": "AppleEvent timed out (Automation consent for the test binary was not granted / dialog not answered)"}
+}

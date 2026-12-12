@@ -8,6 +8,7 @@
       "files": [
         "commercial/app/Package.swift",
         "commercial/app/Sources/ThozhaAX/AXEnvironment.swift",
+        "commercial/app/Sources/ThozhaAX/BrowserController.swift",
         "commercial/app/Sources/ThozhaAX/DemoRecorder.swift",
         "commercial/app/Sources/ThozhaAcceptance/main.swift",
         "commercial/app/Sources/ThozhaCore/Agents.swift",
@@ -23,6 +24,8 @@
         "commercial/app/Sources/ThozhaCore/Memory.swift",
         "commercial/app/Sources/ThozhaCore/Objective.swift",
         "commercial/app/Sources/ThozhaCore/Providers.swift",
+        "commercial/app/Sources/ThozhaCore/Reliability.swift",
+        "commercial/app/Sources/ThozhaCore/Routines.swift",
         "commercial/app/Sources/ThozhaCore/Skills.swift",
         "commercial/app/Sources/ThozhaCore/Store.swift",
         "commercial/app/Sources/ThozhaCore/Tasks.swift",
@@ -34,6 +37,7 @@
         "commercial/app/Sources/ThozhaPreview/Views.swift",
         "commercial/app/Sources/ThozhaPreview/VoiceEngine.swift",
         "commercial/app/Sources/ThozhaPreview/main.swift",
+        "commercial/app/Tests/ThozhaCoreTests/C4Tests.swift",
         "commercial/app/Tests/ThozhaCoreTests/CoreTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/IntegrationTests.swift",
         "commercial/pointer/Package.swift",
@@ -54,7 +58,8 @@
         "QuartzCore",
         "Security",
         "Speech",
-        "SwiftUI"
+        "SwiftUI",
+        "UserNotifications"
       ]
     }
   ],

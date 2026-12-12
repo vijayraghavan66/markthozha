@@ -29,7 +29,7 @@ public final class Supervisor: @unchecked Sendable {
     /// Resumes a requeued supervisor task from its checkpoint (after restart).
     @discardableResult
     public func resume(_ id: String) async -> String {
-        guard let t = tasks.get(id), t.role == "supervisor" else { return id }
+        guard let t = tasks.get(id), t.role == "supervisor", t.state == .queued || t.state == .paused else { return id }
         let cp = t.checkpoint.flatMap { try? JSONDecoder().decode(Checkpoint.self, from: Data($0.utf8)) }
         tasks.event(id, "resume", cp.map { "from step \($0.completed + 1)" } ?? "from start")
         let ws = cp.map { URL(fileURLWithPath: $0.workspace) } ?? FileManager.default.temporaryDirectory.appendingPathComponent(id)
@@ -61,6 +61,11 @@ public final class Supervisor: @unchecked Sendable {
             var prior = cp.prior; var prev = cp.prev
             for (i, sub) in cp.subtasks.enumerated() where i >= cp.completed {
                 if tasks.get(parent.id)?.state == .cancelled { return parent.id }
+                if tasks.pauseRequested(parent.id) {
+                    tasks.clearPause(parent.id)
+                    tasks.setState(parent.id, .paused, result: "Paused before step \(i + 1) of \(cp.subtasks.count)")
+                    return parent.id
+                }
                 // Safe boundary: refresh instructions if they changed mid-run.
                 if memory.instructionRevision != rev { tasks.event(parent.id, "instructions", "refreshed at step boundary") }
                 let child = tasks.create(objective: sub.objective, role: sub.role, conversation: conversation,

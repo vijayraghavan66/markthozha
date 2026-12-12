@@ -11,7 +11,10 @@ let env = ProcessInfo.processInfo.environment
 let secrets = MemorySecretStore()
 if let k = env["THOZHA_GEMINI_KEY"] { try? secrets.set(k, for: "gemini") }
 if let k = env["THOZHA_OPENAI_KEY"] { try? secrets.set(k, for: "openai") }
-guard let base = preferredProvider(secrets: secrets) else { print(#"{"error":"no provider key in env"}"#); exit(2) }
+let offlineModes: Set<String> = ["skills", "browserctl", "guidedetect", "offline"]
+let requestedMode = CommandLine.arguments.dropFirst().first ?? "all"
+struct NoKey: ReasoningProvider { let name = "none"; func complete(system: String, user: String, effort: String) async throws -> ModelReply { throw ProviderError.missingKey("any") } }
+guard let base = preferredProvider(secrets: secrets) ?? (offlineModes.contains(requestedMode) ? NoKey() : nil) else { print(#"{"error":"no provider key in env"}"#); exit(2) }
 let tmp = AppPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent("thz-accept-\(UUID().uuidString)"))
 let ledger = UsageLedger(paths: tmp)
 let provider = MeteredProvider(inner: base, ledger: ledger)
@@ -173,6 +176,91 @@ func browser() async {
     } catch { report["browser"] = ["error": "\(error)"] }
 }
 
+func osa(_ s: String) -> String {
+    let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript"); p.arguments = ["-e", s]
+    let pipe = Pipe(); p.standardOutput = pipe; p.standardError = Pipe()
+    try? p.run(); p.waitUntilExit()
+    return String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+/// Reviewed-skill replay with zero provider calls, independently probed.
+func skillReplay() async {
+    guard AXEnvironment.trusted else { report["skills"] = "accessibility not granted"; return }
+    let store = SkillStore(paths: tmp)
+    let k = store.propose(name: "new note", from: [DemoEvent(app: "TextEdit", action: "menu", target: "File > New")])
+    store.approve(k.id)
+    final class NoProvider: ObjectivePlanner, @unchecked Sendable { var calls = 0
+        func plan(objective: String, observation: Observation, trace: [TraceEntry], context: String) async throws -> Plan { calls += 1; throw ProviderError.malformed } }
+    var rows: [[String: Any]] = []
+    for run in 1...3 {
+        NSWorkspace.shared.runningApplications.first { $0.localizedName == "TextEdit" }?.activate()
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        guard let (s, args) = store.matchWithArgs("thozha, new note please") else { rows.append(["error": "no match"]); break }
+        let np = NoProvider()
+        let e = ObjectiveEngine(env: AXEnvironment(), planner: np)
+        let before = osa(#"tell application "TextEdit" to count documents"#)
+        let t = Date()
+        let r = await e.runFixed(try! store.instantiate(s, args), app: "TextEdit")
+        let elapsed = ms(t)
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        let after = osa(#"tell application "TextEdit" to count documents"#)
+        rows.append(["run": run, "status": r.status.rawValue, "ms": elapsed, "planner_calls": np.calls, "observations": r.observations,
+                     "independent_docs_before": before, "independent_docs_after": after])
+    }
+    report["skills"] = rows
+}
+
+/// Interactive browser control via scripting; independently re-read.
+func browserControl() async {
+    let bc = BrowserController(app: "Safari")
+    var out: [String: Any] = [:]
+    do {
+        let t0 = Date()
+        try bc.open(URL(string: "https://example.com/")!, newTab: true)
+        var cur: BrowserTab?
+        for _ in 0..<40 { try? await Task.sleep(nanoseconds: 250_000_000); cur = try bc.current(); if cur?.title.contains("Example") == true { break } }
+        out["open_ms"] = ms(t0); out["active_after_open"] = ["title": cur?.title ?? "", "url": cur?.url ?? ""]
+        try bc.open(URL(string: "https://www.iana.org/help/example-domains")!, newTab: false)
+        for _ in 0..<40 { try? await Task.sleep(nanoseconds: 250_000_000); cur = try bc.current(); if cur?.url.contains("iana.org") == true { break } }
+        out["navigated_url"] = cur?.url ?? ""
+        try bc.back()
+        for _ in 0..<40 { try? await Task.sleep(nanoseconds: 250_000_000); cur = try bc.current(); if cur?.url.contains("example.com") == true { break } }
+        out["after_back_url"] = cur?.url ?? ""
+        let n0 = try bc.tabs().count
+        if let c = try bc.current() { try bc.close(tab: c.index) }
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        out["tabs_before_close"] = n0; out["tabs_after_close"] = (try? bc.tabs().count) ?? -1
+        // Independent probe (direct AppleScript, not the controller).
+        out["independent_safari_tab_count"] = osa(#"tell application "Safari" to if (count windows) > 0 then return count tabs of front window"#)
+    } catch { out["error"] = "\(error)" }
+    report["browser_control"] = out
+}
+
+/// Guide-me completion detection on a real app. The "user" action here is
+/// performed by an AppleScript stand-in (labelled as such); real user
+/// participation is still required for user acceptance.
+func guideDetect() async {
+    guard AXEnvironment.trusted else { report["guide_detect"] = "accessibility not granted"; return }
+    let env = AXEnvironment()
+    _ = osa(#"tell application "TextEdit" to activate"#)
+    try? await Task.sleep(nanoseconds: 500_000_000)
+    guard let before = try? await env.observe(app: "TextEdit") else { report["guide_detect"] = "observe failed"; return }
+    let wins = before.elements.filter { $0.role == "window" }.map(\.label)
+    let step = GuideStep(instruction: "Create a new document (File > New)", target: "File > New", expect: nil, finished: false)
+    // No change yet → must not be detected as completed.
+    let idle = try? await env.observe(app: "TextEdit")
+    let falsePositive = idle.map { GuideSession.userCompleted(step: step, before: before, after: $0) } ?? true
+    let t0 = Date()
+    _ = osa(#"tell application "TextEdit" to make new document"#)    // stand-in for the user's action
+    var detected = false; var detectMs = -1
+    for _ in 0..<30 {
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        if let now = try? await env.observe(app: "TextEdit"), GuideSession.userCompleted(step: step, before: before, after: now) { detected = true; detectMs = ms(t0); break }
+    }
+    report["guide_detect"] = ["windows_before": wins.count, "false_positive_without_action": falsePositive,
+                              "detected_after_action": detected, "detect_ms": detectMs, "user_action": "AppleScript stand-in (not a human)"]
+}
+
 let mode = CommandLine.arguments.dropFirst().first ?? "all"
 let sem = DispatchSemaphore(value: 0)
 Task {
@@ -181,6 +269,9 @@ Task {
     if mode == "browser" || mode == "all" { await browser() }
     if mode == "agents" || mode == "all" { await agents() }
     if mode == "desktop" { await desktop() }
+    if mode == "skills" || mode == "offline" { await skillReplay() }
+    if mode == "browserctl" || mode == "offline" { await browserControl() }
+    if mode == "guidedetect" || mode == "offline" { await guideDetect() }
     let u = ledger.current()
     report["usage"] = ["calls": u.calls, "tokens_in": u.tokensIn, "tokens_out": u.tokensOut]
     let d = try! JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])

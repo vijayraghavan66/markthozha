@@ -50,3 +50,23 @@ routed to the menu action, honest stop when the planner keeps re-proposing an al
 Not yet verified live: speaking into the installed Preview app with a real microphone, pointer
 guide-me completion detection on a real user action, Teach Mode capture of a real demonstration,
 simultaneous voice + agent run inside the app, clean-machine install, sandbox payments.
+
+## Checkpoint C4 — reliability, skill reuse, autopilot pause/resume, routines, browser control (this commit)
+
+| Area | Code | Automated | Live |
+|---|---|---|---|
+| Provider reliability: shared retry with Retry-After, exponential backoff + jitter, circuit breaker, per-provider health in Diagnostics | `Reliability.swift` (used by OpenAI + Gemini) | 2 tests | health panel in installed app; no live 429 reproduced this round |
+| Skill reuse without model calls: whole-phrase local matching, single-parameter extraction, ambiguity falls through to routing | `Skills.matchWithArgs` | 2 tests | 3 replays in TextEdit, **0 provider calls, 115–311 ms**, each +1 document by independent count |
+| Verified objective runs become *proposed* skills (expectations kept, typed text parameterised) | `Skills.proposeFromTrace`, `AppModel.startObjective` | 1 test | not yet exercised in the installed app |
+| Autopilot pause at child boundary, paused tasks survive restart, resume without repeating children | `Agents.swift`, `Tasks.swift` | 1 test | Pause/Resume buttons in Activity; not exercised live |
+| Routines (low disk, task finished, unfinished reminder, daily reminder, app crash report) — notify only, quiet hours, pause, rate limit, history | `Routines.swift`, Diagnostics panel | 1 test | timer runs in installed app; no firing observed yet |
+| Interactive browser control (open/new tab/navigate/back/tabs/close) via the browser's scripting interface, re-read after acting | `ThozhaAX/BrowserController.swift` | — | **FAILED live**: Safari Apple Event timed out (Automation consent not granted to the test binary) |
+| Guide-me completion detection | `GuideSession.userCompleted` | — | no false positive while idle; change detected 597 ms after the action — **the action was an AppleScript stand-in, not a human** |
+
+`swift test`: 36 tests, 0 failures. Provenance gate PASS (`UserNotifications` added to the Apple-framework allowlist). Preview rebuilt and reinstalled; idle 0.0 % CPU, ~76 MB. Personal app still running, untouched.
+
+### Still outstanding (honest)
+- Speaking into the installed Preview with a real microphone; voice + agent concurrently inside the app (needs the user, and a Gemini key entered in Preview's Settings — no key is stored in Preview's Keychain and I did not copy personal credentials).
+- Browser control acceptance after granting Automation consent.
+- Human-performed Guide-me and Teach Mode demonstrations.
+- UI visual inspection, clean-machine install, update channel, sandbox payments, website.

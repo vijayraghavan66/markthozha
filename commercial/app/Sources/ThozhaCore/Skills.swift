@@ -48,6 +48,25 @@ public final class SkillStore: @unchecked Sendable {
         mutate { $0.append(s) }; return s
     }
 
+    /// Proposes a skill from a *verified* objective run so the next identical
+    /// request can replay locally without a planner call. Only executed/verified
+    /// steps are kept; typed text becomes a parameter. Lands as `proposed`.
+    @discardableResult
+    public func proposeFromTrace(name: String, app: String, trace: [TraceEntry]) -> Skill? {
+        let ok: Set<StepOutcome> = [.executed, .verified]
+        let events = trace.filter { ok.contains($0.outcome) }.map {
+            DemoEvent(app: app, action: $0.step.action, target: $0.step.target, typed: $0.step.text)
+        }
+        guard !events.isEmpty else { return nil }
+        var s = propose(name: name, from: events)
+        // Keep expectations from the verified run so replay can check each step.
+        let expects = trace.filter { ok.contains($0.outcome) }.map { $0.step.expect }
+        mutate { all in if let i = all.firstIndex(where: { $0.id == s.id }) {
+            for j in all[i].steps.indices where j < expects.count { all[i].steps[j].expect = expects[j] }
+            s = all[i] } }
+        return s
+    }
+
     public func approve(_ id: String) { mutate { s in if let i = s.firstIndex(where: { $0.id == id }) { s[i].status = .active } } }
     public func disable(_ id: String) { mutate { s in if let i = s.firstIndex(where: { $0.id == id }) { s[i].status = .disabled } } }
     public func delete(_ id: String) { mutate { $0.removeAll { $0.id == id } } }
@@ -77,9 +96,31 @@ public final class SkillStore: @unchecked Sendable {
         }
     }
 
-    public func match(_ request: String) -> Skill? {
+    public func match(_ request: String) -> Skill? { matchWithArgs(request)?.skill }
+
+    /// Local (no model call) match of a request to an active skill. The skill
+    /// name must appear as a whole phrase; for a single-parameter skill, text
+    /// after the name (optionally after ":" or "with"/"saying") becomes the
+    /// argument. Ambiguous matches (two skills equally long) return nil so the
+    /// request falls through to normal routing rather than guessing.
+    public func matchWithArgs(_ request: String) -> (skill: Skill, args: [String: String])? {
         let l = request.lowercased()
-        return all.filter { $0.status == .active }.first { l.contains($0.name.lowercased()) }
+        var best: [(Skill, Range<String.Index>)] = []
+        for s in all where s.status == .active {
+            let n = NSRegularExpression.escapedPattern(for: s.name.lowercased())
+            guard let r = l.range(of: "(?<![\\p{L}\\p{N}])\(n)(?![\\p{L}\\p{N}])", options: .regularExpression) else { continue }
+            if let b = best.first, s.name.count < b.0.name.count { continue }
+            if let b = best.first, s.name.count > b.0.name.count { best = [] }
+            best.append((s, r))
+        }
+        guard best.count == 1, let (skill, range) = best.first else { return nil }
+        if skill.parameters.isEmpty { return (skill, [:]) }
+        guard skill.parameters.count == 1 else { return nil }
+        var rest = String(request[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        rest = rest.replacingOccurrences(of: #"^(:|-|with|saying|that says)\s*"#, with: "", options: [.regularExpression, .caseInsensitive])
+        rest = rest.trimmingCharacters(in: CharacterSet(charactersIn: "\"“”' ").union(.whitespaces))
+        guard !rest.isEmpty else { return nil }
+        return (skill, [skill.parameters[0]: rest])
     }
 
     public func export(_ id: String) throws -> Data {

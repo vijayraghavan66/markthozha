@@ -4,7 +4,7 @@ import Foundation
 /// component may display progress that is not recorded here.
 public struct TaskRecord: Codable, Equatable, Sendable, Identifiable {
     public enum State: String, Codable, Sendable {
-        case queued, running, awaitingApproval, verifying, done, unverified, failed, cancelled, interrupted
+        case queued, running, awaitingApproval, verifying, done, unverified, failed, cancelled, interrupted, paused
         public var isTerminal: Bool { [.done, .unverified, .failed, .cancelled, .interrupted].contains(self) }
     }
     public struct Event: Codable, Equatable, Sendable { public var at: Date; public var kind: String; public var detail: String }
@@ -88,7 +88,7 @@ public final class TaskStore: @unchecked Sendable {
     public func recoverAfterRestart() -> (requeued: [String], interrupted: [String]) {
         var rq: [String] = [], ir: [String] = []
         mutate { ts in
-            for i in ts.indices where !ts[i].state.isTerminal && ts[i].state != .queued {
+            for i in ts.indices where !ts[i].state.isTerminal && ts[i].state != .queued && ts[i].state != .paused {
                 if ts[i].resumable { ts[i].state = .queued; rq.append(ts[i].id) }
                 else { ts[i].state = .interrupted; ir.append(ts[i].id) }
                 ts[i].events.append(.init(at: Date(), kind: "restart", detail: ts[i].state.rawValue))
@@ -96,6 +96,16 @@ public final class TaskStore: @unchecked Sendable {
         }
         return (rq, ir)
     }
+
+    /// Requests a pause. Takes effect at the next safe boundary (between child
+    /// tasks); a model call already in flight finishes and is checkpointed.
+    public func requestPause(_ id: String) {
+        lock.lock(); pauseRequestsRaw.insert(id); lock.unlock()
+        event(id, "pause", "requested")
+    }
+    public func pauseRequested(_ id: String) -> Bool { lock.lock(); defer { lock.unlock() }; return pauseRequestsRaw.contains(id) }
+    public func clearPause(_ id: String) { lock.lock(); pauseRequestsRaw.remove(id); lock.unlock() }
+    private var pauseRequestsRaw = Set<String>()
 
     /// Island summary: derived only from real records.
     public var agentsWorking: Bool { running.contains { $0.state == .running || $0.state == .verifying } }

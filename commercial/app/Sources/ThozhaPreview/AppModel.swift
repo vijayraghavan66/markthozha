@@ -1,5 +1,6 @@
 import SwiftUI
 import CryptoKit
+import UserNotifications
 import ThozhaCore
 import ThozhaAX
 
@@ -11,6 +12,8 @@ final class AppModel: ObservableObject {
     let memory: MemoryStore
     let tasks: TaskStore
     let skills: SkillStore
+    let routines: RoutineStore
+    var routineTimer: Timer?
     let ledger: UsageLedger
     let secrets: SecretStore = KeychainStore()
 
@@ -28,6 +31,7 @@ final class AppModel: ObservableObject {
         memory = MemoryStore(paths: paths)
         tasks = TaskStore(paths: paths)
         skills = SkillStore(paths: paths)
+        routines = RoutineStore(paths: paths)
         ledger = UsageLedger(paths: paths)
         onboarded = FileManager.default.fileExists(atPath: paths.file("onboarded").path)
         recovered = tasks.recoverAfterRestart()
@@ -36,6 +40,7 @@ final class AppModel: ObservableObject {
         loadLicense()
         // Autopilot recovery: requeued supervisor objectives resume from their checkpoint.
         for id in recovered.requeued where tasks.get(id)?.role == "supervisor" { resumeObjective(id) }
+        startRoutines()
     }
 
     func resumeObjective(_ id: String) {
@@ -102,8 +107,8 @@ final class AppModel: ObservableObject {
             refresh(); return
         }
         // Reviewed skills run locally with fresh validation — no model call.
-        if let skill = skills.match(text), skill.parameters.isEmpty {
-            runSkill(skill, conversation: conv); return
+        if let (skill, args) = skills.matchWithArgs(text) {
+            runSkill(skill, args: args, conversation: conv); return
         }
         busy = true
         let history = (conversations.get(conv)?.messages.suffix(16) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n")
@@ -149,12 +154,39 @@ final class AppModel: ObservableObject {
         let p = provider
         Task.detached { [tasks, conversations] in
             var text: String; var state: TaskRecord.State = .done
+            let o = i.objective.lowercased()
+            let wantsTabs = o.range(of: #"\b(tabs?|close (this|the) tab|go back)\b"#, options: .regularExpression) != nil
+            if wantsTabs || (i.url == nil && o.range(of: #"\b(page|site|browser)\b"#, options: .regularExpression) != nil) {
+                // Interactive browser control via the browser's scripting interface.
+                let bc = await MainActor.run { BrowserController.preferred() }
+                do {
+                    if o.contains("close"), let cur = try bc.current() { try bc.close(tab: cur.index); text = "Closed “\(cur.title)”." }
+                    else if o.contains("back") { try bc.back(); text = "Went back." }
+                    else if let s = i.url, let url = URL(string: s) {
+                        try bc.open(url, newTab: o.contains("new tab")); text = "Opened \(url.host ?? s)."
+                    } else {
+                        let ts = try bc.tabs()
+                        text = ts.isEmpty ? "No \(bc.app) window is open." : ts.map { "\($0.active ? "▸" : "·") \($0.title)" }.joined(separator: "\n")
+                    }
+                    // Independent check: re-read the tab list after acting.
+                    if let cur = try? bc.current() { tasks.event(t.id, "verified", "active tab: \(cur.url.prefix(80))") }
+                } catch { text = "\(error)"; state = .failed }
+                tasks.setState(t.id, state, result: text)
+                conversations.append(Message(role: .task, text: text, taskID: t.id), to: conv)
+                await MainActor.run { self.refresh() }
+                return
+            }
             if let s = i.url, let url = URL(string: s) {
                 do {
                     let page = try await BrowserReader.fetch(url)
                     tasks.event(t.id, "observe", "fetched \(url.host ?? "") \(page.text.count) chars")
                     let wantsOpen = i.objective.lowercased().range(of: #"\b(open|go to|navigate|show)\b"#, options: .regularExpression) != nil
-                    if wantsOpen { _ = await MainActor.run { NSWorkspace.shared.open(url) }; tasks.event(t.id, "executed", "opened in default browser") }
+                    if wantsOpen {
+                        let bc = await MainActor.run { BrowserController.preferred() }
+                        if (try? bc.open(url, newTab: true)) != nil, let cur = try? bc.current(), cur.url.contains(url.host ?? "") {
+                            tasks.event(t.id, "verified", "opened in \(bc.app); active tab confirmed")
+                        } else { _ = await MainActor.run { NSWorkspace.shared.open(url) }; tasks.event(t.id, "executed", "opened in default browser (unconfirmed)") }
+                    }
                     let r = try await BrowserReader.answer(objective: i.objective, page: page, provider: p)
                     text = r.text
                 } catch { text = "Couldn't read the page: \(error)"; state = .failed }
@@ -239,9 +271,11 @@ final class AppModel: ObservableObject {
         skills.propose(name: name.isEmpty ? "Learned workflow" : name, from: ev); refresh()
     }
 
-    func runSkill(_ skill: Skill, conversation conv: String) {
+    func runSkill(_ skill: Skill, args: [String: String] = [:], conversation conv: String) {
         guard AXEnvironment.trusted else { needAX(conv); return }
-        guard let steps = try? skills.instantiate(skill, [:]) else { return }
+        guard let steps = try? skills.instantiate(skill, args) else {
+            conversations.append(Message(role: .assistant, text: "“\(skill.name)” needs: \(skill.parameters.joined(separator: ", "))."), to: conv); refresh(); return }
+        if !skill.app.isEmpty { NSWorkspace.shared.runningApplications.first { $0.localizedName == skill.app }?.activate() }
         let t = tasks.create(objective: "Skill: \(skill.name)", role: "skill", conversation: conv)
         tasks.setState(t.id, .running)
         let engine = makeEngine(taskID: t.id)
@@ -381,7 +415,7 @@ final class AppModel: ObservableObject {
         tasks.setState(t.id, .running)
         let engine = makeEngine(taskID: t.id)
         let ctx = (conversations.get(conversation)?.messages.suffix(6) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n")
-        Task.detached { [tasks, conversations] in
+        Task.detached { [tasks, conversations, skills] in
             // Bring the target forward so Thozha's own window never occludes it.
             await MainActor.run { NSWorkspace.shared.runningApplications.first { $0.localizedName == target }?.activate() }
             try? await Task.sleep(nanoseconds: 250_000_000)
@@ -389,10 +423,38 @@ final class AppModel: ObservableObject {
             let r = await engine.run(objective: objective, app: target, context: "Recent conversation:\n\(ctx)")
             let ms = Int(Date().timeIntervalSince(started) * 1000)
             tasks.setState(t.id, Self.state(r.status), result: "\(r.summary) · \(r.trace.count) steps · \(r.plannerCalls) planner calls · \(ms) ms")
-            conversations.append(Message(role: .task, text: "\(r.status.rawValue): \(r.summary)", taskID: t.id), to: conversation)
+            var note = "\(r.status.rawValue): \(r.summary)"
+            // Verified runs become *proposed* skills; they only replay after the user approves them.
+            if r.status == .verified, r.plannerCalls > 0,
+               skills.proposeFromTrace(name: String(objective.prefix(60)), app: target, trace: r.trace) != nil {
+                note += "\nSaved as a proposed skill — approve it in Skills to repeat this without a model call."
+            }
+            conversations.append(Message(role: .task, text: note, taskID: t.id), to: conversation)
             PointerBridge.shared.hide()
             await MainActor.run { self.refresh() }
         }
+    }
+
+    func pause(_ id: String) { tasks.requestPause(id); refresh() }
+    func resume(_ id: String) { if tasks.get(id)?.state == .paused { resumeObjective(id) } }
+
+    // MARK: routines (explicitly configured; notify only)
+
+    func startRoutines() {
+        routineTimer?.invalidate()
+        routineTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tickRoutines() }
+        }
+    }
+
+    func tickRoutines() {
+        let fired = routines.evaluate(tasks: tasks.all, sensors: SystemSensors())
+        for f in fired {
+            let c = UNMutableNotificationContent(); c.title = assistantName; c.body = f.message
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: f.routineID + "\(f.at.timeIntervalSince1970)", content: c, trigger: nil))
+            conversations.append(Message(role: .system, text: "Routine: \(f.message)"), to: currentID)
+        }
+        if !fired.isEmpty { refresh() }
     }
 
     func cancel(_ id: String) {

@@ -31,18 +31,7 @@ public struct GeminiProvider: ReasoningProvider {
             "generationConfig": ["thinkingConfig": ["thinkingBudget": Self.budget(effort)]],
         ]
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        var delay: UInt64 = 800_000_000
-        for attempt in 0..<3 {
-            let (data, resp) = try await session.data(for: req)
-            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            if code == 429 || code >= 500 {
-                if attempt == 2 { throw code == 429 ? ProviderError.rateLimited : ProviderError.http(code, "server") }
-                try await Task.sleep(nanoseconds: delay); delay *= 2; continue
-            }
-            guard code == 200 else { throw ProviderError.http(code, String(data: data.prefix(200), encoding: .utf8) ?? "") }
-            return try Self.parse(data)
-        }
-        throw ProviderError.malformed
+        return try Self.parse(try await ProviderHTTP.send(req, provider: name, session: session))
     }
 
     static func parse(_ data: Data) throws -> ModelReply {
