@@ -33,6 +33,18 @@ final class FolderResolverTests: XCTestCase {
         if case .found = FolderResolver.resolve(name: "linked", parent: "desktop", home: home) {} else { XCTFail("symlink to dir") }
     }
 
+    func testTanglishTamilAndNested() {
+        let t = FolderResolver.parseNamed("Desktop la 450-test-data folder open pannu")
+        XCTAssertEqual(t?.name, "450-test-data"); XCTAssertEqual(t?.parent, "desktop")
+        XCTAssertEqual(FolderResolver.parseNamed("450-test-data folder-a open pannunga")?.name, "450-test-data")
+        XCTAssertEqual(FolderResolver.parseNamed("டெஸ்க்டாப்பில் 450-test-data ஃபோல்டரைத் திற")?.parent, "desktop")
+        XCTAssertNil(FolderResolver.parseNamed("open folder a/../../etc"))
+        try! FileManager.default.createDirectory(atPath: home + "/Desktop/450-test-data/inner", withIntermediateDirectories: true)
+        XCTAssertEqual(FolderResolver.resolve(name: "450-test-data/inner", parent: "desktop", home: home),
+                       .found(home + "/Desktop/450-test-data/inner"))
+        if case .missing = FolderResolver.resolve(name: "450-test-data/absent", parent: "desktop", home: home) {} else { XCTFail() }
+    }
+
     func testLocalIntentRoutesNamedFolderNatively() {
         XCTAssertEqual(LocalIntent.parse("open the folder named 450-test-data on my Desktop", home: home), .openFolder(home + "/Desktop/450-test-data"))
         XCTAssertEqual(LocalIntent.parse("open the nope folder on my desktop", home: home), .openNamedFolder(name: "nope", parent: "desktop"))

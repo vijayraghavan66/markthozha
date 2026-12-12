@@ -34,12 +34,38 @@ public enum FolderResolver {
                   let m = re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
                   let nr = Range(m.range(at: 1), in: text) else { continue }
             let name = String(text[nr]).trimmingCharacters(in: .whitespaces)
-            guard !name.isEmpty, name.count <= 120, !name.contains("/"), name != ".", name != "..",
-                  parents[name.lowercased()] == nil else { continue }
+            guard validName(name) else { continue }
             let par = Range(m.range(at: 2), in: text).map { String(text[$0]).lowercased() }
             return (name, par)
         }
-        return nil
+        return parseTanglishOrTamil(text)
+    }
+
+    /// Relative names may be nested ("projects/site"); every component must be a plain name.
+    static func validName(_ name: String) -> Bool {
+        guard !name.isEmpty, name.count <= 120, !name.hasPrefix("/"), parents[name.lowercased()] == nil else { return false }
+        let comps = name.split(separator: "/", omittingEmptySubsequences: false)
+        return comps.count <= 4 && comps.allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
+    }
+
+    /// Tanglish: "Desktop la X folder open pannu", "X folder-a open pannu", "X folder thira(nga)".
+    /// Tamil: "டெஸ்க்டாப்பில் X ஃபோல்டரைத் திற" / "X கோப்புறையைத் திற".
+    static func parseTanglishOrTamil(_ text: String) -> (name: String, parent: String?)? {
+        let parentMap: [String: String] = [
+            "desktop": "desktop", "டெஸ்க்டாப்": "desktop", "documents": "documents", "downloads": "downloads",
+            "டவுன்லோட்ஸ்": "downloads", "டாக்குமெண்ட்ஸ்": "documents", "home": "home",
+        ]
+        let parentRx = #"^(?:(?:en|ennoda|my)\s+)?(desktop|documents|downloads|home|டெஸ்க்டாப்|டவுன்லோட்ஸ்|டாக்குமெண்ட்ஸ்)(?:\s*(?:\s*(?:la|le|il)|\S*))?\s+"#
+        let folderWord = #"(?:(?:folder|directory)(?:\s*-?\s*(?:a|ah|ai))?|(?:ஃபோல்டர|போல்டர|கோப்புற)\S*)"#
+        let verb = #"\s*(?:open\s*(?:pannu|pannunga|pannuga|panni\s*vidu|pannudu)?|thira(?:nga|ngal)?|திற(?:ங்க|க்கவும்)?|ஓபன்\s*பண்ணு)\s*[.!]?$"#
+        let rx = "(?:" + parentRx + ")?" + #"[\"“‘']?(.+?)[\"”’']?\s*"# + folderWord + verb
+        guard let re = try? NSRegularExpression(pattern: "^" + rx, options: .caseInsensitive),
+              let m = re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let nr = Range(m.range(at: 2), in: text) else { return nil }
+        let name = String(text[nr]).trimmingCharacters(in: .whitespaces)
+        guard validName(name) else { return nil }
+        let par = Range(m.range(at: 1), in: text).flatMap { parentMap[String(text[$0]).lowercased()] }
+        return (name, par)
     }
 
     /// Resolves `name` among direct children of the parent(s). Case-insensitive and
@@ -47,6 +73,29 @@ public enum FolderResolver {
     public static func resolve(name: String, parent: String?, home: String = NSHomeDirectory(),
                                fm: FileManager = .default) -> Result {
         let dirs: [String] = parent.flatMap { parents[$0] }.map { [$0] } ?? defaultParents
+        // Nested relative path: resolve the first component, then walk exact children (no search).
+        let comps = name.split(separator: "/").map(String.init)
+        if comps.count > 1 {
+            switch resolve(name: comps[0], parent: parent, home: home, fm: fm) {
+            case .found(let root):
+                var cur = root
+                for c in comps.dropFirst() {
+                    guard let kids = try? fm.contentsOfDirectory(atPath: cur),
+                          let k = kids.first(where: { normalise($0) == normalise(c) }),
+                          isDirectory(cur + "/" + k, fm) else {
+                        return .missing(searched: dirs.map { $0.isEmpty ? "home" : $0 })
+                    }
+                    cur += "/" + k
+                }
+                // Confinement: the resolved path must remain under the user's home.
+                let real = (cur as NSString).resolvingSymlinksInPath
+                guard real.hasPrefix((home as NSString).resolvingSymlinksInPath + "/") else {
+                    return .missing(searched: dirs.map { $0.isEmpty ? "home" : $0 })
+                }
+                return .found(cur)
+            case let other: return other
+            }
+        }
         let want = normalise(name)
         var hits: [String] = [], searched: [String] = []
         for d in dirs {
