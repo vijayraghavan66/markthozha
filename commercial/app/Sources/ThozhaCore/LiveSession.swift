@@ -378,6 +378,26 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
             "question": ["type": "STRING", "description": "What to look for or answer about the screen"]]],
     ]
 
+    /// Read-only computer awareness: apps, windows, focused control, selection, browser tabs.
+    public static let observeComputerTool: [String: Any] = [
+        "name": "observe_computer",
+        "description": "Observe the computer right now: running apps, the active app and its windows, the focused control and selected text, and every open tab (title and URL) in running browsers such as Dia, Safari and Chrome. Call this before answering anything about what is open, which website is showing, or whether a site/app/tab is open. Never guess.",
+        "parameters": ["type": "OBJECT", "properties": [
+            "include_tabs": ["type": "BOOLEAN", "description": "Include browser tabs (default true)"]]],
+    ]
+
+    /// Direct, verified browser tab operations (no reasoning model involved).
+    public static let browserTool: [String: Any] = [
+        "name": "browser",
+        "description": "Operate a running or named browser directly and verify the result: focus an existing tab matching a site or title, open a URL (current or new tab), go back/forward, or close the active tab. Use observe_computer first if unsure which tabs exist. For typing into or clicking inside a web page, use delegate with route computer and the browser as app.",
+        "parameters": ["type": "OBJECT", "properties": [
+            "action": ["type": "STRING", "enum": ["focus_tab", "open_url", "new_tab_url", "back", "forward", "close_tab", "previous_tab"]],
+            "browser": ["type": "STRING", "description": "Browser app name, e.g. Dia, Safari, Google Chrome. Omit for the frontmost or default browser."],
+            "query": ["type": "STRING", "description": "Site or title to match for focus_tab, e.g. chatgpt"],
+            "url": ["type": "STRING"]],
+            "required": ["action"]],
+    ]
+
     /// Live model asks for a reviewed memory; the user still approves it in Memory.
     public static let rememberTool: [String: Any] = [
         "name": "remember",

@@ -105,14 +105,30 @@ public enum CLIRunner {
             group.enter(); DispatchQueue.global().async { od = o.fileHandleForReading.readDataToEndOfFile(); group.leave() }
             group.enter(); DispatchQueue.global().async { ed = e.fileHandleForReading.readDataToEndOfFile(); group.leave() }
             do { try p.run() } catch { cont.resume(returning: (-1, "", "\(error.localizedDescription)")); return }
-            if let s = stdin { i.fileHandleForWriting.write(Data(s.utf8)) }
-            try? i.fileHandleForWriting.close()
-            let timer = DispatchWorkItem { if p.isRunning { p.terminate() } }
+            // Resume exactly once. The timeout is armed BEFORE stdin is written: a large prompt can
+            // fill the pipe buffer, and a synchronous write used to block with no timeout at all.
+            let once = NSLock(); var resumed = false
+            func finish(_ r: (Int32, String, String)) {
+                once.lock(); defer { once.unlock() }
+                guard !resumed else { return }; resumed = true; cont.resume(returning: r)
+            }
+            let timer = DispatchWorkItem {
+                if p.isRunning { p.terminate() }
+                // Grandchildren can keep the output pipes open; give them a moment, then report.
+                DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
+                    if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+                    finish((-2, "", "timed out after \(Int(timeout)) s"))
+                }
+            }
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: timer)
             DispatchQueue.global().async {
+                if let s = stdin { try? i.fileHandleForWriting.write(contentsOf: Data(s.utf8)) }
+                try? i.fileHandleForWriting.close()
+            }
+            DispatchQueue.global().async {
                 p.waitUntilExit(); group.wait(); timer.cancel()
-                cont.resume(returning: (p.terminationStatus, Redactor.redact(String(decoding: od, as: UTF8.self)),
-                                        Redactor.redact(String(decoding: ed, as: UTF8.self))))
+                finish((p.terminationStatus, Redactor.redact(String(decoding: od, as: UTF8.self)),
+                        Redactor.redact(String(decoding: ed, as: UTF8.self))))
             }
         }
     }

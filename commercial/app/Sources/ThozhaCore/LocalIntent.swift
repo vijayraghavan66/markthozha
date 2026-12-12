@@ -14,6 +14,8 @@ public enum LocalAction: Equatable, Sendable {
     case forward(browser: String?)
     case closeTab(browser: String?)
     case switchTab(offset: Int, browser: String?)   // -1 previous, +1 next
+    /// Bring an already-open tab forward by site/title ("switch to the ChatGPT tab").
+    case focusTab(query: String, browser: String?)
     /// App launch followed by work that still needs the planner.
     case openAppThen(String, rest: String)
 }
@@ -22,6 +24,7 @@ public enum LocalIntent {
     public static let browsers: [String: String] = [
         "safari": "Safari", "chrome": "Google Chrome", "google chrome": "Google Chrome",
         "arc": "Arc", "edge": "Microsoft Edge", "microsoft edge": "Microsoft Edge", "brave": "Brave Browser",
+        "dia": "Dia",
     ]
     /// Well-known site names → canonical host. Unknown names need an explicit domain.
     static let sites: [String: String] = [
@@ -61,13 +64,15 @@ public enum LocalIntent {
         }
 
         // Tab / history operations.
-        let browserSuffix = #"(?: in (?:safari|chrome|google chrome|arc|edge|microsoft edge|brave))?"#
+        let browserSuffix = #"(?: in (?:safari|dia|chrome|google chrome|arc|edge|microsoft edge|brave))?"#
         if m(lower, #"^(open |make )?(a )?new tab"# + browserSuffix + #"$"#) { return .newTab(browser: browser) }
         if m(lower, #"^(go )?back( a page)?"# + browserSuffix + #"$"#) { return .back(browser: browser) }
         if m(lower, #"^(go )?forward( a page)?"# + browserSuffix + #"$"#) { return .forward(browser: browser) }
         if m(lower, #"^close (this|the|current) tab"# + browserSuffix + #"$"#) { return .closeTab(browser: browser) }
         if m(lower, #"^(switch|go) (back )?to (the )?previous tab"# + browserSuffix + #"$"#) { return .switchTab(offset: -1, browser: browser) }
         if m(lower, #"^(switch|go) to (the )?next tab"# + browserSuffix + #"$"#) { return .switchTab(offset: 1, browser: browser) }
+        if let r = cap(lower, #"^(?:switch|go back|go|jump) to (?:the |my )?(?:existing |open )?(.+?) tab"# + browserSuffix + #"$"#), r.count == 1,
+           !["previous", "next", "last", "new"].contains(r[0]) { return .focusTab(query: r[0], browser: browser) }
 
         // Search: "search for X on youtube", "search youtube for X", "google X".
         if m(lower, #"\b(?:and then|then|and) (?:open|close|delete|remove|send|save|click|type|create|go|navigate)\b"#), lower.hasPrefix("search ") || lower.hasPrefix("google ") { return nil }

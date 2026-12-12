@@ -11,7 +11,7 @@ let env = ProcessInfo.processInfo.environment
 let secrets = MemorySecretStore()
 if let k = env["THOZHA_GEMINI_KEY"] { try? secrets.set(k, for: "gemini") }
 if let k = env["THOZHA_OPENAI_KEY"] { try? secrets.set(k, for: "openai") }
-let offlineModes: Set<String> = ["skills", "browserctl", "guidedetect", "offline", "axprobe", "axfixture", "browserfetch"]
+let offlineModes: Set<String> = ["skills", "browserctl", "guidedetect", "offline", "axprobe", "axfixture", "browserfetch", "awareness", "diaprobe"]
 let requestedMode = CommandLine.arguments.dropFirst().first ?? "all"
 struct NoKey: ReasoningProvider { let name = "none"; func complete(system: String, user: String, effort: String) async throws -> ModelReply { throw ProviderError.missingKey("any") } }
 let cliBase: ReasoningProvider? = env["THOZHA_USE_CODEX"] == "1" ? CLIReasoningProvider(tool: .codex) : nil
@@ -446,6 +446,14 @@ Task {
     if mode == "desktop2" { await desktop2() }
     if mode == "parity" { await parity() }
     if mode == "savepanel" { await savePanelProbe() }
+    if mode == "awareness" { let sn = await DesktopAwareness.snapshot(); report["awareness"] = sn.toolResult(maxTabs: 3); report["summary"] = sn.promptSummary }
+    if mode == "diaprobe" {
+        if let o = try? await AXEnvironment().observe(app: "Dia") {
+            report["dia_text"] = o.elements.filter { ["textarea", "textfield"].contains($0.role) }.map { "\($0.role) “\($0.label)” value=\(($0.value ?? "").prefix(40)) frame=\($0.frame)" }
+            report["dia_count"] = o.elements.count; report["window"] = o.window
+        }
+    }
+    if mode == "dia" { report["dia"] = await diaAcceptance() }
     if mode == "skills" || mode == "offline" { await skillReplay() }
     if mode == "browserctl" || mode == "offline" { await browserControl() }
     if mode == "guidedetect" || mode == "offline" { await guideDetect() }

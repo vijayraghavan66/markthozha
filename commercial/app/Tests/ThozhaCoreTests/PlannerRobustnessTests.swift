@@ -88,3 +88,22 @@ final class PlannerRobustnessTests: XCTestCase {
         XCTAssertTrue(o.facts.contains("value:408"))
     }
 }
+
+final class PlannerPromptOrderingTests: XCTestCase {
+    /// Regression: a chat composer deep in a large web page was truncated out of the planner prompt.
+    func testEditableFieldsSurviveTruncation() async throws {
+        final class Capture: ReasoningProvider, @unchecked Sendable {
+            let name = "capture"; var user = ""
+            func complete(system: String, user: String, effort: String) async throws -> ModelReply {
+                self.user = user
+                return ModelReply(text: #"{"steps":[{"action":"done","target":"","text":"","expect":""}],"completion":"","reason":""}"#, tokensIn: 0, tokensOut: 0)
+            }
+        }
+        var els = (0..<400).map { UIElement(id: "e\($0)", role: "statictext", label: "line \($0)") }
+        els.append(UIElement(id: "c", role: "textarea", label: "Ask ChatGPT"))
+        let cap = Capture()
+        _ = try? await ModelPlanner(provider: cap).plan(objective: "type hi", observation: Observation(app: "Dia", window: "ChatGPT", elements: els),
+                                                         trace: [], context: "")
+        XCTAssertTrue(cap.user.contains("Ask ChatGPT"))
+    }
+}

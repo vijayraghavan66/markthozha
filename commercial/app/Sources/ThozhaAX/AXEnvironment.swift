@@ -66,6 +66,27 @@ public struct AXEnvironment: DesktopEnvironment {
         return true
     }
 
+    nonisolated(unsafe) static var webEnabled = Set<pid_t>()
+    static let webLock = NSLock()
+    /// Returns true the first time it enables the tree for a process (caller waits briefly for it to build).
+    static func enableWebAccessibility(_ root: AXUIElement, pid: pid_t) -> Bool {
+        webLock.lock(); defer { webLock.unlock() }
+        guard !webEnabled.contains(pid) else { return false }
+        webEnabled.insert(pid)
+        return AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success
+    }
+
+    /// True when the element lives inside rendered web content (AXWebArea ancestor).
+    static func inWebArea(_ e: AXUIElement) -> Bool {
+        var cur: AXUIElement? = e
+        for _ in 0..<40 {
+            guard let c = cur else { return false }
+            if (attr(c, kAXRoleAttribute) as String?) == "AXWebArea" { return true }
+            cur = attr(c, kAXParentAttribute)
+        }
+        return false
+    }
+
     /// Finds an installed app by display name or bundle id.
     public static func installedURL(_ name: String) -> URL? {
         if let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: name) { return u }
@@ -122,11 +143,14 @@ public struct AXEnvironment: DesktopEnvironment {
         else { throw ObservationError.appNotFound("frontmost app") }
         let root = AXUIElementCreateApplication(ra.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 1.0)
+        // Chromium/Electron apps (Dia, Chrome, Arc, ...) build their web-content AX tree only
+        // when an assistive client asks for it. This is the documented opt-in, not a bypass.
+        if Self.enableWebAccessibility(root, pid: ra.processIdentifier) { try? await Task.sleep(nanoseconds: 350_000_000) }
         let win: AXUIElement? = Self.attr(root, kAXFocusedWindowAttribute) ?? Self.attr(root, kAXMainWindowAttribute)
         var elements: [UIElement] = []
         var refs: [String: AXUIElement] = [:]
         let observationID = UUID().uuidString
-        if let w = win { Self.walk(w, depth: 0, into: &elements, refs: &refs, observationID: observationID) }
+        if let w = win { Self.walk(w, depth: 0, into: &elements, refs: &refs, observationID: observationID, browser: BrowserController.supported.contains(ra.localizedName ?? "")) }
         // Every open window title is a checkable fact (e.g. a new "Untitled 2" document).
         let wins: [AXUIElement] = Self.attr(root, kAXWindowsAttribute) ?? []
         for w in wins {
@@ -180,9 +204,17 @@ public struct AXEnvironment: DesktopEnvironment {
         return ModalDialog(title: String(title.joined(separator: " ").prefix(300)), buttons: buttons, defaultButton: def, hasTextInput: hasInput)
     }
 
-    static func walk(_ e: AXUIElement, depth: Int, into out: inout [UIElement], refs: inout [String: AXUIElement], observationID: String) {
-        guard depth < 14, out.count < 400 else { return }
+    static func walk(_ e: AXUIElement, depth: Int, into out: inout [UIElement], refs: inout [String: AXUIElement], observationID: String,
+                     browser: Bool = false, inWeb: Bool = false) {
         let role: String = attr(e, kAXRoleAttribute) ?? ""
+        let web = inWeb || role == "AXWebArea"
+        // Web dialogs (aria-modal) hide the page behind them from AX; report them so the
+        // planner knows why page controls are missing instead of picking browser chrome.
+        if web, role == "AXGroup", (attr(e, kAXSubroleAttribute) as String?) == "AXApplicationDialog"
+            || (attr(e, kAXRoleDescriptionAttribute) as String?) == "dialog" {
+            out.append(UIElement(id: "\(observationID)-d\(out.count)", role: "webdialog", label: "Web page dialog is open (page content behind it is hidden)"))
+        }
+        guard depth < 40, out.count < 700 else { return }
         // History/log entries (e.g. past calculations) are stale content, not current state:
         // including them produced false "already satisfied" verifications.
         if let ident: String = attr(e, kAXIdentifierAttribute),
@@ -211,13 +243,17 @@ public struct AXEnvironment: DesktopEnvironment {
             if (role == "AXTextArea" || role == "AXTextField"), sub != "AXSecureTextField" {
                 content = (attr(e, kAXValueAttribute) as String?).map { String($0.prefix(4000)) }
             }
+            var shown = role == "AXTextArea" && label.isEmpty ? "text area" : label
+            if browser, !web, role == "AXTextArea" || role == "AXTextField" { shown = "browser address bar (not page content)" }
+            else if browser, web, role == "AXTextArea" || role == "AXTextField",
+                    let ph: String = attr(e, kAXPlaceholderValueAttribute), !ph.isEmpty, shown == "text area" { shown = "page field: \(ph)" }
             out.append(UIElement(id: id, role: role.replacingOccurrences(of: "AX", with: "").lowercased(),
-                                 label: role == "AXTextArea" && label.isEmpty ? "text area" : label,
+                                 label: shown,
                                  enabled: enabled, selected: sel, frame: frame, value: content))
             refs[id] = e
         }
         let kids: [AXUIElement] = attr(e, kAXChildrenAttribute) ?? []
-        for k in kids { walk(k, depth: depth + 1, into: &out, refs: &refs, observationID: observationID) }
+        for k in kids { walk(k, depth: depth + 1, into: &out, refs: &refs, observationID: observationID, browser: browser, inWeb: web) }
     }
 
     static func menus(_ e: AXUIElement, path: [String], into out: inout [String: Bool], checked: inout Set<String>, depth: Int) {
@@ -273,6 +309,23 @@ public struct AXEnvironment: DesktopEnvironment {
             guard sub != "AXSecureTextField" else { return false }
             AXUIElementSetAttributeValue(ref, kAXFocusedAttribute as CFString, true as CFTypeRef)
             let replacement = step.text ?? ""
+            // Web editors (contenteditable, e.g. chat composers) report AX writes as successful
+            // without changing the DOM. Inside a web area, type real keystrokes into the
+            // focused field and confirm the value actually changed.
+            if Self.inWebArea(ref) {
+                if !Self.isFrontmost(ra) { ra.activate(); try? await Task.sleep(nanoseconds: 200_000_000) }
+                AXUIElementSetAttributeValue(ref, kAXFocusedAttribute as CFString, true as CFTypeRef)
+                let before: String = Self.attr(ref, kAXValueAttribute) ?? ""
+                guard await Self.typeKeystrokes(replacement, pid: Self.isFrontmost(ra) ? nil : ra.processIdentifier) else { return false }
+                // Web editors publish the new value asynchronously; poll briefly.
+                let needle = String(replacement.prefix(24))
+                for _ in 0..<12 {
+                    let after: String = Self.attr(ref, kAXValueAttribute) ?? ""
+                    if after != before && after.contains(needle) { return true }
+                    try? await Task.sleep(nanoseconds: 80_000_000)
+                }
+                return false
+            }
             var selectionSettable = DarwinBoolean(false)
             if AXUIElementIsAttributeSettable(ref, kAXSelectedTextAttribute as CFString, &selectionSettable) == .success,
                selectionSettable.boolValue,

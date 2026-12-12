@@ -579,7 +579,11 @@ public struct ModelPlanner: ObjectivePlanner {
     public init(provider: ReasoningProvider) { self.provider = provider }
 
     public func plan(objective: String, observation o: Observation, trace: [TraceEntry], context: String) async throws -> Plan {
-        let elements = o.elements.prefix(120).map { "\($0.role) “\($0.label)”\($0.enabled ? "" : " (disabled)")\($0.selected ? " [selected]" : "")" }
+        // Large web pages exceed the prompt budget; fixed-order truncation hid the chat composer
+        // (element ~460 of 468). Keep editable fields and dialog notices first, then the rest in order.
+        let rank: (UIElement) -> Int = { ["webdialog", "textarea", "textfield"].contains($0.role) ? 0 : 1 }
+        let ordered = o.elements.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
+        let elements = ordered.prefix(160).map { "\($0.role) “\($0.label)”\($0.enabled ? "" : " (disabled)")\($0.selected ? " [selected]" : "")" }
         // Alphabetical truncation used to hide whole menus (e.g. Format, View). Keep every top-level
         // menu represented: shallow items first, then deeper ones, bounded overall.
         let enabled = o.menus.filter { $0.value }.keys

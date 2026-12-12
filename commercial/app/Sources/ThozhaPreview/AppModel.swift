@@ -464,9 +464,13 @@ final class AppModel: ObservableObject {
         let history = (conversations.get(conv)?.messages.suffix(16) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n")
         let apps = Self.runningAppNames()
         let router = IntentRouter(provider: provider)
-        let ident = Identity.block(name: assistantName), mem = memory.contextBlock(forAgent: false)
+        let ident = Identity.block(name: assistantName), baseMem = memory.contextBlock(forAgent: false)
         Task {
             do {
+                // Answer "which site is open / is ChatGPT open" from observed state, never a guess.
+                let snap = await DesktopAwareness.snapshot()
+                let mem = baseMem + "\nObserved computer state (\(snap.elapsedMS) ms ago; answer questions about open apps, tabs or websites only from this):\n"
+                    + UntrustedContent.fence(snap.promptSummary, source: "computer state")
                 let firstToken = Date(), t0 = Date()
                 var sawFirst = false
                 let (intent, _) = try await router.routeStreaming(history: history, identity: ident, runningApps: apps, memory: mem) { t in
@@ -539,13 +543,14 @@ final class AppModel: ObservableObject {
         return true
     }
 
-    func runLocalAction(_ action: LocalAction, text: String, conversation conv: String) {
+    @discardableResult
+    func runLocalAction(_ action: LocalAction, text: String, conversation conv: String) -> String {
         let t = tasks.create(objective: text, role: "local", conversation: conv)
         tasks.setState(t.id, .running)
         let t0 = Date()
         Task { @MainActor in
             var state: TaskRecord.State = .done, msg = ""
-            func browser(_ b: String?) -> BrowserController { b.map(BrowserController.init(app:)) ?? BrowserController.preferred() }
+            func browser(_ b: String?) -> BrowserController { Self.browser(named: b) }
             do {
                 switch action {
                 case .openApp(let name), .openAppThen(let name, _):
@@ -553,6 +558,11 @@ final class AppModel: ObservableObject {
                     let ok = !ra.isTerminated && ra.isFinishedLaunching
                     state = ok ? .done : .unverified
                     msg = ok ? "Opened \(ra.localizedName ?? name)." : "Asked \(name) to open; not confirmed."
+                    // Opening a browser: report what it is actually showing, not just that it launched.
+                    if ok, let n = ra.localizedName, BrowserController.supported.contains(n),
+                       let cur = try? await off({ try BrowserController(app: n).current() }) {
+                        msg += " Active tab: “\(cur.title)” (\(URL(string: cur.url)?.host ?? cur.url))."
+                    }
                     let app = ra.bundleIdentifier ?? ra.localizedName ?? name
                     lastAppByConversation[conv] = app
                     if case .openAppThen(_, let rest) = action {
@@ -610,6 +620,8 @@ final class AppModel: ObservableObject {
                     let expectedURLs = before.filter { $0.index != c.index }.map(\.url)
                     state = before.count > 1 && after.map(\.url) == expectedURLs ? .done : .unverified
                     msg = state == .done ? "Closed “\(c.title)”." : "Requested to close the tab; its removal was not independently confirmed."
+                case .focusTab(let q, let b):
+                    (state, msg) = try await focusTabVerified(q, browser: Self.browser(named: b))
                 case .switchTab(let off_, let b):
                     let bc = browser(b)
                     guard let tab = try await off({ try bc.switchTab(offset: off_) }) else {
@@ -632,6 +644,7 @@ final class AppModel: ObservableObject {
             refresh()
             announceToVoice(conv, msg)
         }
+        return t.id
     }
 
     enum LocalError: Error, CustomStringConvertible { case msg(String); var description: String { if case .msg(let m) = self { return m }; return "" } }
@@ -905,8 +918,8 @@ final class AppModel: ObservableObject {
         // A resumed provider session already owns its prior context. Only seed
         // history when creating a new session, avoiding duplicate conversation.
         let history = resume == nil ? (conversations.get(currentID)?.messages.suffix(10) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n") : ""
-        cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. " + VoicePersona.instruction(config) + " If the user asks to change your voice, language or speaking style, call the set_voice tool. For operating apps, web pages, background work, teaching or pointing, call the delegate tool and keep talking; never claim a delegated task is finished. For follow-ups like 'do that again with 52' or 'now save it', write a self-contained objective using the executed objectives below. If asked whether you can see the screen, call screen_status and answer from its result. If asked what is on the screen or to look at something, call look_at_screen. If the user explicitly asks you to remember something, call remember (they review it before it is saved). Answer ordinary conversation yourself without tools.\n" + memory.contextBlock(forAgent: false) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)") + "\n" + executionHistory.contextBlock(currentID)
-        cfg.tools = [LiveSession.delegateTool, LiveSession.setVoiceTool, LiveSession.screenStatusTool, LiveSession.lookAtScreenTool, LiveSession.rememberTool]
+        cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. " + VoicePersona.instruction(config) + " If the user asks to change your voice, language or speaking style, call the set_voice tool. For operating apps, web pages, background work, teaching or pointing, call the delegate tool and keep talking; never claim a delegated task is finished. For follow-ups like 'do that again with 52' or 'now save it', write a self-contained objective using the executed objectives below. You are running on the user's Mac and can observe it: before answering what is open, which website or tab is showing, or whether something (e.g. ChatGPT) is open, call observe_computer and answer only from its result. For switching to an existing tab, opening a URL, going back or closing a tab, call the browser tool (it verifies the result). For typing or clicking inside an app or web page, call delegate with route computer. If asked whether you can see the screen, call screen_status and answer from its result. If asked what is on the screen or to look at something, call look_at_screen. If the user explicitly asks you to remember something, call remember (they review it before it is saved). Answer ordinary conversation yourself without tools.\n" + memory.contextBlock(forAgent: false) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)") + "\n" + executionHistory.contextBlock(currentID)
+        cfg.tools = [LiveSession.observeComputerTool, LiveSession.browserTool, LiveSession.delegateTool, LiveSession.setVoiceTool, LiveSession.screenStatusTool, LiveSession.lookAtScreenTool, LiveSession.rememberTool]
         let generation = UUID(); voiceGeneration = generation
         let s = LiveSession(key: key, config: cfg, resume: resume)
         s.onEvent = { [weak self] e in
@@ -983,6 +996,23 @@ final class AppModel: ObservableObject {
                     guard let self, self.voiceGeneration == generation else { return }
                     self.restartWithVoicePreferences()
                 }
+            }
+        case .toolCall(let id, let name, let args) where name == "observe_computer":
+            let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
+            let generation = voiceGeneration
+            Task { @MainActor in
+                let snap = await DesktopAwareness.snapshot(includeTabs: (o["include_tabs"] as? Bool) ?? true)
+                guard self.voiceGeneration == generation else { return }
+                self.live?.respondTool(id: id, name: name, result: UntrustedContent.toolWrap(snap.toolResult()))
+            }
+        case .toolCall(let id, let name, let args) where name == "browser":
+            flushTurn(conv)
+            let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
+            let generation = voiceGeneration
+            Task { @MainActor in
+                let r = await self.browserTool(o, conversation: conv)
+                guard self.voiceGeneration == generation else { return }
+                self.live?.respondTool(id: id, name: name, result: r)
             }
         case .toolCall(let id, let name, _) where name == "screen_status":
             live?.respondTool(id: id, name: name, result: ScreenVision.capabilities(visionAvailable: visionAvailable).toolResult)

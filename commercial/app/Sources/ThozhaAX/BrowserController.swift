@@ -12,7 +12,7 @@ public enum BrowserControllerError: Error, CustomStringConvertible {
     case unsupported(String), script(String), notPermitted(String)
     public var description: String {
         switch self {
-        case .unsupported(let b): return "\(b) is not a supported browser (Safari, Google Chrome, Arc, Microsoft Edge, Brave Browser)"
+        case .unsupported(let b): return "\(b) is not a supported browser (Safari, Dia, Google Chrome, Arc, Microsoft Edge, Brave Browser)"
         case .script(let m): return "Browser scripting failed: \(Redactor.redact(m))"
         case .notPermitted(let u): return "URL not permitted: \(u)"
         }
@@ -25,12 +25,22 @@ public struct BrowserController: Sendable {
 
     static let chromium: Set<String> = ["Google Chrome", "Arc", "Microsoft Edge", "Brave Browser"]
     var isSafari: Bool { app == "Safari" }
+    /// Dia's dictionary: tabs have `id`/`title`/`URL`, windows have `active tab` (no index),
+    /// `focus` selects a tab. JavaScript needs a launch flag, so page content comes from AX.
+    var isDia: Bool { app == "Dia" }
+    public static let supported: [String] = ["Safari", "Dia", "Google Chrome", "Arc", "Microsoft Edge", "Brave Browser"]
+
+    /// Supported browsers that are running right now (no launch, no Apple Event).
+    public static func running() -> [BrowserController] {
+        let names = Set(NSWorkspace.shared.runningApplications.compactMap(\.localizedName))
+        return supported.filter(names.contains).map(BrowserController.init(app:))
+    }
 
     /// The user's default browser if it's a supported one, else Safari.
     public static func preferred() -> BrowserController {
         if let u = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!),
            let name = Bundle(url: u)?.object(forInfoDictionaryKey: "CFBundleName") as? String,
-           name == "Safari" || chromium.contains(name) { return BrowserController(app: name) }
+           supported.contains(name) { return BrowserController(app: name) }
         return BrowserController(app: "Safari")
     }
 
@@ -38,9 +48,10 @@ public struct BrowserController: Sendable {
 
     @discardableResult
     func run(_ source: String) throws -> NSAppleEventDescriptor {
-        guard isSafari || Self.chromium.contains(app) else { throw BrowserControllerError.unsupported(app) }
+        guard Self.supported.contains(app) else { throw BrowserControllerError.unsupported(app) }
         var err: NSDictionary?
-        guard let s = NSAppleScript(source: source) else { throw BrowserControllerError.script("compile") }
+        // A busy browser must not stall Thozha for AppleScript's default 2 minutes.
+        guard let s = NSAppleScript(source: "with timeout of 6 seconds\n" + source + "\nend timeout") else { throw BrowserControllerError.script("compile") }
         let r = s.executeAndReturnError(&err)
         if let e = err {
             let code = (e[NSAppleScript.errorNumber] as? NSNumber)?.stringValue ?? "unknown"
@@ -54,7 +65,11 @@ public struct BrowserController: Sendable {
         guard let s = url.scheme?.lowercased(), s == "https" || s == "http" else { throw BrowserControllerError.notPermitted(url.absoluteString) }
         let u = Self.q(url.absoluteString), a = Self.q(app)
         let src: String
-        if isSafari {
+        if isDia {
+            src = newTab
+            ? "tell application \(a)\nactivate\nfocus (make new tab at end of tabs of front window with properties {URL:\(u)})\nend tell"
+            : "tell application \(a)\nactivate\nset URL of active tab of front window to \(u)\nend tell"
+        } else if isSafari {
             src = newTab
             ? "tell application \(a)\nactivate\nif (count windows) = 0 then make new document\ntell front window to set current tab to (make new tab with properties {URL:\(u)})\nend tell"
             : "tell application \(a)\nactivate\nif (count windows) = 0 then make new document\nset URL of current tab of front window to \(u)\nend tell"
@@ -70,6 +85,7 @@ public struct BrowserController: Sendable {
         let a = Self.q(app)
         let cur = isSafari ? "index of current tab of front window" : "active tab index of front window"
         let title = isSafari ? "name" : "title"
+        if isDia { return try Self.diaRows(try run(Self.diaTabs)) }
         let src = """
         tell application \(a)
         if (count windows) = 0 then return {}
@@ -93,8 +109,31 @@ public struct BrowserController: Sendable {
         }
     }
 
+    /// Dia exposes no active-tab index; fetch ids in bulk (one Apple Event per property) and compare.
+    static let diaTabs = """
+    tell application "Dia"
+    if (count windows) = 0 then return {}
+    set w to front window
+    return {id of active tab of w, title of tabs of w, URL of tabs of w, id of tabs of w}
+    end tell
+    """
+
+    static func diaRows(_ r: NSAppleEventDescriptor) throws -> [BrowserTab] {
+        guard r.descriptorType == typeAEList else { throw BrowserControllerError.script("Invalid tab list") }
+        if r.numberOfItems == 0 { return [] }
+        guard r.numberOfItems == 4, let aid = r.atIndex(1)?.stringValue,
+              let titles = r.atIndex(2), let urls = r.atIndex(3), let ids = r.atIndex(4),
+              titles.numberOfItems == urls.numberOfItems, urls.numberOfItems == ids.numberOfItems else {
+            throw BrowserControllerError.script("Invalid Dia tab list") }
+        return (0..<ids.numberOfItems).map { i in
+            BrowserTab(index: i + 1, title: titles.atIndex(i + 1)?.stringValue ?? "", url: urls.atIndex(i + 1)?.stringValue ?? "",
+                       active: ids.atIndex(i + 1)?.stringValue == aid)
+        }
+    }
+
     public func activate(tab index: Int) throws {
         let a = Self.q(app)
+        if isDia { _ = try run("tell application \(a)\nactivate\nfocus tab \(index) of front window\nend tell"); return }
         _ = try run(isSafari ? "tell application \(a) to set current tab of front window to tab \(index) of front window"
                              : "tell application \(a) to set active tab index of front window to \(index)")
     }
@@ -105,19 +144,34 @@ public struct BrowserController: Sendable {
 
     public func back() throws {
         let a = Self.q(app)
+        if isDia { try diaHistory("[") ; return }
         _ = try run(isSafari ? "tell application \(a) to do JavaScript \"history.back()\" in current tab of front window"
                              : "tell application \(a) to go back active tab of front window")
     }
 
     public func forward() throws {
         let a = Self.q(app)
+        if isDia { try diaHistory("]"); return }
         _ = try run(isSafari ? "tell application \(a) to do JavaScript \"history.forward()\" in current tab of front window"
                              : "tell application \(a) to go forward active tab of front window")
+    }
+
+    /// Dia has no history command; Cmd+[ / Cmd+] go to its own frontmost window via System Events.
+    func diaHistory(_ key: String) throws {
+        _ = try run("tell application \"Dia\" to activate")
+        let src = CGEventSource(stateID: .hidSystemState)
+        guard let ra = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == "Dia" }),
+              let d = CGEvent(keyboardEventSource: src, virtualKey: key == "[" ? 33 : 30, keyDown: true),
+              let u = CGEvent(keyboardEventSource: src, virtualKey: key == "[" ? 33 : 30, keyDown: false) else {
+            throw BrowserControllerError.script("Dia is not running") }
+        d.flags = .maskCommand; u.flags = .maskCommand
+        d.postToPid(ra.processIdentifier); u.postToPid(ra.processIdentifier)
     }
 
     /// Empty new tab (browser start page).
     public func newTab() throws {
         let a = Self.q(app)
+        if isDia { _ = try run("tell application \(a)\nactivate\nfocus (make new tab at end of tabs of front window)\nend tell"); return }
         _ = try run(isSafari
             ? "tell application \(a)\nactivate\nif (count windows) = 0 then make new document\ntell front window to set current tab to (make new tab)\nend tell"
             : "tell application \(a)\nactivate\nif (count windows) = 0 then make new window\ntell front window to make new tab\nend tell")
@@ -132,6 +186,27 @@ public struct BrowserController: Sendable {
         return ts.first { $0.index == target }
     }
 
+    /// Best tab for a natural reference ("chatgpt", "the github tab"): host match beats title match.
+    /// Returns nil when nothing matches or the reference is ambiguous between unrelated tabs.
+    public static func match(_ query: String, in tabs: [BrowserTab]) -> BrowserTab? {
+        let q = query.lowercased().replacingOccurrences(of: #"\b(the|tab|existing|my|open|website|site|page)\b"#, with: " ", options: .regularExpression)
+            .split(separator: " ").joined(separator: " ")
+        guard q.count >= 2 else { return nil }
+        let squashed = q.replacingOccurrences(of: " ", with: "")
+        func host(_ t: BrowserTab) -> String { (URL(string: t.url)?.host ?? "").lowercased() }
+        let byHost = tabs.filter { let h = host($0); return !h.isEmpty && (h.contains(squashed) || h.split(separator: ".").contains { $0 == squashed }) }
+        if let t = byHost.first(where: \.active) ?? byHost.first { return t }
+        let byTitle = tabs.filter { $0.title.lowercased().contains(q) }
+        return byTitle.first(where: \.active) ?? (byTitle.count >= 1 && Set(byTitle.map(host)).count == 1 ? byTitle.first : nil)
+    }
+
+    /// Activates the tab matching `query`; nil if none matches.
+    public func focus(matching query: String) throws -> BrowserTab? {
+        guard let t = Self.match(query, in: try tabs()) else { return nil }
+        if !t.active { try activate(tab: t.index) }
+        return t
+    }
+
     static func tab(from row: NSAppleEventDescriptor) -> BrowserTab? {
         guard row.descriptorType == typeAEList, row.numberOfItems == 4,
               let index = row.atIndex(1)?.int32Value, index > 0,
@@ -143,6 +218,7 @@ public struct BrowserController: Sendable {
     /// Read only the active tab. Unrelated tab contents, titles, or empty URL
     /// fields must not interfere with navigation verification.
     public func current() throws -> BrowserTab? {
+        if isDia { return try tabs().first { $0.active } }
         let target = isSafari ? "current tab" : "active tab"
         let index = isSafari ? "index of current tab of front window" : "active tab index of front window"
         let title = isSafari ? "name" : "title"

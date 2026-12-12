@@ -88,4 +88,11 @@ final class LocalIntentTests: XCTestCase {
         XCTAssertNil(LocalIntent.url(from: "https://user:secret@example.com"))
         XCTAssertEqual(p("open a new tab in Google Chrome"), .newTab(browser: "Google Chrome"))
     }
+
+    func testDiaAndExistingTabFocus() {
+        XCTAssertEqual(p("switch to the ChatGPT tab in Dia"), .focusTab(query: "chatgpt", browser: "Dia"))
+        XCTAssertEqual(p("go to my existing youtube tab"), .focusTab(query: "youtube", browser: nil))
+        XCTAssertEqual(p("switch to the previous tab"), .switchTab(offset: -1, browser: nil))
+        XCTAssertEqual(p("open a new tab in dia"), .newTab(browser: "Dia"))
+    }
 }
