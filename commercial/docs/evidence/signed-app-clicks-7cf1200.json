@@ -1,0 +1,169 @@
+{
+ "kind": "signed-app failure regression (fixtures)",
+ "clicks": [
+  {
+   "events": [
+    "created: computer",
+    "state: running",
+    "observe: AX match: button \u201cQuiet Harbor\u201d",
+    "state: done"
+   ],
+   "final_result": "Clicked \u201cQuiet Harbor\u201d in Safari (accessibility); confirmed: window changed to \u201cFixture harbor pressed\u201d. \u00b7 653 ms",
+   "final_state": "done",
+   "ms": 835,
+   "page_title_confirms": true,
+   "result": "Clicked \u201cQuiet Harbor\u201d in Safari (accessibility); confirmed: window changed to \u201cFixture harbor pressed\u201d.",
+   "status": "done",
+   "strategies": [
+    "ax_press"
+   ],
+   "target": "Quiet Harbor"
+  },
+  {
+   "events": [
+    "created: computer",
+    "state: running",
+    "observe: AX match: link \u201cOpen meadow notes\u201d",
+    "state: done"
+   ],
+   "final_result": "Clicked \u201cOpen meadow notes\u201d in Safari (accessibility); confirmed: window changed to \u201cFixture meadow link\u201d. \u00b7 363 ms",
+   "final_state": "done",
+   "ms": 462,
+   "page_title_confirms": true,
+   "result": "Clicked \u201cOpen meadow notes\u201d in Safari (accessibility); confirmed: window changed to \u201cFixture meadow link\u201d.",
+   "status": "done",
+   "strategies": [
+    "ax_press"
+   ],
+   "target": "Open meadow notes"
+  },
+  {
+   "events": [
+    "created: computer",
+    "state: running",
+    "observe: AX match: button \u201cBlue Lantern\u201d",
+    "state: done"
+   ],
+   "final_result": "Clicked \u201cBlue Lantern\u201d in Safari (accessibility); confirmed: window changed to \u201cFixture lantern pressed\u201d. \u00b7 469 ms",
+   "final_state": "done",
+   "ms": 589,
+   "page_title_confirms": true,
+   "result": "Clicked \u201cBlue Lantern\u201d in Safari (accessibility); confirmed: window changed to \u201cFixture lantern pressed\u201d.",
+   "status": "done",
+   "strategies": [
+    "ax_press"
+   ],
+   "target": "Blue Lantern"
+  },
+  {
+   "events": [
+    "recover: not found after scrolling; restored scroll position",
+    "observe: no AX match; trying authorized visual grounding",
+    "identity: unlabeled target: pixel identity diff 0.000 in a fresh capture (local only, not sent)",
+    "grounded: vision \u2192 (420, 401) \u201cOrbit Seven\u201d; under point: WebArea \u201c\u201d",
+    "executed: clicked WebArea \u201c\u201d",
+    "state: done"
+   ],
+   "final_result": "Clicked \u201cOrbit Seven\u201d in Safari (visual); confirmed: window changed to \u201cFixture orbit pressed\u201d. \u00b7 3747 ms",
+   "final_state": "done",
+   "ms": 3866,
+   "page_title_confirms": true,
+   "result": "Clicked \u201cOrbit Seven\u201d in Safari (visual); confirmed: window changed to \u201cFixture orbit pressed\u201d.",
+   "status": "done",
+   "strategies": [
+    "scroll",
+    "visual"
+   ],
+   "target": "Orbit Seven"
+  },
+  {
+   "events": [
+    "created: computer",
+    "state: running",
+    "observe: AX match: button \u201cHidden Compass\u201d",
+    "state: done"
+   ],
+   "final_result": "Clicked \u201cHidden Compass\u201d in Safari (accessibility); confirmed: window changed to \u201cFixture compass pressed\u201d. \u00b7 394 ms",
+   "final_state": "done",
+   "ms": 502,
+   "page_title_confirms": true,
+   "result": "Clicked \u201cHidden Compass\u201d in Safari (accessibility); confirmed: window changed to \u201cFixture compass pressed\u201d.",
+   "status": "done",
+   "strategies": [
+    "ax_press"
+   ],
+   "target": "Hidden Compass"
+  },
+  {
+   "pointer_available": true,
+   "status": "done",
+   "target": "Quiet Harbor (show only)"
+  }
+ ],
+ "visual_without_user_request": {
+  "result": "\u201cOrbit Seven\u201d isn't exposed to Accessibility, and your request didn't ask me to look at the screen for it, so I didn't send a screenshot; continuing the same task with planning (menus, navigation).",
+  "status": "running",
+  "strategies": [
+   "scroll"
+  ]
+ },
+ "competing_objective": {
+  "owner": "selftest-holder",
+  "status": "busy"
+ },
+ "ambiguous": {
+  "result": "Several controls match \u201cFixture\u201d; not guessing. Which one?",
+  "status": "failed"
+ },
+ "ambiguous_final": "Several controls match \u201cFixture\u201d; not guessing. Which one? \u00b7 342 ms",
+ "focus_tab": [
+  {
+   "active_confirms": true,
+   "query": "Example Domain in Safari",
+   "result": "Switched to \u201cExample Domain\u201d in Safari (confirmed: active tab). \u00b7 local \u00b7 0 planner calls \u00b7 697 ms",
+   "status": "done"
+  },
+  {
+   "active_confirms": true,
+   "query": "wikipedia",
+   "result": "Switched to \u201cWikipedia\u201d in Safari (confirmed: active tab). \u00b7 local \u00b7 0 planner calls \u00b7 691 ms",
+   "status": "done"
+  },
+  {
+   "active_confirms": true,
+   "query": "the example.com tab",
+   "result": "Switched to \u201cExample Domain\u201d in Safari (confirmed: active tab). \u00b7 local \u00b7 0 planner calls \u00b7 698 ms",
+   "status": "done"
+  }
+ ],
+ "gemini_latency": {
+  "calls": [
+   {
+    "effort": "minimal",
+    "ms": 533,
+    "ok": true
+   },
+   {
+    "effort": "minimal",
+    "ms": 405,
+    "ok": true
+   },
+   {
+    "effort": "minimal",
+    "ms": 305,
+    "ok": true
+   },
+   {
+    "effort": "low",
+    "ms": 486,
+    "ok": true
+   },
+   {
+    "effort": "medium",
+    "ms": 647,
+    "ok": true
+   }
+  ],
+  "model": "gemini-3.5-flash-lite"
+ }
+}

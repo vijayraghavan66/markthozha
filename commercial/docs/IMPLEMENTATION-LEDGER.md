@@ -162,3 +162,21 @@ I compared Personal and Commercial on the same objectives with the same independ
 - Personal binds "do that again / that / change it back" to the conversation's last objective and asks for exactly one more run. Commercial passed a loose history list. Fix: `ExecutionHistory.resolveFollowUp`, now wired into `startObjective`.
 - `AXEnvironment.ensureReady` waited 8 s for a window on running apps that have none (TextEdit with no documents), measured at ~9.2 s per observation. Fix: apps that are already running return immediately (now ~1.0 s).
 Evidence: `evidence/parity55-desktop.json`, `evidence/signed-app-clicks-63108db.json`.
+
+## d04103e / 6eec0c1 (installed 7cf1200) — native folders, observation errors, island wings
+- Human failure "open 450-client-data on Desktop" → "no display was available to capture in Finder".
+  Root cause: `LocalIntent` only knew bare standard folders, so a *named* folder fell through to the
+  planner/visual path; `ScreenVision.captureWindowIdentified` then found no ordinary Finder window
+  (Finder showing only the Desktop) and threw `VisionError.noDisplay`.
+- Fix: `FolderResolver` (direct children of Desktop/Documents/Downloads/home only, no recursion,
+  no content listing; case/Unicode-normalised; missing and ambiguous reported honestly) and
+  `openFolderVerified` (Finder front-window target confirmed via Finder scripting, AX title fallback).
+  `click_control` redirects to the native path when the user's own words are a native objective.
+  "Open that folder again" uses this conversation's last opened folder, revalidated on disk.
+  No-window case now has its own error (`noWindow`).
+- VS Code: not a perception bug — "Visual Studio Code"/"Code" are on the default privacy exclusion
+  list. The observation note now says so instead of looking like a failure. Exclusion not weakened.
+- Island: thinking dots were drawn 12–29 pt from the island's left edge while the thinking
+  extension was split 20 pt per side, i.e. ~9 pt under the notch. Indicators now sit centred in
+  symmetric 34 pt wings outside the notch.
+- Evidence: `docs/evidence/signed-app-folders-7cf1200.json` (7/7), `signed-app-clicks-7cf1200.json`.

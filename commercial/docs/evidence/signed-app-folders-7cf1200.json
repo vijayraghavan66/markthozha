@@ -1,0 +1,64 @@
+{
+  "cases" : [
+    {
+      "handled_natively" : true,
+      "independent_finder_check" : true,
+      "ms" : 902,
+      "result" : "Opened “450-thz-fixture-<tag>” in Finder (confirmed: Finder's front window shows it). · local · 0 planner calls · 815 ms",
+      "state" : "done",
+      "utterance" : "open the folder named 450-thz-fixture-<tag> on my Desktop"
+    },
+    {
+      "handled_natively" : true,
+      "independent_finder_check" : true,
+      "ms" : 336,
+      "result" : "Opened “Thz Fixture <tag> Spaces” in Finder (confirmed: Finder's front window shows it). · local · 0 planner calls · 208 ms",
+      "state" : "done",
+      "utterance" : "open the Thz Fixture <tag> Spaces folder on my desktop"
+    },
+    {
+      "handled_natively" : true,
+      "independent_finder_check" : true,
+      "ms" : 342,
+      "result" : "Opened “தோழா-fixture-<tag>” in Finder (confirmed: Finder's front window shows it). · local · 0 planner calls · 251 ms",
+      "state" : "done",
+      "utterance" : "open the folder named தோழா-fixture-<tag> on my Desktop"
+    },
+    {
+      "handled_natively" : true,
+      "independent_finder_check" : true,
+      "ms" : 344,
+      "result" : "Opened “Downloads” in Finder (confirmed: Finder's front window shows it). · local · 0 planner calls · 246 ms",
+      "state" : "done",
+      "utterance" : "open downloads"
+    },
+    {
+      "handled_natively" : true,
+      "independent_finder_check" : true,
+      "ms" : 148,
+      "result" : "Opened “Downloads” in Finder (confirmed: Finder's front window shows it). · local · 0 planner calls · 44 ms",
+      "state" : "done",
+      "utterance" : "open that folder again"
+    },
+    {
+      "handled_natively" : true,
+      "independent_finder_check" : "n\/a (expected failure\/ambiguity)",
+      "ms" : 133,
+      "result" : "I couldn't find a folder named “thz-missing-<tag>” in Desktop. I only check those locations directly, not your whole disk. · local · 0 planner calls · 0 ms",
+      "state" : "failed",
+      "utterance" : "open the folder named thz-missing-<tag> on my Desktop"
+    },
+    {
+      "handled_natively" : true,
+      "independent_finder_check" : "n\/a (expected failure\/ambiguity)",
+      "ms" : 149,
+      "result" : "There are several folders named “thz-dup-<tag>”: ~\/Desktop\/thz-dup-<tag>; ~\/Documents\/thz-dup-<tag>. Which one? · local · 0 planner calls · 1 ms",
+      "state" : "failed",
+      "utterance" : "open the folder thz-dup-<tag>"
+    }
+  ],
+  "finished" : "2026-12-12T17:23:16Z",
+  "kind" : "signed-app native folder acceptance (disposable fixtures; typed path, not voice)",
+  "screen_recording_granted" : true,
+  "started" : "2026-12-12T17:23:14Z"
+}
