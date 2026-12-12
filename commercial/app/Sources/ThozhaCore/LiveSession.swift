@@ -129,6 +129,17 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
         onEvent?(.closed("closed \(code.rawValue) \(Redactor.redact(reason.map { String(decoding: $0, as: UTF8.self) } ?? ""))"))
     }
 
+    /// Lets the user change how Thozha sounds by asking ("use a female voice").
+    public static let setVoiceTool: [String: Any] = [
+        "name": "set_voice",
+        "description": "Change Thozha's own speaking voice, language or style. Never open system settings for this.",
+        "parameters": ["type": "OBJECT", "properties": [
+            "voice": ["type": "STRING", "description": "Exact prebuilt voice name, if the user named one"],
+            "gender": ["type": "STRING", "enum": ["feminine", "masculine"]],
+            "language": ["type": "STRING", "enum": ["auto", "english", "tamil", "tanglish"]],
+            "style": ["type": "STRING", "enum": ["calm", "friendly", "professional"]]]],
+    ]
+
     /// Function declaration letting voice hand work to the same executors as text.
     public static let delegateTool: [String: Any] = [
         "name": "delegate",

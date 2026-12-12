@@ -8,10 +8,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var window: NSWindow?
 
     func applicationDidFinishLaunching(_ note: Notification) {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 680),
+        NSApp.mainMenu = Self.buildMainMenu()
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 740),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                          backing: .buffered, defer: false)
-        w.title = "Thozha Preview"; w.titlebarAppearsTransparent = true; w.backgroundColor = .black
+        w.title = "Thozha Preview"; w.titlebarAppearsTransparent = true; w.titleVisibility = .hidden
+        w.backgroundColor = .black
         w.contentView = NSHostingView(rootView: Workspace().environmentObject(model))
         w.center(); w.isReleasedWhenClosed = false; w.makeKeyAndOrderFront(nil)
         window = w
@@ -23,6 +25,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool {
         window?.makeKeyAndOrderFront(nil); return true
+    }
+
+    /// Standard menus. Without an Edit menu, AppKit has no key-equivalent route
+    /// for ⌘V/⌘C/⌘X/⌘A/⌘Z, so text fields could not be pasted into.
+    static func buildMainMenu() -> NSMenu {
+        let main = NSMenu()
+        func sub(_ title: String, _ items: [NSMenuItem]) {
+            let host = NSMenuItem(); let m = NSMenu(title: title)
+            items.forEach(m.addItem); host.submenu = m; main.addItem(host)
+        }
+        func item(_ t: String, _ a: Selector?, _ k: String, _ mods: NSEvent.ModifierFlags = .command) -> NSMenuItem {
+            let i = NSMenuItem(title: t, action: a, keyEquivalent: k); i.keyEquivalentModifierMask = mods; return i
+        }
+        sub("Thozha Preview", [
+            item("About Thozha Preview", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
+            .separator(),
+            item("Hide Thozha Preview", #selector(NSApplication.hide(_:)), "h"),
+            item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
+            .separator(),
+            item("Quit Thozha Preview", #selector(NSApplication.terminate(_:)), "q"),
+        ])
+        sub("Edit", [
+            item("Undo", Selector(("undo:")), "z"),
+            item("Redo", Selector(("redo:")), "z", [.command, .shift]),
+            .separator(),
+            item("Cut", #selector(NSText.cut(_:)), "x"),
+            item("Copy", #selector(NSText.copy(_:)), "c"),
+            item("Paste", #selector(NSText.paste(_:)), "v"),
+            item("Select All", #selector(NSText.selectAll(_:)), "a"),
+        ])
+        sub("Window", [
+            item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
+            item("Close", #selector(NSWindow.performClose(_:)), "w"),
+        ])
+        return main
     }
 }
 

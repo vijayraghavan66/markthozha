@@ -1,0 +1,639 @@
+import SwiftUI
+import AppKit
+import ThozhaCore
+import ThozhaAX
+
+// MARK: - Shared components
+
+/// Secure credential entry: ⌘V and context-menu paste (via the app Edit menu
+/// and the standard field editor), show/hide, explicit Paste button, real
+/// validation, replace and delete. The value never leaves this view except to
+/// the validator and the Keychain.
+struct CredentialField: View {
+    @EnvironmentObject var m: AppModel
+    let title: String
+    let account: String
+    let placeholder: String
+    let helpURL: String
+    @State private var value = ""
+    @State private var reveal = false
+    @State private var status = ""
+    @State private var checking = false
+    @FocusState private var focused: Bool
+
+    var configured: Bool { _ = m.revision; return (m.secrets.get(account) ?? "").isEmpty == false }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(title).font(.system(size: 13, weight: .semibold))
+                Spacer()
+                StatusPill(text: configured ? (m.verified["key.\(account)"] == "ok" ? "Verified" : "Saved") : "Not set",
+                           tone: configured ? .ok : .muted)
+            }
+            HStack(spacing: 8) {
+                Group {
+                    if reveal { TextField(configured ? "Paste a new key to replace" : placeholder, text: $value) }
+                    else { SecureField(configured ? "Paste a new key to replace" : placeholder, text: $value) }
+                }
+                .textFieldStyle(.plain).font(.system(size: 13, design: .monospaced))
+                .focused($focused).onSubmit(save)
+                .accessibilityLabel("\(title) key")
+                Button { reveal.toggle() } label: { Image(systemName: reveal ? "eye.slash" : "eye") }
+                    .buttonStyle(.plain).foregroundStyle(T.muted).help(reveal ? "Hide" : "Show")
+                    .accessibilityLabel(reveal ? "Hide key" : "Show key")
+                Button("Paste") {
+                    if let s = NSPasteboard.general.string(forType: .string) { value = s.trimmingCharacters(in: .whitespacesAndNewlines); focused = true }
+                }.buttonStyle(.plain).font(.system(size: 11, weight: .semibold)).foregroundStyle(T.muted)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 9)
+            .background(T.graphite2.opacity(0.7), in: RoundedRectangle(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).stroke(focused ? T.pearl.opacity(0.45) : T.hairline))
+            HStack(spacing: 10) {
+                Button(checking ? "Checking…" : (configured ? "Replace" : "Connect"), action: save)
+                    .buttonStyle(PearlButton(prominent: true)).disabled(checking || value.isEmpty)
+                if configured { Button("Remove") { m.deleteKey(account); status = "Removed from Keychain." }.buttonStyle(PearlButton()) }
+                Link("Get a key ↗", destination: URL(string: helpURL)!).font(T.caption).foregroundStyle(T.muted)
+                Spacer()
+            }
+            if !status.isEmpty { Text(status).font(T.caption).foregroundStyle(status.hasPrefix("Connected") || status.hasPrefix("Removed") ? T.ok : T.danger) }
+        }
+    }
+
+    func save() {
+        let v = value; guard !v.isEmpty else { return }
+        checking = true; status = ""
+        Task {
+            if let e = await m.saveKey(v, account: account) { status = e }
+            else { status = "Connected — stored in your Keychain."; value = ""; reveal = false }
+            checking = false
+        }
+    }
+}
+
+struct StatusPill: View {
+    enum Tone { case ok, muted, warn, bad }
+    let text: String; let tone: Tone
+    var body: some View {
+        let c: Color = switch tone { case .ok: T.ok; case .muted: T.muted; case .warn: T.amber; case .bad: T.danger }
+        HStack(spacing: 5) { Circle().fill(c).frame(width: 6, height: 6); Text(text) }
+            .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(c)
+            .padding(.horizontal, 8).padding(.vertical, 3).background(c.opacity(0.10), in: Capsule())
+    }
+}
+
+struct GlassCard<Content: View>: View {
+    var selected = false
+    @ViewBuilder var content: Content
+    var body: some View {
+        content.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            .background(LinearGradient(colors: [T.graphite2.opacity(0.85), T.graphite.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                        in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(selected ? T.pearl.opacity(0.55) : T.hairline, lineWidth: selected ? 1.2 : 1))
+    }
+}
+
+// MARK: - Voice picker (shared by setup and settings)
+
+struct VoicePicker: View {
+    @EnvironmentObject var m: AppModel
+    @State var feminine = false
+    var body: some View {
+        let cfg = m.config
+        VStack(alignment: .leading, spacing: 12) {
+            Picker("", selection: $feminine) { Text("Masculine").tag(false); Text("Feminine").tag(true) }
+                .pickerStyle(.segmented).frame(width: 240).labelsHidden()
+            Text("Voices are Google's Gemini Live prebuilt voices. Gender grouping is a listening description; preview to choose.")
+                .font(T.caption).foregroundStyle(T.muted)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 8)], spacing: 8) {
+                ForEach(VoiceCatalog.all.filter { $0.feminine == feminine }) { v in
+                    Button { m.configure { $0.voice = v.id } } label: {
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(v.id).font(.system(size: 12.5, weight: .semibold))
+                                Text(v.character).font(.system(size: 10.5)).foregroundStyle(T.muted)
+                            }
+                            Spacer(minLength: 0)
+                            Button { m.previewing == v.id ? m.stopPreview() : m.preview(voice: v.id) } label: {
+                                Image(systemName: m.previewing == v.id ? "stop.fill" : "play.fill").font(.system(size: 10))
+                                    .frame(width: 22, height: 22).background(T.graphite2, in: Circle())
+                            }.buttonStyle(.plain).disabled(!m.hasGeminiKey).help(m.hasGeminiKey ? "Hear \(v.id)" : "Add a Gemini key to preview")
+                                .accessibilityLabel("Preview \(v.id)")
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 8)
+                        .background(cfg.voice == v.id ? T.pearl.opacity(0.10) : T.graphite.opacity(0.6), in: RoundedRectangle(cornerRadius: 9))
+                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(cfg.voice == v.id ? T.pearl.opacity(0.6) : T.hairline))
+                    }.buttonStyle(.plain)
+                }
+            }
+            HStack(spacing: 18) {
+                Picker("Style", selection: Binding(get: { cfg.style }, set: { v in m.configure { $0.style = v } })) {
+                    ForEach(SpeakingStyle.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                }.frame(width: 210)
+                Picker("Language", selection: Binding(get: { cfg.language }, set: { v in m.configure { $0.language = v } })) {
+                    ForEach(SpeechLanguage.allCases, id: \.self) { Text($0.label).tag($0) }
+                }.frame(width: 220)
+            }
+            if !m.hasGeminiKey { Text("Previews play real Gemini Live audio once your Gemini key is connected.").font(T.caption).foregroundStyle(T.amber) }
+            else if m.verified["voice.preview"] == "ok" { Text("Preview audio received from Gemini Live.").font(T.caption).foregroundStyle(T.ok) }
+            if !m.voiceStatus.isEmpty, m.voiceStatus.hasPrefix("Preview failed") { Text(m.voiceStatus).font(T.caption).foregroundStyle(T.danger) }
+        }.onAppear { feminine = VoiceCatalog.all.first { $0.id == cfg.voice }?.feminine ?? false }
+    }
+}
+
+struct AudioPanel: View {
+    @EnvironmentObject var m: AppModel
+    var body: some View {
+        let cfg = m.config
+        let ins = AudioDevices.list(input: true), outs = AudioDevices.list(input: false)
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("Microphone", selection: Binding(get: { cfg.inputDeviceUID ?? "" }, set: { v in m.configure { $0.inputDeviceUID = v.isEmpty ? nil : v } })) {
+                Text("System default").tag(""); ForEach(ins) { Text($0.name).tag($0.uid) }
+            }
+            Picker("Speaker", selection: Binding(get: { cfg.outputDeviceUID ?? "" }, set: { v in m.configure { $0.outputDeviceUID = v.isEmpty ? nil : v } })) {
+                Text("System default").tag(""); ForEach(outs) { Text($0.name).tag($0.uid) }
+            }
+            HStack {
+                Text("Sensitivity").frame(width: 90, alignment: .leading)
+                Slider(value: Binding(get: { cfg.micSensitivity }, set: { v in m.configure { $0.micSensitivity = v }; m.voice.sensitivity = v }), in: 0...1)
+                Text(cfg.micSensitivity > 0.66 ? "Quiet speech" : cfg.micSensitivity < 0.33 ? "Noisy room" : "Balanced").font(T.caption).foregroundStyle(T.muted).frame(width: 80)
+            }
+            HStack(spacing: 12) {
+                Button(m.micTesting ? "Stop test" : "Test microphone") { m.toggleMicTest() }.buttonStyle(PearlButton(prominent: !m.micTesting))
+                Text("Mic").font(T.caption).foregroundStyle(T.muted); LevelBar(level: m.micLevel)
+                Text("Speaker").font(T.caption).foregroundStyle(T.muted); LevelBar(level: m.playLevel)
+                if m.micTesting { Text(m.micLevel > m.voice.gateLevel ? "Hearing you" : "Below threshold").font(T.caption).foregroundStyle(m.micLevel > m.voice.gateLevel ? T.ok : T.muted) }
+            }
+            Text("The microphone test stays on this Mac — no audio is sent. Echo cancellation uses macOS voice processing. “Hey Thozha” wake word isn't available yet; use the mic button or ⌘⇧Space.")
+                .font(T.caption).foregroundStyle(T.muted)
+        }
+    }
+}
+
+// MARK: - Reasoning selection (shared)
+
+struct ReasoningCards: View {
+    @EnvironmentObject var m: AppModel
+    var body: some View {
+        let cfg = m.config
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                ForEach(ReasoningVendor.allCases, id: \.self) { vendor in
+                    let isPrimary = cfg.primary?.vendor == vendor
+                    let isSecondary = cfg.secondary?.vendor == vendor
+                    GlassCard(selected: isPrimary) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Text(vendor == .claude ? "CLAUDE" : "OPENAI").font(.system(size: 15, weight: .bold)).tracking(2)
+                                Spacer()
+                                if isPrimary { StatusPill(text: "Primary", tone: .ok) } else if isSecondary { StatusPill(text: "Secondary", tone: .warn) }
+                            }
+                            Text(vendor == .claude ? "Anthropic's Claude models" : "OpenAI's GPT models").font(T.caption).foregroundStyle(T.muted)
+                            ForEach(AuthMethod.allCases, id: \.self) { method in
+                                let choice = ReasoningChoice(vendor: vendor, method: method)
+                                let current = cfg.primary == choice || cfg.secondary == choice
+                                Button {
+                                    m.configure { s in
+                                        if s.primary == nil || s.primary?.vendor == vendor { s.primary = choice; if s.secondary?.vendor == vendor { s.secondary = nil } }
+                                        else { s.secondary = choice }
+                                    }
+                                } label: {
+                                    HStack {
+                                        Image(systemName: current ? "largecircle.fill.circle" : "circle").foregroundStyle(current ? T.pearl : T.muted)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(choice.label).font(.system(size: 12.5, weight: .medium))
+                                            Text(method == .api ? "Pay-as-you-go API key · works in every edition"
+                                                 : (AppModel.cliAllowed ? "Your own CLI sign-in · personal use only" : "Not available in commercial builds"))
+                                                .font(.system(size: 10.5)).foregroundStyle(method == .cli ? T.amber : T.muted)
+                                        }
+                                        Spacer()
+                                    }.contentShape(Rectangle())
+                                }.buttonStyle(.plain).disabled(method == .cli && !AppModel.cliAllowed)
+                            }
+                        }
+                    }
+                }
+            }
+            HStack {
+                if cfg.secondary != nil {
+                    Toggle("Use the secondary engine only if the primary fails", isOn: Binding(get: { cfg.allowFallback }, set: { v in m.configure { $0.allowFallback = v } }))
+                    Button("Remove secondary") { m.configure { $0.secondary = nil; $0.allowFallback = false } }.buttonStyle(.link)
+                } else {
+                    Text("Tip: choose one card as primary, then pick a method on the other card to add an optional secondary.").font(T.caption).foregroundStyle(T.muted)
+                }
+            }
+            Text("CLI sign-ins (Codex, Claude Code) use your personal subscription through the tool's own login. Thozha never reads their credential files. They're for personal use only and are excluded from the commercial product, which uses API keys.")
+                .font(T.caption).foregroundStyle(T.muted)
+        }
+    }
+}
+
+struct ReasoningAuthPanel: View {
+    @EnvironmentObject var m: AppModel
+    let choice: ReasoningChoice
+    let role: String
+    @State var cli: CLIStatus?
+    @State var testStatus = ""
+    @State var testing = false
+    var body: some View {
+        GlassCard {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack { Text("\(role): \(choice.label)").font(.system(size: 14, weight: .semibold)); Spacer()
+                    let tag = choice.method == .cli ? "cli.\(choice.vendor.rawValue)" : "infer.\(choice.keyAccount)"
+                    StatusPill(text: m.verified[tag] == "ok" ? "Answered in \(m.verified["\(tag).ms"] ?? "?") ms" : "Not tested", tone: m.verified[tag] == "ok" ? .ok : .muted) }
+                if choice.method == .api {
+                    CredentialField(title: choice.vendor == .openai ? "OpenAI API key" : "Anthropic API key",
+                                    account: choice.keyAccount, placeholder: choice.vendor == .openai ? "sk-…" : "sk-ant-…",
+                                    helpURL: choice.vendor == .openai ? "https://platform.openai.com/api-keys" : "https://console.anthropic.com/settings/keys")
+                } else {
+                    let tool: CLITool = choice.vendor == .openai ? .codex : .claude
+                    if let c = cli {
+                        Text(c.path == nil ? c.detail : "\(c.version ?? tool.rawValue) · \(c.detail)").font(T.caption)
+                            .foregroundStyle(c.signedIn == true ? T.ok : (c.path == nil ? T.danger : T.muted))
+                    } else { Text("Checking for \(tool.rawValue)…").font(T.caption).foregroundStyle(T.muted) }
+                    HStack {
+                        Button("Re-check") { Task { cli = await CLIRunner.status(tool) } }.buttonStyle(PearlButton())
+                        if cli?.path != nil {
+                            Button("Sign in…") { openTerminal(tool, tool == .codex ? "login" : "") }.buttonStyle(PearlButton())
+                            Button("Sign out…") { openTerminal(tool, tool == .codex ? "logout" : "/logout") }.buttonStyle(PearlButton())
+                        }
+                    }
+                    Text("Sign-in opens the CLI's own login in Terminal. Return here and run the test.").font(T.caption).foregroundStyle(T.muted)
+                }
+                HStack {
+                    Button(testing ? "Testing…" : "Run a real test request") {
+                        testing = true; testStatus = ""
+                        Task { testStatus = await m.testReasoning(choice) ?? "Working."; testing = false }
+                    }.buttonStyle(PearlButton(prominent: true)).disabled(testing)
+                    if !testStatus.isEmpty { Text(testStatus).font(T.caption).foregroundStyle(testStatus == "Working." ? T.ok : T.danger) }
+                }
+            }
+        }.task(id: choice) { if choice.method == .cli { cli = await CLIRunner.status(choice.vendor == .openai ? .codex : .claude) } }
+    }
+
+    func openTerminal(_ tool: CLITool, _ arg: String) {
+        guard let path = CLIRunner.locate(tool) else { return }
+        let cmd = arg.isEmpty ? path : "\(path) \(arg)"
+        let script = "tell application \"Terminal\" to do script \"\(cmd.replacingOccurrences(of: "\"", with: "\\\""))\"\nactivate application \"Terminal\""
+        var err: NSDictionary?
+        NSAppleScript(source: script)?.executeAndReturnError(&err)
+        if err != nil { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(cmd, forType: .string)
+            testStatus = "Couldn't open Terminal; the command was copied — paste it into Terminal." }
+    }
+}
+
+// MARK: - Permissions (shared)
+
+struct PermissionsPanel: View {
+    @EnvironmentObject var m: AppModel
+    @ObservedObject var p: Permissions
+    var body: some View {
+        VStack(spacing: 8) {
+            row("Accessibility", "Read control names and operate apps when you ask. Required for “do it for me” and the Pointer.", p.accessibility,
+                request: { p.requestAccessibility(); p.openSettings("Privacy_Accessibility") })
+            row("Microphone", "Hear you while voice is on. Never listens in the background.", p.microphone, request: p.requestMicrophone)
+            row("Automation", "Control your browser and Finder by name when you ask (tabs, navigation).", p.automation, request: p.requestAutomation)
+            row("Notifications", "Tell you when background work finishes.", p.notifications, request: p.requestNotifications)
+            row("Screen Recording (optional)", "Only for “explain this” on content Accessibility can't read. Thozha works without it.", p.screenRecording,
+                request: { p.requestScreenRecording(); p.openSettings("Privacy_ScreenCapture") })
+        }.onAppear { p.refresh() }
+        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in p.refresh() }
+    }
+    func row(_ t: String, _ why: String, _ s: Permissions.State, request: @escaping () -> Void) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(t).font(.system(size: 13, weight: .semibold))
+                Text(why).font(T.caption).foregroundStyle(T.muted).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            if s == .granted { StatusPill(text: "Granted", tone: .ok) }
+            else {
+                StatusPill(text: s == .denied ? "Off" : (s == .unknown ? "Unknown" : "Not requested"), tone: .muted)
+                Button(s == .denied ? "Open Settings" : "Allow") { request() }.buttonStyle(PearlButton(prominent: true))
+            }
+        }.padding(12).background(T.graphite.opacity(0.7), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+// MARK: - Guided setup
+
+struct Onboarding: View {
+    @EnvironmentObject var m: AppModel
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    var stage: SetupStage { m.config.stage }
+
+    var coreState: CoreState {
+        let caps = [m.permissions.accessibility, m.permissions.microphone, m.permissions.automation, m.permissions.notifications]
+            .filter { $0 == .granted }.count
+        let connected = (m.verified["key.gemini"] == "ok" || m.verified["voice.preview"] == "ok" ? 1 : 0) + (m.reasoningReady ? 1 : 0)
+        return CoreState(stage: stage.rawValue, level: min(1, sqrt(Double(max(m.micLevel, m.playLevel))) * 2.2),
+                         connected: connected, capabilities: caps, error: false, reduceMotion: reduceMotion)
+    }
+
+    var body: some View {
+        ZStack {
+            RadialGradient(colors: [Color(red: 0.07, green: 0.06, blue: 0.10), .black], center: .init(x: 0.28, y: 0.45), startRadius: 10, endRadius: 700)
+                .ignoresSafeArea()
+            HStack(spacing: 0) {
+                VStack {
+                    IntelligenceCoreView(state: coreState).frame(width: 360, height: 360)
+                        .accessibilityHidden(true)
+                    Text(m.assistantName).font(.system(size: 13, weight: .semibold)).tracking(5).foregroundStyle(T.pearl.opacity(0.75))
+                    StageRail(current: stage).padding(.top, 22)
+                }.frame(width: 400)
+                VStack(alignment: .leading, spacing: 0) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 18) { content }
+                            .padding(.top, 54).padding(.trailing, 44).padding(.bottom, 20)
+                            .id(stage)
+                            .transition(reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
+                                                                               removal: .move(edge: .leading).combined(with: .opacity)))
+                    }.scrollIndicators(.never)
+                    navigation.padding(.trailing, 44).padding(.bottom, 26)
+                }.frame(maxWidth: .infinity)
+            }
+        }
+        .animation(reduceMotion ? nil : T.spring, value: stage)
+        .onAppear { m.permissions.refresh() }
+    }
+
+    func go(_ s: SetupStage) { m.stopPreview(); if m.micTesting { m.toggleMicTest() }; m.configure { $0.stage = s } }
+
+    @ViewBuilder var navigation: some View {
+        HStack {
+            if stage != .welcome { Button("Back") { go(SetupStage(rawValue: stage.rawValue - 1)!) }.buttonStyle(PearlButton()).keyboardShortcut(.leftArrow, modifiers: .command) }
+            Spacer()
+            if let skip = skipLabel { Button(skip) { advance(skipping: true) }.buttonStyle(.plain).foregroundStyle(T.muted).font(T.caption) }
+            Button(stage == .done ? "Open \(m.assistantName)" : (stage == .welcome ? "Begin" : "Continue")) { advance(skipping: false) }
+                .buttonStyle(PearlButton(prominent: true)).keyboardShortcut(.defaultAction).disabled(!canContinue)
+        }
+    }
+
+    var skipLabel: String? {
+        switch stage {
+        case .conversation where !m.hasGeminiKey: "Skip — text only, no voice"
+        case .reasoning where m.config.primary == nil: "Skip — chat only"
+        case .authentication where !m.reasoningReady: "Set up later"
+        case .pointer: "Skip demo"
+        default: nil
+        }
+    }
+    var canContinue: Bool {
+        switch stage {
+        case .personalize: !m.config.assistantName.trimmingCharacters(in: .whitespaces).isEmpty
+        case .conversation: m.hasGeminiKey
+        case .reasoning: m.config.primary != nil
+        case .authentication: m.reasoningReady
+        default: true
+        }
+    }
+    func advance(skipping: Bool) {
+        if stage == .conversation { m.configure { $0.conversationSkipped = skipping } }
+        if stage == .done { m.finishOnboarding(); return }
+        var next = SetupStage(rawValue: stage.rawValue + 1)!
+        if stage == .reasoning && skipping { next = .permissions }
+        go(next)
+    }
+
+    @ViewBuilder var content: some View {
+        switch stage {
+        case .welcome:
+            Heading(kicker: "WELCOME", title: "Meet \(m.assistantName).", sub: "A personal intelligence for your Mac — it talks with you, works in your apps, and learns the way you work. Setup takes about three minutes; everything is saved as you go.")
+            VStack(alignment: .leading, spacing: 10) {
+                Bullet("waveform", "Natural voice conversation, in English, Tamil or Tanglish")
+                Bullet("cursorarrow.motionlines", "Operates apps you choose, and shows you how with the Pointer")
+                Bullet("lock.shield", "Your keys stay in your Keychain. No analytics. No screen recording by default.")
+            }
+        case .personalize:
+            Heading(kicker: "PERSONALIZE", title: "Make it yours.", sub: "What should your assistant be called, and what should it call you?")
+            LabeledInput(label: "Assistant name", text: Binding(get: { m.config.assistantName }, set: { v in m.configure { $0.assistantName = v } }), prompt: "Thozha")
+            LabeledInput(label: "Your name (optional)", text: Binding(get: { m.config.userName }, set: { v in m.configure { $0.userName = v } }), prompt: "e.g. Vijay")
+            Text("You can say “change your name to …” any time.").font(T.caption).foregroundStyle(T.muted)
+        case .voice:
+            Heading(kicker: "VOICE", title: "How should \(m.assistantName) sound?", sub: "Pick a voice, a speaking style and language. Previews use real Gemini Live audio once it's connected in the next step — you can come back here.")
+            VoicePicker()
+            AudioPanel().padding(.top, 6)
+        case .conversation:
+            Heading(kicker: "CONVERSATION ENGINE", title: "Connect Gemini Live.", sub: "Gemini Live powers real-time voice conversation and interruptions. It's separate from the reasoning engine you choose next.")
+            GlassCard { CredentialField(title: "Gemini API key", account: "gemini", placeholder: "AIza…", helpURL: "https://aistudio.google.com/apikey") }
+            Picker("Live model", selection: Binding(get: { m.config.liveModel }, set: { v in m.configure { $0.liveModel = v } })) {
+                Text("Gemini 3.1 Flash Live (preview)").tag("models/gemini-3.1-flash-live-preview")
+                Text("Gemini 2.5 Flash native audio").tag("models/gemini-2.5-flash-native-audio-preview-09-2025")
+            }.frame(width: 420)
+            if m.hasGeminiKey {
+                HStack { Button(m.previewing != nil ? "Playing…" : "Play a live test") { m.preview(voice: m.config.voice) }.buttonStyle(PearlButton(prominent: true)).disabled(m.previewing != nil)
+                    LevelBar(level: m.playLevel)
+                    if m.verified["voice.preview"] == "ok" { StatusPill(text: "Live audio received", tone: .ok) } }
+            }
+            Text("Free-tier keys have small per-minute quotas. If you see “rate-limited”, wait a minute or enable billing in Google AI Studio.").font(T.caption).foregroundStyle(T.muted)
+        case .reasoning:
+            Heading(kicker: "REASONING ENGINE", title: "Choose who does the heavy thinking.", sub: "Complex tasks, background agents and computer control use this engine. Everyday conversation stays on Gemini Live.")
+            ReasoningCards()
+        case .authentication:
+            Heading(kicker: "SIGN IN", title: "Connect your reasoning engine.", sub: "Each connection is checked with a real, minimal request. Nothing is marked ready until it answers.")
+            if let p = m.config.primary { ReasoningAuthPanel(choice: p, role: "Primary") }
+            if let s = m.config.secondary { ReasoningAuthPanel(choice: s, role: "Secondary") }
+        case .permissions:
+            Heading(kicker: "PERMISSIONS", title: "Grant only what you want.", sub: "Each permission unlocks one capability. Already-granted permissions aren't requested again.")
+            PermissionsPanel(p: m.permissions)
+        case .pointer:
+            Heading(kicker: "THOZHA POINTER", title: "See it point — for real.", sub: "Opens a fresh TextEdit document (a harmless scratch file), finds a real control by Accessibility, and points at it. Nothing is clicked.")
+            PointerDemo()
+        case .checks:
+            Heading(kicker: "LIVE CHECKS", title: "Let's make sure it all works.", sub: "These run real requests against your providers and this Mac.")
+            LiveChecks()
+        case .done:
+            Heading(kicker: "READY", title: "\(m.assistantName) is ready.", sub: summary)
+            Text("You can change anything later in Settings, or re-run this setup from Settings → Profile.").font(T.caption).foregroundStyle(T.muted)
+        }
+    }
+
+    var summary: String {
+        var parts: [String] = []
+        parts.append(m.hasGeminiKey ? "Voice: Gemini Live, \(m.config.voice) voice." : "Voice: off (no Gemini key) — text chat only.")
+        if let p = m.config.primary { parts.append("Reasoning: \(p.label)\(m.reasoningReady ? "" : " (not connected yet)").") }
+        else if m.hasGeminiKey { parts.append("Reasoning: Gemini text model (no separate engine chosen).") }
+        else { parts.append("Reasoning: not configured.") }
+        if m.permissions.accessibility != .granted { parts.append("Computer control needs Accessibility.") }
+        return parts.joined(separator: " ")
+    }
+}
+
+struct StageRail: View {
+    let current: SetupStage
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(SetupStage.allCases, id: \.self) { s in
+                HStack(spacing: 8) {
+                    Circle().fill(s == current ? T.pearl : (s.rawValue < current.rawValue ? T.pearl.opacity(0.45) : T.hairline)).frame(width: 6, height: 6)
+                    Text(s.title).font(.system(size: 11, weight: s == current ? .semibold : .regular))
+                        .foregroundStyle(s == current ? T.pearl : T.muted)
+                }
+            }
+        }.accessibilityElement(children: .combine).accessibilityLabel("Step \(current.rawValue + 1) of \(SetupStage.allCases.count): \(current.title)")
+    }
+}
+
+struct Heading: View {
+    let kicker: String, title: String, sub: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(kicker).font(.system(size: 10.5, weight: .semibold)).tracking(2.4).foregroundStyle(T.amber.opacity(0.9))
+            Text(title).font(.system(size: 30, weight: .semibold, design: .default))
+            Text(sub).font(.system(size: 13.5)).foregroundStyle(T.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 560, alignment: .leading)
+        }
+    }
+}
+
+struct Bullet: View {
+    let icon: String, text: String
+    init(_ i: String, _ t: String) { icon = i; text = t }
+    var body: some View {
+        HStack(spacing: 12) { Image(systemName: icon).frame(width: 20).foregroundStyle(T.pearl.opacity(0.8)); Text(text).font(.system(size: 13)) }
+    }
+}
+
+struct LabeledInput: View {
+    let label: String; @Binding var text: String; let prompt: String
+    @FocusState var f: Bool
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label).font(T.caption).foregroundStyle(T.muted)
+            TextField(prompt, text: $text).textFieldStyle(.plain).font(.system(size: 15)).focused($f)
+                .padding(.horizontal, 12).padding(.vertical, 10).frame(maxWidth: 420)
+                .background(T.graphite2.opacity(0.7), in: RoundedRectangle(cornerRadius: 9))
+                .overlay(RoundedRectangle(cornerRadius: 9).stroke(f ? T.pearl.opacity(0.45) : T.hairline))
+        }
+    }
+}
+
+struct PointerDemo: View {
+    @EnvironmentObject var m: AppModel
+    @State var status = ""
+    @State var running = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Button(running ? "Running…" : "Run the demo") { run() }.buttonStyle(PearlButton(prominent: true))
+                    .disabled(running || !AXEnvironment.trusted)
+                if m.verified["pointer"] == "ok" { StatusPill(text: "Pointed at a real control", tone: .ok) }
+            }
+            if !AXEnvironment.trusted { Text("Needs Accessibility (previous step).").font(T.caption).foregroundStyle(T.amber) }
+            if !PointerBridge.shared.available { Text("The Pointer overlay isn't bundled in this build; the demo will still locate the control.").font(T.caption).foregroundStyle(T.amber) }
+            if !status.isEmpty { Text(status).font(T.caption).foregroundStyle(m.verified["pointer"] == "ok" ? T.ok : T.muted) }
+        }
+    }
+    func run() {
+        running = true; status = "Opening a scratch TextEdit document…"
+        Task {
+            let r = await m.runPointerDemo()
+            status = r; running = false
+        }
+    }
+}
+
+struct LiveChecks: View {
+    @EnvironmentObject var m: AppModel
+    @State var results: [(String, Bool?, String)] = []
+    @State var running = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button(running ? "Checking…" : (results.isEmpty ? "Run checks" : "Run again")) { run() }.buttonStyle(PearlButton(prominent: true)).disabled(running)
+            ForEach(Array(results.enumerated()), id: \.offset) { _, r in
+                HStack(alignment: .top) {
+                    Image(systemName: r.1 == nil ? "minus.circle" : (r.1! ? "checkmark.circle.fill" : "xmark.circle.fill"))
+                        .foregroundStyle(r.1 == nil ? T.muted : (r.1! ? T.ok : T.danger))
+                    VStack(alignment: .leading, spacing: 1) { Text(r.0).font(.system(size: 13, weight: .medium)); Text(r.2).font(T.caption).foregroundStyle(T.muted) }
+                }
+            }
+        }.onAppear { if results.isEmpty { run() } }
+    }
+    func run() {
+        running = true
+        Task { results = await m.runLiveChecks(); running = false }
+    }
+}
+
+// MARK: - Settings
+
+enum SettingsSection: String, CaseIterable, Identifiable {
+    case profile = "Profile", conversation = "Conversation", reasoning = "Reasoning", voice = "Voice & audio",
+         pointer = "Pointer", permissions = "Permissions", privacy = "Privacy & memory", usage = "Usage & limits"
+    var id: String { rawValue }
+}
+
+struct SettingsView: View {
+    @EnvironmentObject var m: AppModel
+    @State var section: SettingsSection = .profile
+    @State var limit = 10.0
+    @State var psize = 1.0; @State var pglow = 0.6; @State var pspeed = 1.0
+    @State var ptrail = true; @State var ppanel = true; @State var preduce = false
+    var body: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Settings").font(T.title).padding(.bottom, 10)
+                ForEach(SettingsSection.allCases) { s in
+                    Button { section = s } label: {
+                        Text(s.rawValue).font(T.body).frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 6).padding(.horizontal, 10)
+                            .background(section == s ? T.graphite2 : .clear, in: RoundedRectangle(cornerRadius: 7))
+                    }.buttonStyle(.plain)
+                }
+                Spacer()
+            }.frame(width: 190).padding(18)
+            Rectangle().fill(T.hairline).frame(width: 1)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) { page }.padding(24).frame(maxWidth: 760, alignment: .leading)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }.onAppear { limit = m.ledger.limitUSD; m.permissions.refresh() }
+    }
+
+    @ViewBuilder var page: some View {
+        switch section {
+        case .profile:
+            Heading(kicker: "PROFILE", title: "Identity", sub: "Developed and maintained by Vijay Raghavan P. The underlying models are provided by the engines you connect.")
+            LabeledInput(label: "Assistant name", text: Binding(get: { m.config.assistantName }, set: { v in m.configure { $0.assistantName = v } }), prompt: "Thozha")
+            LabeledInput(label: "Your name", text: Binding(get: { m.config.userName }, set: { v in m.configure { $0.userName = v } }), prompt: "")
+            Button("Run setup again") { m.restartOnboarding() }.buttonStyle(PearlButton())
+            Text("Keeps your conversations, memory, keys and skills.").font(T.caption).foregroundStyle(T.muted)
+        case .conversation:
+            Heading(kicker: "CONVERSATION", title: "Gemini Live", sub: "Real-time voice. Independent of the reasoning engine.")
+            GlassCard { CredentialField(title: "Gemini API key", account: "gemini", placeholder: "AIza…", helpURL: "https://aistudio.google.com/apikey") }
+            Picker("Live model", selection: Binding(get: { m.config.liveModel }, set: { v in m.configure { $0.liveModel = v } })) {
+                Text("Gemini 3.1 Flash Live (preview)").tag("models/gemini-3.1-flash-live-preview")
+                Text("Gemini 2.5 Flash native audio").tag("models/gemini-2.5-flash-native-audio-preview-09-2025")
+            }.frame(width: 420)
+            Text("Status: \(m.voiceStatus)").font(T.caption).foregroundStyle(T.muted)
+        case .reasoning:
+            Heading(kicker: "REASONING", title: "Reasoning engines", sub: "Currently answering: \(m.providerName).")
+            ReasoningCards()
+            if let p = m.config.primary { ReasoningAuthPanel(choice: p, role: "Primary") }
+            if let s = m.config.secondary { ReasoningAuthPanel(choice: s, role: "Secondary") }
+        case .voice:
+            Heading(kicker: "VOICE & AUDIO", title: "How \(m.assistantName) sounds", sub: "You can also just say “use a feminine voice” or “speak in Tamil”.")
+            VoicePicker()
+            AudioPanel()
+        case .pointer:
+            Heading(kicker: "POINTER", title: "Thozha Pointer", sub: PointerBridge.shared.available ? "Overlay bundled." : "Overlay not bundled in this build.")
+            Slider(value: $psize, in: 0.6...2) { Text("Size") }.onChange(of: psize) { _, v in PointerBridge.shared.configure(["size": v]) }
+            Slider(value: $pglow, in: 0...1) { Text("Glow") }.onChange(of: pglow) { _, v in PointerBridge.shared.configure(["glow": v]) }
+            Slider(value: $pspeed, in: 0.3...3) { Text("Speed") }.onChange(of: pspeed) { _, v in PointerBridge.shared.configure(["speed": v]) }
+            Toggle("Trail", isOn: $ptrail).onChange(of: ptrail) { _, v in PointerBridge.shared.configure(["trail": v]) }
+            Toggle("Instruction panel", isOn: $ppanel).onChange(of: ppanel) { _, v in PointerBridge.shared.configure(["panel": v]) }
+            Toggle("Reduce motion", isOn: $preduce).onChange(of: preduce) { _, v in PointerBridge.shared.configure(["reduce_motion": v]) }
+            PointerDemo()
+        case .permissions:
+            Heading(kicker: "PERMISSIONS", title: "macOS permissions", sub: "Detected live from macOS.")
+            PermissionsPanel(p: m.permissions)
+        case .privacy:
+            Heading(kicker: "PRIVACY & MEMORY", title: "Your data", sub: "Stored only in \(m.paths.root.path). Keys live in the Keychain under \(AppPaths.bundleID).credentials.")
+            Text("Memory items: \(m.memory.all.count). Edit them in Memory. Instructions never grant permissions.").font(T.body)
+            Button("Reveal data folder") { NSWorkspace.shared.activateFileViewerSelecting([m.paths.root]) }.buttonStyle(PearlButton())
+        case .usage:
+            Heading(kicker: "USAGE", title: "Spending", sub: "Estimates from token counts; your provider's bill is authoritative.")
+            let u = m.ledger.current()
+            Text("\(u.calls) calls · \(u.tokensIn) in / \(u.tokensOut) out tokens · ≈ $\(String(format: "%.3f", m.ledger.estimatedUSD()))")
+            Stepper("Monthly limit: $\(Int(limit))", value: $limit, in: 1...200).onChange(of: limit) { _, v in m.ledger.limitUSD = v }
+        }
+    }
+}

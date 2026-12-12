@@ -43,11 +43,19 @@ struct SectionHeader: View {
 struct PearlButton: ButtonStyle {
     var prominent = false
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 12, weight: .medium))
+        PearlLabel(label: configuration.label, pressed: configuration.isPressed, prominent: prominent)
+    }
+}
+
+struct PearlLabel<L: View>: View {
+    let label: L; let pressed: Bool; let prominent: Bool
+    @Environment(\.isEnabled) private var enabled
+    var body: some View {
+        label.font(.system(size: 12, weight: .medium))
             .padding(.horizontal, 12).padding(.vertical, 6)
             .background(prominent ? T.pearl : T.graphite2, in: RoundedRectangle(cornerRadius: 7))
             .foregroundStyle(prominent ? T.black : T.pearl)
-            .opacity(configuration.isPressed ? 0.7 : 1)
+            .opacity(!enabled ? 0.35 : (pressed ? 0.7 : 1))
     }
 }
 

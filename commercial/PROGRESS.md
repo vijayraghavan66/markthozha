@@ -70,3 +70,31 @@ simultaneous voice + agent run inside the app, clean-machine install, sandbox pa
 - Browser control acceptance after granting Automation consent.
 - Human-performed Guide-me and Teach Mode demonstrations.
 - UI visual inspection, clean-machine install, update channel, sandbox payments, website.
+
+## C2.1 — Guided onboarding & settings overhaul (this checkpoint)
+
+Root cause of "can't paste the Gemini key": the app had **no main menu**, so AppKit had no Edit-menu route for ⌘V/⌘C/⌘X/⌘A. Fixed by installing standard app/Edit/Window menus; credential fields also get an explicit Paste button and show/hide.
+
+Implemented
+- 10-stage guided setup (Welcome → You → Voice → Conversation → Reasoning → Sign in → Permissions → Pointer → Checks → Ready), persisted to `setup.json` after every change; resumes after relaunch; Back keeps values; skipping voice/reasoning gives limited mode. Readiness is never stored — recomputed from real checks.
+- Gemini Live set up inside onboarding: Keychain key with real validation, Live model choice, real Live audio test.
+- Reasoning cards: CLAUDE (Claude Code CLI / Anthropic API) and OPENAI (Codex CLI / OpenAI API); primary + optional secondary; fallback only if the user enables it, and never past the spending limit.
+- New `AnthropicProvider` (Messages API). `CLIReasoningProvider` drives `codex exec` / `claude -p` through their documented non-interactive modes; sign-in/out opens the CLI's own login in Terminal; Thozha never reads CLI credential files. CLI paths are labelled personal-use-only and are disabled when `ThozhaEdition=commercial`.
+- Voice: 30 Gemini prebuilt voices grouped masculine/feminine (a listening description; Google doesn't publish gender), real Live audio previews (mic stays closed), calm/friendly/professional styles, Auto/English/Tamil/Tanglish, sensitivity, real CoreAudio input/output device selection, local mic meter. Changes via text ("use a feminine voice") or the voice `set_voice` tool — never opens macOS settings.
+- Permissions read live from macOS (Accessibility, Microphone, Automation, Notifications, optional Screen Recording); granted ones aren't requested again.
+- SceneKit intelligence core: reacts to stage, verified connections, granted permissions and real audio level; stops rendering when hidden; follows Reduce Motion.
+- Settings rebuilt into Profile / Conversation / Reasoning / Voice & audio / Pointer / Permissions / Privacy & memory / Usage; "Run setup again" keeps all data. Pointer overlay helper now bundled in the app.
+
+Verified in the installed app (driven with real mouse and ⌘V key events, not test hooks)
+- Typing and ⌘V paste into the name field, chat composer, and the secure Gemini field (41 characters received).
+- A fake Gemini key was rejected by Google's real API ("Key rejected by Google") and was **not** stored.
+- Codex CLI detected (`codex-cli 0.174.0`, signed in via its own login); a real test request answered in 8.9 s; live checks passed for reasoning and routing ("open a new TextEdit document" → computer).
+- Relaunch mid-setup resumed at the same stage; Back preserved choices; finishing opened the workspace; relaunch went straight to the workspace.
+- Pointer demo opened a scratch TextEdit document via the menu (no Apple Events) and pointed at the real text area.
+- Chat after setup, no prefixes, answered by the chosen engine (Codex CLI): "17 × 23" → "391"; Tanglish → "Hi, eppadi irukkeenga?".
+- 46 Swift tests pass (10 new onboarding tests); provenance gate passes.
+
+Not verified (need the owner)
+- Real Gemini key in Preview, so voice previews, live voice, voice during background work, and voice-preference persistence in a live session are untested. No personal credential was copied.
+- Anthropic API path with a real key; Claude Code CLI (not installed on this Mac).
+- Microphone/Notifications/Automation prompts (left for the owner to accept).

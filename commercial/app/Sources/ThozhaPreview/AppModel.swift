@@ -33,7 +33,19 @@ final class AppModel: ObservableObject {
         skills = SkillStore(paths: paths)
         routines = RoutineStore(paths: paths)
         ledger = UsageLedger(paths: paths)
-        onboarded = FileManager.default.fileExists(atPath: paths.file("onboarded").path)
+        setup = SetupStore(paths: paths)
+        // Earlier previews wrote an "onboarded" marker without a full setup; the
+        // new guided setup must still run (existing data is kept).
+        onboarded = setup.state.completed
+        if setup.state.assistantName == "Thozha", let legacy = UserDefaults.standard.string(forKey: "assistantName"), !legacy.isEmpty {
+            setup.update { $0.assistantName = legacy }
+        }
+        if let v = UserDefaults.standard.string(forKey: "voiceName"), setup.state.voice == "Puck", VoiceCatalog.isValid(v) {
+            setup.update { $0.voice = v }
+        }
+        if setup.state.primary == nil, (secrets.get("openai") ?? "").isEmpty == false {
+            setup.update { $0.primary = ReasoningChoice(vendor: .openai, method: .api) }
+        }
         recovered = tasks.recoverAfterRestart()
         currentID = conversations.currentOrFirst().id
         tasks.onChange = { [weak self] in Task { @MainActor in self?.revision += 1 } }
@@ -41,6 +53,7 @@ final class AppModel: ObservableObject {
         // Autopilot recovery: requeued supervisor objectives resume from their checkpoint.
         for id in recovered.requeued where tasks.get(id)?.role == "supervisor" { resumeObjective(id) }
         startRoutines()
+        recheckCLIAtLaunch()
     }
 
     func resumeObjective(_ id: String) {
@@ -56,12 +69,45 @@ final class AppModel: ObservableObject {
 
     var hasOpenAIKey: Bool { (secrets.get("openai") ?? "").isEmpty == false }
     var hasGeminiKey: Bool { (secrets.get("gemini") ?? "").isEmpty == false }
-    var hasAnyKey: Bool { hasOpenAIKey || hasGeminiKey }
+    var hasAnthropicKey: Bool { (secrets.get("anthropic") ?? "").isEmpty == false }
+    var hasAnyKey: Bool { reasoningReady || hasGeminiKey }
     var current: Conversation? { _ = revision; return conversations.get(currentID) }
-    var provider: ReasoningProvider {
-        MeteredProvider(inner: preferredProvider(secrets: secrets) ?? OpenAIProvider(secrets: secrets), ledger: ledger)
+
+    // MARK: setup / configuration (single source of truth: setup.json + Keychain)
+    let setup: SetupStore
+    let permissions = Permissions()
+    /// Subscription CLIs are personal/development only; commercial builds exclude them.
+    static var cliAllowed: Bool { (Bundle.main.object(forInfoDictionaryKey: "ThozhaEdition") as? String ?? "preview") != "commercial" }
+    var config: SetupState { _ = revision; return setup.state }
+    func configure(_ f: (inout SetupState) -> Void) { setup.update(f); refresh() }
+    /// Verified results of real checks this session (never persisted as "ready").
+    @Published var verified: [String: String] = [:]
+
+    var reasoningReady: Bool {
+        guard let p = config.primary else { return false }
+        return p.method == .api ? (secrets.get(p.keyAccount) ?? "").isEmpty == false : verified["cli.\(p.vendor.rawValue)"] == "ok"
     }
-    var assistantName: String { UserDefaults.standard.string(forKey: "assistantName") ?? "Thozha" }
+
+    /// At launch, a CLI engine is re-confirmed from the CLI's own status
+    /// command (never assumed from a previous session).
+    func recheckCLIAtLaunch() {
+        guard let p = config.primary, p.method == .cli, Self.cliAllowed else { return }
+        Task {
+            let s = await CLIRunner.status(p.vendor == .openai ? .codex : .claude)
+            if s.signedIn == true { verified["cli.\(p.vendor.rawValue)"] = "ok"; refresh() }
+            else if s.signedIn == nil, await testReasoning(p) == nil { refresh() }
+        }
+    }
+
+    /// Reasoning for routing and agents: the user's chosen engine. If none is
+    /// chosen but a Gemini key exists, Gemini text is used and labelled as such.
+    var provider: ReasoningProvider {
+        var inner = ReasoningFactory.make(config, secrets: secrets, cliAllowed: Self.cliAllowed)
+        if inner is UnconfiguredProvider, config.primary == nil, hasGeminiKey { inner = GeminiProvider(secrets: secrets) }
+        return MeteredProvider(inner: inner, ledger: ledger)
+    }
+    var providerName: String { (provider as? MeteredProvider)?.inner.name ?? "None" }
+    var assistantName: String { let n = setup.state.assistantName; return n.isEmpty ? "Thozha" : n }
 
     // Voice
     @Published var voiceOn = false
@@ -89,7 +135,195 @@ final class AppModel: ObservableObject {
     func finishOnboarding() {
         try? FileManager.default.createDirectory(at: paths.root, withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: paths.file("onboarded").path, contents: Data())
+        configure { $0.completed = true; $0.stage = .done }
+        stopPreview()
         onboarded = true
+    }
+    /// Opens a scratch TextEdit document, finds a real control via Accessibility
+    /// and points at it. Nothing is clicked.
+    func runPointerDemo() async -> String {
+        guard AXEnvironment.trusted else { return "Accessibility is required." }
+        // No Apple Events (they can block on a consent prompt): launch via
+        // NSWorkspace, then use TextEdit's own File > New menu through Accessibility.
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit") else { return "TextEdit isn't installed." }
+        let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
+        _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: cfg)
+        for _ in 0..<20 {
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            if let obs = try? await AXEnvironment().observe(app: "TextEdit"), obs.menus["File > New"] == true {
+                _ = try? await AXEnvironment().perform(PlanStep(action: "menu", target: "File > New"), on: nil, in: obs); break
+            }
+        }
+        for _ in 0..<20 {
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            if let obs = try? await AXEnvironment().observe(app: "TextEdit"),
+               let el = obs.elements.first(where: { $0.role == "textarea" && $0.frame[2] > 0 })
+                ?? obs.elements.first(where: { $0.role == "button" && $0.frame[2] > 0 }) {
+                PointerBridge.shared.point(at: el.frame, mode: "guide", title: "SHOW ME", text: "This is where you type.")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { PointerBridge.shared.hide() }
+                verified["pointer"] = "ok"; refresh()
+                NSApp.activate(ignoringOtherApps: true)
+                return "Found “\(el.label.isEmpty ? el.role : el.label)” in TextEdit and pointed at it\(PointerBridge.shared.available ? "" : " (overlay not bundled)"). You can close the scratch document."
+            }
+        }
+        return "TextEdit opened but no control was found."
+    }
+
+    /// Real end-to-end checks. Each result is (name, pass/nil=skipped, detail).
+    func runLiveChecks() async -> [(String, Bool?, String)] {
+        var out: [(String, Bool?, String)] = []
+        if hasGeminiKey {
+            let t0 = Date()
+            do {
+                let r = try await GeminiProvider(secrets: secrets).complete(system: "Reply with exactly: READY", user: "ping", effort: "minimal")
+                out.append(("Gemini API", r.text.uppercased().contains("READY"), "Answered in \(Int(Date().timeIntervalSince(t0) * 1000)) ms"))
+            } catch { out.append(("Gemini API", false, explainProviderError(error))) }
+            out.append(("Gemini Live audio", verified["voice.preview"] == "ok" ? true : nil,
+                        verified["voice.preview"] == "ok" ? "Real audio received from a Live session" : "Play a voice preview to confirm"))
+        } else { out.append(("Voice (Gemini Live)", nil, "Skipped — text chat only")) }
+        if let p = config.primary {
+            let e = await testReasoning(p)
+            out.append(("Reasoning: \(p.label)", e == nil, e ?? "Real request answered"))
+            if e == nil {
+                do {
+                    let (i, _) = try await IntentRouter(provider: provider).route(history: "user: open a new TextEdit document", identity: Identity.block(name: assistantName),
+                                                                                  runningApps: Self.runningAppNames(), memory: "")
+                    out.append(("Natural-language routing", i.route == .computer, "“open a new TextEdit document” → \(i.route.rawValue)"))
+                } catch { out.append(("Natural-language routing", false, explainProviderError(error))) }
+            }
+        } else { out.append(("Reasoning engine", nil, "Not chosen")) }
+        permissions.refresh()
+        out.append(("Accessibility", permissions.accessibility == .granted, permissions.accessibility.rawValue))
+        out.append(("Microphone", permissions.microphone == .granted ? true : nil, permissions.microphone.rawValue))
+        out.append(("Pointer demo", verified["pointer"] == "ok" ? true : nil, verified["pointer"] == "ok" ? "Pointed at a real control" : "Not run"))
+        return out
+    }
+
+    func restartOnboarding() { stopVoice(); setup.reopen(); onboarded = false; refresh() }
+
+    // MARK: credentials
+
+    /// Validates with a real authenticated request, then stores in the Keychain.
+    /// Returns nil on success or a human-readable error.
+    func saveKey(_ raw: String, account: String) async -> String? {
+        let k = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !k.isEmpty else { return "Paste a key first." }
+        let err: String? = switch account {
+        case "gemini": await validateGeminiKey(k)
+        case "openai": await validateOpenAIKey(k)
+        case "anthropic": await validateAnthropicKey(k)
+        default: "Unknown provider"
+        }
+        if let err { return err }
+        do { try secrets.set(k, for: account) } catch { return "Couldn't save to the Keychain." }
+        verified["key.\(account)"] = "ok"; refresh(); return nil
+    }
+    func deleteKey(_ account: String) { secrets.delete(account); verified["key.\(account)"] = nil; verified["infer.\(account)"] = nil; refresh() }
+
+    /// A genuine minimal inference against the chosen engine.
+    func testReasoning(_ c: ReasoningChoice) async -> String? {
+        let p = ReasoningFactory.make(c, secrets: secrets, cliAllowed: Self.cliAllowed)
+        if p is UnconfiguredProvider { return "\(c.label) is not configured." }
+        let t0 = Date()
+        do {
+            let r = try await MeteredProvider(inner: p, ledger: ledger).complete(system: "Reply with exactly: READY", user: "ping", effort: "low")
+            guard r.text.uppercased().contains("READY") else { return "Unexpected reply from \(c.label)." }
+            let tag = c.method == .cli ? "cli.\(c.vendor.rawValue)" : "infer.\(c.keyAccount)"
+            verified[tag] = "ok"; verified["\(tag).ms"] = "\(Int(Date().timeIntervalSince(t0) * 1000))"
+            refresh(); return nil
+        } catch { return explainProviderError(error) }
+    }
+
+    // MARK: voice previews (real Gemini Live audio, mic stays closed)
+
+    @Published var previewing: String?
+    private var previewSession: LiveSession?
+    private var previewTimer: Timer?
+
+    func preview(voice: String) {
+        guard let key = secrets.get("gemini"), !key.isEmpty else { previewing = nil; voiceStatus = "Add your Gemini key to hear voices."; return }
+        stopPreview()
+        if voiceOn { stopVoice() }
+        previewing = voice
+        var cfg = LiveSession.Config()
+        cfg.model = config.liveModel; cfg.voice = voice
+        cfg.system = "You are \(assistantName). " + VoicePersona.instruction(config) + " Say one short friendly sentence introducing yourself by name, in at most 12 words."
+        let s = LiveSession(key: key, config: cfg)
+        s.onEvent = { [weak self] e in Task { @MainActor in self?.onPreview(e, session: s) } }
+        try? voice_.startPlayback()
+        previewSession = s; s.connect()
+        startMeters()
+        previewTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in Task { @MainActor in self?.stopPreview() } }
+    }
+    private var voice_: VoiceEngine { voice }
+
+    private func onPreview(_ e: LiveSession.Event, session: LiveSession) {
+        guard session === previewSession else { return }
+        switch e {
+        case .ready: session.sendText("Introduce yourself.")
+        case .audio(let d): voice.play(d); verified["voice.preview"] = "ok"
+        case .turnComplete:
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in if self?.previewSession === session { self?.stopPreview() } }
+        case .closed(let why): if previewing != nil && verified["voice.preview"] == nil { voiceStatus = "Preview failed: \(why)" }; stopPreview()
+        default: break
+        }
+    }
+
+    func stopPreview() {
+        previewTimer?.invalidate(); previewTimer = nil
+        previewSession?.close(); previewSession = nil
+        if previewing != nil, !voiceOn { voice.stop(); stopMeters() }
+        previewing = nil
+    }
+
+    // MARK: microphone test (local only, nothing transmitted)
+    @Published var micTesting = false
+    func toggleMicTest() {
+        if micTesting { voice.stop(); stopMeters(); micTesting = false; return }
+        stopPreview()
+        applyAudioPrefs()
+        do { try voice.startMeter(); micTesting = true; startMeters(); verified["mic"] = "ok" }
+        catch { voiceStatus = "Microphone unavailable: \(error.localizedDescription)" }
+    }
+    func applyAudioPrefs() {
+        let s = config
+        voice.sensitivity = s.micSensitivity
+        voice.inputDevice = AudioDevices.id(forUID: s.inputDeviceUID, input: true)
+        voice.outputDevice = AudioDevices.id(forUID: s.outputDeviceUID, input: false)
+    }
+    private func startMeters() {
+        meterTimer?.invalidate()
+        meterTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            Task { @MainActor in guard let self else { return }
+                self.micLevel = self.micLevel * 0.6 + self.voice.micLevel * 0.4
+                self.playLevel = self.playLevel * 0.6 + self.voice.playLevel * 0.4 }
+        }
+    }
+    private func stopMeters() { meterTimer?.invalidate(); meterTimer = nil; micLevel = 0; playLevel = 0 }
+
+    /// Natural-language preference changes ("use a female voice", "speak in Tamil").
+    /// Returns a confirmation if the text was a voice-preference request.
+    func applyVoiceCommand(_ text: String) -> String? {
+        let t = text.lowercased()
+        guard t.range(of: #"\b(voice|speak|talk|sound)\b"#, options: .regularExpression) != nil else { return nil }
+        if let v = VoiceCatalog.all.first(where: { t.contains($0.id.lowercased()) }) {
+            configure { $0.voice = v.id }; return "Switched to the \(v.id) voice."
+        }
+        if t.range(of: #"\b(female|feminine|woman|girl)\b"#, options: .regularExpression) != nil {
+            let v = VoiceCatalog.all.first { $0.feminine && $0.id != config.voice }!
+            configure { $0.voice = v.id }; return "Switched to a feminine voice (\(v.id))."
+        }
+        if t.range(of: #"\b(male|masculine|man|boy)\b"#, options: .regularExpression) != nil {
+            let v = VoiceCatalog.all.first { !$0.feminine && $0.id != config.voice }!
+            configure { $0.voice = v.id }; return "Switched to a masculine voice (\(v.id))."
+        }
+        for l in SpeechLanguage.allCases where l != .auto && t.contains("in \(l.rawValue)") {
+            configure { $0.language = l }; return "I'll speak in \(l.label)."
+        }
+        for st in SpeakingStyle.allCases where t.contains(st.rawValue) {
+            configure { $0.style = st }; return "I'll keep a \(st.rawValue) tone."
+        }
+        return nil
     }
 
     // MARK: chat
@@ -104,6 +338,11 @@ final class AppModel: ObservableObject {
         if let (kind, body) = MemoryStore.classify(text) {
             memory.remember(body, kind: kind, conversation: conv)
             conversations.append(Message(role: .assistant, text: kind == .instruction ? "Saved as an instruction for all conversations." : "Remembered."), to: conv)
+            refresh(); return
+        }
+        if let confirm = applyVoiceCommand(text) {
+            conversations.append(Message(role: .assistant, text: confirm), to: conv)
+            if voiceOn { stopVoice(); startVoice() }   // new voice takes effect in the same conversation
             refresh(); return
         }
         // Reviewed skills run locally with fresh validation — no model call.
@@ -322,12 +561,14 @@ final class AppModel: ObservableObject {
 
     func startVoice() {
         guard let key = secrets.get("gemini"), !key.isEmpty else { voiceStatus = "Add a Gemini key in Settings"; return }
+        stopPreview(); if micTesting { toggleMicTest() }
+        applyAudioPrefs()
         voiceConversation = currentID
         var cfg = LiveSession.Config()
-        cfg.voice = UserDefaults.standard.string(forKey: "voiceName") ?? "Puck"
+        cfg.voice = config.voice; cfg.model = config.liveModel
         let history = (conversations.get(currentID)?.messages.suffix(10) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n")
-        cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. The user speaks English, Tamil or Tanglish (Tamil words in English script); answer in the language they use. Never transcribe or reply in Hindi, Spanish or Korean unless the user clearly speaks it. For operating apps, web pages, background work, teaching or pointing, call the delegate tool and keep talking; never claim a delegated task is finished.\n" + memory.contextBlock(forAgent: false) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)")
-        cfg.tools = [LiveSession.delegateTool]
+        cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. " + VoicePersona.instruction(config) + " If the user asks to change your voice, language or speaking style, call the set_voice tool. For operating apps, web pages, background work, teaching or pointing, call the delegate tool and keep talking; never claim a delegated task is finished.\n" + memory.contextBlock(forAgent: false) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)")
+        cfg.tools = [LiveSession.delegateTool, LiveSession.setVoiceTool]
         let s = LiveSession(key: key, config: cfg)
         s.onEvent = { [weak self] e in Task { @MainActor in self?.onLive(e) } }
         voice.onMic = { [weak s, weak self] d in
@@ -339,11 +580,7 @@ final class AppModel: ObservableObject {
         live = s; voiceStatus = "Connecting…"; voiceOn = true
         s.connect()
         do { try voice.start() } catch { voiceStatus = "Microphone unavailable: \(error.localizedDescription)"; stopVoice(); return }
-        meterTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
-            Task { @MainActor in guard let self else { return }
-                self.micLevel = self.micLevel * 0.6 + self.voice.micLevel * 0.4
-                self.playLevel = self.playLevel * 0.6 + self.voice.playLevel * 0.4 }
-        }
+        startMeters()
     }
 
     func stopVoice() {
@@ -360,6 +597,24 @@ final class AppModel: ObservableObject {
         case .modelText(let t): modelUtterance += t
         case .interrupted: voice.interrupt(); voiceStatus = "Listening"; flushTurn(conv)
         case .turnComplete: voiceStatus = "Listening"; flushTurn(conv)
+        case .toolCall(let id, let name, let args) where name == "set_voice":
+            flushTurn(conv)
+            let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
+            var changed: [String] = []
+            if let v = o["voice"] as? String, VoiceCatalog.isValid(v) { configure { $0.voice = v }; changed.append("voice \(v)") }
+            else if let g = o["gender"] as? String {
+                let fem = g.lowercased().hasPrefix("f")
+                if let v = VoiceCatalog.all.first(where: { $0.feminine == fem && $0.id != config.voice }) { configure { $0.voice = v.id }; changed.append("voice \(v.id)") }
+            }
+            if let l = (o["language"] as? String).flatMap(SpeechLanguage.init(rawValue:)) { configure { $0.language = l }; changed.append("language \(l.label)") }
+            if let st = (o["style"] as? String).flatMap(SpeakingStyle.init(rawValue:)) { configure { $0.style = st }; changed.append("style \(st.rawValue)") }
+            live?.respondTool(id: id, name: name, result: ["status": changed.isEmpty ? "unchanged" : "saved", "changed": changed.joined(separator: ", ")])
+            if !changed.isEmpty {
+                conversations.append(Message(role: .system, text: "Voice preferences updated: \(changed.joined(separator: ", "))."), to: conv); refresh()
+                // A new prebuilt voice needs a new session; reconnect in the same conversation after the reply.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                    guard let self, self.voiceOn else { return }; self.stopVoice(); self.currentID = conv; self.startVoice() }
+            }
         case .toolCall(let id, let name, let args):
             flushTurn(conv)
             var i = (try? IntentRouter.decode(args)) ?? RoutedIntent(route: .chat)

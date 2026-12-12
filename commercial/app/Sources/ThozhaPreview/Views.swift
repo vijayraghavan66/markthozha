@@ -111,9 +111,12 @@ struct ChatView: View {
                 }.frame(maxHeight: .infinity)
             }
             HStack(spacing: 10) {
-                TextField(m.hasAnyKey ? "Message \(m.assistantName)" : "Add an API key in Settings to start", text: $m.draft, axis: .vertical)
+                TextField(m.hasAnyKey || m.config.primary != nil ? "Message \(m.assistantName)" : "Connect an engine in Settings to start", text: $m.draft, axis: .vertical)
                     .lineLimit(1...5).textFieldStyle(.plain).font(.system(size: 14)).onSubmit { m.send() }
                 if m.busy { ProgressView().controlSize(.small) }
+                Button { m.send() } label: { Image(systemName: "arrow.up").font(.system(size: 12, weight: .bold)).frame(width: 26, height: 26)
+                    .background(m.draft.isEmpty ? T.graphite2 : T.pearl, in: Circle()).foregroundStyle(m.draft.isEmpty ? T.muted : T.black) }
+                    .buttonStyle(.plain).keyboardShortcut(.return, modifiers: []).disabled(m.draft.isEmpty || m.busy).accessibilityLabel("Send")
                 Button { m.toggleVoice() } label: {
                     Image(systemName: m.voiceOn ? "waveform" : "mic").font(.system(size: 14, weight: .medium))
                         .foregroundStyle(m.voiceOn ? T.black : T.pearl).frame(width: 30, height: 30)
@@ -237,69 +240,6 @@ struct SkillsView: View {
     }
 }
 
-struct SettingsView: View {
-    @EnvironmentObject var m: AppModel
-    @State var key = ""; @State var status = ""; @State var limit = 10.0
-    @State var gkey = ""; @State var gstatus = ""; @State var name = ""; @State var voiceName = "Puck"
-    @State var psize = 1.0; @State var pglow = 0.6; @State var pspeed = 1.0
-    @State var ptrail = true; @State var ppanel = true; @State var preduce = false
-    var body: some View {
-        Form {
-            Section("OpenAI (your own API key, stored in the Keychain)") {
-                SecureField("sk-…", text: $key)
-                HStack {
-                    Button("Validate & save") {
-                        let k = key; status = "Checking…"
-                        Task { if let err = await validateOpenAIKey(k) { status = err } else { try? m.secrets.set(k, for: "openai"); key = ""; status = "Saved"; m.refresh() } }
-                    }
-                    Button("Delete key", role: .destructive) { m.secrets.delete("openai"); status = "Deleted"; m.refresh() }
-                    Text(m.hasOpenAIKey ? "Configured" : "Not configured").foregroundStyle(T.muted)
-                    Text(status).foregroundStyle(T.amber)
-                }
-            }
-            Section("Usage this month (estimate)") {
-                let u = m.ledger.current()
-                Text("\(u.calls) calls · \(u.tokensIn) in / \(u.tokensOut) out tokens · ≈ $\(String(format: "%.3f", m.ledger.estimatedUSD()))")
-                Stepper("Spending limit: $\(Int(limit))", value: $limit, in: 1...200).onChange(of: limit) { _, v in m.ledger.limitUSD = v }
-            }
-            Section("Google Gemini (voice conversation; also usable for reasoning)") {
-                SecureField("Gemini API key", text: $gkey)
-                HStack {
-                    Button("Validate & save") {
-                        let k = gkey; gstatus = "Checking…"
-                        Task { if let err = await validateGeminiKey(k) { gstatus = err } else { try? m.secrets.set(k, for: "gemini"); gkey = ""; gstatus = "Saved"; m.refresh() } }
-                    }
-                    Button("Delete key", role: .destructive) { m.secrets.delete("gemini"); gstatus = "Deleted"; m.refresh() }
-                    Text(m.hasGeminiKey ? "Configured" : "Not configured").foregroundStyle(T.muted)
-                    Text(gstatus).foregroundStyle(T.amber)
-                }
-            }
-            Section("Assistant") {
-                TextField("Name", text: $name).onSubmit { UserDefaults.standard.set(name.isEmpty ? "Thozha" : name, forKey: "assistantName"); m.refresh() }
-                Picker("Voice", selection: $voiceName) {
-                    ForEach(["Puck", "Charon", "Fenrir", "Orus", "Kore", "Aoede", "Leda", "Zephyr"], id: \.self) { Text($0) }
-                }.onChange(of: voiceName) { _, v in UserDefaults.standard.set(v, forKey: "voiceName") }
-                HStack { Text("Microphone"); LevelBar(level: m.micLevel) ; Text("Playback"); LevelBar(level: m.playLevel) }
-                Text("Echo cancellation and noise suppression use macOS voice processing. Wake word “Hey Thozha” is not yet available (no commercially licensed model) — use the mic button.").font(T.caption).foregroundStyle(T.muted)
-            }
-            Section("Thozha Pointer") {
-                Text(PointerBridge.shared.available ? "Overlay bundled" : "Overlay not bundled in this build").foregroundStyle(T.muted)
-                Slider(value: $psize, in: 0.6...2) { Text("Size") }.onChange(of: psize) { _, v in PointerBridge.shared.configure(["size": v]) }
-                Slider(value: $pglow, in: 0...1) { Text("Glow") }.onChange(of: pglow) { _, v in PointerBridge.shared.configure(["glow": v]) }
-                Slider(value: $pspeed, in: 0.3...3) { Text("Speed") }.onChange(of: pspeed) { _, v in PointerBridge.shared.configure(["speed": v]) }
-                Toggle("Trail", isOn: $ptrail).onChange(of: ptrail) { _, v in PointerBridge.shared.configure(["trail": v]) }
-                Toggle("Instruction panel", isOn: $ppanel).onChange(of: ppanel) { _, v in PointerBridge.shared.configure(["panel": v]) }
-                Toggle("Reduce motion", isOn: $preduce).onChange(of: preduce) { _, v in PointerBridge.shared.configure(["reduce_motion": v]) }
-            }
-            Section("Permissions") {
-                HStack { Text("Accessibility"); Spacer(); Text(AXEnvironment.trusted ? "Granted" : "Not granted").foregroundStyle(AXEnvironment.trusted ? T.ok : T.danger)
-                    Button("Open…") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!) } }
-            }
-        }.formStyle(.grouped).padding(12).onAppear { limit = m.ledger.limitUSD; name = m.assistantName
-            voiceName = UserDefaults.standard.string(forKey: "voiceName") ?? "Puck" }
-    }
-}
-
 struct LicenseView: View {
     @EnvironmentObject var m: AppModel
     @State var token = ""
@@ -381,44 +321,3 @@ struct DiagnosticsView: View {
     }
 }
 
-struct Onboarding: View {
-    @EnvironmentObject var m: AppModel
-    @State var step = 0
-    @State var key = ""; @State var status = ""
-    var body: some View {
-        VStack(spacing: 18) {
-            Spacer()
-            Group {
-                switch step {
-                case 0:
-                    Text("Welcome to Thozha").font(.system(size: 30, weight: .semibold))
-                    Text("A personal assistant for your Mac. This is a preview build.").foregroundStyle(T.muted)
-                case 1:
-                    Text("Connect OpenAI").font(T.title)
-                    Text("Thozha uses your own API key. It is stored only in your Keychain.").foregroundStyle(T.muted)
-                    SecureField("sk-…", text: $key).frame(width: 360)
-                    Button("Validate") { let k = key; status = "Checking…"
-                        Task { if let e = await validateOpenAIKey(k) { status = e } else { try? m.secrets.set(k, for: "openai"); status = "Saved"; key = "" } } }
-                    Text(status).foregroundStyle(T.amber)
-                case 2:
-                    Text("Accessibility").font(T.title)
-                    Text("Needed only for “do it for me” actions. Thozha reads control names, not your screen pixels.").foregroundStyle(T.muted).multilineTextAlignment(.center)
-                    Text(AXEnvironment.trusted ? "Granted" : "Not granted").foregroundStyle(AXEnvironment.trusted ? T.ok : T.muted)
-                    Button("Open Accessibility settings") {
-                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
-                    }
-                default:
-                    Text("Privacy").font(T.title)
-                    Text("No screen recording. No analytics. Data stays in ~/Library/Application Support/Thozha Preview.").foregroundStyle(T.muted).multilineTextAlignment(.center)
-                }
-            }.frame(maxWidth: 480)
-            HStack {
-                if step > 0 { Button("Back") { withAnimation(T.spring) { step -= 1 } }.buttonStyle(PearlButton()) }
-                Button(step < 3 ? (step == 1 ? "Skip / Continue" : "Continue") : "Open Thozha") {
-                    withAnimation(T.spring) { if step < 3 { step += 1 } else { m.finishOnboarding() } }
-                }.buttonStyle(PearlButton(prominent: true))
-            }
-            Spacer()
-        }.frame(maxWidth: .infinity)
-    }
-}

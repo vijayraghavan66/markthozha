@@ -1,0 +1,100 @@
+import AVFoundation
+import CoreAudio
+import AppKit
+import ApplicationServices
+import UserNotifications
+
+/// Real CoreAudio device enumeration (no invented devices).
+struct AudioDevice: Identifiable, Hashable { let id: AudioDeviceID; let uid: String; let name: String }
+
+enum AudioDevices {
+    private static func prop<T>(_ obj: AudioObjectID, _ sel: AudioObjectPropertySelector,
+                                _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal, _ empty: T) -> T {
+        var addr = AudioObjectPropertyAddress(mSelector: sel, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+        var v = empty; var size = UInt32(MemoryLayout<T>.size)
+        _ = AudioObjectGetPropertyData(obj, &addr, 0, nil, &size, &v)
+        return v
+    }
+    static func list(input: Bool) -> [AudioDevice] {
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices, mScope: kAudioObjectPropertyScopeGlobal,
+                                              mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size) == noErr else { return [] }
+        var ids = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &ids) == noErr else { return [] }
+        return ids.compactMap { id in
+            var sa = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreamConfiguration,
+                                                mScope: input ? kAudioDevicePropertyScopeInput : kAudioDevicePropertyScopeOutput,
+                                                mElement: kAudioObjectPropertyElementMain)
+            var bs: UInt32 = 0
+            guard AudioObjectGetPropertyDataSize(id, &sa, 0, nil, &bs) == noErr, bs > 0 else { return nil }
+            let raw = UnsafeMutableRawPointer.allocate(byteCount: Int(bs), alignment: 16); defer { raw.deallocate() }
+            guard AudioObjectGetPropertyData(id, &sa, 0, nil, &bs, raw) == noErr else { return nil }
+            let abl = UnsafeMutableAudioBufferListPointer(raw.assumingMemoryBound(to: AudioBufferList.self))
+            guard abl.reduce(0, { $0 + Int($1.mNumberChannels) }) > 0 else { return nil }
+            let uid = prop(id, kAudioDevicePropertyDeviceUID, kAudioObjectPropertyScopeGlobal, "" as CFString) as String
+            let name = prop(id, kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, "" as CFString) as String
+            return AudioDevice(id: id, uid: uid, name: name)
+        }
+    }
+    static func id(forUID uid: String?, input: Bool) -> AudioDeviceID? {
+        guard let uid else { return nil }
+        return list(input: input).first { $0.uid == uid }?.id
+    }
+}
+
+/// Real permission state. Nothing here prompts unless explicitly asked.
+@MainActor
+final class Permissions: ObservableObject {
+    enum State: String { case granted, denied, notDetermined = "not requested", unknown }
+    @Published var accessibility = State.unknown
+    @Published var microphone = State.unknown
+    @Published var notifications = State.unknown
+    @Published var screenRecording = State.unknown
+    @Published var automation = State.unknown
+
+    func refresh() {
+        accessibility = AXIsProcessTrusted() ? .granted : .denied
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: microphone = .granted
+        case .notDetermined: microphone = .notDetermined
+        default: microphone = .denied
+        }
+        screenRecording = CGPreflightScreenCaptureAccess() ? .granted : .notDetermined
+        automation = Self.automationState(bundleID: "com.apple.finder", ask: false)
+        UNUserNotificationCenter.current().getNotificationSettings { s in
+            let st: State = switch s.authorizationStatus {
+            case .authorized, .provisional: .granted; case .notDetermined: .notDetermined; default: .denied }
+            Task { @MainActor in self.notifications = st }
+        }
+    }
+
+    nonisolated static func automationState(bundleID: String, ask: Bool) -> State {
+        let target = NSAppleEventDescriptor(bundleIdentifier: bundleID)
+        guard let desc = target.aeDesc else { return .unknown }
+        let st = AEDeterminePermissionToAutomateTarget(desc, typeWildCard, typeWildCard, ask)
+        switch st {
+        case noErr: return .granted
+        case OSStatus(errAEEventNotPermitted): return .denied
+        case OSStatus(errAEEventWouldRequireUserConsent): return .notDetermined
+        default: return .unknown   // e.g. target app not running
+        }
+    }
+
+    func requestMicrophone() { AVCaptureDevice.requestAccess(for: .audio) { _ in Task { @MainActor in self.refresh() } } }
+    func requestNotifications() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in Task { @MainActor in self.refresh() } }
+    }
+    func requestAccessibility() {
+        let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(opts)
+    }
+    func requestAutomation() {
+        Task.detached { _ = Permissions.automationState(bundleID: "com.apple.finder", ask: true)
+            await MainActor.run { self.refresh() } }
+    }
+    func requestScreenRecording() { _ = CGRequestScreenCaptureAccess(); refresh() }
+    func openSettings(_ anchor: String) {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!)
+    }
+}

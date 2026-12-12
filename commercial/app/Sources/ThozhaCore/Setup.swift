@@ -1,0 +1,169 @@
+import Foundation
+
+/// Spec F-SETUP. Guided first-launch configuration. Every field is persisted
+/// as soon as it changes so an interrupted setup resumes where it stopped.
+/// Readiness is never stored: it is always recomputed from real checks.
+public enum SetupStage: Int, Codable, CaseIterable, Sendable {
+    case welcome, personalize, voice, conversation, reasoning, authentication, permissions, pointer, checks, done
+    public var title: String {
+        switch self {
+        case .welcome: "Welcome"; case .personalize: "You"; case .voice: "Voice"
+        case .conversation: "Conversation"; case .reasoning: "Reasoning"; case .authentication: "Sign in"
+        case .permissions: "Permissions"; case .pointer: "Pointer"; case .checks: "Checks"; case .done: "Ready"
+        }
+    }
+}
+
+public enum ReasoningVendor: String, Codable, CaseIterable, Sendable { case openai, claude }
+public enum AuthMethod: String, Codable, CaseIterable, Sendable { case api, cli }
+
+public struct ReasoningChoice: Codable, Equatable, Sendable {
+    public var vendor: ReasoningVendor
+    public var method: AuthMethod
+    public init(vendor: ReasoningVendor, method: AuthMethod) { self.vendor = vendor; self.method = method }
+    /// Keychain account holding this choice's API key.
+    public var keyAccount: String { vendor == .openai ? "openai" : "anthropic" }
+    public var label: String {
+        switch (vendor, method) {
+        case (.openai, .api): "OpenAI API"; case (.openai, .cli): "Codex CLI"
+        case (.claude, .api): "Anthropic API"; case (.claude, .cli): "Claude Code CLI"
+        }
+    }
+}
+
+public enum SpeakingStyle: String, Codable, CaseIterable, Sendable { case calm, friendly, professional }
+public enum SpeechLanguage: String, Codable, CaseIterable, Sendable {
+    case auto, english, tamil, tanglish
+    public var label: String { self == .auto ? "Automatic" : rawValue.capitalized }
+}
+
+public struct SetupState: Codable, Equatable, Sendable {
+    public var stage: SetupStage = .welcome
+    public var completed = false
+    public var userName = ""
+    public var assistantName = "Thozha"
+    public var voice = "Puck"
+    public var style: SpeakingStyle = .friendly
+    public var language: SpeechLanguage = .auto
+    public var liveModel = "models/gemini-3.1-flash-live-preview"
+    public var conversationSkipped = false
+    public var primary: ReasoningChoice?
+    public var secondary: ReasoningChoice?
+    /// Only when the user explicitly allows it is the secondary used after a primary failure.
+    public var allowFallback = false
+    public var micSensitivity = 0.5
+    public var inputDeviceUID: String?
+    public var outputDeviceUID: String?
+    public init() {}
+}
+
+public final class SetupStore: @unchecked Sendable {
+    private let store: JSONStore<SetupState>
+    private var value: SetupState
+    private let l = NSLock()
+    public init(paths: AppPaths) {
+        store = JSONStore(url: paths.file("setup.json"))
+        value = store.load(default: SetupState())
+    }
+    public var state: SetupState { l.lock(); defer { l.unlock() }; return value }
+    public func update(_ f: (inout SetupState) -> Void) {
+        l.lock(); f(&value); let v = value; l.unlock()
+        try? store.save(v)
+    }
+    public func reopen() { update { $0.completed = false; $0.stage = .welcome } }
+}
+
+/// Persona/style text sent to the conversational engine. Language rule never
+/// invents a language the user didn't choose.
+public enum VoicePersona {
+    public static func instruction(_ s: SetupState) -> String {
+        let style: String = switch s.style {
+        case .calm: "Speak calmly and unhurriedly."
+        case .friendly: "Speak warmly and naturally, like a close friend."
+        case .professional: "Speak clearly, concisely and professionally."
+        }
+        let lang: String = switch s.language {
+        case .auto: "Reply in the language the user uses: English, Tamil, or Tanglish (Tamil words in Latin script)."
+        case .english: "Reply in English unless the user explicitly asks otherwise."
+        case .tamil: "Reply in Tamil."
+        case .tanglish: "Reply in Tanglish: Tamil phrasing written and spoken casually, mixing English words."
+        }
+        let user = s.userName.isEmpty ? "" : " The user's name is \(s.userName)."
+        return "\(style) \(lang) Never answer in Hindi, Spanish, Korean or other languages unless the user clearly speaks them.\(user)"
+    }
+}
+
+/// Gemini Live prebuilt voices (identifiers from Google's speech-generation
+/// documentation). Google does not publish gender labels; the grouping is a
+/// perceptual description to help choose, and every voice can be previewed.
+public struct VoiceOption: Identifiable, Hashable, Sendable {
+    public let id: String; public let character: String; public let feminine: Bool
+}
+public enum VoiceCatalog {
+    public static let all: [VoiceOption] = [
+        .init(id: "Puck", character: "Upbeat", feminine: false), .init(id: "Charon", character: "Informative", feminine: false),
+        .init(id: "Fenrir", character: "Excitable", feminine: false), .init(id: "Orus", character: "Firm", feminine: false),
+        .init(id: "Enceladus", character: "Breathy", feminine: false), .init(id: "Iapetus", character: "Clear", feminine: false),
+        .init(id: "Umbriel", character: "Easy-going", feminine: false), .init(id: "Algieba", character: "Smooth", feminine: false),
+        .init(id: "Algenib", character: "Gravelly", feminine: false), .init(id: "Rasalgethi", character: "Informative", feminine: false),
+        .init(id: "Alnilam", character: "Firm", feminine: false), .init(id: "Schedar", character: "Even", feminine: false),
+        .init(id: "Achird", character: "Friendly", feminine: false), .init(id: "Zubenelgenubi", character: "Casual", feminine: false),
+        .init(id: "Sadachbia", character: "Lively", feminine: false), .init(id: "Sadaltager", character: "Knowledgeable", feminine: false),
+        .init(id: "Zephyr", character: "Bright", feminine: true), .init(id: "Kore", character: "Firm", feminine: true),
+        .init(id: "Leda", character: "Youthful", feminine: true), .init(id: "Aoede", character: "Breezy", feminine: true),
+        .init(id: "Callirrhoe", character: "Easy-going", feminine: true), .init(id: "Autonoe", character: "Bright", feminine: true),
+        .init(id: "Despina", character: "Smooth", feminine: true), .init(id: "Erinome", character: "Clear", feminine: true),
+        .init(id: "Laomedeia", character: "Upbeat", feminine: true), .init(id: "Achernar", character: "Soft", feminine: true),
+        .init(id: "Gacrux", character: "Mature", feminine: true), .init(id: "Pulcherrima", character: "Forward", feminine: true),
+        .init(id: "Vindemiatrix", character: "Gentle", feminine: true), .init(id: "Sulafat", character: "Warm", feminine: true),
+    ]
+    public static func isValid(_ id: String) -> Bool { all.contains { $0.id == id } }
+}
+
+/// Provider that refuses with a clear reason — used when nothing is configured.
+/// Never silently substitutes another provider.
+public struct UnconfiguredProvider: ReasoningProvider {
+    public let name = "None"
+    public let reason: String
+    public init(reason: String) { self.reason = reason }
+    public func complete(system: String, user: String, effort: String) async throws -> ModelReply {
+        throw ProviderError.missingKey(reason)
+    }
+}
+
+/// Explicit fallback: tries `primary`; uses `secondary` only for non-billing,
+/// transient failures, and only when the user enabled it.
+public struct FallbackProvider: ReasoningProvider {
+    public let primary: ReasoningProvider, secondary: ReasoningProvider
+    public var name: String { primary.name }
+    public init(primary: ReasoningProvider, secondary: ReasoningProvider) { self.primary = primary; self.secondary = secondary }
+    public func complete(system: String, user: String, effort: String) async throws -> ModelReply {
+        do { return try await primary.complete(system: system, user: user, effort: effort) }
+        catch ProviderError.budgetExceeded { throw ProviderError.budgetExceeded }
+        catch { return try await secondary.complete(system: system, user: user, effort: effort) }
+    }
+}
+
+public enum ReasoningFactory {
+    public static func make(_ c: ReasoningChoice, secrets: SecretStore, cliAllowed: Bool) -> ReasoningProvider {
+        switch c.method {
+        case .api:
+            guard let k = secrets.get(c.keyAccount), !k.isEmpty else { return UnconfiguredProvider(reason: c.label) }
+            return c.vendor == .openai ? OpenAIProvider(secrets: secrets) : AnthropicProvider(secrets: secrets)
+        case .cli:
+            guard cliAllowed else { return UnconfiguredProvider(reason: "\(c.label) (not available in this edition)") }
+            return CLIReasoningProvider(tool: c.vendor == .openai ? .codex : .claude)
+        }
+    }
+
+    /// The configured reasoning engine. Unconfigured → refuses clearly.
+    public static func make(_ s: SetupState, secrets: SecretStore, cliAllowed: Bool) -> ReasoningProvider {
+        guard let p = s.primary else { return UnconfiguredProvider(reason: "reasoning engine") }
+        let primary = make(p, secrets: secrets, cliAllowed: cliAllowed)
+        if s.allowFallback, let sc = s.secondary, sc != p {
+            let second = make(sc, secrets: secrets, cliAllowed: cliAllowed)
+            if !(second is UnconfiguredProvider) { return FallbackProvider(primary: primary, secondary: second) }
+        }
+        return primary
+    }
+}
