@@ -200,14 +200,15 @@ public final class ObjectiveEngine: @unchecked Sendable {
         var plannerCalls = 0, observations = 0, consecutiveFailures = 0, repeatRefusals = 0
         var initialObs: Observation? = nil
         var doneSignatures = Set<String>()
+        var acted = false
         // Every observation taken after this run acted. A repeated objective (e.g. the same
         // calculation again) is genuinely completed if the proof went away at some point
         // during our own actions and came back — that is not stale pre-existing content.
         var actedObservations: [Observation] = []
         func proven(_ proof: String, _ now: Observation, _ base: Observation?) -> Bool {
-            guard now.has(proof) else { return false }
+            guard acted, now.has(proof) else { return false }
             if now.newlyHas(proof, since: base) { return true }
-            return !trace.isEmpty && actedObservations.contains { !$0.has(proof) }
+            return actedObservations.contains { !$0.has(proof) }
         }
         func finish(_ s: ObjectiveResult.Status, _ m: String) -> ObjectiveResult {
             ObjectiveResult(status: s, summary: m, trace: trace, plannerCalls: plannerCalls, observations: observations)
@@ -261,18 +262,22 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 if trace.count >= maxSteps { return finish(.budget, "Step budget reached") }
                 if step.action == "done" {
                     // Re-observe: earlier steps in this batch may have changed the screen since planning.
-                    if idx > 0, let o = try? await env.observe(app: app) { obs = o; observations += 1 }
+                    if idx > 0 {
+                        guard let o = try? await env.observe(app: app) else {
+                            return finish(.unverified, "Could not observe the result after the action")
+                        }
+                        obs = o; observations += 1
+                    }
                     if let proof = (plan.completion ?? step.expect)?.lowercased(), obs.has(proof) {
-                        // Proof must be new since the objective began — unless nothing was done
-                        // because the objective was already satisfied.
-                        if proven(proof, obs, baseline) || trace.isEmpty { return finish(.verified, "Completed: \(proof)") }
+                        // A pre-existing result cannot prove this objective ran.
+                        if proven(proof, obs, baseline) { return finish(.verified, "Completed: \(proof)") }
                     }
                     return finish(.unverified, "Planner reported completion without observable proof (claimed: \(Redactor.redact(String((plan.completion ?? step.expect ?? "none").prefix(80)))))")
                 }
                 if step.action == "fail" { return finish(.failed, plan.reason ?? "Planner could not find a way to proceed") }
 
                 // Fresh validation before every step after the first.
-                if idx > 0 { if let o = try? await env.observe(app: app) { obs = o; observations += 1; if !trace.isEmpty { actedObservations.append(o) } } else { replan = true; break } }
+                if idx > 0 { if let o = try? await env.observe(app: app) { obs = o; observations += 1; if acted { actedObservations.append(o) } } else { replan = true; break } }
                 let sig = "\(step.action)|\(step.target)|\(step.text ?? "")"
                 // Repeats inside one plan are intentional (e.g. "5", "5"); plain input keys are idempotent-safe.
                 // The guard only stops re-running a step that an *earlier* plan already performed.
@@ -305,6 +310,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 case .allow: break
                 }
                 onBeforeStep?(step, el, obs)
+                let beforeStep = obs
                 let t0 = Date()
                 let ok = (try? await env.perform(step, on: el, in: obs)) ?? false
                 let ms = Int(Date().timeIntervalSince(t0) * 1000)
@@ -313,10 +319,11 @@ public final class ObjectiveEngine: @unchecked Sendable {
                     consecutiveFailures += 1; replan = true; break
                 }
                 doneSignatures.insert(sig); planSignatures.insert(sig)
+                acted = true
                 var outcome = StepOutcome.executed
                 if let exp = step.expect?.lowercased(), let after = try? await env.observe(app: app) {
                     observations += 1; obs = after; actedObservations.append(after)
-                    outcome = after.has(exp) ? .verified : .unverified
+                    outcome = after.newlyHas(exp, since: beforeStep) ? .verified : .unverified
                 }
                 record(.init(step: step, outcome: outcome, ms: ms, note: ""))
                 consecutiveFailures = 0

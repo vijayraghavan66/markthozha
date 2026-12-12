@@ -63,3 +63,27 @@ final class FixedSkillSafetyTests: XCTestCase {
         XCTAssertEqual(result.status, .unverified)
     }
 }
+
+final class ObjectiveProofSafetyTests: XCTestCase {
+    final class ExistingResult: DesktopEnvironment, @unchecked Sendable {
+        var observations = 0
+        var failAfterAction = false
+        func observe(app: String?) async throws -> Observation {
+            observations += 1
+            if failAfterAction && observations > 1 { throw ObservationError.notReady("fixture") }
+            return Observation(app: "Calculator", window: "Calculator", elements: [UIElement(id: "d", role: "statictext", label: "408")])
+        }
+        func perform(_ step: PlanStep, on element: UIElement?, in obs: Observation) async throws -> Bool { true }
+    }
+    func testPlannerDoneCannotVerifyPreexistingResultWithoutAction() async {
+        let plan = Plan(steps: [PlanStep(action: "done", target: "")], completion: "value:408")
+        let result = await ObjectiveEngine(env: ExistingResult(), planner: ScriptPlanner(plans: [plan])).run(objective: "calculate 24 × 17", app: "Calculator")
+        XCTAssertEqual(result.status, .unverified)
+    }
+    func testObservationFailureAfterActionCannotReuseStaleProof() async {
+        let env = ExistingResult(); env.failAfterAction = true
+        let plan = Plan(steps: [PlanStep(action: "key", target: "", text: "1"), PlanStep(action: "done", target: "")], completion: "value:408")
+        let result = await ObjectiveEngine(env: env, planner: ScriptPlanner(plans: [plan])).run(objective: "calculate", app: "Calculator")
+        XCTAssertEqual(result.status, .unverified)
+    }
+}

@@ -44,6 +44,17 @@ final class GeminiParseTests: XCTestCase {
 }
 
 final class BrowserTests: XCTestCase {
+    func testNavigationRequiresTheRequestedDestination() throws {
+        let requested = try XCTUnwrap(URL(string: "https://www.example.com/search?q=swift"))
+        XCTAssertTrue(BrowserReader.confirmsNavigation(requested, activeURL: "https://example.com:443/search?q=swift"))
+        for url in ["https://example.com.invalid/search?q=swift", "https://elsewhere.test/example.com/search?q=swift",
+                    "https://example.com/search?q=other", "https://example.com/other?q=swift",
+                    "http://example.com/search?q=swift", "https://example.com:8443/search?q=swift",
+                    "https://user@example.com/search?q=swift", "https://example.com/search?q=swift#other"] {
+            XCTAssertFalse(BrowserReader.confirmsNavigation(requested, activeURL: url), url)
+        }
+    }
+
     func testPrivateFetchIsRejectedBeforeNetwork() async {
         do {
             _ = try await BrowserReader.fetch(URL(string: "http://127.0.0.1:1/")!)

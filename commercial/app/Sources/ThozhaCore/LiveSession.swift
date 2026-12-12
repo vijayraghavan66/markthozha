@@ -139,7 +139,12 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
     public func sendAudio(_ pcm16k: Data) {
         guard !pcm16k.isEmpty, pcm16k.count.isMultiple(of: 2) else { return }
         lock.lock(); defer { lock.unlock() }
-        guard task != nil else { return }
+        // A capture callback can race a socket failure before the main thread
+        // has stopped the microphone. Account for that lost audio explicitly.
+        guard task != nil else {
+            stats.droppedChunks += 1; stats.droppedBytes += pcm16k.count
+            return
+        }
         // The end marker must follow all audio from the closed stream. A
         // caller may start a new stream once the marker has been written.
         guard !endRequested else {

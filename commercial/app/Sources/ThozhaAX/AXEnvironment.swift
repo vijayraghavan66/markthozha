@@ -41,9 +41,8 @@ public struct AXEnvironment: DesktopEnvironment {
         return nil
     }
 
-    /// Resolves (launching if needed) and waits, bounded, until the app exposes a readable window.
-    public static func ensureReady(_ name: String, timeout: TimeInterval = 8) async throws -> NSRunningApplication {
-        guard trusted else { throw ObservationError.accessibilityDenied }
+    /// Launch and activate through Launch Services, without requesting Accessibility.
+    public static func launch(_ name: String) async throws -> NSRunningApplication {
         var ra = app(named: name)
         if ra == nil {
             guard let url = installedURL(name) else { throw ObservationError.appNotFound(name) }
@@ -53,6 +52,13 @@ public struct AXEnvironment: DesktopEnvironment {
         }
         guard let r = ra else { throw ObservationError.launchFailed(name) }
         r.activate()
+        return r
+    }
+
+    /// Wait for usable Accessibility state only when an objective needs it.
+    public static func ensureReady(_ name: String, timeout: TimeInterval = 8) async throws -> NSRunningApplication {
+        guard trusted else { throw ObservationError.accessibilityDenied }
+        let r = try await launch(name)
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             let root = AXUIElementCreateApplication(r.processIdentifier)

@@ -9,6 +9,26 @@ import Darwin
 public struct PageText: Sendable { public var url: String; public var title: String; public var text: String }
 
 public enum BrowserReader {
+    /// Compare structured URLs, not a substring of the tab title, path or host.
+    /// Redirects that materially change the requested destination are not proof.
+    public static func confirmsNavigation(_ requested: URL, activeURL: String) -> Bool {
+        guard let a = URLComponents(url: requested, resolvingAgainstBaseURL: false),
+              let b = URLComponents(string: activeURL),
+              let host = a.host?.lowercased(), !host.isEmpty,
+              let currentHost = b.host?.lowercased(),
+              a.user == nil, a.password == nil, b.user == nil, b.password == nil,
+              let s = a.scheme?.lowercased(), let t = b.scheme?.lowercased(),
+              ["http", "https"].contains(s), ["http", "https"].contains(t),
+              s == t || (s == "http" && t == "https") else { return false }
+        func canonical(_ host: String) -> String { host.hasPrefix("www.") ? String(host.dropFirst(4)) : host }
+        func port(_ c: URLComponents) -> Int? {
+            c.port == (c.scheme?.lowercased() == "https" ? 443 : 80) ? nil : c.port
+        }
+        func path(_ c: URLComponents) -> String { c.percentEncodedPath.isEmpty ? "/" : c.percentEncodedPath }
+        return canonical(host) == canonical(currentHost) && port(a) == port(b) && path(a) == path(b)
+            && a.percentEncodedQuery == b.percentEncodedQuery && a.percentEncodedFragment == b.percentEncodedFragment
+    }
+
     public static func allowed(_ url: URL) -> Bool {
         guard let c = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let s = c.scheme?.lowercased(), s == "https" || s == "http",

@@ -200,16 +200,28 @@ final class VoiceReliabilityTests: XCTestCase {
         XCTAssertLessThan(gain, 1)
     }
 
-    func testCaptureWhileDisconnectedIsNotCountedAsAWrite() {
+    func testCaptureWhileDisconnectedIsCountedAsDroppedNotWritten() {
         let live = LiveSession(key: "unused", config: .init(), resume: "opaque")
         live.sendAudio(Data(count: 320))
         live.sendAudio(Data(count: 3))
-        // No socket: audio is neither queued, written nor counted as dropped speech.
-        XCTAssertEqual(live.transportStats.droppedChunks, 0)
+        // Valid audio received without a socket was captured but could not be sent.
+        XCTAssertEqual(live.transportStats.droppedChunks, 1)
+        XCTAssertEqual(live.transportStats.droppedBytes, 320)
         XCTAssertEqual(live.transportStats.writtenBytes, 0)
         XCTAssertEqual(live.queuedAudioBytes, 0)
         live.close()
         XCTAssertEqual(live.resumptionHandle, "opaque")
+    }
+
+    func testCaptureRacingSocketFailureIsCounted() {
+        let socket = FakeLiveSocket()
+        let live = LiveSession(config: .init(), socket: socket)
+        live.connect(); socket.deliver(#"{"setupComplete":{}}"#)
+        live.sendAudio(Data(count: LiveSession.frameBytes))
+        socket.completeAudio(NSError(domain: "test", code: 42))
+        live.sendAudio(Data(count: 640))
+        XCTAssertEqual(live.transportStats.droppedBytes, LiveSession.frameBytes + 640)
+        XCTAssertEqual(live.transportStats.writtenBytes, 0)
     }
 
     func testAudioBeforeSetupIsHeldInOrderAndBounded() {

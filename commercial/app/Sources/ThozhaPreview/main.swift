@@ -42,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.stopPreview()
         if model.micTesting { model.toggleMicTest() }
         model.stopVoice()
+        PointerBridge.shared.stop()
     }
 
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool {

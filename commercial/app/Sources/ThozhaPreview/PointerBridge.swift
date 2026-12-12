@@ -9,6 +9,7 @@ final class PointerBridge: @unchecked Sendable {
     private var proc: Process?
     private var input: FileHandle?
     private let l = NSLock()
+    private var presentationGeneration: UInt64 = 0
     private(set) var lastEvent: [String: Any] = [:]
 
     var binary: URL? {
@@ -43,16 +44,22 @@ final class PointerBridge: @unchecked Sendable {
         return true
     }
 
-    func send(_ cmd: [String: Any]) {
-        guard ensure(), let d = try? JSONSerialization.data(withJSONObject: cmd) else { return }
+    func send(_ cmd: [String: Any], onlyFor generation: UInt64? = nil) {
+        guard let d = try? JSONSerialization.data(withJSONObject: cmd) else { return }
+        // A delayed hide must not launch a helper that has already exited.
+        let startsHelper = cmd["cmd"] as? String != "hide"
+        if startsHelper && !ensure() { return }
         // Throwing write: if the overlay died, a legacy write() raises an ObjC exception (crash).
         l.lock(); defer { l.unlock() }
+        if let generation, generation != presentationGeneration { return }
+        guard proc?.isRunning == true else { return }
         do { try input?.write(contentsOf: d + Data("\n".utf8)) } catch { proc?.terminate(); proc = nil; input = nil }
     }
 
     /// Frame is AX global top-left coordinates [x, y, w, h].
     func point(at frame: [Double], mode: String, title: String = "", text: String = "") {
-        guard frame.count == 4, frame[2] > 0 else { return }
+        guard frame.count == 4, frame.allSatisfy(\.isFinite), frame[2] > 0, frame[3] > 0 else { return }
+        beginPresentation()
         send(["cmd": "highlight", "x": frame[0], "y": frame[1], "w": frame[2], "h": frame[3], "radius": 7])
         send(["cmd": "move", "x": frame[0] + frame[2] / 2, "y": frame[1] + frame[3] / 2, "mode": mode])
         if !text.isEmpty { send(["cmd": "guide", "title": title, "text": text, "kind": mode == "execute" ? "execute" : "guide"]) }
@@ -63,6 +70,15 @@ final class PointerBridge: @unchecked Sendable {
         set { UserDefaults.standard.set(newValue, forKey: "pointerEnabled"); if !newValue { hide() } }
     }
     func click() { send(["cmd": "click"]) }
+    func beginPresentation() { l.lock(); presentationGeneration &+= 1; l.unlock() }
+    /// A timer from an older presentation must not hide a newer pointer.
+    func hideAfter(_ seconds: TimeInterval) {
+        l.lock(); let generation = presentationGeneration; l.unlock()
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            guard let self else { return }
+            self.send(["cmd": "hide"], onlyFor: generation)
+        }
+    }
     func clear() { send(["cmd": "clear"]) }
     func hide() { send(["cmd": "hide"]) }
     func configure(_ kv: [String: Any]) { var c = kv; c["cmd"] = "config"; send(c) }

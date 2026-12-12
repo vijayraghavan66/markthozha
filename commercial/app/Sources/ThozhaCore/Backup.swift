@@ -59,10 +59,23 @@ public enum BackupArchive {
             throw Error.unsafe("Not a regular file: \(url.lastPathComponent)")
         }
         guard statbuf.st_size >= 0, statbuf.st_size <= limit else { throw Error.invalid("File too large: \(url.lastPathComponent)") }
-        let data: Data
-        do { data = try handle.read(upToCount: limit + 1) ?? Data() }
+        var data = Data()
+        do {
+            while true {
+                let chunk = try handle.read(upToCount: min(65_536, limit + 1 - data.count)) ?? Data()
+                if chunk.isEmpty { break }
+                data.append(chunk)
+                guard data.count <= limit else { throw Error.invalid("File too large: \(url.lastPathComponent)") }
+            }
+        } catch let error as Error { throw error }
         catch { throw Error.io("Cannot read \(url.lastPathComponent).") }
-        guard data.count <= limit else { throw Error.invalid("File too large: \(url.lastPathComponent)") }
+        // A short read or size change during the snapshot must not silently
+        // become a valid-looking but incomplete archive entry.
+        var after = stat()
+        guard fstat(fd, &after) == 0, after.st_size == statbuf.st_size,
+              Int64(data.count) == statbuf.st_size else {
+            throw Error.io("File changed during backup: \(url.lastPathComponent). Close the app and retry.")
+        }
         return data
     }
     /// Writes a new archive only; existing destinations are never replaced.
