@@ -26,6 +26,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        model.stopPreview()
+        if model.micTesting { model.toggleMicTest() }
+        model.stopVoice()
+    }
+
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool {
         window?.makeKeyAndOrderFront(nil); return true
     }

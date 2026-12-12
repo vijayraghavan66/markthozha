@@ -27,33 +27,30 @@ enum SelfTest {
         NSApp.terminate(nil)
     }
 
-    /// Real microphone → real VoiceEngine → real Gemini Live. A phrase is spoken
-    /// aloud through the speakers with `say`; the built-in mic must pick it up and
-    /// Gemini must transcribe it. No audio is retained; only counters and transcripts.
+    /// User-assisted probe through the production mic, socket and playback paths.
+    /// No system voice is played and no transcripts or raw audio enter the report.
     static func mic(model: AppModel) async {
-        var r: [String: Any] = ["kind": "real-microphone end-to-end", "source": "macOS `say` through speakers into built-in mic"]
-        guard let key = model.secrets.get("gemini"), !key.isEmpty else { r["error"] = "no key"; write(r, model, "selftest-mic.json"); NSApp.terminate(nil); return }
-        model.applyAudioPrefs()
-        let probe = LiveProbe(key: key, model: model.config.liveModel, voice: model.config.voice, system: "Reply in one short sentence.")
-        let ms = await probe.connect(); r["live_setup_ms"] = ms ?? -1
-        let v = VoiceEngine(); v.sensitivity = model.config.micSensitivity
-        v.inputDevice = AudioDevices.id(forUID: model.config.inputDeviceUID, input: true)
-        v.onMic = { [s = probe.s] d in s.sendAudio(d) }
-        do { try v.start() } catch { r["error"] = "mic start: \(error.localizedDescription)" }
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        let phrases = CommandLine.arguments.contains("quiet") ? ["What is the capital of France?"] :
-            ["What is the capital of France?", "Please tell me what two plus three equals."]
-        var turns: [[String: Any]] = []
-        for p in phrases {
-            let say = Process(); say.executableURL = URL(fileURLWithPath: "/usr/bin/say"); say.arguments = ["-v", "Samantha", p]
-            let row = await probe.listen(during: { try? say.run(); while say.isRunning { try? await Task.sleep(nanoseconds: 50_000_000) } }, wait: 12)
-            var x = row; x["spoken"] = p; turns.append(x)
+        let prompt = NSAlert()
+        prompt.messageText = "Test Thozha’s microphone"
+        prompt.informativeText = "After starting, wait for the voice indicator, then ask a short question. Speak only disposable test phrases: Gemini receives the audio and this Preview conversation saves transcriptions as usual. The test report contains counters only."
+        prompt.addButton(withTitle: "Start microphone test")
+        prompt.addButton(withTitle: "Cancel")
+        guard prompt.runModal() == .alertFirstButtonReturn else { NSApp.terminate(nil); return }
+        let previous = model.currentID
+        model.newConversation()
+        model.startVoice()
+        for _ in 0..<150 where model.voiceOn && model.voice.snapshot().playedBuffers == 0 {
+            try? await Task.sleep(for: .milliseconds(200))
         }
-        let st = v.snapshot(); v.stop(); probe.close()
-        r["turns"] = turns
-        r["pipeline"] = ["buffers": st.buffers, "input_channels": st.inChannels, "input_rate": st.inRate,
-                         "chunks_sent_with_speech": st.sentChunks, "chunks_gated_silence": st.gatedChunks, "bytes_sent": st.sentBytes]
-        write(r, model, "selftest-mic.json"); NSApp.terminate(nil)
+        let st = model.voice.snapshot(), wire = model.live?.transportStats
+        let r: [String: Any] = ["kind": "user-assisted production microphone probe",
+            "status": model.voiceStatus, "buffers_captured": st.buffers, "input_channels": st.inChannels,
+            "input_rate": st.inRate, "websocket_writes": wire?.writtenChunks ?? 0,
+            "websocket_bytes": wire?.writtenBytes ?? 0, "native_audio_received_bytes": wire?.nativeAudioBytes ?? 0,
+            "played_buffers": st.playedBuffers, "transcription_to_first_audio_ms": model.firstNativeAudioMS ?? -1]
+        model.stopVoice(); model.select(previous)
+        write(r, model, "selftest-mic.json")
+        NSApp.terminate(nil)
     }
 
     static func run(model: AppModel) async {

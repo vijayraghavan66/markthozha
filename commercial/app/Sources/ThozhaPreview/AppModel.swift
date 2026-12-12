@@ -136,9 +136,14 @@ final class AppModel: ObservableObject {
     @Published var micLevel: Float = 0
     @Published var playLevel: Float = 0
     let voice = VoiceEngine()
-    /// Last input transcription from Gemini Live (shown in Diagnostics).
-    @Published var lastHeard = ""
     var live: LiveSession?
+    private var voiceGeneration = UUID()
+    private var voiceWatchdog: Task<Void, Never>?
+    private var voiceRetry: Task<Void, Never>?
+    private var voiceChange: Task<Void, Never>?
+    private(set) var voiceRecoveries = 0
+    private(set) var firstNativeAudioMS: Int?
+    private var turnSpeechAt: Date?
     private var meterTimer: Timer?
     private var userUtterance = "", modelUtterance = ""
     private var voiceConversation = ""
@@ -152,8 +157,13 @@ final class AppModel: ObservableObject {
 
     func refresh() { revision += 1 }
 
-    func select(_ id: String) { conversations.select(id); currentID = id; refresh() }
-    func newConversation() { currentID = conversations.create().id; refresh() }
+    func select(_ id: String) {
+        let restart = voiceOn && id != currentID
+        if restart { stopVoice() }
+        conversations.select(id); currentID = id; refresh()
+        if restart { startVoice() }
+    }
+    func newConversation() { select(conversations.create().id) }
 
     func finishOnboarding() {
         try? FileManager.default.createDirectory(at: paths.root, withIntermediateDirectories: true)
@@ -278,14 +288,17 @@ final class AppModel: ObservableObject {
         cfg.model = config.liveModel; cfg.voice = voice
         cfg.system = "You are \(assistantName). " + VoicePersona.instruction(config) + " Say one short friendly sentence introducing yourself by name, in at most 12 words."
         let s = LiveSession(key: key, config: cfg)
-        s.onEvent = { [weak self] e in Task { @MainActor in self?.onPreview(e, session: s) } }
-        try? voice_.startPlayback()
+        s.onEvent = { [weak self, weak s] e in
+            Task { @MainActor in if let s { self?.onPreview(e, session: s) } }
+        }
+        if micTesting { toggleMicTest() }
+        verified.removeValue(forKey: "voice.preview")
+        applyAudioPrefs()
+        do { try self.voice.startPlayback() } catch { previewing = nil; voiceStatus = "Audio output unavailable"; return }
         previewSession = s; s.connect()
         startMeters()
         previewTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in Task { @MainActor in self?.stopPreview() } }
     }
-    private var voice_: VoiceEngine { voice }
-
     private func onPreview(_ e: LiveSession.Event, session: LiveSession) {
         guard session === previewSession else { return }
         switch e {
@@ -598,7 +611,18 @@ final class AppModel: ObservableObject {
     func toggleVoice() { voiceOn ? stopVoice() : startVoice() }
 
     func startVoice() {
-        guard let key = secrets.get("gemini"), !key.isEmpty else { voiceStatus = "Add a Gemini key in Settings"; return }
+        permissions.refresh()
+        guard permissions.microphone == .granted else {
+            voiceStatus = "Enable Microphone access in Thozha’s permission settings, then start voice again."
+            return
+        }
+        connectVoice()
+    }
+
+    private func connectVoice(resume: String? = nil) {
+        guard let key = secrets.get("gemini"), !key.isEmpty else {
+            stopVoice(); voiceStatus = "Add a Gemini key in Settings"; return
+        }
         stopPreview(); if micTesting { toggleMicTest() }
         applyAudioPrefs()
         voiceConversation = currentID
@@ -607,35 +631,53 @@ final class AppModel: ObservableObject {
         let history = (conversations.get(currentID)?.messages.suffix(10) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n")
         cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. " + VoicePersona.instruction(config) + " If the user asks to change your voice, language or speaking style, call the set_voice tool. For operating apps, web pages, background work, teaching or pointing, call the delegate tool and keep talking; never claim a delegated task is finished.\n" + memory.contextBlock(forAgent: false) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)")
         cfg.tools = [LiveSession.delegateTool, LiveSession.setVoiceTool]
-        let s = LiveSession(key: key, config: cfg)
-        s.onEvent = { [weak self] e in Task { @MainActor in self?.onLive(e) } }
-        voice.onMic = { [weak s, weak self] d in
-            // Half-duplex guard on top of AEC: while Thozha speaks, only loud speech (barge-in) is sent.
-            guard let self, let s else { return }
-            // Send silence (not nothing) so the provider's turn timing stays continuous.
-            if self.voice.isSpeaking && self.voice.micLevel < 0.02 { s.sendAudio(Data(count: d.count)); return }
-            s.sendAudio(d)
+        let generation = UUID(); voiceGeneration = generation
+        let s = LiveSession(key: key, config: cfg, resume: resume)
+        s.onEvent = { [weak self] e in
+            DispatchQueue.main.async {
+                guard let self, self.voiceOn, self.voiceGeneration == generation else { return }
+                self.onLive(e)
+            }
         }
+        voice.onMic = { [weak s] d in s?.sendAudio(d) }
         live = s; voiceStatus = "Connecting…"; voiceOn = true
+        firstNativeAudioMS = nil; turnSpeechAt = nil
+        do { try voice.start() } catch {
+            stopVoice(); voiceStatus = "Microphone could not start (\((error as NSError).code))"; return
+        }
         s.connect()
-        do { try voice.start() } catch { voiceStatus = "Microphone unavailable: \(error.localizedDescription)"; stopVoice(); return }
+        voiceWatchdog = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(12)) } catch { return }
+            guard let self, self.voiceGeneration == generation, self.live?.isOpen != true else { return }
+            self.onLive(.closed("Gemini Live setup timed out"))
+        }
         startMeters()
     }
 
     func stopVoice() {
-        voiceOn = false; live?.close(); live = nil; voice.stop()
-        meterTimer?.invalidate(); meterTimer = nil; micLevel = 0; playLevel = 0; voiceStatus = "Off"
+        voiceGeneration = UUID()
+        voiceWatchdog?.cancel(); voiceRetry?.cancel(); voiceChange?.cancel(); voiceChange = nil
+        if voiceOn { flushTurn(voiceConversation) }
+        voiceOn = false; live?.close(); live = nil; voice.stop(); voice.onMic = nil
+        reconnects = 0; turnSpeechAt = nil
+        stopMeters(); voiceStatus = "Off"
     }
 
     private func onLive(_ e: LiveSession.Event) {
         let conv = voiceConversation
         switch e {
-        case .ready: voiceStatus = "Listening"; reconnects = 0
-        case .audio(let d): voice.play(d); voiceStatus = "Speaking"
-        case .userText(let t): userUtterance += t; lastHeard = String(userUtterance.suffix(80))
+        case .ready: voiceStatus = "Listening"; voiceWatchdog?.cancel()
+        case .audio(let d):
+            if let at = turnSpeechAt { firstNativeAudioMS = max(0, Int(Date().timeIntervalSince(at) * 1000)); turnSpeechAt = nil }
+            voice.play(d); voiceStatus = "Speaking"
+        case .userText(let t):
+            if userUtterance.isEmpty { turnSpeechAt = Date() }
+            userUtterance += t
         case .modelText(let t): modelUtterance += t
         case .interrupted: voice.interrupt(); voiceStatus = "Listening"; flushTurn(conv)
-        case .turnComplete: voiceStatus = "Listening"; flushTurn(conv)
+        case .turnComplete:
+            voiceStatus = "Listening"; flushTurn(conv); reconnects = 0
+            if voiceChange != nil { restartWithVoicePreferences() }
         case .toolCall(let id, let name, let args) where name == "set_voice":
             flushTurn(conv)
             let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
@@ -650,9 +692,14 @@ final class AppModel: ObservableObject {
             live?.respondTool(id: id, name: name, result: ["status": changed.isEmpty ? "unchanged" : "saved", "changed": changed.joined(separator: ", ")])
             if !changed.isEmpty {
                 conversations.append(Message(role: .system, text: "Voice preferences updated: \(changed.joined(separator: ", "))."), to: conv); refresh()
-                // A new prebuilt voice needs a new session; reconnect in the same conversation after the reply.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
-                    guard let self, self.voiceOn else { return }; self.stopVoice(); self.currentID = conv; self.startVoice() }
+                // Usually switch at turn completion. Bound the wait if the provider never finishes.
+                voiceChange?.cancel()
+                let generation = voiceGeneration
+                voiceChange = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                    guard let self, self.voiceGeneration == generation else { return }
+                    self.restartWithVoicePreferences()
+                }
             }
         case .toolCall(let id, let name, let args):
             flushTurn(conv)
@@ -662,18 +709,34 @@ final class AppModel: ObservableObject {
                 i.objective = o["objective"] as? String ?? ""; i.app = o["app"] as? String; i.url = o["url"] as? String
             }
             i.reply = ""
-            if i.route != .chat && !i.objective.isEmpty { dispatch(i, conversation: conv) }
-            live?.respondTool(id: id, name: name, result: ["status": i.route == .chat ? "rejected" : "started", "note": "running in background; result will appear in chat"])
+            guard name == "delegate", i.route != .chat,
+                  !i.objective.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                live?.respondTool(id: id, name: name, result: ["status": "rejected", "note": "No valid executable objective"])
+                return
+            }
+            dispatch(i, conversation: conv)
+            live?.respondTool(id: id, name: name, result: ["status": "submitted", "note": "Request handed to Preview. Do not claim it started or succeeded; check Activity or chat for actual status."])
         case .closed(let why):
             guard voiceOn else { return }
+            let resume = voiceChange == nil && reconnects == 0 ? live?.resumptionHandle : nil
             reconnects += 1
-            if reconnects <= 3 {   // reconnect in the SAME conversation
-                voiceStatus = "Reconnecting…"
-                let wasOn = voiceOn; voice.stop(); live?.close(); live = nil; meterTimer?.invalidate()
-                if wasOn { DispatchQueue.main.asyncAfter(deadline: .now() + Double(reconnects)) { [weak self] in
-                    guard let self, self.voiceOn else { return }; self.voiceOn = false; self.currentID = conv; self.startVoice() } }
-            } else { voiceStatus = "Disconnected (\(why))"; stopVoice() }
+            guard reconnects <= 3 else { stopVoice(); voiceStatus = "Gemini Live disconnected (\(why))"; return }
+            voiceWatchdog?.cancel(); voiceRetry?.cancel(); voiceChange?.cancel(); voiceChange = nil
+            voiceGeneration = UUID(); let generation = voiceGeneration
+            flushTurn(conv); live?.close(); live = nil; voice.stop(); stopMeters()
+            voiceStatus = "Reconnecting: \(why)"
+            let delay = reconnects
+            voiceRetry = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                guard let self, self.voiceOn, self.voiceGeneration == generation, self.currentID == conv else { return }
+                self.voiceRecoveries += 1; self.connectVoice(resume: resume)
+            }
         }
+    }
+
+    private func restartWithVoicePreferences() {
+        voiceChange?.cancel(); voiceChange = nil
+        stopVoice(); startVoice()
     }
 
     private func flushTurn(_ conv: String) {

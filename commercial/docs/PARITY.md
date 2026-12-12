@@ -10,11 +10,11 @@ Status key: **Parity** = verified equal or better · **Partial** = implemented, 
 | Area | Personal 5.5.1 (accepted) | Preview now | Status | Evidence / gap |
 |---|---|---|---|---|
 | Mic capture → Gemini Live | Works, owner-accepted | **Was sending pure silence** on the built-in mic (fixed in this checkpoint, see below) | Regression → fixed, **User** to confirm | `/tmp` probe: old path RMS 0.0, fixed 0.0019 with spoken phrase |
-| Noise gate | Adaptive floor, quiet-speech tuned | Fixed threshold, re-tuned to measured levels | Partial | Not adaptive yet |
-| Echo / barge-in | AEC + playback gate | Apple voice-processing AEC + loud-speech barge-in; now sends silence instead of dropping frames | Partial | Synthetic barge-in: interrupted in 3.7 s |
+| Ambient noise | Adaptive floor, quiet-speech tuned | Adaptive attenuation with no hard cutoff; floor freezes during playback | Partial | Synthetic attenuation tests; real quiet speech pending |
+| Echo / barge-in | AEC + playback gate | Apple voice-processing AEC; removed hard playback cutoff; stale playback completions ignored | Partial | Real interruption and echo tests pending |
 | Tamil / Tanglish / English | Language hints, owner voice untested | Same instruction approach | Partial · **User** | Earlier synthetic turns returned empty transcripts; cause not yet found (that path bypasses the mic) |
 | Voice selection / NL change | Works | `set_voice` tool + text commands, reconnect in same chat | Partial | Not live-verified |
-| Session recovery | Reconnect keeps chat | Resumption handle; context survived reconnect | Parity (synthetic) | selftest: reconnected 3.7 s, remembered first question |
+| Session recovery | Reconnect keeps chat | Resumption handle on first compatible retry; bounded setup watchdog and fallback with chat context; old session events dropped | Partial | Earlier synthetic probe reconnected in 3.7 s; new production path awaits live recovery test |
 | Identity | Thozha / Vijay, rename | Same | Parity | c3 routing evidence |
 | Routing without prefixes | Gemini delegates | Intent router 10/10 | Parity | c3 evidence |
 | Streaming text | n/a (voice-first) | Implemented; Gemini first token ~11 s (thinking) | Partial | selftest-stream |

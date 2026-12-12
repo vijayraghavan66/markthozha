@@ -12,6 +12,7 @@
         "commercial/app/Sources/ThozhaAX/DemoRecorder.swift",
         "commercial/app/Sources/ThozhaAcceptance/main.swift",
         "commercial/app/Sources/ThozhaCore/Agents.swift",
+        "commercial/app/Sources/ThozhaCore/AmbientSpeechFilter.swift",
         "commercial/app/Sources/ThozhaCore/Authorization.swift",
         "commercial/app/Sources/ThozhaCore/Browser.swift",
         "commercial/app/Sources/ThozhaCore/Conversations.swift",
@@ -51,6 +52,7 @@
         "commercial/app/Tests/ThozhaCoreTests/IntegrationTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/SetupTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/StreamingTests.swift",
+        "commercial/app/Tests/ThozhaCoreTests/VoiceReliabilityTests.swift",
         "commercial/pointer/Package.swift",
         "commercial/pointer/Sources/ThozhaPointer/main.swift"
       ]

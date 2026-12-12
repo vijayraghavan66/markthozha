@@ -389,8 +389,11 @@ struct DiagnosticsView: View {
                             }
                         }.frame(height: 6)
                     }
-                    Text("input \(s.inChannels) ch @ \(Int(s.inRate)) Hz · buffers \(s.buffers) · speech chunks sent \(s.sentChunks) · gated \(s.gatedChunks) · \(s.sentBytes / 1024) KB → Gemini · converted RMS \(String(format: "%.4f", s.lastSentRMS))")
-                    Text("Live: \(m.voiceStatus) · heard so far: \(m.lastHeard.isEmpty ? "—" : m.lastHeard)")
+                    let wire = m.live?.transportStats
+                    Text("Gemini Live · \(m.live?.config.model ?? m.config.liveModel) · \(m.live?.config.voice ?? m.config.voice) · \(m.voiceStatus)")
+                    Text("Mic \(m.voice.capturing ? "on" : "off") · \(s.inChannels) ch @ \(Int(s.inRate)) Hz · \(s.buffers) captured · \(s.gatedChunks) attenuated · PCM16 mono 16 kHz · RMS \(String(format: "%.4f", s.lastSentRMS))")
+                    Text("WebSocket: \(wire?.writtenChunks ?? 0) writes completed (\(wire?.writtenBytes ?? 0) B) · \(wire?.droppedChunks ?? 0) skipped · \(wire?.sendFailures ?? 0) failed · \(m.voiceRecoveries) retries")
+                    Text("Native PCM24 kHz: \(wire?.nativeAudioBytes ?? 0) B received · \(s.playedBuffers) buffers played · \(m.voice.isSpeaking ? "playing" : "idle") · first audio after first input transcript: \(m.firstNativeAudioMS.map { "\($0) ms" } ?? "—")")
                 }
             }.font(.system(size: 12, design: .monospaced)).foregroundStyle(T.muted)
             SectionHeader(text: "Provider health (this session)")

@@ -2,6 +2,8 @@
 
 Branch `commercial/foundation`. Personal edition (`develop`, `release/5.5`, `v5.5.1`, `~/Applications/Thozha.app`) untouched.
 
+Current priority: [Preview parity execution](docs/PARITY-EXECUTION.md), starting with native voice. See the [parity matrix](docs/PARITY.md) for evidence and gaps; automated voice tests are not human acceptance.
+
 ## Implemented in this increment (`commercial/app`, Swift, Apple frameworks only)
 | Area | File | Automated | Live |
 |---|---|---|---|

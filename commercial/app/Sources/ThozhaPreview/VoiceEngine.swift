@@ -14,8 +14,10 @@ final class VoiceEngine: @unchecked Sendable {
     private var converter: AVAudioConverter?
     var onMic: (@Sendable (Data) -> Void)?
     /// Real RMS levels (0–1) for the island glow and meters.
-    private(set) var micLevel: Float = 0
-    private(set) var playLevel: Float = 0
+    private var micRMS: Float = 0
+    private var playbackRMS: Float = 0
+    var micLevel: Float { l.withLock { micRMS } }
+    var playLevel: Float { l.withLock { playbackRMS } }
     private(set) var running = false
     private(set) var capturing = false
     private var pending = 0
@@ -26,8 +28,9 @@ final class VoiceEngine: @unchecked Sendable {
     var inputDevice: AudioDeviceID?
     var outputDevice: AudioDeviceID?
 
-    // Measured on the built-in mic with voice processing: room p10≈0.002, speech≈0.02–0.06.
-    var gateLevel: Float { Float(0.001 + (1 - sensitivity) * 0.010) }
+    private var filter = AmbientSpeechFilter()
+    private var playbackGeneration = 0
+    var gateLevel: Float { l.withLock { filter.threshold } }
 
     private func setDevice(_ unit: AudioUnit?, _ id: AudioDeviceID?) {
         guard let unit, var dev = id else { return }
@@ -51,10 +54,11 @@ final class VoiceEngine: @unchecked Sendable {
         try? input.setVoiceProcessingEnabled(true)          // AEC + noise suppression
         let inFmt = input.outputFormat(forBus: 0)
         converter = nil
-        l.lock(); stats = Stats(); l.unlock()
+        guard inFmt.sampleRate > 0, inFmt.channelCount > 0 else { throw CocoaError(.fileReadCorruptFile) }
+        l.withLock { stats = Stats(); filter = AmbientSpeechFilter() }
         input.installTap(onBus: 0, bufferSize: 1600, format: inFmt) { [weak self] buf, _ in self?.capture(buf) }
         engine.prepare()
-        try engine.start()
+        do { try engine.start() } catch { input.removeTap(onBus: 0); engine.stop(); throw error }
         player.play()
         running = true; capturing = true
     }
@@ -75,12 +79,12 @@ final class VoiceEngine: @unchecked Sendable {
     func stop() {
         guard running else { return }
         if capturing { engine.inputNode.removeTap(onBus: 0) }
-        player.stop(); engine.stop(); running = false; capturing = false; micLevel = 0; playLevel = 0
-        l.lock(); pending = 0; l.unlock()
+        l.withLock { pending = 0; playbackGeneration += 1; micRMS = 0; playbackRMS = 0 }
+        player.stop(); engine.stop(); running = false; capturing = false
     }
 
-    /// Pipeline counters (no audio retained): proves samples reach the provider.
-    struct Stats: Sendable { var buffers = 0, sentChunks = 0, gatedChunks = 0, sentBytes = 0; var inChannels = 0, inRate = 0.0; var lastSentRMS: Float = 0 }
+    /// Capture/conversion counters only; the WebSocket reports writes separately.
+    struct Stats: Sendable { var buffers = 0, sentChunks = 0, gatedChunks = 0, sentBytes = 0; var inChannels = 0, inRate = 0.0; var lastSentRMS: Float = 0; var playedBuffers = 0 }
     private(set) var stats = Stats()
 
     private func capture(_ buf: AVAudioPCMBuffer) {
@@ -94,8 +98,8 @@ final class VoiceEngine: @unchecked Sendable {
         let dst = mono.floatChannelData![0], src = chans[0]
         var s: Float = 0
         for i in 0..<frames { let v = src[i]; dst[i] = v; s += v * v }
-        micLevel = sqrt(s / Float(max(1, frames)))
-        l.lock(); stats.buffers += 1; stats.inChannels = nch; stats.inRate = buf.format.sampleRate; l.unlock()
+        let rms = sqrt(s / Float(max(1, frames)))
+        l.withLock { micRMS = rms; stats.buffers += 1; stats.inChannels = nch; stats.inRate = buf.format.sampleRate }
         guard let send = onMic, let conv = converter(for: mono.format) else { return }
         let cap = AVAudioFrameCount(Double(frames) * 16_000 / buf.format.sampleRate) + 16
         guard let out = AVAudioPCMBuffer(pcmFormat: sendFormat, frameCapacity: cap) else { return }
@@ -106,12 +110,16 @@ final class VoiceEngine: @unchecked Sendable {
         }
         guard out.frameLength > 0, let p = out.int16ChannelData?[0] else { return }
         let n = Int(out.frameLength)
-        var r: Float = 0; for i in 0..<n { let v = Float(p[i]) / 32768; r += v * v }
-        l.lock(); stats.lastSentRMS = sqrt(r / Float(n)); l.unlock()
-        if micLevel < gateLevel {   // gated → silence of equal length
-            l.lock(); stats.gatedChunks += 1; l.unlock(); send(Data(count: n * 2)); return
+        let gain = l.withLock { filter.gain(rms: rms, seconds: Double(n) / 16_000, sensitivity: sensitivity, playing: pending > 0) }
+        var r: Float = 0
+        for i in 0..<n {
+            if gain < 1 { p[i] = Int16(Float(p[i]) * gain) }
+            let v = Float(p[i]) / 32768; r += v * v
         }
-        l.lock(); stats.sentChunks += 1; stats.sentBytes += n * 2; l.unlock()
+        l.withLock {
+            stats.lastSentRMS = sqrt(r / Float(n)); stats.sentBytes += n * 2
+            if gain < 1 { stats.gatedChunks += 1 } else { stats.sentChunks += 1 }
+        }
         send(Data(bytes: p, count: n * 2))
     }
 
@@ -136,12 +144,14 @@ final class VoiceEngine: @unchecked Sendable {
             let src = raw.bindMemory(to: Int16.self)
             for i in 0..<n { let v = Float(Int16(littleEndian: src[i])) / 32768; dst[i] = v; s += v * v }
         }
-        playLevel = sqrt(s / Float(n))
-        l.lock(); pending += 1; l.unlock()
-        player.scheduleBuffer(buf) { [weak self] in
+        let generation = l.withLock { playbackRMS = sqrt(s / Float(n)); pending += 1; return playbackGeneration }
+        player.scheduleBuffer(buf, completionCallbackType: .dataPlayedBack) { [weak self] _ in
             guard let self else { return }
-            self.l.lock(); self.pending = max(0, self.pending - 1); let idle = self.pending == 0; self.l.unlock()
-            if idle { self.playLevel = 0 }
+            self.l.withLock {
+                guard self.playbackGeneration == generation else { return }
+                self.stats.playedBuffers += 1; self.pending = max(0, self.pending - 1)
+                if self.pending == 0 { self.playbackRMS = 0 }
+            }
         }
     }
 
@@ -149,7 +159,8 @@ final class VoiceEngine: @unchecked Sendable {
 
     /// Barge-in: drop queued speech immediately.
     func interrupt() {
-        player.stop(); l.lock(); pending = 0; l.unlock(); playLevel = 0
+        l.withLock { playbackGeneration += 1; pending = 0; playbackRMS = 0 }
+        player.stop()
         if running { player.play() }
     }
 }

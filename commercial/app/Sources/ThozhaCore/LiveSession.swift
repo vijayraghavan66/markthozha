@@ -17,17 +17,32 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
         case toolCall(id: String, name: String, args: String), closed(String)
     }
 
-    let key: String
-    public private(set) var config: Config
-    public var onEvent: (@Sendable (Event) -> Void)?
+    private let key: String
+    public let config: Config
+    private var handler: (@Sendable (Event) -> Void)?
     private var task: URLSessionWebSocketTask?
     private var session: URLSession?
-    private let l = NSLock()
-    public private(set) var isOpen = false
-    /// Session resumption handle so reconnects keep the conversation.
+    private let lock = NSRecursiveLock()
+    private var ready = false
     private var resumeHandle: String?
+    private var stats = TransportStats()
+    private var inFlight = 0
 
-    public init(key: String, config: Config) { self.key = key; self.config = config }
+    public struct TransportStats: Sendable {
+        public fileprivate(set) var writtenChunks = 0, writtenBytes = 0, droppedChunks = 0, sendFailures = 0
+        public fileprivate(set) var nativeAudioBytes = 0
+    }
+    public var onEvent: (@Sendable (Event) -> Void)? {
+        get { lock.withLock { handler } }
+        set { lock.withLock { handler = newValue } }
+    }
+    public var isOpen: Bool { lock.withLock { ready } }
+    public var resumptionHandle: String? { lock.withLock { resumeHandle } }
+    public var transportStats: TransportStats { lock.withLock { stats } }
+
+    public init(key: String, config: Config, resume: String? = nil) {
+        self.key = key; self.config = config; resumeHandle = resume
+    }
 
     public func connect() {
         var c = URLComponents(string: "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")!
@@ -35,7 +50,9 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
         let s = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
         let t = s.webSocketTask(with: c.url!)
         t.maximumMessageSize = 16 << 20
-        l.lock(); session = s; task = t; l.unlock()
+        lock.lock(); defer { lock.unlock() }
+        guard task == nil else { s.invalidateAndCancel(); return }
+        session = s; task = t; ready = false; stats = TransportStats(); inFlight = 0
         t.resume()
         var setup: [String: Any] = [
             "model": config.model,
@@ -51,17 +68,23 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
         ]
         if !config.tools.isEmpty { setup["tools"] = [["functionDeclarations": config.tools]] }
         sendJSON(["setup": setup])
-        receive()
+        receive(t)
     }
 
     public func close() {
-        l.lock(); let t = task; task = nil; isOpen = false; l.unlock()
+        lock.withLock { disconnect() }
+    }
+
+    private func disconnect() {
+        let t = task, s = session
+        task = nil; session = nil; ready = false; inFlight = 0
         t?.cancel(with: .normalClosure, reason: nil)
+        s?.invalidateAndCancel()
     }
 
     public func sendAudio(_ pcm16k: Data) {
-        guard isOpen else { return }
-        sendJSON(["realtimeInput": ["audio": ["data": pcm16k.base64EncodedString(), "mimeType": "audio/pcm;rate=16000"]]])
+        guard !pcm16k.isEmpty, pcm16k.count.isMultiple(of: 2) else { return }
+        sendJSON(["realtimeInput": ["audio": ["data": pcm16k.base64EncodedString(), "mimeType": "audio/pcm;rate=16000"]]], pcmBytes: pcm16k.count)
     }
     public func sendText(_ text: String) {
         sendJSON(["realtimeInput": ["text": text]])
@@ -71,33 +94,57 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
         sendJSON(["toolResponse": ["functionResponses": [["id": id, "name": name, "response": result]]]])
     }
 
-    private func sendJSON(_ o: [String: Any]) {
-        guard let d = try? JSONSerialization.data(withJSONObject: o), let s = String(data: d, encoding: .utf8) else { return }
-        l.lock(); let t = task; l.unlock()
-        t?.send(.string(s)) { _ in }
-    }
-
-    private func receive() {
-        l.lock(); let t = task; l.unlock()
-        t?.receive { [weak self] r in
-            guard let self else { return }
-            switch r {
-            case .failure(let e):
-                self.isOpen = false
-                self.onEvent?(.closed(Redactor.redact("\(e.localizedDescription)")))
-            case .success(let m):
-                let data: Data? = switch m { case .data(let d): d; case .string(let s): Data(s.utf8); @unknown default: nil }
-                if let d = data { self.handle(d) }
-                self.receive()
+    private func sendJSON(_ o: [String: Any], pcmBytes: Int = 0) {
+        lock.lock(); defer { lock.unlock() }
+        if pcmBytes > 0, (!ready || inFlight >= 4) { stats.droppedChunks += 1; return }
+        guard let t = task, let d = try? JSONSerialization.data(withJSONObject: o) else { return }
+        if pcmBytes > 0 { inFlight += 1 }
+        t.send(.string(String(decoding: d, as: UTF8.self))) { [weak self, weak t] error in
+            guard let self, let t else { return }
+            self.lock.withLock {
+                guard self.task === t else { return }
+                if pcmBytes > 0 { self.inFlight -= 1 }
+                if let error {
+                    self.stats.sendFailures += 1
+                    self.fail(t, "WebSocket write failed (\((error as NSError).code))")
+                } else if pcmBytes > 0 {
+                    self.stats.writtenChunks += 1; self.stats.writtenBytes += pcmBytes
+                }
             }
         }
     }
 
-    func handle(_ d: Data) {
-        for e in Self.parse(d, resume: &resumeHandle) {
-            if case .ready = e { isOpen = true }
-            onEvent?(e)
+    private func receive(_ t: URLSessionWebSocketTask) {
+        t.receive { [weak self, weak t] r in
+            guard let self, let t else { return }
+            self.lock.withLock {
+                guard self.task === t else { return }
+                switch r {
+                case .failure(let e):
+                    self.fail(t, "WebSocket read failed (\((e as NSError).code))")
+                case .success(let m):
+                    let data: Data? = switch m { case .data(let d): d; case .string(let s): Data(s.utf8); @unknown default: nil }
+                    if let data { self.handle(data, task: t) }
+                    if self.task === t { self.receive(t) }
+                }
+            }
         }
+    }
+
+    private func handle(_ data: Data, task t: URLSessionWebSocketTask) {
+        for event in Self.parse(data, resume: &resumeHandle) {
+            guard task === t else { return }
+            if case .ready = event { ready = true }
+            if case .audio(let data) = event { stats.nativeAudioBytes += data.count }
+            if case .closed(let reason) = event { fail(t, reason); return }
+            handler?(event)
+        }
+    }
+
+    private func fail(_ t: URLSessionWebSocketTask, _ reason: String) {
+        guard task === t else { return }
+        disconnect()
+        handler?(.closed(reason))
     }
 
     /// Pure parser (unit-tested). Updates the resumption handle when offered.
@@ -106,7 +153,7 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
         var out: [Event] = []
         if o["setupComplete"] != nil { out.append(.ready) }
         if let u = o["sessionResumptionUpdate"] as? [String: Any], u["resumable"] as? Bool == true,
-           let h = u["newHandle"] as? String { resume = h }
+           let h = u["newHandle"] as? String, !h.isEmpty { resume = h }
         if let sc = o["serverContent"] as? [String: Any] {
             if sc["interrupted"] as? Bool == true { out.append(.interrupted) }
             if let t = (sc["inputTranscription"] as? [String: Any])?["text"] as? String, !t.isEmpty { out.append(.userText(t)) }
@@ -125,8 +172,7 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
     }
 
     public func urlSession(_ s: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith code: URLSessionWebSocketTask.CloseCode, reason: Data?) {
-        isOpen = false
-        onEvent?(.closed("closed \(code.rawValue) \(Redactor.redact(reason.map { String(decoding: $0, as: UTF8.self) } ?? ""))"))
+        lock.withLock { fail(webSocketTask, "WebSocket closed (\(code.rawValue))") }
     }
 
     /// Lets the user change how Thozha sounds by asking ("use a female voice").
