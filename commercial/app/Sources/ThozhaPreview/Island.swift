@@ -136,16 +136,12 @@ struct IslandView: View {
         .onChange(of: working) { _, _ in updateExtra() }
         .onChange(of: thinking) { _, _ in updateExtra() }
         .onAppear { updateExtra() }
-        // Smoothing loop runs only while there is audio or a fading glow: zero work in silence.
-        .task(id: level > 0) {
-            while !Task.isCancelled {
-                // Attack fast, decay slow; snaps to 0 so it fully fades after silence.
-                let a = level > smoothed ? 0.45 : 0.08
-                smoothed += (level - smoothed) * a
-                if smoothed < 0.0005 { smoothed = 0 }
-                if level == 0 && smoothed == 0 { break }
-                try? await Task.sleep(nanoseconds: 16_666_667)
-            }
+        // Levels are already smoothed by AppModel's 30 Hz meter timer (only running while voice is on).
+        // A per-view `.task(id:)` loop here crashed SwiftUI (EXC_BAD_ACCESS in Task.immediate, build 516efe9)
+        // because its id toggled on every audio frame; a plain value-driven fade replaces it.
+        .onChange(of: level) { _, v in
+            if reduceMotion { smoothed = v; return }
+            withAnimation(.easeOut(duration: v > smoothed ? 0.08 : 0.6)) { smoothed = v }
         }
         .animation(reduceMotion ? nil : T.spring, value: geo.expanded)
         .animation(reduceMotion ? nil : T.spring, value: geo.horizontalExtra)

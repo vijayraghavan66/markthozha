@@ -774,8 +774,16 @@ final class AppModel: ObservableObject {
             let id = await sup.run(objective: objective, conversation: conversation, workspace: ws)
             let t = tasks.get(id)
             conversations.append(Message(role: .task, text: "Task \(t?.state.rawValue ?? "?"): \(t?.result ?? "")\nArtifacts: \(t?.artifacts.map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: ", ") ?? "")", taskID: id), to: conversation)
-            await MainActor.run { self.refresh() }
+            let summary = "Background task \(t?.state.rawValue ?? "?") — \(String((t?.result ?? "").prefix(400)))"
+            await MainActor.run { self.refresh(); self.announceToVoice(conversation, summary) }
         }
+    }
+
+    /// Delivers an authoritative task outcome to the live voice session of the *originating*
+    /// conversation, so Thozha can say it naturally. Marked as system data, not user speech.
+    func announceToVoice(_ conversation: String, _ outcome: String) {
+        guard voiceOn, let live, voiceConversation == conversation else { return }
+        live.sendText("[System task result — tell the user briefly in your own words; do not claim more than this says]: \(Redactor.redact(outcome))")
     }
 
     func startObjective(_ objective: String, app: String?, conversation: String) {
@@ -805,7 +813,7 @@ final class AppModel: ObservableObject {
             }
             conversations.append(Message(role: .task, text: note, taskID: t.id), to: conversation)
             PointerBridge.shared.hide()
-            await MainActor.run { self.refresh() }
+            await MainActor.run { self.refresh(); self.announceToVoice(conversation, "Task \(r.status.rawValue) — \(r.summary)") }
         }
     }
 

@@ -268,7 +268,15 @@ struct ReasoningAuthPanel: View {
                     if !testStatus.isEmpty { Text(testStatus).font(T.caption).foregroundStyle(testStatus == "Working." ? T.ok : T.danger) }
                 }
             }
-        }.task(id: choice) { if choice.method == .cli { cli = await CLIRunner.status(choice.vendor == .openai ? .codex : .claude) } }
+        }
+        .onAppear { refreshCLI() }
+        .onChange(of: choice) { _, _ in refreshCLI() }
+    }
+
+    func refreshCLI() {
+        let c = choice
+        guard c.method == .cli else { return }
+        Task { @MainActor in cli = await CLIRunner.status(c.vendor == .openai ? .codex : .claude) }
     }
 
     func openTerminal(_ tool: CLITool, _ arg: String) {

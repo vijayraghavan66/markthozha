@@ -14,7 +14,8 @@ if let k = env["THOZHA_OPENAI_KEY"] { try? secrets.set(k, for: "openai") }
 let offlineModes: Set<String> = ["skills", "browserctl", "guidedetect", "offline"]
 let requestedMode = CommandLine.arguments.dropFirst().first ?? "all"
 struct NoKey: ReasoningProvider { let name = "none"; func complete(system: String, user: String, effort: String) async throws -> ModelReply { throw ProviderError.missingKey("any") } }
-guard let base = preferredProvider(secrets: secrets) ?? (offlineModes.contains(requestedMode) ? NoKey() : nil) else { print(#"{"error":"no provider key in env"}"#); exit(2) }
+let cliBase: ReasoningProvider? = env["THOZHA_USE_CODEX"] == "1" ? CLIReasoningProvider(tool: .codex) : nil
+guard let base = cliBase ?? preferredProvider(secrets: secrets) ?? (offlineModes.contains(requestedMode) ? NoKey() : nil) else { print(#"{"error":"no provider key in env"}"#); exit(2) }
 let tmp = AppPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent("thz-accept-\(UUID().uuidString)"))
 let ledger = UsageLedger(paths: tmp)
 let provider = MeteredProvider(inner: base, ledger: ledger)
@@ -110,6 +111,26 @@ func probe(_ app: String) -> String {
     let pipe = Pipe(); p.standardOutput = pipe; p.standardError = Pipe()
     try? p.run(); p.waitUntilExit()
     return String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+/// Real Calculator via the generalized engine (no special-casing); independently read back via AX.
+func calculator() async {
+    guard AXEnvironment.trusted else { report["calculator"] = "accessibility not granted to this binary"; return }
+    var rows: [[String: Any]] = []
+    // Ordered so no objective can be "already satisfied" by the previous display.
+    for (obj, want) in [("Clear the calculator, then calculate 125 divided by 5", "25"), ("Calculate 24 × 17", "408"),
+                        ("Clear it and work out 19 plus 23", "42")] {
+        let e = ObjectiveEngine(env: AXEnvironment(), planner: ModelPlanner(provider: provider))
+        e.requestApproval = { _, _ in false }
+        let t = Date()
+        let r = await e.run(objective: obj, app: "Calculator")
+        let o = try? await AXEnvironment().observe(app: "Calculator")
+        rows.append(["objective": obj, "status": r.status.rawValue, "summary": r.summary, "ms": ms(t),
+                     "independent_display_shows_expected": o?.facts.contains("value:\(want)") ?? false,
+                     "planner_calls": r.plannerCalls,
+                     "trace": r.trace.map { "\($0.step.action) \($0.step.target) \($0.step.text ?? "") → \($0.outcome.rawValue) (\($0.ms)ms)" }])
+    }
+    report["calculator"] = rows
 }
 
 func desktop() async {
@@ -269,6 +290,7 @@ Task {
     if mode == "browser" || mode == "all" { await browser() }
     if mode == "agents" || mode == "all" { await agents() }
     if mode == "desktop" { await desktop() }
+    if mode == "calculator" { await calculator() }
     if mode == "skills" || mode == "offline" { await skillReplay() }
     if mode == "browserctl" || mode == "offline" { await browserControl() }
     if mode == "guidedetect" || mode == "offline" { await guideDetect() }

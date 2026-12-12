@@ -17,14 +17,62 @@ public struct AXEnvironment: DesktopEnvironment {
 
     static func app(named name: String?) -> NSRunningApplication? {
         if let n = name {
-            if let r = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == n }) { return r }
+            let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+            if let r = apps.first(where: { $0.localizedName?.caseInsensitiveCompare(n) == .orderedSame }) { return r }
+            if let r = apps.first(where: { $0.bundleIdentifier?.caseInsensitiveCompare(n) == .orderedSame }) { return r }
             return nil
         }
         return NSWorkspace.shared.frontmostApplication
     }
 
+    /// Finds an installed app by display name or bundle id.
+    public static func installedURL(_ name: String) -> URL? {
+        if let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: name) { return u }
+        let dirs = ["/System/Applications", "/System/Applications/Utilities", "/Applications", "/Applications/Utilities",
+                    NSHomeDirectory() + "/Applications"]
+        for d in dirs {
+            let u = URL(fileURLWithPath: d).appendingPathComponent("\(name).app")
+            if FileManager.default.fileExists(atPath: u.path) { return u }
+            if let items = try? FileManager.default.contentsOfDirectory(atPath: d),
+               let hit = items.first(where: { $0.caseInsensitiveCompare("\(name).app") == .orderedSame }) {
+                return URL(fileURLWithPath: d).appendingPathComponent(hit)
+            }
+        }
+        return nil
+    }
+
+    /// Resolves (launching if needed) and waits, bounded, until the app exposes a readable window.
+    public static func ensureReady(_ name: String, timeout: TimeInterval = 8) async throws -> NSRunningApplication {
+        guard trusted else { throw ObservationError.accessibilityDenied }
+        var ra = app(named: name)
+        if ra == nil {
+            guard let url = installedURL(name) else { throw ObservationError.appNotFound(name) }
+            let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
+            do { ra = try await NSWorkspace.shared.openApplication(at: url, configuration: cfg) }
+            catch { throw ObservationError.launchFailed(name) }
+        }
+        guard let r = ra else { throw ObservationError.launchFailed(name) }
+        r.activate()
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            let root = AXUIElementCreateApplication(r.processIdentifier)
+            AXUIElementSetMessagingTimeout(root, 0.5)
+            let wins: [AXUIElement] = attr(root, kAXWindowsAttribute) ?? []
+            if r.isFinishedLaunching, !wins.isEmpty { return r }
+            if r.isTerminated { throw ObservationError.launchFailed(name) }
+            try? await Task.sleep(nanoseconds: 120_000_000)
+        }
+        // Some apps legitimately have no window (menu-only); observation can still use menus.
+        if r.isFinishedLaunching { return r }
+        throw ObservationError.notReady(name)
+    }
+
     public func observe(app name: String?) async throws -> Observation {
-        guard let ra = Self.app(named: name) else { throw NSError(domain: "thozha.ax", code: 1) }
+        guard Self.trusted else { throw ObservationError.accessibilityDenied }
+        let ra: NSRunningApplication
+        if let n = name { ra = try await Self.ensureReady(n) }
+        else if let f = NSWorkspace.shared.frontmostApplication { ra = f }
+        else { throw ObservationError.appNotFound("frontmost app") }
         let root = AXUIElementCreateApplication(ra.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 1.0)
         let win: AXUIElement? = Self.attr(root, kAXFocusedWindowAttribute) ?? Self.attr(root, kAXMainWindowAttribute)
@@ -51,7 +99,13 @@ public struct AXEnvironment: DesktopEnvironment {
     static func walk(_ e: AXUIElement, depth: Int, into out: inout [UIElement], refs: inout [String: AXUIElement]) {
         guard depth < 14, out.count < 400 else { return }
         let role: String = attr(e, kAXRoleAttribute) ?? ""
-        let label = [attr(e, kAXTitleAttribute) as String?, attr(e, kAXDescriptionAttribute), attr(e, kAXHelpAttribute)]
+        // History/log entries (e.g. past calculations) are stale content, not current state:
+        // including them produced false "already satisfied" verifications.
+        if let ident: String = attr(e, kAXIdentifierAttribute),
+           ident.range(of: "record|history", options: [.caseInsensitive, .regularExpression]) != nil { return }
+        // Static text exposes its visible content via AXValue (e.g. Calculator's display).
+        let value: String? = role == "AXStaticText" ? attr(e, kAXValueAttribute) : nil
+        let label = [value, attr(e, kAXTitleAttribute) as String?, attr(e, kAXDescriptionAttribute), attr(e, kAXHelpAttribute)]
             .compactMap { $0 }.first { !$0.isEmpty } ?? ""
         let interesting: Set<String> = ["AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton",
                                         "AXTextField", "AXTextArea", "AXLink", "AXTab", "AXCell", "AXStaticText", "AXRow"]
@@ -105,11 +159,26 @@ public struct AXEnvironment: DesktopEnvironment {
             return AXUIElementSetAttributeValue(ref, kAXValueAttribute as CFString, (cur + (step.text ?? "")) as CFTypeRef) == .success
         case "menu":
             return AXRefCache.shared.pressMenu(step.target.components(separatedBy: " > "))
-        case "open_app":
-            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: step.target)
-                    ?? NSWorkspace.shared.urlForApplication(toOpen: URL(fileURLWithPath: "/")) else { return false }
-            _ = try await NSWorkspace.shared.openApplication(at: url, configuration: .init())
+        case "key":
+            // Keystrokes to the target app only (never a guessed coordinate click).
+            guard let ra = Self.app(named: obs.app) else { return false }
+            if !ra.isActive { ra.activate(); try? await Task.sleep(nanoseconds: 150_000_000) }
+            let text = (step.text?.isEmpty == false ? step.text : step.target) ?? ""
+            let src = CGEventSource(stateID: .hidSystemState)
+            for ch in text {
+                let u = Array(String(ch).utf16)
+                guard let d = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true),
+                      let up = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: false) else { return false }
+                d.keyboardSetUnicodeString(stringLength: u.count, unicodeString: u)
+                up.keyboardSetUnicodeString(stringLength: u.count, unicodeString: u)
+                d.postToPid(ra.processIdentifier); up.postToPid(ra.processIdentifier)
+                try? await Task.sleep(nanoseconds: 25_000_000)
+            }
+            try? await Task.sleep(nanoseconds: 120_000_000)
             return true
+        case "open_app":
+            guard let ra = try? await Self.ensureReady(step.target) else { return false }
+            return !ra.isTerminated
         default: return false
         }
     }

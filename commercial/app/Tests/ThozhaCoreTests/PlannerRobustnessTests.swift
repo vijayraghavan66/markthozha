@@ -1,0 +1,79 @@
+import XCTest
+@testable import ThozhaCore
+
+/// Replays raw model replies (text) through the real decode + validate + repair path.
+struct RawPlanner: ObjectivePlanner {
+    let replies: [String]
+    final class Box: @unchecked Sendable { var i = 0; var contexts: [String] = [] }
+    let box = Box()
+    func plan(objective: String, observation: Observation, trace: [TraceEntry], context: String) async throws -> Plan {
+        box.contexts.append(context)
+        defer { box.i += 1 }
+        return try ModelPlanner.decode(replies[min(box.i, replies.count - 1)])
+    }
+}
+
+struct FlakyPlanner: ObjectivePlanner {
+    final class Box: @unchecked Sendable { var i = 0 }
+    let box = Box()
+    let good: Plan
+    func plan(objective: String, observation: Observation, trace: [TraceEntry], context: String) async throws -> Plan {
+        box.i += 1
+        if box.i == 1 { throw URLError(.timedOut) }
+        return good
+    }
+}
+
+final class PlannerRobustnessTests: XCTestCase {
+    func testNullTargetDecodesForDone() throws {
+        // The exact reply shape that crashed the Calculator objective.
+        let p = try ModelPlanner.decode(#"{"steps":[{"action":"done","target":null,"text":null,"expect":null}],"completion":"value:408"}"#)
+        XCTAssertEqual(p.steps[0].target, ""); XCTAssertNoThrow(try PlanValidator.validate(p))
+    }
+    func testNullTargetRejectedForPress() throws {
+        let p = try ModelPlanner.decode(#"{"steps":[{"action":"press","target":null}]}"#)
+        XCTAssertThrowsError(try PlanValidator.validate(p)) { XCTAssertEqual($0 as? PlanProblem, .missingField(0, "press", "target")) }
+    }
+    func testMissingTargetAndWrongTypes() throws {
+        let p = try ModelPlanner.decode(#"{"steps":[{"action":"key","text":24},{"action":"fail"}],"completion":5}"#)
+        XCTAssertEqual(p.steps[0].text, "24"); XCTAssertNil(p.completion)
+        XCTAssertNoThrow(try PlanValidator.validate(p))
+    }
+    func testEmptyStepsAndUnsupported() throws {
+        XCTAssertThrowsError(try PlanValidator.validate(try ModelPlanner.decode(#"{"steps":[]}"#)))
+        XCTAssertThrowsError(try PlanValidator.validate(try ModelPlanner.decode(#"{"steps":[{"action":"teleport","target":"x"}]}"#)))
+        XCTAssertThrowsError(try PlanValidator.validate(try ModelPlanner.decode(#"{"steps":[{"action":"type","target":"text area"}]}"#)))
+    }
+    func testMalformedJSONThrows() {
+        XCTAssertThrowsError(try ModelPlanner.decode("I'm not sure"))
+    }
+
+    func testEngineRepairsInvalidPlanWithoutExecutingIt() async {
+        let app = FakeApp()
+        let pl = RawPlanner(replies: [
+            #"{"steps":[{"action":"press","target":null}]}"#,
+            #"not json at all"#,
+            #"{"steps":[{"action":"menu","target":"File > New","expect":"window:untitled 2"}],"completion":"window:untitled 2"}"#,
+        ])
+        let r = await ObjectiveEngine(env: app, planner: pl).run(objective: "new doc", app: nil)
+        XCTAssertEqual(r.status, .verified)
+        XCTAssertEqual(app.presses, ["File > New"], "malformed steps must never execute")
+        XCTAssertTrue(pl.box.contexts[1].contains("missing required"))
+    }
+    func testEngineGivesUpAfterBoundedRepairs() async {
+        let app = FakeApp()
+        let r = await ObjectiveEngine(env: app, planner: RawPlanner(replies: [#"{"steps":[]}"#])).run(objective: "x", app: nil)
+        XCTAssertEqual(r.status, .failed); XCTAssertTrue(app.presses.isEmpty)
+    }
+    func testTransientProviderErrorRetriedOnce() async {
+        let app = FakeApp()
+        let good = Plan(steps: [PlanStep(action: "menu", target: "File > New", expect: "window:untitled 2")], completion: "window:untitled 2")
+        let r = await ObjectiveEngine(env: app, planner: FlakyPlanner(good: good)).run(objective: "x", app: nil)
+        XCTAssertEqual(r.status, .verified)
+    }
+    func testDisplayedValueIsAFact() {
+        let o = Observation(app: "Calculator", window: "Calculator",
+                            elements: [UIElement(id: "e0", role: "statictext", label: "\u{200E}408")])
+        XCTAssertTrue(o.facts.contains("value:408"))
+    }
+}
