@@ -133,8 +133,11 @@ final class AppModel: ObservableObject {
     // Voice
     @Published var voiceOn = false
     @Published var voiceStatus = "Off"
-    @Published var micLevel: Float = 0
-    @Published var playLevel: Float = 0
+    /// Audio levels live in their own observable: publishing them on AppModel re-rendered the
+    /// entire workspace (chat transcript included) 30×/s — ~60% CPU while listening.
+    let levels = AudioLevels()
+    var micLevel: Float { levels.mic }
+    var playLevel: Float { levels.play }
     let voice = VoiceEngine()
     var live: LiveSession?
     private var voiceGeneration = UUID()
@@ -337,11 +340,11 @@ final class AppModel: ObservableObject {
         meterTimer?.invalidate()
         meterTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
             Task { @MainActor in guard let self else { return }
-                self.micLevel = self.micLevel * 0.6 + self.voice.micLevel * 0.4
-                self.playLevel = self.playLevel * 0.6 + self.voice.playLevel * 0.4 }
+                self.levels.update(mic: self.levels.mic * 0.6 + self.voice.micLevel * 0.4,
+                                   play: self.levels.play * 0.6 + self.voice.playLevel * 0.4) }
         }
     }
-    private func stopMeters() { meterTimer?.invalidate(); meterTimer = nil; micLevel = 0; playLevel = 0 }
+    private func stopMeters() { meterTimer?.invalidate(); meterTimer = nil; levels.update(mic: 0, play: 0) }
 
     /// Natural-language preference changes ("use a female voice", "speak in Tamil").
     /// Returns a confirmation if the text was a voice-preference request.

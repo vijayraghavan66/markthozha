@@ -98,25 +98,17 @@ struct IslandView: View {
     @EnvironmentObject var m: AppModel
     @EnvironmentObject var geo: IslandGeometry
     @Environment(\.accessibilityReduceMotion) var reduceMotion
-    @State var smoothed: Double = 0
 
     var working: Bool { _ = m.revision; return m.tasks.agentsWorking }
     var thinking: Bool { m.busy }
-    /// Real RMS from mic or playback; nothing is drawn in silence.
-    var level: Double { Double(max(m.micLevel, m.playLevel)) }
-
     var body: some View {
         let s = geo.size
         let radius: CGFloat = geo.expanded ? 24 : min(10, geo.notch.height * 0.32)
         let shape = UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius, style: .continuous)
-        let glow = min(1, sqrt(smoothed) * 2.4) * m.glowIntensity
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                shape.fill(Color.black).frame(width: s.width, height: s.height)
-                    // Full-contour rim: blurred pearl stroke; zero opacity in silence (no hard outline).
-                    .overlay(shape.stroke(m.glowColour.opacity(glow), lineWidth: 1.4)
-                        .blur(radius: CGFloat(m.glowSoftness) * 3))
-                    .shadow(color: m.glowColour.opacity(glow * 0.85), radius: CGFloat(m.glowSpread) * max(glow, 0.001))
+                IslandGlow(levels: m.levels, shape: shape, size: s, colour: m.glowColour,
+                           intensity: m.glowIntensity, spread: m.glowSpread, softness: m.glowSoftness)
                 if geo.expanded {
                     MiniThozha().frame(width: s.width - 28, height: s.height - geo.notch.height - 14)
                         .padding(.top, geo.notch.height + 4)
@@ -136,13 +128,7 @@ struct IslandView: View {
         .onChange(of: working) { _, _ in updateExtra() }
         .onChange(of: thinking) { _, _ in updateExtra() }
         .onAppear { updateExtra() }
-        // Levels are already smoothed by AppModel's 30 Hz meter timer (only running while voice is on).
-        // A per-view `.task(id:)` loop here crashed SwiftUI (EXC_BAD_ACCESS in Task.immediate, build 516efe9)
-        // because its id toggled on every audio frame; a plain value-driven fade replaces it.
-        .onChange(of: level) { _, v in
-            if reduceMotion { smoothed = v; return }
-            withAnimation(.easeOut(duration: v > smoothed ? 0.08 : 0.6)) { smoothed = v }
-        }
+
         .animation(reduceMotion ? nil : T.spring, value: geo.expanded)
         .animation(reduceMotion ? nil : T.spring, value: geo.horizontalExtra)
     }
@@ -153,6 +139,24 @@ struct IslandView: View {
 }
 
 /// One minimal animated agent indicator (no counts, no labels).
+/// Whole-contour glow driven only by real audio levels; the only view re-rendered per level change.
+/// (Replaces a `.task(id: level > 0)` smoothing loop that crashed SwiftUI — EXC_BAD_ACCESS in
+/// Task.immediate on build 516efe9 — because its id flipped on every audio frame.)
+struct IslandGlow<S: Shape>: View {
+    @ObservedObject var levels: AudioLevels
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    let shape: S; let size: CGSize; let colour: Color
+    let intensity: Double; let spread: Double; let softness: Double
+    var body: some View {
+        let glow = min(1, sqrt(Double(levels.peak)) * 2.4) * intensity
+        shape.fill(Color.black).frame(width: size.width, height: size.height)
+            // Zero opacity in silence: pure black, no hard outline.
+            .overlay(shape.stroke(colour.opacity(glow), lineWidth: 1.4).blur(radius: CGFloat(softness) * 3))
+            .shadow(color: colour.opacity(glow * 0.85), radius: CGFloat(spread) * max(glow, 0.001))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: glow)
+    }
+}
+
 struct AgentGlyph: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     var body: some View {

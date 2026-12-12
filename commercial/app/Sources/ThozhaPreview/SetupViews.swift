@@ -160,8 +160,8 @@ struct AudioPanel: View {
             }
             HStack(spacing: 12) {
                 Button(m.micTesting ? "Stop test" : "Test microphone") { m.toggleMicTest() }.buttonStyle(PearlButton(prominent: !m.micTesting))
-                Text("Mic").font(T.caption).foregroundStyle(T.muted); LevelBar(level: m.micLevel)
-                Text("Speaker").font(T.caption).foregroundStyle(T.muted); LevelBar(level: m.playLevel)
+                Text("Mic").font(T.caption).foregroundStyle(T.muted); LiveLevelBar(levels: m.levels, source: \.mic)
+                Text("Speaker").font(T.caption).foregroundStyle(T.muted); LiveLevelBar(levels: m.levels, source: \.play)
                 if m.micTesting { Text(m.micLevel > m.voice.gateLevel ? "Hearing you" : "Below threshold").font(T.caption).foregroundStyle(m.micLevel > m.voice.gateLevel ? T.ok : T.muted) }
             }
             Text("The microphone test stays on this Mac — no audio is sent. Echo cancellation uses macOS voice processing. “Hey Thozha” wake word isn't available yet; use the mic button or ⌘⇧Space.")
@@ -468,7 +468,7 @@ struct Onboarding: View {
             }.frame(width: 420)
             if m.hasGeminiKey {
                 HStack { Button(m.previewing != nil ? "Playing…" : "Play a live test") { m.preview(voice: m.config.voice) }.buttonStyle(PearlButton(prominent: true)).disabled(m.previewing != nil)
-                    LevelBar(level: m.playLevel)
+                    LiveLevelBar(levels: m.levels, source: \.play)
                     if m.verified["voice.preview"] == "ok" { StatusPill(text: "Live audio received", tone: .ok) } }
             }
             Text("Free-tier keys have small per-minute quotas. If you see “rate-limited”, wait a minute or enable billing in Google AI Studio.").font(T.caption).foregroundStyle(T.muted)

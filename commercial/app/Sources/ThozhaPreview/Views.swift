@@ -188,10 +188,10 @@ struct ChatView: View {
                 }.buttonStyle(.plain).help(m.voiceStatus)
             }.padding(.horizontal, 16).padding(.vertical, 12)
             .background(T.graphite, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(m.voiceOn ? T.pearl.opacity(0.18 + Double(min(1, sqrt(Double(max(m.micLevel, m.playLevel))) * 2)) * 0.5) : T.hairline))
+            .overlay(LiveRim(levels: m.levels, active: m.voiceOn))
             .frame(maxWidth: 760).padding(.horizontal, 28).padding(.bottom, 6)
             HStack(spacing: 8) {
-                if m.voiceOn { LevelBar(level: max(m.micLevel, m.playLevel)) }
+                if m.voiceOn { LiveLevelBar(levels: m.levels) }
                 if let err = m.voiceError, !m.voiceOn {
                     Text(err).font(T.caption).foregroundStyle(T.danger)
                 } else {
