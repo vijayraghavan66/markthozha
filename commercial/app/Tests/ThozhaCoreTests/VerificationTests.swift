@@ -87,3 +87,31 @@ final class ObjectiveProofSafetyTests: XCTestCase {
         XCTAssertEqual(result.status, .unverified)
     }
 }
+
+final class ContextualRepeatTests: XCTestCase {
+    final class SameDoc: DesktopEnvironment, @unchecked Sendable {
+        var performed = 0
+        func observe(app: String?) async throws -> Observation {
+            Observation(app: "TextEdit", window: "fixture.txt", elements: [
+                UIElement(id: "t", role: "textarea", label: "text area", value: "Thozha repeat sentence.")])
+        }
+        func perform(_ step: PlanStep, on element: UIElement?, in obs: Observation) async throws -> Bool { performed += 1; return true }
+    }
+    func testRepeatedTypeAndSaveVerifiesFromActionEvidenceInOneCall() async {
+        let plan = Plan(steps: [PlanStep(action: "key", target: "", text: "cmd+a"),
+                                PlanStep(action: "type", target: "text area", text: "Thozha repeat sentence."),
+                                PlanStep(action: "key", target: "", text: "cmd+s")],
+                        completion: "value:thozha repeat sentence.")
+        let env = SameDoc()
+        let r = await ObjectiveEngine(env: env, planner: ScriptPlanner(plans: [plan, plan, plan])).run(objective: "do that again", app: "TextEdit")
+        XCTAssertEqual(r.status, .verified)
+        XCTAssertEqual(r.plannerCalls, 1)
+        XCTAssertEqual(env.performed, 3)
+    }
+    func testUnrelatedActionsOnUnchangedResultStopWithoutBudgetBurn() async {
+        let plan = Plan(steps: [PlanStep(action: "key", target: "", text: "cmd+s")], completion: "value:thozha repeat sentence.")
+        let r = await ObjectiveEngine(env: SameDoc(), planner: ScriptPlanner(plans: [plan, plan, plan])).run(objective: "save", app: "TextEdit")
+        XCTAssertEqual(r.status, .unverified)
+        XCTAssertEqual(r.plannerCalls, 1)
+    }
+}
