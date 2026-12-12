@@ -1,6 +1,7 @@
 import AVFoundation
 import AppKit
 import ThozhaCore
+import ThozhaAX
 
 /// Installed-app acceptance (`ThozhaPreview --selftest voice`). Runs inside the
 /// real Preview bundle so it uses Preview's own Keychain credential — the key is
@@ -141,9 +142,75 @@ enum SelfTest {
         NSApp.terminate(nil)
     }
 
+    /// Signed-app regression for the three dc6d92a human-acceptance failures, through the same
+    /// production functions the Gemini Live tools call. Disposable fixtures only: a local HTML page
+    /// in Safari (no work browser) with unfamiliar controls, including a canvas control that only
+    /// visual grounding can find. Report holds outcomes, not screen contents.
+    static func failures(model: AppModel) async {
+        var r: [String: Any] = ["kind": "signed-app failure regression (fixtures)", "started": ISO8601DateFormatter().string(from: Date())]
+        let previous = model.currentID
+        model.newConversation()
+        let conv = model.currentID
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("thozha-fixture-\(UUID().uuidString.prefix(6))")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let page = dir.appendingPathComponent("fixture.html")
+        let html = """
+        <!doctype html><title>Fixture start</title><body style="font:20px -apple-system;padding:40px">
+        <h1>Thozha click fixture</h1>
+        <button onclick="document.title='Fixture lantern pressed'">Blue Lantern</button>
+        <button onclick="document.title='Fixture harbor pressed'">Quiet Harbor</button>
+        <p><a href="#" onclick="document.title='Fixture meadow link';return false">Open meadow notes</a></p>
+        <canvas id=c width=260 height=70 style="border:1px solid #888"></canvas>
+        <script>const c=document.getElementById('c'),x=c.getContext('2d');x.fillStyle='#2a6';x.fillRect(0,0,260,70);
+        x.fillStyle='#fff';x.font='28px sans-serif';x.fillText('Orbit Seven',40,45);
+        c.onclick=()=>document.title='Fixture orbit pressed';</script></body>
+        """
+        try? html.write(to: page, atomically: true, encoding: .utf8)
+        // 1. Gemini text call with minimal effort (previously HTTP 400) and screen description of the fixture.
+        let t0 = Date()
+        do { _ = try await GeminiProvider(secrets: model.secrets).complete(system: "Reply OK", user: "ping", effort: "minimal"); r["minimal_effort_call"] = ["ok": true, "ms": Int(Date().timeIntervalSince(t0) * 1000)] }
+        catch { r["minimal_effort_call"] = ["ok": false, "error": Redactor.redact("\(error)").prefix(200).description] }
+        let safari = URL(fileURLWithPath: "/Applications/Safari.app")
+        let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
+        _ = try? await NSWorkspace.shared.open([page], withApplicationAt: safari, configuration: cfg)
+        try? await Task.sleep(for: .seconds(2))
+        let d1 = await model.lookAtScreen("Name the buttons in this window.", conversation: conv)
+        let desc = d1["description"] as? String ?? ""
+        r["describe_screen"] = ["status": d1["status"] ?? "", "error": d1["error"] ?? "", "ms": d1["ms"] ?? -1,
+                                "capture_scope": d1["capture_scope"] ?? "", "mentions_fixture_button": desc.localizedCaseInsensitiveContains("lantern")]
+        // 3. Clicks: AX button, AX link, canvas (visual), ambiguous refusal, show-only.
+        var clicks: [[String: Any]] = []
+        for (target, expect) in [("Quiet Harbor", "harbor"), ("Open meadow notes", "meadow"), ("Blue Lantern", "lantern"), ("Orbit Seven", "orbit")] {
+            let res = await model.clickControl(target, app: "Safari", showOnly: false, conversation: conv)
+            let title = (try? BrowserController(app: "Safari").current()?.title) ?? ""
+            clicks.append(["target": target, "status": res["status"] ?? "", "result": res["result"] ?? res["error"] ?? "", "page_title_confirms": title.lowercased().contains(expect)])
+            try? await Task.sleep(for: .milliseconds(400))
+        }
+        let show = await model.clickControl("Quiet Harbor", app: "Safari", showOnly: true, conversation: conv)
+        clicks.append(["target": "Quiet Harbor (show only)", "status": show["status"] ?? "", "pointer_available": PointerBridge.shared.available])
+        r["clicks"] = clicks
+        // 2. Tab switching through the Live `browser` tool with model-style references.
+        let bc = BrowserController(app: "Safari")
+        _ = try? bc.open(URL(string: "https://example.com/")!, newTab: true)
+        _ = try? bc.open(URL(string: "https://www.wikipedia.org/")!, newTab: true)
+        try? await Task.sleep(for: .seconds(2))
+        var tabs: [[String: Any]] = []
+        for (q, want) in [("Example Domain in Safari", "example.com"), ("wikipedia", "wikipedia.org"), ("the example.com tab", "example.com")] {
+            let res = await model.browserTool(["action": "focus_tab", "query": q, "browser": "Safari"], conversation: conv)
+            let cur = (try? bc.current()?.url) ?? ""
+            tabs.append(["query": q, "status": res["status"] ?? "", "active_confirms": cur.contains(want)])
+        }
+        r["focus_tab"] = tabs
+        r["finished"] = ISO8601DateFormatter().string(from: Date())
+        model.select(previous)
+        write(r, model, "selftest-failures.json")
+        NSApp.terminate(nil)
+    }
+
     static func run(model: AppModel) async {
         if CommandLine.arguments.contains("stream") { await stream(model: model); return }
         if CommandLine.arguments.contains("mic") { await mic(model: model); return }
+        if CommandLine.arguments.contains("failures") { await failures(model: model); return }
         var r: [String: Any] = ["kind": "installed-app voice+agent selftest",
                                 "speech_source": "synthetic macOS voices (not a human)",
                                 "started": ISO8601DateFormatter().string(from: Date())]

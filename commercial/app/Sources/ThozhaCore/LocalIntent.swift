@@ -73,6 +73,9 @@ public enum LocalIntent {
         if m(lower, #"^(switch|go) to (the )?next tab"# + browserSuffix + #"$"#) { return .switchTab(offset: 1, browser: browser) }
         if let r = cap(lower, #"^(?:switch|go back|go|jump) to (?:the |my )?(?:existing |open )?(.+?) tab"# + browserSuffix + #"$"#), r.count == 1,
            !["previous", "next", "last", "new"].contains(r[0]) { return .focusTab(query: r[0], browser: browser) }
+        // "switch to chatgpt in dia" / "go to my youtube tab": a known site or named browser, no "tab" word.
+        if let r = cap(lower, #"^(?:switch|jump|go back|return) to (?:the |my )?(?:existing |open )?(.+?)"# + browserSuffix + #"$"#), r.count == 1,
+           !["previous", "next", "last", "new"].contains(r[0]), browser != nil || sites[r[0]] != nil { return .focusTab(query: r[0], browser: browser) }
 
         // Search: "search for X on youtube", "search youtube for X", "google X".
         if m(lower, #"\b(?:and then|then|and) (?:open|close|delete|remove|send|save|click|type|create|go|navigate)\b"#), lower.hasPrefix("search ") || lower.hasPrefix("google ") { return nil }

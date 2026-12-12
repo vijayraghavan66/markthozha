@@ -189,15 +189,27 @@ public struct BrowserController: Sendable {
     /// Best tab for a natural reference ("chatgpt", "the github tab"): host match beats title match.
     /// Returns nil when nothing matches or the reference is ambiguous between unrelated tabs.
     public static func match(_ query: String, in tabs: [BrowserTab]) -> BrowserTab? {
-        let q = query.lowercased().replacingOccurrences(of: #"\b(the|tab|existing|my|open|website|site|page)\b"#, with: " ", options: .regularExpression)
-            .split(separator: " ").joined(separator: " ")
-        guard q.count >= 2 else { return nil }
-        let squashed = q.replacingOccurrences(of: " ", with: "")
+        // Token-based: voice objectives say "the ChatGPT tab in Dia", "chatgpt-ku switch pannu".
+        let filler: Set<String> = ["the", "tab", "tabs", "existing", "my", "open", "opened", "website", "site", "page", "in", "on",
+                                   "to", "switch", "go", "back", "jump", "focus", "a", "an", "that", "this", "already", "browser",
+                                   "dia", "safari", "chrome", "google", "arc", "edge", "brave", "microsoft", "pannu", "ku", "la"]
+        // Model-written references often use an old/alias domain ("chat.openai.com", "openai").
+        var ql = query.lowercased()
+        for (alias, canon) in ["chat.openai.com": "chatgpt", "openai": "chatgpt", "chat gpt": "chatgpt", "youtu.be": "youtube"] { ql = ql.replacingOccurrences(of: alias, with: canon) }
+        let toks = ql.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+            .filter { !filler.contains($0) && !["www", "com", "org", "net", "https", "http"].contains($0) }
+        guard let first = toks.first, toks.joined().count >= 2 else {
+            // "google" alone is a real site; keep it if it was the only word.
+            let q = query.lowercased().trimmingCharacters(in: .whitespaces)
+            guard q == "google" else { return nil }
+            return tabs.first { (URL(string: $0.url)?.host ?? "").contains("google.") }
+        }
+        let squashed = toks.joined()
         func host(_ t: BrowserTab) -> String { (URL(string: t.url)?.host ?? "").lowercased() }
-        let byHost = tabs.filter { let h = host($0); return !h.isEmpty && (h.contains(squashed) || h.split(separator: ".").contains { $0 == squashed }) }
+        let byHost = tabs.filter { let h = host($0); return !h.isEmpty && (h.split(separator: ".").contains { $0 == squashed || $0 == first } || h.contains(squashed)) }
         if let t = byHost.first(where: \.active) ?? byHost.first { return t }
-        let byTitle = tabs.filter { $0.title.lowercased().contains(q) }
-        return byTitle.first(where: \.active) ?? (byTitle.count >= 1 && Set(byTitle.map(host)).count == 1 ? byTitle.first : nil)
+        let byTitle = tabs.filter { let t = $0.title.lowercased(); return toks.allSatisfy(t.contains) }
+        return byTitle.first(where: \.active) ?? (Set(byTitle.map(host)).count == 1 ? byTitle.first : nil)
     }
 
     /// Activates the tab matching `query`; nil if none matches.

@@ -401,6 +401,17 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
             "required": ["action"]],
     ]
 
+    /// Click (or just highlight) one visible control in the front app, verified.
+    public static let clickControlTool: [String: Any] = [
+        "name": "click_control",
+        "description": "Click, or only highlight with the pointer (show_only), one visible button/link/tab/control the user names in the frontmost app or web page. Uses Accessibility first, then an authorized window capture if needed, and reports whether the click was verified. Use this whenever the user says click/press/tap/select something on screen; never use delegate for a single click.",
+        "parameters": ["type": "OBJECT", "properties": [
+            "target": ["type": "STRING", "description": "The control's visible text or a short description, e.g. 'Accept Changes', 'first video thumbnail'"],
+            "app": ["type": "STRING", "description": "App name if not the frontmost one"],
+            "show_only": ["type": "BOOLEAN", "description": "True to only point at it without clicking"]],
+            "required": ["target"]],
+    ]
+
     /// Live model asks for a reviewed memory; the user still approves it in Memory.
     public static let rememberTool: [String: Any] = [
         "name": "remember",

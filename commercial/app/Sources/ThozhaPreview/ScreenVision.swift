@@ -65,4 +65,24 @@ enum ScreenVision {
         guard let data = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.7]) else { throw VisionError.encode }
         return (data, names)
     }
+
+    /// One window of one (non-sensitive) app, for visual grounding. Returns the JPEG and the
+    /// window's global frame in points (top-left origin), so model boxes map back to the screen.
+    static func captureWindow(app: String) async throws -> (Data, bounds: CGRect) {
+        guard CGPreflightScreenCaptureAccess() else { throw VisionError.permission }
+        guard !ObservationPolicy.isSensitiveApp(app) else { throw VisionError.sensitive(app) }
+        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        let wins = content.windows.filter { $0.owningApplication?.applicationName.caseInsensitiveCompare(app) == .orderedSame
+            && $0.windowLayer == 0 && $0.frame.width > 120 && $0.frame.height > 80 }
+        // Windows are front-to-back; the first normal-layer window is the one the user sees.
+        guard let w = wins.first else { throw VisionError.noDisplay }
+        let filter = SCContentFilter(desktopIndependentWindow: w)
+        let cfg = SCStreamConfiguration()
+        let scale = min(2.0, 1600 / max(w.frame.width, 1))
+        cfg.width = Int(w.frame.width * scale); cfg.height = Int(w.frame.height * scale)
+        cfg.showsCursor = false
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
+        guard let data = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.75]) else { throw VisionError.encode }
+        return (data, w.frame)
+    }
 }

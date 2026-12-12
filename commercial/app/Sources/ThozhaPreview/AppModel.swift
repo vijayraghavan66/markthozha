@@ -203,7 +203,7 @@ final class AppModel: ObservableObject {
     let recorder = DemoRecorder()
     @Published var teaching = false
     var guideCancel = false
-    private var lastAppByConversation: [String: String] = [:]
+    var lastAppByConversation: [String: String] = [:]
     /// What actually ran in each conversation; feeds planner and live-voice follow-ups.
     let executionHistory = ExecutionHistory()
 
@@ -691,8 +691,9 @@ final class AppModel: ObservableObject {
             let o = i.objective.lowercased()
             let wantsTabs = o.range(of: #"\b(tabs?|close (this|the) tab|go back)\b"#, options: .regularExpression) != nil
             if wantsTabs || (i.url == nil && o.range(of: #"\b(page|site|browser)\b"#, options: .regularExpression) != nil) {
-                // Interactive browser control via the browser's scripting interface.
-                let bc = await MainActor.run { BrowserController.preferred() }
+                // Interactive browser control via the browser's scripting interface. Prefer the
+                // named/frontmost/running browser (e.g. Dia), not merely the system default.
+                let bc = AppModel.browser(named: i.app ?? LocalIntent.browsers.first { o.contains($0.key) }?.value)
                 do {
                     if o.contains("close"), let cur = try bc.current() { try bc.close(tab: cur.index); text = "Closed “\(cur.title)”." }
                     else if o.contains("back") { try bc.back(); text = "Went back." }
@@ -931,8 +932,8 @@ final class AppModel: ObservableObject {
         // A resumed provider session already owns its prior context. Only seed
         // history when creating a new session, avoiding duplicate conversation.
         let history = resume == nil ? (conversations.get(currentID)?.messages.suffix(10) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n") : ""
-        cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. " + VoicePersona.instruction(config) + " If the user asks to change your voice, language or speaking style, call the set_voice tool. For operating apps, web pages, background work, teaching or pointing, call the delegate tool and keep talking; never claim a delegated task is finished. For follow-ups like 'do that again with 52' or 'now save it', write a self-contained objective using the executed objectives below. You are running on the user's Mac and can observe it: before answering what is open, which website or tab is showing, or whether something (e.g. ChatGPT) is open, call observe_computer and answer only from its result. For switching to an existing tab, opening a URL, going back or closing a tab, call the browser tool (it verifies the result). For typing or clicking inside an app or web page, call delegate with route computer. If asked whether you can see the screen, call screen_status and answer from its result. If asked what is on the screen or to look at something, call look_at_screen. If the user explicitly asks you to remember something, call remember (they review it before it is saved). Answer ordinary conversation yourself without tools.\n" + memory.contextBlock(forAgent: false) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)") + "\n" + executionHistory.contextBlock(currentID)
-        cfg.tools = [LiveSession.observeComputerTool, LiveSession.browserTool, LiveSession.delegateTool, LiveSession.setVoiceTool, LiveSession.screenStatusTool, LiveSession.lookAtScreenTool, LiveSession.rememberTool]
+        cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. " + VoicePersona.instruction(config) + " If the user asks to change your voice, language or speaking style, call the set_voice tool. For operating apps, web pages, background work, teaching or pointing, call the delegate tool and keep talking; never claim a delegated task is finished. For follow-ups like 'do that again with 52' or 'now save it', write a self-contained objective using the executed objectives below. You are running on the user's Mac and can observe it: before answering what is open, which website or tab is showing, or whether something (e.g. ChatGPT) is open, call observe_computer and answer only from its result. For switching to an existing tab, opening a URL, going back or closing a tab, call the browser tool (it verifies the result). To click, press or select one visible control, or to point at one, call click_control (it verifies the click). For typing or multi-step work inside an app or web page, call delegate with route computer. To switch to a tab that is already open, call browser with action focus_tab (never open_url). If asked whether you can see the screen, call screen_status and answer from its result. If asked what is on the screen or to look at something, call look_at_screen. If the user explicitly asks you to remember something, call remember (they review it before it is saved). Answer ordinary conversation yourself without tools.\n" + memory.contextBlock(forAgent: false) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)") + "\n" + executionHistory.contextBlock(currentID)
+        cfg.tools = [LiveSession.observeComputerTool, LiveSession.browserTool, LiveSession.delegateTool, LiveSession.setVoiceTool, LiveSession.screenStatusTool, LiveSession.lookAtScreenTool, LiveSession.clickControlTool, LiveSession.rememberTool]
         let generation = UUID(); voiceGeneration = generation
         let s = LiveSession(key: key, config: cfg, resume: resume)
         s.onEvent = { [weak self] e in
@@ -1026,6 +1027,17 @@ final class AppModel: ObservableObject {
             let generation = voiceGeneration
             Task { @MainActor in
                 let r = await self.browserTool(o, conversation: conv)
+                guard self.voiceGeneration == generation else { return }
+                self.live?.respondTool(id: id, name: name, result: r)
+            }
+        case .toolCall(let id, let name, let args) where name == "click_control":
+            flushTurn(conv)
+            let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
+            let generation = voiceGeneration
+            Task { @MainActor in
+                let target = (o["target"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let r = target.isEmpty ? ["status": "rejected", "error": "target required"]
+                    : await self.clickControl(target, app: o["app"] as? String, showOnly: (o["show_only"] as? Bool) == true, conversation: conv)
                 guard self.voiceGeneration == generation else { return }
                 self.live?.respondTool(id: id, name: name, result: r)
             }

@@ -111,7 +111,7 @@ extension GeminiProvider: StreamingProvider {
         req.httpBody = try JSONSerialization.data(withJSONObject: [
             "systemInstruction": ["parts": [["text": system]]],
             "contents": [["role": "user", "parts": [["text": user]]]],
-            "generationConfig": ["thinkingConfig": ["thinkingBudget": Self.budget(effort)]]])
+            "generationConfig": ["thinkingConfig": Self.thinkingConfig(model: model, effort: effort)]])
         return try await SSEClient.run(req, provider: name, session: session, parse: SSEParse.gemini, onDelta: onDelta)
     }
 }

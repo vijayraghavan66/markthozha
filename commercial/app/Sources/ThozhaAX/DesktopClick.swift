@@ -1,0 +1,112 @@
+import AppKit
+import ApplicationServices
+import ThozhaCore
+
+/// Direct "click this visible control" path shared by voice, chat and acceptance tests.
+/// Semantic (Accessibility) targeting first; coordinate clicks only at a freshly
+/// hit-tested point; outcome judged from before/after state, never from the event post.
+public enum DesktopClick {
+    static let clickable: Set<String> = ["button", "link", "checkbox", "radiobutton", "popupbutton", "menubutton", "tab", "cell", "row"]
+
+    public enum Match: Equatable { case unique(UIElement), ambiguous([UIElement]), none }
+
+    static func norm(_ s: String) -> String {
+        s.lowercased().folding(options: .diacriticInsensitive, locale: nil)
+            .replacingOccurrences(of: #"[^\p{L}\p{N} ]"#, with: " ", options: .regularExpression)
+            .split(separator: " ").joined(separator: " ")
+    }
+
+    /// Exact label beats containment beats all-words. Several equally good candidates → ambiguous (never guess).
+    public static func match(_ target: String, in obs: Observation) -> Match {
+        let t = norm(target.replacingOccurrences(of: #"(?i)\b(the|button|link|tab|icon|control)\b"#, with: " ", options: .regularExpression))
+        guard !t.isEmpty else { return .none }
+        let usable = obs.elements.filter { $0.enabled && $0.frame.count == 4 && $0.frame[2] > 1 && $0.frame[3] > 1 && !$0.label.isEmpty }
+        let ranked: [[UIElement]] = [
+            usable.filter { norm($0.label) == t && clickable.contains($0.role) },
+            usable.filter { norm($0.label) == t },
+            usable.filter { norm($0.label).contains(t) && clickable.contains($0.role) },
+            usable.filter { let l = norm($0.label); return clickable.contains($0.role) && t.split(separator: " ").allSatisfy { l.contains($0) } },
+        ]
+        for tier in ranked where !tier.isEmpty {
+            // The same control can surface twice (e.g. button + its static text): collapse by frame.
+            var seen = Set<String>(); let distinct = tier.filter { seen.insert($0.frame.map { String(Int($0)) }.joined(separator: ",")).inserted }
+            return distinct.count == 1 ? .unique(distinct[0]) : .ambiguous(Array(distinct.prefix(6)))
+        }
+        return .none
+    }
+
+    /// Small, comparable state fingerprint for outcome verification.
+    public struct State: Equatable, Sendable {
+        public var window = "", focused = "", windows = 0, selected: [String] = [], dialog = "", values = 0, elements = 0
+        public func diff(_ o: State) -> String? {
+            if window != o.window { return "window changed to “\(o.window.prefix(60))”" }
+            if windows != o.windows { return "window count \(windows)→\(o.windows)" }
+            if dialog != o.dialog { return o.dialog.isEmpty ? "dialog closed" : "dialog opened" }
+            if focused != o.focused { return "focus moved to \(o.focused.prefix(60))" }
+            if selected != o.selected { return "selection changed" }
+            if values != o.values { return "content changed" }
+            if abs(elements - o.elements) > 2 { return "page content changed (\(elements)→\(o.elements) controls)" }
+            return nil
+        }
+    }
+
+    public static func state(_ obs: Observation, pid: pid_t?) -> State {
+        var s = State()
+        s.window = obs.window
+        s.windows = obs.elements.filter { $0.role == "window" }.count
+        s.selected = obs.elements.filter(\.selected).map { "\($0.role):\($0.label)" }.sorted()
+        s.dialog = obs.dialog?.title ?? ""
+        s.values = obs.elements.compactMap(\.value).joined().hashValue
+        s.elements = obs.elements.count
+        if let pid {
+            let root = AXUIElementCreateApplication(pid)
+            var f: CFTypeRef?
+            if AXUIElementCopyAttributeValue(root, kAXFocusedUIElementAttribute as CFString, &f) == .success, let el = f {
+                let e = el as! AXUIElement
+                let r: String = AXEnvironment.attr(e, kAXRoleAttribute) ?? ""
+                let l: String = AXEnvironment.attr(e, kAXTitleAttribute) ?? AXEnvironment.attr(e, kAXDescriptionAttribute) ?? ""
+                s.focused = "\(r) \(l)"
+            }
+        }
+        return s
+    }
+
+    public static func pid(of app: String) -> pid_t? { AXEnvironment.app(named: app)?.processIdentifier }
+
+    /// Semantic press of a uniquely matched element (AXPress, else hit-tested coordinate click).
+    public static func press(_ el: UIElement, in obs: Observation) async throws -> Bool {
+        try await AXEnvironment().perform(PlanStep(action: "press", target: el.label), on: el, in: obs)
+    }
+
+    /// Coordinate click for visual grounding. The point must lie on a display, belong to the
+    /// expected app (fresh AX hit-test, never Thozha's own windows), and lie inside that app's window.
+    public static func click(at p: CGPoint, app: String) async -> (ok: Bool, hit: String) {
+        guard let ra = AXEnvironment.app(named: app) else { return (false, "app not running") }
+        if !AXEnvironment.isFrontmost(ra) { ra.activate(); try? await Task.sleep(nanoseconds: 220_000_000) }
+        var count: UInt32 = 0; var ids = [CGDirectDisplayID](repeating: 0, count: 8)
+        guard CGGetDisplaysWithPoint(p, 8, &ids, &count) == .success, count > 0 else { return (false, "point is off-screen") }
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(p.x), Float(p.y), &hit) == .success, let h = hit else {
+            return (false, "nothing accessible under the point") }
+        var hp: pid_t = 0; AXUIElementGetPid(h, &hp)
+        guard hp == ra.processIdentifier else { return (false, "point is covered by another app") }
+        let role: String = AXEnvironment.attr(h, kAXRoleAttribute) ?? ""
+        let label: String = AXEnvironment.attr(h, kAXTitleAttribute) ?? AXEnvironment.attr(h, kAXDescriptionAttribute) ?? AXEnvironment.attr(h, kAXValueAttribute).map { "\($0 as String)" } ?? ""
+        let src = CGEventSource(stateID: .hidSystemState)
+        guard let d = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: p, mouseButton: .left),
+              let u = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left) else { return (false, "event") }
+        d.post(tap: .cghidEventTap); try? await Task.sleep(nanoseconds: 40_000_000); u.post(tap: .cghidEventTap)
+        try? await Task.sleep(nanoseconds: 120_000_000)
+        return (true, "\(role.replacingOccurrences(of: "AX", with: "")) “\(String(label.prefix(60)))”")
+    }
+
+    /// Normalised 0–1000 box [ymin,xmin,ymax,xmax] in an image of `bounds` (global points) → centre point.
+    public static func point(box: [Double], in bounds: CGRect) -> CGPoint {
+        CGPoint(x: bounds.minX + (box[1] + box[3]) / 2 / 1000 * bounds.width,
+                y: bounds.minY + (box[0] + box[2]) / 2 / 1000 * bounds.height)
+    }
+    public static func frame(box: [Double], in bounds: CGRect) -> [Double] {
+        [bounds.minX + box[1] / 1000 * bounds.width, bounds.minY + box[0] / 1000 * bounds.height,
+         (box[3] - box[1]) / 1000 * bounds.width, (box[2] - box[0]) / 1000 * bounds.height]
+    }
+}
