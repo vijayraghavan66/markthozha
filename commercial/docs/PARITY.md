@@ -3,13 +3,17 @@
 Benchmark: user-accepted Personal 5.5.1 (`v5.5.1`) and its evidence in `docs/verification/`.
 Preview evidence lives in `commercial/docs/evidence/`. Personal code was used only as a
 behavioural reference; no Personal implementation was copied (provenance gate passes).
+Current source snapshot: integration docs commit `6460366`; the latest isolated Preview
+artifact is `09cc38c` and the Chrome source package is recorded separately in
+`CAPABILITY-OWNERSHIP.md`. Historical installed-build rows below do not imply that the
+current source was installed or accepted.
 
 Status key: **Parity** = verified equal or better · **Partial** = implemented, not verified to Personal's level ·
 **Regression** = worse than Personal · **Missing** = not implemented · **User** = needs owner participation.
 
 | Area | Personal 5.5.1 (accepted) | Preview now | Status | Evidence / gap |
 |---|---|---|---|---|
-| Mic capture → Gemini Live | Works, owner-accepted | **Was sending pure silence** on the built-in mic (fixed in this checkpoint, see below) | Regression → fixed, **User** to confirm | `/tmp` probe: old path RMS 0.0, fixed 0.0019 with spoken phrase |
+| Mic capture → Gemini Live | Works, owner-accepted | Fixed multi-channel downmix and transport counters; synthetic lifecycle tests pass | Partial · **User** | Current build has no human microphone acceptance; historical probe is not current-build evidence |
 | Ambient noise | Adaptive floor, quiet-speech tuned | Adaptive attenuation with no hard cutoff; floor freezes during playback | Partial | Synthetic attenuation tests; real quiet speech pending |
 | Echo / barge-in | AEC + playback gate | Apple voice-processing AEC; removed hard playback cutoff; stale playback completions ignored | Partial | Real interruption and echo tests pending |
 | Tamil / Tanglish / English | Language hints, owner voice untested | Same instruction approach | Partial · **User** | Earlier synthetic turns returned empty transcripts; cause not yet found (that path bypasses the mic) |
@@ -20,9 +24,9 @@ Status key: **Parity** = verified equal or better · **Partial** = implemented, 
 | Streaming text | n/a (voice-first) | Implemented; Gemini first token ~11 s (thinking) | Partial | selftest-stream |
 | Dynamic Island idle/glow/activity | Accepted | Rebuilt; not hovered/navigated live | Partial | c23 |
 | Mini Thozha navigation | Accepted | Implemented; not live-verified | Partial | — |
-| Desktop execution | 14/14 independent checks, ~0.2 s batched steps | 4/4 independent checks | Partial | Fewer objectives tested; latency not benchmarked side by side |
-| Pointer | Ghost cursor in execution | Native overlay; Show Me demo works; Guide/Explain not live | Partial | onboarding evidence |
-| Browser | Real browser tool | Tab control failed (Automation consent) | Regression · **User** | c4 |
+| Desktop execution | 14/14 independent checks, ~0.2 s batched steps | Shared objective engine, local fast paths and adaptive recovery; 256 software tests pass | Partial · **User** | Only historical signed-app cases; held-out objective and comparable latency benchmarks still required |
+| Pointer | Ghost cursor in execution | Native click-through overlay; tested mode protocol and pure panel layout | Partial · **User** | Current renderer has not received physical multi-display/notch acceptance |
+| Browser | Real browser tool | MV3 extension→native host→shared ObjectiveEngine source path, simulated worker and adapter integration | Partial · **User** | No live Chrome install, pairing or actual tab action on this MDM-managed host |
 | Conversations / no noise chats | Accepted | Implemented with tests | Parity (tests) | — |
 | Universal memory / instructions | Accepted | Implemented with tests | Parity (tests) | — |
 | Background agents + ownership | Real runs | Real Codex run, children owned | Parity | selftest agents |
