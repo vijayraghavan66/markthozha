@@ -3,24 +3,25 @@ import Foundation
 /// Pure layout for Pointer's instruction panel in global Cocoa coordinates.
 public enum PointerPanelLayout {
     public static func frame(size: CGSize, avoiding target: CGRect, anchor: CGPoint,
-                             visibleFrame: CGRect, inset: CGFloat = 12, gap: CGFloat = 18) -> CGRect {
+                             visibleFrame: CGRect, inset: CGFloat = 12, gap: CGFloat = 18) -> CGRect? {
         let visible = visibleFrame.insetBy(dx: inset, dy: inset)
-        func clamp(_ origin: CGFloat, lower: CGFloat, upper: CGFloat, extent: CGFloat) -> CGFloat {
-            min(max(origin, lower), max(lower, upper - extent))
-        }
-        let candidates: [(CGRect, CGFloat)] = [
-            (CGRect(x: target.midX - size.width / 2, y: target.minY - gap - size.height, width: size.width, height: size.height), target.minY - visible.minY),
-            (CGRect(x: target.midX - size.width / 2, y: target.maxY + gap, width: size.width, height: size.height), visible.maxY - target.maxY),
-            (CGRect(x: target.maxX + gap, y: target.midY - size.height / 2, width: size.width, height: size.height), visible.maxX - target.maxX),
-            (CGRect(x: target.minX - gap - size.width, y: target.midY - size.height / 2, width: size.width, height: size.height), target.minX - visible.minX),
+        let protectedTarget = target.insetBy(dx: -6, dy: -6)
+        let zones: [(CGRect, CGFloat)] = [
+            (CGRect(x: visible.minX, y: visible.minY, width: visible.width,
+                    height: max(0, protectedTarget.minY - gap - visible.minY)), protectedTarget.minY - visible.minY),
+            (CGRect(x: visible.minX, y: protectedTarget.maxY + gap, width: visible.width,
+                    height: max(0, visible.maxY - protectedTarget.maxY - gap)), visible.maxY - protectedTarget.maxY),
+            (CGRect(x: protectedTarget.maxX + gap, y: visible.minY,
+                    width: max(0, visible.maxX - protectedTarget.maxX - gap), height: visible.height), visible.maxX - protectedTarget.maxX),
+            (CGRect(x: visible.minX, y: visible.minY,
+                    width: max(0, protectedTarget.minX - gap - visible.minX), height: visible.height), protectedTarget.minX - visible.minX),
         ]
-        for (candidate, _) in candidates.sorted(by: { $0.1 > $1.1 }) {
-            var rect = candidate
-            rect.origin.x = clamp(rect.minX, lower: visible.minX, upper: visible.maxX, extent: rect.width)
-            rect.origin.y = clamp(rect.minY, lower: visible.minY, upper: visible.maxY, extent: rect.height)
-            if !rect.intersects(target.insetBy(dx: -6, dy: -6)) { return rect }
+        for (zone, _) in zones.sorted(by: { $0.1 > $1.1 }) where zone.width >= size.width && zone.height >= size.height {
+            let rect = CGRect(x: zone.midX - size.width / 2, y: zone.midY - size.height / 2,
+                              width: size.width, height: size.height)
+            if !rect.intersects(protectedTarget), visible.contains(rect) { return rect }
         }
-        return CGRect(x: visible.minX, y: visible.minY,
-                      width: min(size.width, visible.width), height: min(size.height, visible.height))
+        // A panel that cannot fit beside the target is omitted; it must never cover it.
+        return nil
     }
 }

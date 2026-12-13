@@ -99,7 +99,7 @@ enum Geo {
 
     /// Pick the side of `target` with the most free space on its screen and
     /// place a `size` panel there so it never covers the control.
-    static func panelFrame(size: CGSize, avoiding target: CGRect, anchor: CGPoint) -> CGRect {
+    static func panelFrame(size: CGSize, avoiding target: CGRect, anchor: CGPoint) -> CGRect? {
         let screen = NSScreen.screens.first { $0.frame.contains(anchor) } ?? NSScreen.main!
         return PointerPanelLayout.frame(size: size, avoiding: target, anchor: anchor,
                                         visibleFrame: screen.visibleFrame)
@@ -232,7 +232,8 @@ final class OverlayView: NSView {
                           height: bodyRect.height + title.size().height + 26)
         let anchorG = Geo.toCocoa(state.target)
         let avoid = state.highlight.map { Geo.toCocoa($0) } ?? CGRect(x: anchorG.x - 4, y: anchorG.y - 22, width: 22, height: 26)
-        let frame = local(Geo.panelFrame(size: size, avoiding: avoid, anchor: anchorG))
+        guard let globalFrame = Geo.panelFrame(size: size, avoiding: avoid, anchor: anchorG) else { return }
+        let frame = local(globalFrame)
         let path = CGPath(roundedRect: frame, cornerWidth: 14, cornerHeight: 14, transform: nil)
         ctx.saveGState()
         ctx.setShadow(offset: CGSize(width: 0, height: -4), blur: 18, color: NSColor.black.withAlphaComponent(0.45).cgColor)
