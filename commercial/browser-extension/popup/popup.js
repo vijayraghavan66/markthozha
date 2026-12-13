@@ -20,13 +20,25 @@ async function refreshStatus() {
 }
 
 let activeTaskId = null;
+let activeTaskState = null;
 chrome.runtime.onMessage.addListener(message => {
   if (message?.type !== 'thozha.task') return;
   if (typeof message.taskId === 'string') activeTaskId = message.taskId;
+  if (typeof message.state === 'string') activeTaskState = message.state;
   const detail = typeof message.message === 'string' ? ` · ${message.message.slice(0, 160)}` : '';
   $('#task-status').textContent = `${message.state || 'Working'}${message.method ? ` · ${message.method}` : ''}${detail}`;
-  $('#cancel-task').disabled = !activeTaskId || ['completed','failed','cancelled'].includes(message.state);
+  $('#cancel-task').disabled = !activeTaskId || ['done','unverified','completed','failed','cancelled','interrupted'].includes(message.state);
+  $('#pause-task').disabled = !activeTaskId || activeTaskState !== 'running';
+  $('#resume-task').disabled = !activeTaskId || activeTaskState !== 'paused';
 });
+
+async function controlTask(action) {
+  if (!activeTaskId) return;
+  try { await rpc('taskControl', { taskId: activeTaskId, action }); $('#task-status').textContent = `${action} requested`; }
+  catch (error) { showError(error); }
+}
+$('#pause-task').addEventListener('click', () => controlTask('pause'));
+$('#resume-task').addEventListener('click', () => controlTask('resume'));
 
 $('#cancel-task').addEventListener('click', async () => {
   if (!activeTaskId) return;

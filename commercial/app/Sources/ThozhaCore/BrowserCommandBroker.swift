@@ -14,6 +14,7 @@ public final class BrowserCommandBroker: @unchecked Sendable {
     private var queue: [Pending] = []
     private var inFlight: [String: Pending] = [:]
     private var cancelledTasks = Set<String>()
+    private var pausedTasks = Set<String>()
     private var lastPoll = Date.distantPast
     private let maxCommands = 64
     private let commandTimeout: Duration
@@ -56,8 +57,8 @@ public final class BrowserCommandBroker: @unchecked Sendable {
     public func poll() -> [String: NativeBridgeJSON] {
         lock.lock(); defer { lock.unlock() }
         lastPoll = Date()
-        guard !queue.isEmpty else { return ["idle": .bool(true)] }
-        let item = queue.removeFirst(); inFlight[item.commandID] = item
+        guard let index = queue.firstIndex(where: { !pausedTasks.contains($0.taskID) }) else { return ["idle": .bool(true)] }
+        let item = queue.remove(at: index); inFlight[item.commandID] = item
         return ["command": .object([
             "taskId": .string(item.taskID), "commandId": .string(item.commandID),
             "method": .string(item.method), "payload": .object(item.payload)
@@ -86,6 +87,7 @@ public final class BrowserCommandBroker: @unchecked Sendable {
     public func cancel(taskID: String) {
         lock.lock()
         cancelledTasks.insert(taskID)
+        pausedTasks.remove(taskID)
         let queued = queue.filter { $0.taskID == taskID }; queue.removeAll { $0.taskID == taskID }
         let active = inFlight.values.filter { $0.taskID == taskID }
         for item in active { inFlight.removeValue(forKey: item.commandID) }
@@ -99,6 +101,9 @@ public final class BrowserCommandBroker: @unchecked Sendable {
         }
         lock.unlock()
     }
+
+    public func pause(taskID: String) { lock.lock(); pausedTasks.insert(taskID); lock.unlock() }
+    public func resume(taskID: String) { lock.lock(); pausedTasks.remove(taskID); lock.unlock() }
 
     public func cancelAll() {
         lock.lock(); let taskIDs = Set(queue.map(\.taskID) + inFlight.values.map(\.taskID)); lock.unlock()

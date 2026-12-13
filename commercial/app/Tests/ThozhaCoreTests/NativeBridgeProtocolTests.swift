@@ -98,4 +98,23 @@ final class BrowserCommandBrokerTests: XCTestCase {
         guard case .object(let command)? = broker.poll()["command"],
               case .string("cancel")? = command["method"] else { return XCTFail("Expected browser worker cancellation") }
     }
+    func testPauseStopsDispatchAtCommandBoundaryAndResumeContinues() async throws {
+        let broker = BrowserCommandBroker(), id = "pause-me"
+        broker.pause(taskID: id)
+        let work = Task { try await broker.perform(taskID: id, method: "observe", payload: [:]) }
+        try await Task.sleep(for: .milliseconds(2))
+        XCTAssertEqual(broker.poll()["idle"], .bool(true))
+        broker.resume(taskID: id)
+        let command = try await waitForCommand(broker)
+        XCTAssertTrue(broker.complete(taskID: id, commandID: command, result: .object(["title": .string("ok")])))
+        _ = try await work.value
+    }
+
+    private func waitForCommand(_ broker: BrowserCommandBroker) async throws -> String {
+        for _ in 0..<100 {
+            if case .object(let command)? = broker.poll()["command"], case .string(let id)? = command["commandId"] { return id }
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        throw BrowserCommandBroker.BrokerError.timeout
+    }
 }

@@ -88,10 +88,25 @@ final class AppModel: ObservableObject {
                         let error = request.payload["error"] as? [String: Any]
                         let code = error?["code"] as? String ?? "browser_failed"
                         return ["accepted": .bool(commands.complete(taskID: taskID, commandID: commandID, result: nil, errorCode: code))]
-                    case "taskControl", "cancel":
+                    case "cancel":
                         guard let taskID = request.payload["taskId"] as? String,
                               let task = taskStore.get(taskID), task.role == "browser", !task.state.isTerminal else { return nil }
                         commands.cancel(taskID: taskID); taskStore.setState(taskID, .cancelled, result: "Cancelled from Chrome companion")
+                        return ["accepted": .bool(true)]
+                    case "taskControl":
+                        guard let taskID = request.payload["taskId"] as? String,
+                              let action = request.payload["action"] as? String,
+                              let task = taskStore.get(taskID), task.role == "browser", !task.state.isTerminal else { return nil }
+                        switch action {
+                        case "pause":
+                            guard task.state == .running else { return nil }
+                            commands.pause(taskID: taskID); taskStore.setState(taskID, .paused, result: "Paused at browser command boundary")
+                        case "resume":
+                            guard task.state == .paused else { return nil }
+                            commands.resume(taskID: taskID); taskStore.setState(taskID, .running, result: "Resumed browser task")
+                        case "cancel": commands.cancel(taskID: taskID); taskStore.setState(taskID, .cancelled, result: "Cancelled from Chrome companion")
+                        default: return nil
+                        }
                         return ["accepted": .bool(true)]
                     default: return nil
                     }

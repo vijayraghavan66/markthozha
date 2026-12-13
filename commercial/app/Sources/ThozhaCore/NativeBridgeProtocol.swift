@@ -170,7 +170,7 @@ public final class NativeBridgeProtocol: @unchecked Sendable {
                 guard let error = payload["error"], NativeBridgeJSON.parse(error) != nil else { throw bad() }
             }
         case "taskControl":
-            guard let t = str("taskId", 128), !t.isEmpty, let a = str("action", 16), a == "cancel" else { throw bad() }
+            guard let t = str("taskId", 128), !t.isEmpty, let a = str("action", 16), ["cancel", "pause", "resume"].contains(a) else { throw bad() }
         default: break
         }
         let clientID = payload["clientID"] as? String ?? ""

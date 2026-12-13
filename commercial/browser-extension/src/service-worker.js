@@ -217,7 +217,7 @@ async function pollLoop() {
       const result = await nativeCall('poll', {}, 15000);
       if (result?.progress && typeof result.progress.taskId === 'string') {
         chrome.runtime.sendMessage({ type: 'thozha.task', ...result.progress }).catch(() => {});
-        if (['completed', 'failed', 'cancelled'].includes(result.progress.state)) cancelledTasks.delete(result.progress.taskId);
+        if (['done', 'unverified', 'completed', 'failed', 'cancelled', 'interrupted'].includes(result.progress.state)) cancelledTasks.delete(result.progress.taskId);
       }
       if (result?.command) await handleCommand(result.command);
       if (result?.idle) await new Promise(resolve => { pollTimer = setTimeout(resolve, 500); });

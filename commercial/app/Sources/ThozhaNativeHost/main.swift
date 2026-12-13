@@ -101,7 +101,7 @@ private func validate(_ request: Request) throws {
     case "taskControl":
         try exact(["clientID", "taskId", "action"])
         guard let id = p["taskId"]?.string, !id.isEmpty, id.utf8.count <= 128,
-              let action = p["action"]?.string, action == "cancel" else { throw HostError.invalid }
+              let action = p["action"]?.string, ["cancel", "pause", "resume"].contains(action) else { throw HostError.invalid }
     case "complete":
         guard let success = p["ok"] else { throw HostError.invalid }
         switch success {
