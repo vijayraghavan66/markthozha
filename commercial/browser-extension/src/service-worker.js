@@ -159,7 +159,12 @@ async function pollLoop() {
     }
   } catch {
     // A disconnect schedules a bounded reconnect. Do not spin on native errors.
-  } finally { pollActive = false; pollTimer = null; }
+  } finally {
+    pollActive = false; pollTimer = null;
+    // A reconnect may finish while the previous loop still holds the guard.
+    // Re-arm after the old loop has unwound instead of leaving a live port idle.
+    if (port) setTimeout(() => { if (port) void pollLoop(); }, 0);
+  }
 }
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {

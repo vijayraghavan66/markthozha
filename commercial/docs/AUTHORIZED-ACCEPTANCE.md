@@ -1,0 +1,41 @@
+# Authorized Mac acceptance handoff
+
+This runbook is for a personally owned or explicitly authorized isolated Mac. Do not use an existing corporate browser profile, company repository, client data, existing signed-in tabs, or real credential data. The MDM-managed development Mac is not authorized for active browser, desktop, voice, screenshot, or synthetic input acceptance.
+
+## Source and build
+
+Use the published `codex/commercial-integration` checkpoint listed in `CAPABILITY-OWNERSHIP.md`. From `commercial/app`:
+
+```sh
+swift test --scratch-path /tmp/thozha-authorized-tests --filter 'BrowserCommandBrokerTests|BrowserExtensionEnvironmentTests|NativeBridgeProtocolTests|BrowserPairingStateTests|CapabilityRouterTests'
+swift build -c release --product ThozhaPreview
+swift build -c release --product thozha-native-host
+```
+
+Build the unpacked extension source into a new archive (never overwrite an existing archive):
+
+```sh
+commercial/browser-extension/tools/package.sh /absolute/path/to/new/thozha-browser-companion.zip
+```
+
+Run the official Preview build-only pipeline before installation. It must remain build-only until the exact signing and installation target have been reviewed. Do not migrate credentials; enter disposable provider credentials in the isolated environment if provider acceptance is authorized.
+
+## Chrome setup
+
+1. Create a fresh Chrome profile using Chrome's supported profile UI on the authorized Mac. Do not reuse the normal profile.
+2. Load `commercial/browser-extension` as an unpacked extension using Chrome's supported developer workflow.
+3. Record the exact extension ID from Chrome. Substitute that ID and the verified absolute host executable path into `commercial/native-messaging/com.vijayraghavan.thozha.json.template`. The allowed origin must contain that one exact ID; never use a wildcard.
+4. Register the host only in that profile's supported per-user Native Messaging Hosts location. Verify registration with Chrome's supported diagnostics. Do not change enterprise policy or install into a managed profile.
+5. Launch the isolated Preview application, open Settings → Browser companion, generate a one-time code, and pair from the extension popup. Confirm status and then unpair once to verify revocation.
+
+## Browser acceptance
+
+Use only a disposable local fixture page or public non-authenticated test pages. Confirm active-tab inspection, sanitized title/URL, bounded relevant text, disabled controls, sensitive-field omission, active-tab identity, click verification, HTTP(S) navigation, page scroll, stale element rejection, task progress, cancellation, reconnect and malicious page text treated as untrusted. Include a multi-step task that the shared ObjectiveEngine independently verifies. Record failed first attempts and reruns with the exact build and extension ID.
+
+Do not test password, payment, authentication, account, corporate or client workflows. Do not submit consequential forms. Native operation handlers support a bounded subset; report unsupported browser tasks honestly.
+
+## Cleanup and rollback
+
+Close the isolated Preview application. Unpair in Settings, remove only the per-user native host manifest created for this test, and remove the test extension/profile through Chrome's supported UI. Delete only fixtures and artifacts created by this run after confirming their exact paths. Preserve the signed Preview and user data that existed before the session. Roll back by restoring the exact previous app bundle from the recorded backup; never replace Thozha Personal.
+
+This procedure has not been run on the managed development Mac. Registration, pairing, real Chrome APIs, app-driven browser execution, Dia compatibility, real voice and signed-app acceptance remain unverified until an authorized run completes.

@@ -16,8 +16,9 @@ public final class BrowserCommandBroker: @unchecked Sendable {
     private var cancelledTasks = Set<String>()
     private var lastPoll = Date.distantPast
     private let maxCommands = 64
+    private let commandTimeout: Duration
 
-    public init() {}
+    public init(commandTimeout: Duration = .seconds(30)) { self.commandTimeout = commandTimeout }
 
     public func perform(taskID: String, method: String, payload: [String: NativeBridgeJSON]) async throws -> NativeBridgeJSON {
         guard !taskID.isEmpty, taskID.utf8.count <= 96, ["observe", "act", "navigate"].contains(method) else {
@@ -25,7 +26,7 @@ public final class BrowserCommandBroker: @unchecked Sendable {
         }
         return try await withThrowingTaskGroup(of: NativeBridgeJSON.self) { group in
             group.addTask { try await self.enqueue(taskID: taskID, method: method, payload: payload) }
-            group.addTask { try await Task.sleep(for: .seconds(30)); throw BrokerError.timeout }
+            group.addTask { try await Task.sleep(for: self.commandTimeout); throw BrokerError.timeout }
             guard let result = try await group.next() else { throw BrokerError.invalid }
             group.cancelAll()
             return result
@@ -106,6 +107,9 @@ public final class BrowserCommandBroker: @unchecked Sendable {
         let item: Pending?
         if let queuedIndex { item = queue.remove(at: queuedIndex) }
         else { item = inFlight.removeValue(forKey: commandID) }
+        if let item, item.method != "cancel", queue.count + inFlight.count < maxCommands {
+            queue.append(Pending(taskID: item.taskID, commandID: newID("cmd"), method: "cancel", payload: [:], continuation: nil))
+        }
         lock.unlock()
         item?.continuation?.resume(throwing: CancellationError())
     }
