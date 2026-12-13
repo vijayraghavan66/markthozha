@@ -429,19 +429,34 @@ func parity55() async -> [[String: Any]] {
     } catch {
         return [["case": "fixture_setup", "independent_check": false, "check": "could not create isolated fixture: \(error)"]]
     }
-    func teDocIDs() -> Set<Int> {
-        Set(osa(#"tell application "TextEdit" to get id of every document"#)
-            .split { !$0.isNumber }.compactMap { Int($0) })
+    func teDocumentNames() -> Set<String> {
+        let separator = "\u{1e}"
+        let script = "tell application \"TextEdit\"\nset AppleScript's text item delimiters to character id 30\nset resultText to name of every document as text\nset AppleScript's text item delimiters to \"\"\nreturn resultText\nend tell"
+        return Set(osa(script).components(separatedBy: separator).filter { !$0.isEmpty })
     }
-    var ownedTextEditIDs = Set<Int>()
-    func teTrackNewDocuments(since known: Set<Int>) { ownedTextEditIDs.formUnion(teDocIDs().subtracting(known)) }
-    func teReset() {
-        for id in ownedTextEditIDs {
-            _ = osa("tell application \"TextEdit\" to close (first document whose id is \(id)) saving no")
+    func applescriptLiteral(_ value: String) -> String {
+        var escaped = "\""
+        for scalar in value.unicodeScalars {
+            switch scalar.value {
+            case 34: escaped += "\\\""
+            case 92: escaped += "\\\\"
+            case 10: escaped += "\\n"
+            case 13: escaped += "\\r"
+            case 9: escaped += "\\t"
+            default: escaped.unicodeScalars.append(scalar)
+            }
         }
-        ownedTextEditIDs.removeAll()
+        return escaped + "\""
     }
-    let initialTextEditIDs = teDocIDs()
+    var ownedTextEditNames = Set<String>()
+    func teTrackNewDocuments(since known: Set<String>) { ownedTextEditNames.formUnion(teDocumentNames().subtracting(known)) }
+    func teReset() {
+        for name in ownedTextEditNames {
+            _ = osa("tell application \"TextEdit\" to close (first document whose name is \(applescriptLiteral(name))) saving no")
+        }
+        ownedTextEditNames.removeAll()
+    }
+    let initialTextEditNames = teDocumentNames()
     func teDocs() -> Int { Int(osa(#"tell application "TextEdit" to count documents"#)) ?? -1 }
     func teText() -> String { osa(#"tell application "TextEdit" to return text of front document"#) }
     func teFont() -> String { osa(#"tell application "TextEdit" to return font of characters 1 thru 3 of text of front document"#) }
@@ -522,9 +537,9 @@ func parity55() async -> [[String: Any]] {
     var rows: [[String: Any]] = []
     for c in cases where only.isEmpty || only.contains(c.name) {
         teReset()
-        let knownTextEditIDs = teDocIDs().union(initialTextEditIDs)
+        let knownTextEditNames = teDocumentNames().union(initialTextEditNames)
         await c.setup()
-        teTrackNewDocuments(since: knownTextEditIDs)
+        teTrackNewDocuments(since: knownTextEditNames)
         NSWorkspace.shared.runningApplications.first { $0.localizedName == c.app }?.activate()
         try? await Task.sleep(for: .milliseconds(400))
         let e = ObjectiveEngine(env: AXEnvironment(), planner: ModelPlanner(provider: provider))
@@ -532,7 +547,7 @@ func parity55() async -> [[String: Any]] {
         let t = Date()
         let goal = history.resolveFollowUp(c.goal, conversation: conv)?.objective ?? c.goal
         let r = await e.run(objective: goal, app: c.app, context: history.contextBlock(conv))
-        teTrackNewDocuments(since: knownTextEditIDs)
+        teTrackNewDocuments(since: knownTextEditNames)
         let total = ms(t)
         if c.name != "followup_do_that_again" { history.record(conv, objective: c.goal, app: c.app, result: r) }
         try? await Task.sleep(for: .milliseconds(400))
