@@ -14,9 +14,9 @@ Current evidence: Swift 261/261; extension 15/15, including worker poll→openTa
 
 Next tasks, in order:
 
-1. Continue source-level completion of remaining integration and adversarial verification gaps across router, ObjectiveEngine, memory, coding lifecycle, voice, task recovery and Pointer; update this plan and ledger with evidence.
-2. Prepare the consolidated authorized acceptance session from the handoff bundle; do no active browser/desktop/mic acceptance until a personally owned or explicitly authorized isolated environment is available.
-3. Keep Gate A technical acceptance and Gate B public-sale authorization separate. Neither is currently passed.
+1. Run one consolidated signed-app acceptance on a personally owned or explicitly authorized isolated Mac: native desktop/ObjectiveEngine, Pointer modes/geometry/input pass-through, real Chrome pairing and browser tasks, and English/Tamil/Tanglish microphone/interruptions. This MDM host cannot do these tests.
+2. In that same authorized environment, run genuine provider-backed coding against a disposable repository, cancellation/restart persistence, a stability soak, and a matched Personal 5.5.1 performance/quality matrix. Preserve failures and exact artifact hashes.
+3. Keep Gate A technical acceptance separate from Gate B legal/IP, employment, provider terms, Developer ID/notarization, production licensing/payments and launch authorization. Gate A and Gate B remain open until their evidence/approvals exist.
 
 ## Milestone 1 — Complete working assistant
 | # | Item | Spec § | Status | Evidence / notes |
