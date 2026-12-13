@@ -36,7 +36,14 @@
     return clean(el.getAttribute('aria-label') || labels.join(' ') || el.innerText || el.getAttribute('title') || el.getAttribute('placeholder') || '');
   };
   const roleOf = el => clean(el.getAttribute('role') || ({ BUTTON: 'button', A: 'link', INPUT: 'textbox', TEXTAREA: 'textbox', SELECT: 'combobox' }[el.tagName]) || el.tagName.toLowerCase(), 40);
-  const sensitive = el => el.matches('input[type=hidden], input[type=password], input[type=file], input[autocomplete*=password i], input[autocomplete*=cc- i], input[autocomplete*=one-time-code i]') || /password|secret|token|credit.?card|cvv|one.?time/i.test(`${el.name} ${el.id} ${el.autocomplete}`);
+  const sensitive = el => {
+    const labels = el.labels ? [...el.labels].map(label => label.innerText || '').join(' ') : '';
+    const labelledBy = (el.getAttribute('aria-labelledby') || '').split(/\s+/)
+      .map(id => document.getElementById(id)?.innerText || '').join(' ');
+    const hints = `${el.name} ${el.id} ${el.autocomplete} ${el.getAttribute('aria-label') || ''} ${el.getAttribute('placeholder') || ''} ${labels} ${labelledBy}`;
+    return el.matches('input[type=hidden], input[type=password], input[type=file], input[autocomplete*=password i], input[autocomplete*=cc- i], input[autocomplete*=one-time-code i]') ||
+      /password|passcode|secret|token|csrf|xsrf|auth(?:entication|orization)?[\s_-]*code|one.?time|\botp\b|credit.?card|debit.?card|\bcard(?:\s*(?:number|no|cvv|cvc))?\b|\bcvv\b|\bcvc\b|social.?security|\bssn\b|national.?id|tax.?id|routing.?number|bank.?account|\biban\b/i.test(hints);
+  };
   const elementId = el => {
     let id = ids.get(el);
     if (!id) { id = `d${nextId++}`; ids.set(el, id); nodes.set(id, el); }

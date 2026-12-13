@@ -95,6 +95,25 @@ test('content labels never fall back to input values and hides sensitive input t
   assert.match(source, /token = crypto\.randomUUID\(\)/);
 });
 
+test('form filter excludes authentication, identity and bank fields using labels and identifiers', () => {
+  const source = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/content.js'), 'utf8');
+  const match = source.match(/const sensitive = el => \{([\s\S]*?)\n  \};/);
+  assert.ok(match, 'sensitive-field predicate exists');
+  const sensitive = new Function('el', 'document', match[1]);
+  const field = ({ name = '', id = '', autocomplete = '', aria = '', placeholder = '', label = '' } = {}) => ({
+    name, id, autocomplete, labels: label ? [{ innerText: label }] : [],
+    getAttribute(key) { return key === 'aria-label' ? aria : key === 'placeholder' ? placeholder : ''; },
+    matches() { return false; }
+  });
+  for (const el of [
+    field({ label: 'Social Security Number' }), field({ name: 'routing_number' }),
+    field({ id: 'bank-account-number' }), field({ autocomplete: 'one-time-code' }),
+    field({ aria: 'Authentication code' }), field({ label: 'Debit card CVC' })
+  ]) assert.equal(sensitive(el, { getElementById() { return null; } }), true);
+  assert.equal(sensitive(field({ label: 'City', name: 'shipping_city' }), { getElementById() { return null; } }), false);
+  assert.doesNotMatch(match[1], /\bel\.value\b/, 'sensitivity classification must not read field values');
+});
+
 test('manifest declares optional host access exactly once', () => {
   const source = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../manifest.json'), 'utf8');
   assert.equal([...source.matchAll(/"optional_host_permissions"\s*:/g)].length, 1);
