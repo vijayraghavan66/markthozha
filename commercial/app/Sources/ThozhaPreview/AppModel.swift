@@ -1129,10 +1129,16 @@ final class AppModel: ObservableObject {
             conversations.append(Message(role: .assistant, text: "“\(skill.name)” needs: \(skill.parameters.joined(separator: ", "))."), to: conv); refresh(); return }
         guard let t = createDurableTask(objective: "Skill: \(skill.name)", role: "skill", conversation: conv) else { return }
         guard markTaskRunningDurably(t, conversation: conv) else { return }
+        if let owner = DesktopInputLock.shared.acquire(t.id) {
+            tasks.setState(t.id, .failed, result: "Another desktop task (\(owner)) owns input; this skill was not started.")
+            conversations.append(Message(role: .task, text: "Skill not started: another desktop task owns keyboard and mouse input.", taskID: t.id), to: conv)
+            refresh(); return
+        }
         if !skill.app.isEmpty { NSWorkspace.shared.runningApplications.first { $0.localizedName == skill.app }?.activate() }
         let engine = makeEngine(taskID: t.id)
         let started = Date()
         Task.detached { [tasks, conversations, skills] in
+            defer { DesktopInputLock.shared.release(t.id) }
             let r = await engine.runFixed(steps, app: skill.app.isEmpty ? nil : skill.app)
             skills.recordRun(skill.id, verified: r.status == .verified)
             let ms = Int(Date().timeIntervalSince(started) * 1000)
