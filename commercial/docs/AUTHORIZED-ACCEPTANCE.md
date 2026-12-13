@@ -4,12 +4,32 @@ This runbook is for a personally owned or explicitly authorized isolated Mac. Do
 
 ## Source and build
 
-Use the published `codex/commercial-integration` checkpoint listed in `CAPABILITY-OWNERSHIP.md`. From `commercial/app`:
+Use the published `codex/commercial-integration` checkpoint listed in `CAPABILITY-OWNERSHIP.md`. Before any app/browser operation, run the complete software gates from the repository root:
 
 ```sh
-swift test --scratch-path /tmp/thozha-authorized-tests --filter 'BrowserCommandBrokerTests|BrowserExtensionEnvironmentTests|NativeBridgeProtocolTests|BrowserPairingStateTests|CapabilityRouterTests'
-swift build -c release --product ThozhaPreview
-swift build -c release --product thozha-native-host
+swift test --scratch-path /tmp/thozha-authorized-tests
+python3 commercial/tools/provenance_check.py --no-write
+npm --prefix commercial/browser-extension test
+npm --prefix commercial/browser-extension run validate
+swift build --package-path commercial/app -c release --product ThozhaPreview
+swift build --package-path commercial/app -c release --product thozha-native-host
+THOZHA_NATIVE_HOST="$PWD/commercial/app/.build/arm64-apple-macosx/release/thozha-native-host" \
+  python3 -m unittest discover -s commercial/native-messaging/tests -p 'test_*.py'
+commercial/tools/build_preview.sh --build-only
+```
+
+The build-only script requires a sandbox `sandbox.pub` and a local signing identity. If this isolated Mac has no sandbox key, build `thozha-license`, create a private temporary key directory, run `thozha-license keygen <key-dir>`, and pass that directory with `THOZHA_LICENSE_KEYS=<key-dir>` to `build_preview.sh --build-only`. Keep the generated private key outside the repository and out of the handoff bundle. Use disposable provider credentials only through the app's Settings/Keychain flow; never paste credentials into command history or the extension.
+
+The final build remains isolated. Run `commercial/tools/audit_preview_bundle.py <exact-built-app-path>` and record its hashes, signature authority and warnings before any authorized installation.
+
+For an authorized parity session, use the `ThozhaAcceptance parity55` mode and the same provider/configuration on both apps. `THOZHA_P55_ONLY` can select case names from the runner; do not launch this mode against a managed or existing signed-in profile.
+
+The acceptance host needs a supported Apple Silicon macOS 14+ system with Xcode/Swift, Node/npm, Python 3, zip, `shasum` and `codesign`. The build output is a local-signed Preview candidate only; the local signer is not Developer ID and is not notarized.
+
+Release source-only test references:
+
+```sh
+python3 -m unittest discover -s commercial/tools/tests -p 'test_*.py'
 ```
 
 Build the unpacked extension source into a new archive (never overwrite an existing archive):
