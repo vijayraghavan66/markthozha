@@ -3,7 +3,7 @@ import Foundation
 /// Stable identifiers for execution providers. The router chooses a capability;
 /// it does not execute actions or grant authorization.
 public enum CapabilityID: String, Codable, CaseIterable, Sendable {
-    case conversation, native, desktop, browserExtension, browserNative, codingAgent, backgroundAgent, guidance
+    case conversation, native, desktop, browserExtension, browserNative, codingAgent, backgroundAgent, taskControl, guidance
 }
 
 public enum CapabilityAvailability: Equatable, Sendable {
@@ -75,7 +75,8 @@ public struct CapabilityRouter: Sendable {
         .init(id: .browserExtension, routes: [.browser], priority: 0),
         .init(id: .browserNative, routes: [.browser], priority: 10),
         .init(id: .codingAgent, routes: [.coding], priority: 0, maximumSensitivity: .sensitive),
-        .init(id: .backgroundAgent, routes: [.agents, .task], priority: 0, maximumSensitivity: .sensitive),
+        .init(id: .backgroundAgent, routes: [.agents], priority: 0, maximumSensitivity: .sensitive),
+        .init(id: .taskControl, routes: [.task], priority: 0, maximumSensitivity: .sensitive),
         .init(id: .guidance, routes: [.guide], priority: 0)
     ]
 

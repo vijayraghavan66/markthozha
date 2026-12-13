@@ -624,52 +624,52 @@ final class AppModel: ObservableObject {
         switch outcome {
         case .permissionRequired(let reason), .approvalRequired(let reason), .unavailable(let reason), .unsupported(let reason):
             conversations.append(Message(role: .assistant, text: reason), to: conv); refresh(); return
-        case .conversational: break
+        case .conversational:
+            if !i.reply.isEmpty { conversations.append(Message(role: .assistant, text: i.reply), to: conv) }
+            refresh(); return
         case .execute(let primary, let fallback):
-            // This switch is the executor integration boundary: its concrete
-            // implementations remain the existing production entry points.
-            // The extension ID is never selected until its bridge is live.
-            if primary == .browserExtension { startBrowserExtension(i, conversation: conv); refresh(); return }
-            _ = fallback
-        }
-        if !i.reply.isEmpty { conversations.append(Message(role: .assistant, text: i.reply), to: conv) }
-        if i.route != .chat, let a = i.app { lastAppByConversation[conv] = a }
-        let lastApp = lastAppByConversation[conv]
-        switch i.route {
-        case .chat: break
-        case .computer:
-            if runLocal(i.objective, conversation: conv) { break }
-            startObjective(i.objective, app: i.app ?? lastApp, conversation: conv)
-        case .agents: startAgents(objective: i.objective, conversation: conv)
-        case .coding:
-            let r = startCoding(i.objective, operation: nil, useSelectedProject: nil, conversation: conv)
-            if r["status"] as? String != "running" {
-                conversations.append(Message(role: .assistant, text: "Coding agent didn't start: \(r["error"] as? String ?? "")"), to: conv)
+            if !i.reply.isEmpty { conversations.append(Message(role: .assistant, text: i.reply), to: conv) }
+            if i.route != .chat, let a = i.app { lastAppByConversation[conv] = a }
+            let lastApp = lastAppByConversation[conv]
+            switch primary {
+            case .conversation: break
+            case .native:
+                if !runLocal(i.objective, conversation: conv) {
+                    if fallback.contains(.desktop) { startObjective(i.objective, app: i.app ?? lastApp, conversation: conv) }
+                    else if fallback.contains(.browserNative) { startBrowser(i, conversation: conv) }
+                    else { conversations.append(Message(role: .system, text: "The selected native capability could not safely execute this objective."), to: conv) }
+                }
+            case .desktop:
+                if i.route == .show { show(i.objective, app: i.app ?? lastApp, conversation: conv) }
+                else if i.route == .explain { show(i.objective, app: i.app ?? lastApp, conversation: conv, explain: true) }
+                else { startObjective(i.objective, app: i.app ?? lastApp, conversation: conv) }
+            case .browserExtension: startBrowserExtension(i, conversation: conv)
+            case .browserNative:
+                if !runLocal(i.objective, conversation: conv) { startBrowser(i, conversation: conv) }
+            case .codingAgent:
+                let result = startCoding(i.objective, operation: nil, useSelectedProject: nil, conversation: conv)
+                if result["status"] as? String != "running" {
+                    conversations.append(Message(role: .assistant, text: "Coding agent didn't start: \(result["error"] as? String ?? "")"), to: conv)
+                }
+            case .backgroundAgent: startAgents(objective: i.objective, conversation: conv)
+            case .guidance: startGuide(i.objective, app: i.app ?? lastApp, conversation: conv)
+            case .taskControl:
+                executeTaskIntent(i, conversation: conv)
             }
-        case .task:
-            let l = i.objective.lowercased()
-            let action = l.range(of: #"\b(stop|cancel|niruthu|abort)\b"#, options: .regularExpression) != nil ? "cancel"
-                : l.range(of: #"\b(continue|resume|thodar)\b"#, options: .regularExpression) != nil ? "resume"
-                : l.contains("preview") ? "preview" : "status"
-            let r = taskControl(action, taskID: nil, conversation: conv)
-            let t = r["task"] as? [String: Any]
-            conversations.append(Message(role: .assistant, text: t.map { "Task \($0["state"] ?? ""): \($0["objective"] ?? "") — \(($0["recent_events"] as? [String])?.last ?? "")" }
-                                         ?? "\(action): \(r["status"] ?? "") \(r["note"] as? String ?? "")"), to: conv)
-        case .browser:
-            if runLocal(i.objective, conversation: conv) { break }
-            // A plain "open/go to <url>" needs no page fetch or model call.
-            if let s = i.url, let u = URL(string: s),
-               i.objective.lowercased().range(of: #"\b(summari[sz]e|read|what|explain|tell me|find)\b"#, options: .regularExpression) == nil {
-                let b = LocalIntent.browsers.first { i.objective.lowercased().contains($0.key) }?.value
-                runLocalAction(.openURL(u, browser: b ?? i.app.flatMap { LocalIntent.browsers[$0.lowercased()] }, newTab: false), text: i.objective, conversation: conv)
-                break
-            }
-            startBrowser(i, conversation: conv)
-        case .guide: startGuide(i.objective, app: i.app ?? lastApp, conversation: conv)
-        case .show: show(i.objective, app: i.app ?? lastApp, conversation: conv)
-        case .explain: show(i.objective, app: i.app ?? lastApp, conversation: conv, explain: true)
         }
         refresh()
+    }
+
+    private func executeTaskIntent(_ i: RoutedIntent, conversation conv: String) {
+        let l = i.objective.lowercased()
+        let action = l.range(of: #"\b(stop|cancel|niruthu|abort)\b"#, options: .regularExpression) != nil ? "cancel"
+            : l.range(of: #"\b(continue|resume|thodar)\b"#, options: .regularExpression) != nil ? "resume"
+            : l.contains("preview") ? "preview" : "status"
+        let result = taskControl(action, taskID: nil, conversation: conv)
+        let task = result["task"] as? [String: Any]
+        conversations.append(Message(role: .assistant, text: task.map {
+            "Task \($0["state"] ?? ""): \($0["objective"] ?? "") — \(($0["recent_events"] as? [String])?.last ?? "")"
+        } ?? "\(action): \(result["status"] ?? "") \(result["note"] as? String ?? "")"), to: conv)
     }
 
     // MARK: local deterministic tier
