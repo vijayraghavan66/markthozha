@@ -624,50 +624,18 @@ final class AppModel: ObservableObject {
     func dispatch(_ i: RoutedIntent, conversation conv: String) {
         let deterministic = LocalIntent.parse(i.objective, knownApp: Self.knownApp) != nil
         let reasoningAvailable = config.primary == nil ? hasGeminiKey : reasoningReady
-        let capabilities = CapabilityRouter.defaults.map { descriptor in
-            var descriptor = descriptor
-            if descriptor.id == .browserExtension {
-                // Pairing enables only the queued browser bridge; operation
-                // availability is rechecked by the broker for every request.
-                let requestedBrowser = i.app?.lowercased()
-                let chromeRequested = requestedBrowser.map { ["chrome", "google chrome"].contains($0) } ?? true
-                descriptor.availability = !chromeRequested ? .disconnected
-                    : (browserPairing.isPaired && browserCommands.connected ? .available : .disconnected)
-            }
-            if descriptor.id == .native, [.computer, .browser].contains(i.route), !deterministic {
-                descriptor.availability = .disconnected
-            }
-            if descriptor.id == .desktop, [.computer, .show, .explain].contains(i.route) {
-                if !AXEnvironment.trusted {
-                    descriptor.availability = .permissionUnavailable("Accessibility permission is required for this desktop objective.")
-                } else if !reasoningAvailable {
-                    descriptor.availability = .unsupported("Choose and test a reasoning engine before running this desktop objective.")
-                }
-            }
-            if descriptor.id == .guidance {
-                if !AXEnvironment.trusted {
-                    descriptor.availability = .permissionUnavailable("Accessibility permission is required for guided desktop help.")
-                } else if !reasoningAvailable {
-                    descriptor.availability = .unsupported("Choose and test a reasoning engine before starting guided help.")
-                }
-            }
-            if descriptor.id == .codingAgent && (!reasoningAvailable || codingBackend == nil) {
-                descriptor.availability = .unsupported("Configure and test a coding engine in Settings before starting a coding task.")
-            }
-            if descriptor.id == .backgroundAgent && !reasoningAvailable {
-                descriptor.availability = .unsupported("Choose and test a reasoning engine before starting background work.")
-            }
-            if descriptor.id == .browserExtension && !reasoningAvailable {
-                descriptor.availability = .unsupported("Choose and test a reasoning engine before starting a browser task.")
-            }
-            if descriptor.id == .browserNative && !deterministic && !reasoningAvailable {
-                descriptor.availability = .unsupported("Choose and test a reasoning engine before asking Thozha to work with a web page.")
-            }
-            return descriptor
-        }
-        let outcome = CapabilityRouter(capabilities).select(CapabilityRequest(
+        let request = CapabilityRequest(
             route: i.route, objective: i.objective, app: i.app,
-            sensitivity: .personal, deterministicLocal: deterministic && [.computer, .browser].contains(i.route)))
+            sensitivity: .personal, deterministicLocal: deterministic && [.computer, .browser].contains(i.route))
+        let usesDesktop = [.computer, .show, .explain, .guide].contains(i.route)
+        let readiness = CapabilityReadiness(
+            reasoningAvailable: reasoningAvailable,
+            accessibilityGranted: usesDesktop && AXEnvironment.trusted,
+            browserPaired: i.route == .browser && browserPairing.isPaired,
+            browserConnected: i.route == .browser && browserCommands.connected,
+            codingAvailable: i.route == .coding && reasoningAvailable && codingBackend != nil,
+            browserName: i.route == .browser ? i.app : nil)
+        let outcome = CapabilityRouter(readiness.descriptors(for: request)).select(request)
         switch outcome {
         case .permissionRequired(let reason), .approvalRequired(let reason), .unavailable(let reason), .unsupported(let reason):
             conversations.append(Message(role: .assistant, text: reason), to: conv); refresh(); return

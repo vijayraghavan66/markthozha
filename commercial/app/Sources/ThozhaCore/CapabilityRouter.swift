@@ -59,6 +59,79 @@ public struct CapabilityDescriptor: Equatable, Sendable {
     }
 }
 
+/// Runtime signals applied to capability descriptors immediately before routing.
+/// Keeping this mapping pure makes live availability and fallback policy testable
+/// without launching the native UI or opening a provider connection.
+public struct CapabilityReadiness: Sendable {
+    public var reasoningAvailable: Bool
+    public var accessibilityGranted: Bool
+    public var browserPaired: Bool
+    public var browserConnected: Bool
+    public var codingAvailable: Bool
+    public var browserName: String?
+
+    public init(reasoningAvailable: Bool, accessibilityGranted: Bool, browserPaired: Bool = false,
+                browserConnected: Bool = false, codingAvailable: Bool, browserName: String? = nil) {
+        self.reasoningAvailable = reasoningAvailable; self.accessibilityGranted = accessibilityGranted
+        self.browserPaired = browserPaired; self.browserConnected = browserConnected
+        self.codingAvailable = codingAvailable; self.browserName = browserName
+    }
+
+    public func descriptors(for request: CapabilityRequest) -> [CapabilityDescriptor] {
+        CapabilityRouter.defaults.map { original in
+            var descriptor = original
+            switch descriptor.id {
+            case .native:
+                if [.computer, .browser].contains(request.route) && !request.deterministicLocal {
+                    descriptor.availability = .disconnected
+                }
+            case .desktop:
+                if [.computer, .show, .explain].contains(request.route) {
+                    if !accessibilityGranted {
+                        descriptor.availability = .permissionUnavailable("Accessibility permission is required for this desktop objective.")
+                    } else if !reasoningAvailable {
+                        descriptor.availability = .unsupported("Choose and test a reasoning engine before this desktop objective.")
+                    }
+                }
+            case .guidance:
+                if request.route == .guide {
+                    if !accessibilityGranted {
+                        descriptor.availability = .permissionUnavailable("Accessibility permission is required for guided desktop help.")
+                    } else if !reasoningAvailable {
+                        descriptor.availability = .unsupported("Choose and test a reasoning engine before starting guided help.")
+                    }
+                }
+            case .codingAgent:
+                if request.route == .coding && (!reasoningAvailable || !codingAvailable) {
+                    descriptor.availability = .unsupported("Configure and test a coding engine in Settings before starting a coding task.")
+                }
+            case .backgroundAgent:
+                if request.route == .agents && !reasoningAvailable {
+                    descriptor.availability = .unsupported("Choose and test a reasoning engine before starting background work.")
+                }
+            case .browserExtension:
+                if request.route == .browser {
+                    let name = browserName?.lowercased()
+                    let chromeRequested = name.map { ["chrome", "google chrome"].contains($0) } ?? true
+                    if !chromeRequested {
+                        descriptor.availability = .unsupported("Chrome extension cannot operate a different browser.")
+                    } else if !reasoningAvailable {
+                        descriptor.availability = .unsupported("Choose and test a reasoning engine before starting a browser task.")
+                    } else {
+                        descriptor.availability = browserPaired && browserConnected ? .available : .disconnected
+                    }
+                }
+            case .browserNative:
+                if request.route == .browser && !request.deterministicLocal && !reasoningAvailable {
+                    descriptor.availability = .unsupported("Choose and test a reasoning engine before asking Thozha to work with a web page.")
+                }
+            case .conversation, .taskControl: break
+            }
+            return descriptor
+        }
+    }
+}
+
 /// Unified, deterministic capability selection shared by text and voice callers.
 /// Callers provide semantically routed intents; this layer applies availability,
 /// privacy and fallback policy consistently.

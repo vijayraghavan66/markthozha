@@ -2,6 +2,43 @@ import XCTest
 @testable import ThozhaCore
 
 final class CapabilityRouterTests: XCTestCase {
+    func testLiveReadinessSeparatesModelPermissionAndLocalFastPath() {
+        let complex = CapabilityRequest(route: .computer, objective: "open an unfamiliar control")
+        let noModel = CapabilityReadiness(reasoningAvailable: false, accessibilityGranted: true, codingAvailable: false)
+        XCTAssertEqual(CapabilityRouter(noModel.descriptors(for: complex)).select(complex),
+                       .unsupported("Choose and test a reasoning engine before this desktop objective."))
+
+        let noAX = CapabilityReadiness(reasoningAvailable: true, accessibilityGranted: false, codingAvailable: true)
+        XCTAssertEqual(CapabilityRouter(noAX.descriptors(for: complex)).select(complex),
+                       .permissionRequired("Accessibility permission is required for this desktop objective."))
+
+        let local = CapabilityRequest(route: .computer, objective: "open Downloads", deterministicLocal: true)
+        XCTAssertEqual(CapabilityRouter(noModel.descriptors(for: local)).select(local),
+                       .execute(primary: .native, fallback: []))
+    }
+
+    func testLiveReadinessPrefersPairedChromeAndUsesAuthorizedNativeFallback() {
+        let chrome = CapabilityRequest(route: .browser, objective: "read the active page", app: "Google Chrome")
+        let paired = CapabilityReadiness(reasoningAvailable: true, accessibilityGranted: true, browserPaired: true,
+                                         browserConnected: true, codingAvailable: true, browserName: "Google Chrome")
+        XCTAssertEqual(CapabilityRouter(paired.descriptors(for: chrome)).select(chrome),
+                       .execute(primary: .browserExtension, fallback: []))
+
+        let safari = CapabilityRequest(route: .browser, objective: "read the active page", app: "Safari")
+        let readyForSafari = CapabilityReadiness(reasoningAvailable: true, accessibilityGranted: true,
+                                                 browserPaired: true, browserConnected: true, codingAvailable: true,
+                                                 browserName: "Safari")
+        XCTAssertEqual(CapabilityRouter(readyForSafari.descriptors(for: safari)).select(safari),
+                       .execute(primary: .browserNative, fallback: [.browserExtension]))
+    }
+
+    func testCodingCapabilityRequiresAReadyConfiguredBackend() {
+        let request = CapabilityRequest(route: .coding, objective: "build a project")
+        let unavailable = CapabilityReadiness(reasoningAvailable: true, accessibilityGranted: true, codingAvailable: false)
+        XCTAssertEqual(CapabilityRouter(unavailable.descriptors(for: request)).select(request),
+                       .unsupported("Configure and test a coding engine in Settings before starting a coding task."))
+    }
+
     func testConversationDoesNotSelectAnExecutor() {
         XCTAssertEqual(CapabilityRouter().select(.init(route: .chat, objective: "hello")), .conversational)
     }
