@@ -1344,9 +1344,17 @@ final class AppModel: ObservableObject {
             tasks.event(task.id, "browser-step", "\(entry.step.action): \(entry.outcome.rawValue)")
         }
         let objective = intent.objective
-        let recentContext = (conversations.get(conv)?.messages.suffix(6) ?? [])
-            .map { "\($0.role.rawValue): \(String($0.text.prefix(400)))" }.joined(separator: "\n")
-        let taskContext = recentContext + "\n" + executionHistory.contextBlock(conv)
+        // Each owner-authorized fixture submission is an independent acceptance case.
+        // Do not let prior fixture outcomes or task history bias its planner; the current
+        // objective and freshly observed fixture page are its complete context.
+        let taskContext: String
+        if acceptanceFixture {
+            taskContext = ""
+        } else {
+            let recentContext = (conversations.get(conv)?.messages.suffix(6) ?? [])
+                .map { "\($0.role.rawValue): \(String($0.text.prefix(400)))" }.joined(separator: "\n")
+            taskContext = recentContext + "\n" + executionHistory.contextBlock(conv)
+        }
         Task.detached { [tasks, conversations, traces] in
             defer { DesktopInputLock.shared.release(task.id) }
             if acceptanceFixture, let fixtureURL = URL(string: acceptanceOrigin + "/") {
