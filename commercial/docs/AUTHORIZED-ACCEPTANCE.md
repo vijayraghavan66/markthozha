@@ -26,11 +26,11 @@ Run the official Preview build-only pipeline before installation. It must remain
 2. Load `commercial/browser-extension` as an unpacked extension using Chrome's supported developer workflow.
 3. Record the exact extension ID from Chrome. Substitute that ID and the verified absolute host executable path into `commercial/native-messaging/com.vijayraghavan.thozha.json.template`. The allowed origin must contain that one exact ID; never use a wildcard.
 4. Register the host only in that profile's supported per-user Native Messaging Hosts location. Verify registration with Chrome's supported diagnostics. Do not change enterprise policy or install into a managed profile.
-5. Launch the isolated Preview application, open Settings → Browser companion, generate a one-time code, and pair from the extension popup. Confirm status and then unpair once to verify revocation.
+5. Launch the isolated Preview application, open Settings → Browser companion, generate a one-time code, and pair from the extension popup. Pairing binds the native app to this extension installation's persistent client ID as well as Chrome's exact host allowlist. Confirm status and then unpair once to verify revocation.
 
 ## Browser acceptance
 
-Use only a disposable local fixture page or public non-authenticated test pages. Confirm active-tab inspection, sanitized title/URL, bounded relevant text, disabled controls, sensitive-field omission, active-tab identity, click verification, HTTP(S) navigation, page scroll, stale element rejection, task progress, cancellation, reconnect and malicious page text treated as untrusted. Include a multi-step task that the shared ObjectiveEngine independently verifies. Record failed first attempts and reruns with the exact build and extension ID.
+Use only a disposable local fixture page or public non-authenticated test pages. Confirm active-tab inspection, sanitized title/URL, bounded relevant text, disabled controls, sensitive-field omission, active-tab identity, click verification, HTTP(S) navigation, page scroll, stale element rejection, task progress, pause/resume/cancellation, reconnect and malicious page text treated as untrusted. Grant the optional tab-list permission only from its explicit popup button, then grant any per-site host permission individually. Confirm tab switching never reaches a site lacking permission. Include a multi-step task that the shared ObjectiveEngine independently verifies. Record failed first attempts and reruns with the exact build and extension ID.
 
 Do not test password, payment, authentication, account, corporate or client workflows. Do not submit consequential forms. Native operation handlers support a bounded subset; report unsupported browser tasks honestly.
 
