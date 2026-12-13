@@ -694,7 +694,7 @@ final class AppModel: ObservableObject {
             if [.chat, .computer].contains(intent.route) { intent.route = .browser }
             if intent.route == .browser { intent.app = namedBrowser }
         }
-        if let clarification = Self.applicationTargetClarification(intent) {
+        if let clarification = Self.applicationTargetClarification(intent, userRequest: sourceRequest) {
             conversations.append(Message(role: .assistant, text: clarification), to: conv)
             refresh(); return
         }
@@ -793,10 +793,15 @@ final class AppModel: ObservableObject {
     /// Model-supplied app fields are untrusted until they resolve locally. A
     /// strong mismatch between the app role and the task must be confirmed,
     /// never silently redirected to another application.
-    static func applicationTargetClarification(_ intent: RoutedIntent) -> String? {
+    static func applicationTargetClarification(_ intent: RoutedIntent, userRequest: String? = nil) -> String? {
+        let userApp = userRequest.flatMap(ApplicationTargetResolver.explicitApp(in:))
         let objectiveApp = ApplicationTargetResolver.explicitApp(in: intent.objective)
+        if let userApp, let plannedApp = intent.app, Self.knownApp(userApp) != nil,
+           Self.canonicalAppName(userApp) != Self.canonicalAppName(plannedApp) {
+            return "You named \(Self.quotedApp(userApp)), but the plan selected \(Self.quotedApp(plannedApp)). Should I keep the app you named? I haven't started the task."
+        }
         guard [.computer, .show, .explain, .guide, .browser].contains(intent.route),
-              let requested = (intent.app ?? objectiveApp)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let requested = (userApp ?? objectiveApp ?? intent.app)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !requested.isEmpty, intent.route != .browser || requested != "Browser" else { return nil }
         let definitions: [(String, ApplicationTargetResolver.Capability)] = [
             ("Calculator", .arithmetic), ("Notes", .notes), ("TextEdit", .textEditing),
@@ -810,6 +815,11 @@ final class AppModel: ObservableObject {
         return ApplicationTargetResolver.clarification(requested: resolved ?? requested,
                                                        objective: intent.objective, installed: installed)
     }
+
+    private static func canonicalAppName(_ name: String) -> String {
+        LocalIntent.browsers[name.lowercased()] ?? Self.knownApp(name) ?? name
+    }
+    private static func quotedApp(_ name: String) -> String { "“\(String(name.prefix(80)))”" }
 
     /// Runs a locally understood objective. Returns false if the text isn't one.
     /// Every action is independently re-checked (running app / active tab URL / Finder target).
@@ -1500,7 +1510,7 @@ final class AppModel: ObservableObject {
                 live?.respondTool(id: id, name: name, result: ["status": "rejected", "note": "No valid executable objective"])
                 return
             }
-            if let clarification = Self.applicationTargetClarification(i) {
+            if let clarification = Self.applicationTargetClarification(i, userRequest: lastUserUtterance(conv)) {
                 conversations.append(Message(role: .assistant, text: clarification), to: conv)
                 live?.respondTool(id: id, name: name, result: ["status": "clarification_required", "note": clarification])
                 refresh(); return

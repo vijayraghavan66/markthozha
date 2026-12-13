@@ -17,6 +17,7 @@ final class ApplicationTargetResolverTests: XCTestCase {
 
     func testExtractsOnlyAnExplicitAppMentionFromObjective() {
         XCTAssertEqual(ApplicationTargetResolver.explicitApp(in: "Open the Camera app and say '24 times 17'"), "Camera")
+        XCTAssertEqual(ApplicationTargetResolver.explicitApp(in: "Calculator open panni 25 into 16 calculate pannu"), "Calculator")
         XCTAssertNil(ApplicationTargetResolver.explicitApp(in: "Open the page and click Continue"))
     }
 

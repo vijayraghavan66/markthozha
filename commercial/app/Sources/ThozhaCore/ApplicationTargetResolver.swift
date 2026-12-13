@@ -27,11 +27,22 @@ public enum ApplicationTargetResolver {
     /// structured `app` field was omitted. Other objective words are untouched.
     public static func explicitApp(in objective: String) -> String? {
         let pattern = #"^\s*(?:please\s+)?(?:open|launch|start)\s+(?:the\s+)?(.{1,60}?)\s+app\b"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
+        if let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
+           let match = regex.firstMatch(in: objective, range: NSRange(objective.startIndex..., in: objective)),
+           let range = Range(match.range(at: 1), in: objective) {
+            let name = objective[range].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty { return name }
+        }
+        // Some English/Tanglish users place the app before the verb: "Calculator
+        // open panni...". Accept this form while excluding common sentence starts.
+        let reversed = #"^\s*([\p{L}\p{N}][\p{L}\p{N} .'-]{0,38}?)\s+open\b"#
+        guard let regex = try? NSRegularExpression(pattern: reversed, options: .caseInsensitive),
               let match = regex.firstMatch(in: objective, range: NSRange(objective.startIndex..., in: objective)),
               let range = Range(match.range(at: 1), in: objective) else { return nil }
         let name = objective[range].trimmingCharacters(in: .whitespacesAndNewlines)
-        return name.isEmpty ? nil : name
+        let ignored = Set(["please", "can you", "could you", "hey thozha", "thozha"])
+        guard !name.isEmpty, !ignored.contains(name.lowercased()) else { return nil }
+        return name
     }
 
     public static func clarification(requested: String, objective: String,
