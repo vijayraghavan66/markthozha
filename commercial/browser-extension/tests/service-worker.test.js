@@ -3,22 +3,25 @@ import assert from 'node:assert/strict';
 import { Worker } from 'node:worker_threads';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-test('native poll creates a permission-scoped new tab and completes the correlated command', async () => {
+test('native poll opens, navigates and refuses a non-active tab through the worker API', async () => {
   const workerURL = pathToFileURL(fileURLToPath(new URL('../src/service-worker.js', import.meta.url))).href;
   const script = `
     const { parentPort, workerData } = require('node:worker_threads');
     const event = () => { const listeners=[]; return { addListener(fn){listeners.push(fn)}, emit(v){for(const fn of listeners) fn(v)} }; };
-    let firstPoll = true, completion = null, created = null;
+    const commands = [
+      { taskId:'task-1', commandId:'cmd-1', method:'openTab', payload:{url:'https://example.test/new'} },
+      { taskId:'task-1', commandId:'cmd-2', method:'navigate', payload:{tabId:17,url:'https://example.test/next?secret=hidden'} },
+      { taskId:'task-1', commandId:'cmd-3', method:'navigate', payload:{tabId:99,url:'https://other.test/'} }
+    ];
+    const completions = [], updates = [];
+    let created = null, activeTabId = 1, currentURL = 'https://home.test/';
     const port = { onMessage:event(), onDisconnect:event(), postMessage(request) {
       let result;
       if (request.method === 'poll') {
-        if (firstPoll) {
-          firstPoll = false;
-          result = { command: { taskId:'task-1', commandId:'cmd-1', method:'openTab', payload:{url:'https://example.test/new'} } };
-        } else result = { idle:true };
+        result = commands.length ? { command: commands.shift() } : { idle:true };
       } else if (request.method === 'complete') {
-        completion = request.payload;
-        parentPort.postMessage({ created, completion });
+        completions.push(request.payload);
+        if (completions.length === 3) parentPort.postMessage({ created, completions, updates });
         result = { accepted:true };
       } else result = {};
       setTimeout(() => port.onMessage.emit({version:1,id:request.id,ok:true,result}), 0);
@@ -30,7 +33,11 @@ test('native poll creates a permission-scoped new tab and completes the correlat
         onStartup:event(), onInstalled:event(), onMessage:event(),
         sendMessage(){ return Promise.resolve() }, lastError:null
       },
-      tabs: { async create(properties){ created=properties; return {id:17,active:true}; } },
+      tabs: {
+        async create(properties){ created=properties; activeTabId=17; currentURL=properties.url; return {id:17,active:true}; },
+        async query(){ return [{id:activeTabId,active:true}]; },
+        async update(id, properties){ updates.push({id,properties}); currentURL=properties.url; return {id,active:true,url:currentURL}; }
+      },
       permissions: { async contains(){ return false; } }
     };
     import(workerData).catch(error => parentPort.postMessage({ fatal:String(error) }));
@@ -44,8 +51,17 @@ test('native poll creates a permission-scoped new tab and completes the correlat
   await worker.terminate();
   assert.equal(result.fatal, undefined);
   assert.deepEqual(result.created, { url: 'https://example.test/new', active: true });
-  assert.deepEqual(result.completion, {
+  assert.deepEqual(result.updates, [{id:17,properties:{url:'https://example.test/next?secret=hidden'}}]);
+  assert.deepEqual(result.completions[0], {
     taskId: 'task-1', commandId: 'cmd-1', ok: true,
     result: { confirmed: true, tabId: 17 }, clientID: '1'.repeat(32)
   });
+  assert.deepEqual(result.completions[1], {
+    taskId: 'task-1', commandId: 'cmd-2', ok: true,
+    result: { dispatched:true, confirmed:true, url:'https://example.test/next', tabId:17 }, clientID:'1'.repeat(32)
+  });
+  assert.equal(result.completions[2].taskId, 'task-1');
+  assert.equal(result.completions[2].commandId, 'cmd-3');
+  assert.equal(result.completions[2].ok, false);
+  assert.equal(result.completions[2].error.code, 'tab_not_authorized');
 });
