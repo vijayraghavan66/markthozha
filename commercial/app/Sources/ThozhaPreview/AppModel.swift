@@ -247,7 +247,7 @@ final class AppModel: ObservableObject {
         recovered = tasks.recoverAfterRestart()
         if let acceptanceConversationID = browserAcceptanceConversationID {
             for task in tasks.all where task.role == "browser" && task.conversationID == acceptanceConversationID && !task.state.isTerminal {
-                browserCommands.cancel(task.id)
+                browserCommands.cancel(taskID: task.id)
                 tasks.setState(task.id, .interrupted, result: "The previous local browser acceptance session ended.")
             }
         }
