@@ -100,7 +100,7 @@ enum Geo {
     /// Pick the side of `target` with the most free space on its screen and
     /// place a `size` panel there so it never covers the control.
     static func panelFrame(size: CGSize, avoiding target: CGRect, anchor: CGPoint) -> CGRect? {
-        let screen = NSScreen.screens.first { $0.frame.contains(anchor) } ?? NSScreen.main!
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(anchor) }) ?? NSScreen.main else { return nil }
         return PointerPanelLayout.frame(size: size, avoiding: target, anchor: anchor,
                                         visibleFrame: screen.visibleFrame)
     }
