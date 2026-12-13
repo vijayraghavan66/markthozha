@@ -106,3 +106,12 @@ a small built-in fallback — instead of crashing.
 - Settings and keys live in `config/api_keys.json` through
   `memory/config_manager.py`; never write that file directly.
 - Keep to the libraries already in `requirements.txt`.
+
+## Commercial native edition
+
+- The independent Swift commercial candidate lives in `commercial/app/`; it must not import Personal code or modify the Personal application, data, branches, or release.
+- Read `commercial/docs/CAPABILITY-OWNERSHIP.md` before changing commercial capabilities. Keep its evidence states accurate and distinguish simulated/unit tests from signed-app, real-provider, browser, hardware, and human acceptance.
+- The development Mac is DEP/MDM-managed. Do not install extensions, register native messaging hosts, automate desktop/browser input, capture screenshots, or use microphones on it. Use only source builds and isolated tests until an authorized environment is available. Never bypass policy or inspect company/client data.
+- Use `commercial/tools/build_preview.sh --build-only` for isolated Preview builds. Do not replace the installed Preview or alter rollback bundles without explicit release authorization.
+- Commercial technical readiness and public-sale authorization are separate gates. Never label an intermediate/local-signed build stable or notarized; preserve open legal, provider, signing, payment, and clean-machine blockers.
+- The Chrome companion source is under `commercial/browser-extension/` with its native host under `commercial/app/Sources/ThozhaNativeHost/`. Native/app task execution must remain app-authorized, tab-scoped, bounded, and independently verified. The extension never receives provider credentials.
