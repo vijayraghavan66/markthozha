@@ -678,7 +678,7 @@ final class AppModel: ObservableObject {
                 if !runLocal(i.objective, conversation: conv) { startBrowser(i, conversation: conv) }
             case .codingAgent:
                 let result = startCoding(i.objective, operation: nil, useSelectedProject: nil, conversation: conv)
-                if result["status"] as? String != "running" {
+                if !TaskDispatchStatus.wasAccepted(result["status"] as? String) {
                     conversations.append(Message(role: .assistant, text: "Coding agent didn't start: \(result["error"] as? String ?? "")"), to: conv)
                 }
             case .backgroundAgent: startAgents(objective: i.objective, conversation: conv)

@@ -26,6 +26,12 @@ public struct TaskRecord: Codable, Equatable, Sendable, Identifiable {
     public var tokensOut: Int
 }
 
+/// A queued task has been accepted by its executor even though work has not
+/// started yet; callers must not describe that state as a failed dispatch.
+public enum TaskDispatchStatus {
+    public static func wasAccepted(_ status: String?) -> Bool { status == "queued" || status == "running" }
+}
+
 public final class TaskStore: @unchecked Sendable {
     private let store: JSONStore<[TaskRecord]>
     private var tasks: [TaskRecord]

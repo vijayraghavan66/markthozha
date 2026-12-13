@@ -3,6 +3,13 @@ import XCTest
 @testable import ThozhaAX
 
 final class CodingAgentTests: XCTestCase {
+    func testQueuedCodingDispatchIsAcceptedButUnavailableIsNot() {
+        XCTAssertTrue(TaskDispatchStatus.wasAccepted("queued"))
+        XCTAssertTrue(TaskDispatchStatus.wasAccepted("running"))
+        XCTAssertFalse(TaskDispatchStatus.wasAccepted("unavailable"))
+        XCTAssertFalse(TaskDispatchStatus.wasAccepted(nil))
+    }
+
     final class CountingFinishProvider: ReasoningProvider, @unchecked Sendable {
         let name = "fixture"
         private let lock = NSLock()

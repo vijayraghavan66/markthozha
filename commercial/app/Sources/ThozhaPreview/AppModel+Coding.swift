@@ -52,6 +52,9 @@ extension AppModel {
     func startCoding(_ objective: String, operation op: String?, useSelectedProject: Bool?, conversation conv: String) -> [String: Any] {
         guard let backend = codingBackend else {
             return ["status": "unavailable", "error": "No coding engine is configured (Settings › Reasoning)."] }
+        guard tasks.persistenceFailure == nil else {
+            return ["status": "unavailable", "error": "Task storage is unavailable; the coding task was not started."]
+        }
         let operation = Self.codingOperation(op, objective: objective)
         let reg = CodingRegistry.shared
         let workspace: URL
@@ -73,6 +76,10 @@ extension AppModel {
         let resumeOf: String? = nil
         let req = CodingRequest(operation: operation, objective: objective, workspace: workspace, conversation: conv, resumeOf: resumeOf)
         let t = agent.submit(req)
+        if let failure = tasks.persistenceFailure {
+            tasks.setState(t.id, .interrupted, result: "Coding was not started because task persistence failed: \(failure)")
+            return ["status": "unavailable", "error": "Task state could not be saved; the coding process was not started."]
+        }
         let h = CodingProcess(); reg.handles[t.id] = h; reg.lastCodingTask[conv] = t.id
         conversations.append(Message(role: .task, text: "Coding agent queued (\(operation.rawValue), \(agent.providerName)) in \(workspace.lastPathComponent).", taskID: t.id), to: conv)
         refresh()
