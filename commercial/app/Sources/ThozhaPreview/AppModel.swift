@@ -685,8 +685,16 @@ final class AppModel: ObservableObject {
     }
 
     /// Single entry point for text and voice: the same executors, the same conversation.
-    func dispatch(_ i: RoutedIntent, conversation conv: String) {
-        let localAction = LocalIntent.parse(i.objective, knownApp: Self.knownApp)
+    func dispatch(_ original: RoutedIntent, conversation conv: String) {
+        var intent = original
+        let sourceRequest = lastUserUtterance(conv)
+        let namedBrowser = DesktopAwareness.namedBrowser(in: sourceRequest)
+        let browserPageTask = namedBrowser != nil && DesktopAwareness.explicitlyRequestsBrowserPage(sourceRequest)
+        if browserPageTask, let namedBrowser {
+            if [.chat, .computer].contains(intent.route) { intent.route = .browser }
+            if intent.route == .browser { intent.app = namedBrowser }
+        }
+        let localAction = LocalIntent.parse(intent.objective, knownApp: Self.knownApp)
         let deterministic = localAction != nil
         let reasoningAvailable = config.primary == nil ? hasGeminiKey : reasoningReady
         let operation = localAction.map { action -> String in
@@ -704,51 +712,51 @@ final class AppModel: ObservableObject {
             }
         }
         let request = CapabilityRequest(
-            route: i.route, objective: i.objective, app: i.app, operation: operation,
-            sensitivity: .personal, deterministicLocal: deterministic && [.computer, .browser].contains(i.route))
-        let usesDesktop = [.computer, .show, .explain, .guide].contains(i.route)
+            route: intent.route, objective: intent.objective, app: intent.app, operation: operation,
+            sensitivity: .personal, deterministicLocal: deterministic && [.computer, .browser].contains(intent.route),
+            requiresBrowserExtension: browserPageTask && intent.route == .browser)
+        let usesDesktop = [.computer, .show, .explain, .guide].contains(intent.route)
         let readiness = CapabilityReadiness(
             reasoningAvailable: reasoningAvailable,
             accessibilityGranted: usesDesktop && AXEnvironment.trusted,
-            browserPaired: i.route == .browser && browserPairing.isPaired,
-            browserConnected: i.route == .browser && browserCommands.connected,
-            codingAvailable: i.route == .coding && reasoningAvailable && codingBackend != nil,
-            browserName: i.route == .browser ? i.app : nil)
+            browserPaired: intent.route == .browser && browserPairing.isPaired,
+            browserConnected: intent.route == .browser && browserCommands.connected,
+            codingAvailable: intent.route == .coding && reasoningAvailable && codingBackend != nil,
+            browserName: intent.route == .browser ? intent.app : nil)
         let outcome = CapabilityRouter(readiness.descriptors(for: request)).select(request)
         switch outcome {
         case .permissionRequired(let reason), .approvalRequired(let reason), .unavailable(let reason), .unsupported(let reason):
             conversations.append(Message(role: .assistant, text: reason), to: conv); refresh(); return
         case .conversational:
-            if !i.reply.isEmpty { conversations.append(Message(role: .assistant, text: i.reply), to: conv) }
+            if !intent.reply.isEmpty { conversations.append(Message(role: .assistant, text: intent.reply), to: conv) }
             refresh(); return
         case .execute(let primary, let fallback):
-            if !i.reply.isEmpty { conversations.append(Message(role: .assistant, text: i.reply), to: conv) }
-            if i.route != .chat, let a = i.app { lastAppByConversation[conv] = a }
+            if !intent.reply.isEmpty { conversations.append(Message(role: .assistant, text: intent.reply), to: conv) }
+            if intent.route != .chat, let a = intent.app { lastAppByConversation[conv] = a }
             let lastApp = lastAppByConversation[conv]
             switch primary {
             case .conversation: break
             case .native:
-                if !runLocal(i.objective, conversation: conv) {
-                    if fallback.contains(.desktop) { startObjective(i.objective, app: i.app ?? lastApp, conversation: conv) }
-                    else if fallback.contains(.browserNative) { startBrowser(i, conversation: conv) }
+                if !runLocal(intent.objective, conversation: conv) {
+                    if fallback.contains(.desktop) { startObjective(intent.objective, app: intent.app ?? lastApp, conversation: conv) }
+                    else if fallback.contains(.browserNative) { startBrowser(intent, conversation: conv) }
                     else { conversations.append(Message(role: .system, text: "The selected native capability could not safely execute this objective."), to: conv) }
                 }
             case .desktop:
-                if i.route == .show { show(i.objective, app: i.app ?? lastApp, conversation: conv) }
-                else if i.route == .explain { show(i.objective, app: i.app ?? lastApp, conversation: conv, explain: true) }
-                else { startObjective(i.objective, app: i.app ?? lastApp, conversation: conv) }
-            case .browserExtension: startBrowserExtension(i, conversation: conv)
+                if intent.route == .show { show(intent.objective, app: intent.app ?? lastApp, conversation: conv) }
+                else if intent.route == .explain { show(intent.objective, app: intent.app ?? lastApp, conversation: conv, explain: true) }
+                else { startObjective(intent.objective, app: intent.app ?? lastApp, conversation: conv) }
+            case .browserExtension: startBrowserExtension(intent, conversation: conv)
             case .browserNative:
-                if !runLocal(i.objective, conversation: conv) { startBrowser(i, conversation: conv) }
+                if !runLocal(intent.objective, conversation: conv) { startBrowser(intent, conversation: conv) }
             case .codingAgent:
-                let result = startCoding(i.objective, operation: nil, useSelectedProject: nil, conversation: conv)
+                let result = startCoding(intent.objective, operation: nil, useSelectedProject: nil, conversation: conv)
                 if !TaskDispatchStatus.wasAccepted(result["status"] as? String) {
                     conversations.append(Message(role: .assistant, text: "Coding agent didn't start: \(result["error"] as? String ?? "")"), to: conv)
                 }
-            case .backgroundAgent: startAgents(objective: i.objective, conversation: conv)
-            case .guidance: startGuide(i.objective, app: i.app ?? lastApp, conversation: conv)
-            case .taskControl:
-                executeTaskIntent(i, conversation: conv)
+            case .backgroundAgent: startAgents(objective: intent.objective, conversation: conv)
+            case .guidance: startGuide(intent.objective, app: intent.app ?? lastApp, conversation: conv)
+            case .taskControl: executeTaskIntent(intent, conversation: conv)
             }
         }
         refresh()
@@ -1040,7 +1048,7 @@ final class AppModel: ObservableObject {
     /// extension only provides tab-scoped observations/actions; it never plans.
     func startBrowserExtension(_ intent: RoutedIntent, conversation conv: String) {
         guard browserPairing.isPaired, browserCommands.connected else {
-            conversations.append(Message(role: .system, text: "Chrome companion is not connected. The browser request was not dispatched."), to: conv)
+            conversations.append(Message(role: .system, text: "The paired browser companion is not connected. The page request was not dispatched."), to: conv)
             refresh(); return
         }
         guard tasks.persistenceFailure == nil else {
@@ -1049,7 +1057,9 @@ final class AppModel: ObservableObject {
         }
         guard let task = createDurableTask(objective: intent.objective, role: "browser", conversation: conv) else { return }
         guard markTaskRunningDurably(task, conversation: conv) else { return }
-        let environment = BrowserExtensionEnvironment(broker: browserCommands, taskID: task.id, objective: intent.objective)
+        let browserName = intent.app ?? "Browser"
+        let environment = BrowserExtensionEnvironment(broker: browserCommands, taskID: task.id,
+                                                      objective: intent.objective, browserName: browserName)
         let engine = ObjectiveEngine(env: environment, planner: ModelPlanner(provider: provider))
         engine.isCancelled = { [tasks] in tasks.get(task.id)?.state == .cancelled }
         engine.onStep = { [tasks] entry in
@@ -1057,7 +1067,7 @@ final class AppModel: ObservableObject {
         }
         let objective = intent.objective
         Task.detached { [tasks, conversations] in
-            let result = await engine.run(objective: objective, app: "Chrome", context: "")
+            let result = await engine.run(objective: objective, app: browserName, context: "")
             let state: TaskRecord.State = switch result.status {
             case .verified: .done
             case .unverified: .unverified
@@ -1067,8 +1077,8 @@ final class AppModel: ObservableObject {
             case .budget: .unverified
             }
             tasks.setState(task.id, state, result: result.summary)
-            conversations.append(Message(role: .task, text: "Chrome task \(state.rawValue): \(result.summary)", taskID: task.id), to: conv)
-            await MainActor.run { self.refresh(); self.announceToVoice(conv, "Chrome task \(state.rawValue): \(result.summary)") }
+            conversations.append(Message(role: .task, text: "\(browserName) task \(state.rawValue): \(result.summary)", taskID: task.id), to: conv)
+            await MainActor.run { self.refresh(); self.announceToVoice(conv, "\(browserName) task \(state.rawValue): \(result.summary)") }
         }
     }
 

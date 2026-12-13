@@ -70,10 +70,14 @@ public struct CapabilityRequest: Equatable, Sendable {
     /// A deterministic parser may set this after confidently resolving a local
     /// operation. Unknown objectives must leave it false and retain reasoning.
     public var deterministicLocal: Bool
+    /// An explicitly named browser-page request may not fall back to native browser UI.
+    public var requiresBrowserExtension: Bool
     public init(route: Route, objective: String, app: String? = nil, operation: String? = nil,
-                sensitivity: DataSensitivity = .personal, deterministicLocal: Bool = false) {
+                sensitivity: DataSensitivity = .personal, deterministicLocal: Bool = false,
+                requiresBrowserExtension: Bool = false) {
         self.route = route; self.objective = objective; self.app = app; self.operation = operation
         self.sensitivity = sensitivity; self.deterministicLocal = deterministicLocal
+        self.requiresBrowserExtension = requiresBrowserExtension
     }
 }
 
@@ -201,9 +205,9 @@ public struct CapabilityReadiness: Sendable {
             case .browserExtension:
                 if request.route == .browser {
                     let name = browserName?.lowercased()
-                    let chromeRequested = name.map { ["chrome", "google chrome"].contains($0) } ?? true
-                    if !chromeRequested {
-                        descriptor.availability = .unsupported("Chrome extension cannot operate a different browser.")
+                    let companionSupported = name.map { ["chrome", "google chrome", "dia"].contains($0) } ?? true
+                    if !companionSupported {
+                        descriptor.availability = .unsupported("The paired companion extension cannot operate this browser.")
                     } else if !reasoningAvailable {
                         descriptor.availability = .unsupported("Choose and test a reasoning engine before starting a browser task.")
                     } else {
@@ -247,6 +251,7 @@ public struct CapabilityRouter: Sendable {
         if request.route == .chat { return .conversational }
         let candidates = descriptors.filter { descriptor in
             guard descriptor.routes.contains(request.route) else { return false }
+            guard !request.requiresBrowserExtension || descriptor.id == .browserExtension else { return false }
             guard let operation = request.operation else { return true }
             return descriptor.information.supportedOperations.contains(operation)
         }

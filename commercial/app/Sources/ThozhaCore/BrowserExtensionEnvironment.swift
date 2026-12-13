@@ -1,18 +1,20 @@
 import Foundation
 
-/// ObjectiveEngine adapter for Chrome operations. All reasoning and verification
+/// ObjectiveEngine adapter for paired browser operations. All reasoning and verification
 /// stay in the shared engine; the adapter only transports bounded browser facts.
 public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked Sendable {
     private let broker: BrowserCommandBroker
     private let taskID: String
     private let objective: String
+    private let browserName: String
     private let includeTabs: Bool
     private let lock = NSLock()
     private var tabID: String?
     private var documentToken: String?
 
-    public init(broker: BrowserCommandBroker, taskID: String, objective: String = "") {
+    public init(broker: BrowserCommandBroker, taskID: String, objective: String = "", browserName: String = "Browser") {
         self.broker = broker; self.taskID = taskID; self.objective = String(objective.prefix(512))
+        self.browserName = String(browserName.prefix(80))
         self.includeTabs = Self.needsTabMetadata(objective)
     }
 
@@ -59,7 +61,7 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
                 elements.append(UIElement(id: "tab-\(Int(id))", role: "browser-tab", label: tabURL.isEmpty ? tabTitle : "\(tabTitle) · \(tabURL)", selected: active))
             }
         }
-        return Observation(app: "Chrome", window: String(title.prefix(240)), elements: elements)
+        return Observation(app: browserName, window: String(title.prefix(240)), elements: elements)
     }
 
     public func perform(_ step: PlanStep, on element: UIElement?, in obs: Observation) async throws -> Bool {

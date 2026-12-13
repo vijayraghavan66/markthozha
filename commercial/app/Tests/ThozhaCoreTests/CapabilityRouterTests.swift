@@ -45,6 +45,23 @@ final class CapabilityRouterTests: XCTestCase {
                                                  browserName: "Safari")
         XCTAssertEqual(CapabilityRouter(readyForSafari.descriptors(for: safari)).select(safari),
                        .execute(primary: .browserNative, fallback: [.browserExtension]))
+
+        let dia = CapabilityRequest(route: .browser, objective: "read the active page", app: "Dia")
+        let readyForDia = CapabilityReadiness(reasoningAvailable: true, accessibilityGranted: true,
+                                              browserPaired: true, browserConnected: true, codingAvailable: true,
+                                              browserName: "Dia")
+        XCTAssertEqual(CapabilityRouter(readyForDia.descriptors(for: dia)).select(dia),
+                       .execute(primary: .browserExtension, fallback: []))
+    }
+
+    func testExplicitBrowserPageTaskNeverFallsBackWhenExtensionIsDisconnected() {
+        let request = CapabilityRequest(route: .browser, objective: "click the fixture button", app: "Dia",
+                                        requiresBrowserExtension: true)
+        let disconnected = CapabilityReadiness(reasoningAvailable: true, accessibilityGranted: true,
+                                               browserPaired: true, browserConnected: false,
+                                               codingAvailable: false, browserName: "Dia")
+        XCTAssertEqual(CapabilityRouter(disconnected.descriptors(for: request)).select(request),
+                       .unavailable("No authorized capability is currently available."))
     }
 
     func testCodingCapabilityRequiresAReadyConfiguredBackend() {
