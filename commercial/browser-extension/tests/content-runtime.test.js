@@ -52,12 +52,13 @@ class FixtureButton extends Element {
 function loadContent() {
   let listener;
   const state = { text: 'State: ready' };
+  const status = new Element('p', state.text, { id: 'state', role: 'status' });
   const note = new HTMLInputElement('Disposable note', { id: 'note', autocomplete: 'off' });
   const secret = new HTMLInputElement('One-time code', { id: 'secret', autocomplete: 'one-time-code', value: 'fixture-secret' });
-  const toggle = new FixtureButton('Toggle fixture', () => { state.text = 'State: advanced'; });
-  const save = new FixtureButton('Save note', () => { state.text = `State: ${note.value}`; });
+  const toggle = new FixtureButton('Toggle fixture', () => { state.text = 'State: advanced'; status.innerText = state.text; });
+  const save = new FixtureButton('Save note', () => { state.text = `State: ${note.value}`; status.innerText = state.text; });
   const label = new Element('label', 'Disposable note', { id: 'note-label' });
-  const elements = [toggle, note, save, secret];
+  const elements = [toggle, note, save, secret, status];
   const doc = {
     title: 'Thozha Disposable Browser Fixture', readyState: 'complete',
     body: { get innerText() { return `Thozha Disposable Browser Fixture\n${state.text}\nToggle fixture\nDisposable note\nSave note\nOne-time code`; } },
@@ -107,4 +108,5 @@ test('content observation returns the newly rendered status after a click', () =
   let after;
   fixture.listener({ type: 'thozha.observe', query: 'Toggle fixture State' }, {}, reply => { after = reply.result; });
   assert.match(after.text, /State: advanced/);
+  assert.ok(after.elements.some(e => e.role === 'status' && e.label === 'State: advanced'));
 });

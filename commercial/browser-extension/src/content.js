@@ -49,7 +49,7 @@
     if (!id) { id = `d${nextId++}`; ids.set(el, id); nodes.set(id, el); }
     return id;
   };
-  const candidates = () => [...document.querySelectorAll('a[href],button,input,textarea,select,[role=button],[role=link],[role=checkbox],[role=radio],[role=option],[role=menuitem]')];
+  const candidates = () => [...document.querySelectorAll('a[href],button,input,textarea,select,[role=button],[role=link],[role=checkbox],[role=radio],[role=option],[role=menuitem],[role=status]')];
   function relevantText(query) {
     const lines = String(document.body?.innerText || '').split(/\n+/).map(x => clean(x, 300)).filter(Boolean);
     const bounded = lines.length > 1000 ? lines.slice(0, 1000) : lines;

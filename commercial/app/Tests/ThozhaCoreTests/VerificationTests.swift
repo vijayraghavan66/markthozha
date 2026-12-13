@@ -19,7 +19,7 @@ final class VerificationTests: XCTestCase {
     }
     func testVisibleValueMatchingToleratesPlannerPunctuationAndSpacing() {
         let page = Observation(app: "Dia", window: "Fixture", elements: [
-            UIElement(id: "status", role: "statictext", label: "State: advanced")
+            UIElement(id: "status", role: "status", label: "State: advanced")
         ])
         XCTAssertTrue(page.has("value: State advanced."))
         XCTAssertFalse(page.has("value: State: ready"))

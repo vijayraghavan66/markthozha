@@ -51,7 +51,7 @@ public struct Observation: Equatable, Sendable {
     public var facts: Set<String> {
         var s = Set(elements.map { "\($0.role):\($0.label)".lowercased() })
         for e in elements where e.selected { s.insert("selected:\(e.label)".lowercased()) }
-        for e in elements where e.role == "statictext" || e.role == "textfield" {
+        for e in elements where e.role == "statictext" || e.role == "textfield" || e.role == "status" {
             // AX may return a multi-line static-text block (common on browser pages).
             // Index bounded lines separately so a postcondition can match the exact
             // visible line without requiring the whole page summary to match.
