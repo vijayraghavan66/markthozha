@@ -38,7 +38,11 @@ enum SelfTest {
         model.newConversation()
         let second = model.currentID
         let cycles = 20
+        let delegate = NSApp.delegate as? AppDelegate
+        let regularActivation = NSApp.activationPolicy() == .regular
+        let closeKeepsAppRunning = delegate?.applicationShouldTerminateAfterLastWindowClosed(NSApp) == false
         var healthy = window.isVisible && island?.isVisible == true && second != original
+            && regularActivation && closeKeepsAppRunning
         for i in 0..<cycles {
             model.select(i.isMultiple(of: 2) ? original : second)
             NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -62,14 +66,31 @@ enum SelfTest {
                hypot(px - x, py - y) < 2 { arrived = true; break }
             try? await Task.sleep(for: .milliseconds(50))
         }
-        pointer.hide(); pointer.stop()
-        healthy = healthy && arrived
+        pointer.hide()
+        let helperStopped = pointer.stop()
+        healthy = healthy && arrived && helperStopped
+
+        // Closing the workspace keeps the non-activating Island alive. A Dock
+        // reopen must restore the same window, including from its minimized state.
+        window.close()
+        try? await Task.sleep(for: .milliseconds(100))
+        let islandSurvivesClose = !window.isVisible && island?.isVisible == true
+        let closeReopenHandled = delegate?.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false) ?? false
+        try? await Task.sleep(for: .milliseconds(100))
+        let closeReopened = closeReopenHandled && window.isVisible && !window.isMiniaturized
+        window.miniaturize(nil)
+        try? await Task.sleep(for: .milliseconds(100))
+        let didMinimize = window.isMiniaturized
+        let minimizeReopenHandled = delegate?.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false) ?? false
+        try? await Task.sleep(for: .milliseconds(100))
+        let minimizeRestored = minimizeReopenHandled && window.isVisible && !window.isMiniaturized
+        healthy = healthy && islandSurvivesClose && closeReopened && didMinimize && minimizeRestored
         island?.stop()
         NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
         try? await Task.sleep(for: .milliseconds(50))
         let rebuilt = island?.rebuildCount ?? 0
         healthy = healthy && rebuilt == cycles && island?.isVisible == false && model.currentID == second
-        print("UI lifecycle fixture: passed=\(healthy) rebuilds=\(rebuilt) level_updates=\(cycles * 4) pointer_arrived=\(arrived) synthetic=true")
+        print("UI lifecycle fixture: passed=\(healthy) activation_regular=\(regularActivation) close_kept_island=\(islandSurvivesClose) reopen=\(closeReopened) minimize_restore=\(didMinimize && minimizeRestored) helper_stopped=\(helperStopped) rebuilds=\(rebuilt) level_updates=\(cycles * 4) pointer_arrived=\(arrived) synthetic=true")
         try? FileManager.default.removeItem(at: model.paths.root)
         fflush(stdout)
         if !healthy { exit(1) }

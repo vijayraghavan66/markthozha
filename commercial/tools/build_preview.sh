@@ -39,6 +39,11 @@ if [ "$BUILD_ONLY" = 1 ]; then
   OUT="$(mktemp -d "${TMPDIR:-/tmp}/thozha-preview-build.XXXXXX")"
 fi
 APP="$OUT/Thozha Preview.app"
+ICON="$(cd "$HERE/.." && pwd)/macos/Thozha.icns"
+if [ ! -f "$ICON" ] || [ -L "$ICON" ]; then
+  echo "Official Thozha Dock icon is missing or unsafe: $ICON" >&2
+  exit 1
+fi
 
 if [ "$BUILD_ONLY" = 1 ]; then
   python3 "$HERE/tools/provenance_check.py" --no-write
@@ -50,6 +55,7 @@ BIN="$APP_SRC/.build/arm64-apple-macosx/release"
 
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/ThozhaPreview" "$APP/Contents/MacOS/Thozha Preview"
+cp "$ICON" "$APP/Contents/Resources/Thozha.icns"
 (cd "$HERE/pointer" && swift build -c release --arch arm64)
 mkdir -p "$APP/Contents/Helpers"
 cp "$HERE/pointer/.build/arm64-apple-macosx/release/ThozhaPointer" "$APP/Contents/Helpers/ThozhaPointer"
@@ -64,7 +70,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleName</key><string>Thozha Preview</string>
   <key>CFBundleDisplayName</key><string>Thozha Preview</string>
   <key>CFBundleExecutable</key><string>Thozha Preview</string>
+  <key>CFBundleIconFile</key><string>Thozha</string>
   <key>CFBundlePackageType</key><string>APPL</string>
+  <key>LSMultipleInstancesProhibited</key><true/>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$BUILD</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>

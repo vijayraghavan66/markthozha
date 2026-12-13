@@ -31,6 +31,12 @@ def validate_metadata(plist, entitlements):
         failures.append("Missing build checkpoint")
     if plist.get("ThozhaEdition") != "preview":
         failures.append("Only sandbox Preview bundles are currently supported")
+    if plist.get("CFBundleIconFile") != "Thozha":
+        failures.append("Preview bundle does not select the official Thozha icon")
+    if plist.get("LSMultipleInstancesProhibited") is not True:
+        failures.append("Launch Services is not configured to prevent duplicate app instances")
+    if plist.get("LSUIElement") is True:
+        failures.append("Main Preview application must have a Dock icon")
     for key in sorted(REQUIRED_ENTITLEMENTS):
         if entitlements.get(key) is not True:
             failures.append(f"Missing entitlement: {key}")
@@ -56,6 +62,7 @@ def audit(app):
     info = app / "Contents/Info.plist"
     executable = app / "Contents/MacOS/Thozha Preview"
     helper = app / "Contents/Helpers/ThozhaPointer"
+    icon = app / "Contents/Resources/Thozha.icns"
     public_key = app / "Contents/Resources/license.pub"
     if app.is_symlink() or not app.is_dir():
         failures.append("Application bundle is missing or a symbolic link")
@@ -81,6 +88,20 @@ def audit(app):
                 result["checks"][label + "_sha256"] = digest(path)
             except OSError:
                 failures.append(f"Cannot read {label}")
+    if icon.is_symlink() or not icon.is_file():
+        failures.append("Missing, non-file or symbolic-link Thozha Dock icon")
+    else:
+        try:
+            if icon.read_bytes()[:4] != b"icns":
+                raise ValueError("not an ICNS file")
+            result["checks"]["icon_sha256"] = digest(icon)
+            dimensions = run(["/usr/bin/sips", "-g", "pixelWidth", "-g", "pixelHeight", str(icon)])
+            detail = dimensions.stdout.decode("utf-8", errors="replace")
+            if dimensions.returncode or "pixelWidth: 1024" not in detail or "pixelHeight: 1024" not in detail:
+                raise ValueError("icon does not expose the expected 1024 by 1024 representation")
+            result["checks"]["icon_dimensions"] = "1024x1024"
+        except (OSError, ValueError):
+            failures.append("Invalid or non-high-resolution Thozha Dock icon")
     if public_key.is_file() and not public_key.is_symlink():
         try:
             if public_key.stat().st_size > 1024 or len(base64.b64decode(public_key.read_bytes().strip(), validate=True)) != 32:

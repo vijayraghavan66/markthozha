@@ -97,7 +97,18 @@ final class PointerBridge: @unchecked Sendable {
     func clear() { send(["cmd": "clear"]) }
     func hide() { send(["cmd": "hide"]) }
     func configure(_ kv: [String: Any]) { var c = kv; c["cmd"] = "config"; send(c) }
-    func stop() { l.lock(); proc?.terminate(); proc = nil; l.unlock() }
+    @discardableResult
+    func stop() -> Bool {
+        l.lock()
+        let process = proc, writer = input
+        proc = nil; input = nil
+        l.unlock()
+        try? writer?.close()
+        guard let process else { return true }
+        if process.isRunning { process.terminate() }
+        process.waitUntilExit()
+        return !process.isRunning
+    }
 }
 
 /// Chooses an honest on-screen anchor for a step from the *same* observation the engine used.
