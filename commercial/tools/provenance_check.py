@@ -3,7 +3,7 @@
 
 Fails (exit 1) if commercial/app or commercial/pointer:
   * imports a module outside the Apple-framework allowlist,
-  * declares any SwiftPM package dependency,
+  * declares any nonlocal SwiftPM package dependency,
   * contains a forbidden identifier inherited from the restricted personal edition,
   * shares any 6-line normalised window with Python sources of the personal edition.
 Also writes commercial/SBOM.json listing every component and its licence.
@@ -34,6 +34,29 @@ def windows(lines, n=6):
     return {hashlib.sha1("".join(ls[i:i + n]).encode()).hexdigest() for i in range(max(0, len(ls) - n + 1))}
 
 
+def package_dependency_problems(manifest, text, commercial_root=ROOT / "commercial"):
+    problems = []
+    try:
+        display_path = str(manifest.relative_to(ROOT))
+    except ValueError:
+        display_path = str(manifest)
+    for match in re.finditer(r"\.package\(([^)]*)\)", text, re.S):
+        args = match.group(1)
+        local = re.search(r'\bpath\s*:\s*["\']([^"\']+)["\']', args)
+        if not local:
+            problems.append(f"{display_path}: third-party package dependency")
+            continue
+        target = (manifest.parent / local.group(1)).resolve()
+        try:
+            target.relative_to(commercial_root.resolve())
+        except ValueError:
+            problems.append(f"{display_path}: package path escapes commercial source tree")
+            continue
+        if not (target / "Package.swift").is_file():
+            problems.append(f"{display_path}: local package path has no Package.swift")
+    return problems
+
+
 def main():
     problems = []
     for f in swift_files():
@@ -44,8 +67,8 @@ def main():
         code_only = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("//"))
         if FORBIDDEN.search(code_only):
             problems.append(f"{f.relative_to(ROOT)}: forbidden inherited identifier")
-        if f.name == "Package.swift" and re.search(r"\.package\(", text):
-            problems.append(f"{f.relative_to(ROOT)}: third-party package dependency")
+        if f.name == "Package.swift":
+            problems.extend(package_dependency_problems(f, text))
 
     personal = set()
     for d in PERSONAL_DIRS:

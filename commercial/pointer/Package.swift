@@ -4,5 +4,9 @@ import PackageDescription
 let package = Package(
     name: "ThozhaPointer",
     platforms: [.macOS(.v14)],
-    targets: [.executableTarget(name: "ThozhaPointer", path: "Sources/ThozhaPointer")]
+    dependencies: [.package(name: "ThozhaPreview", path: "../app")],
+    targets: [
+        .executableTarget(name: "ThozhaPointer", dependencies: [.product(name: "ThozhaCore", package: "ThozhaPreview")],
+                          path: "Sources/ThozhaPointer")
+    ]
 )

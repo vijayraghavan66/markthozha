@@ -3,8 +3,8 @@
 // Copyright (c) 2026 Vijay Raghavan P. All rights reserved.
 // Provenance: written from the functional specification in
 // commercial/docs/POINTER-SPEC.md. It contains no code from Mark LVIII,
-// PyQt6/Qt or the personal edition's gui/ghost_cursor.py; it links only
-// Apple system frameworks (AppKit, QuartzCore, Foundation).
+// PyQt6/Qt or the personal edition's gui/ghost_cursor.py; it uses Apple
+// system frameworks and the pure PointerPanelLayout geometry from ThozhaCore.
 //
 // Control protocol: newline-delimited JSON on stdin, events on stdout.
 // Coordinates are global top-left points (the space used by Accessibility
@@ -27,6 +27,7 @@
 
 import AppKit
 import QuartzCore
+import ThozhaCore
 
 // MARK: - Model
 
@@ -100,21 +101,8 @@ enum Geo {
     /// place a `size` panel there so it never covers the control.
     static func panelFrame(size: CGSize, avoiding target: CGRect, anchor: CGPoint) -> CGRect {
         let screen = NSScreen.screens.first { $0.frame.contains(anchor) } ?? NSScreen.main!
-        let vis = screen.visibleFrame.insetBy(dx: 12, dy: 12)
-        let gap: CGFloat = 18
-        let candidates: [(CGRect, CGFloat)] = [
-            (CGRect(x: target.midX - size.width / 2, y: target.minY - gap - size.height, width: size.width, height: size.height), target.minY - vis.minY),
-            (CGRect(x: target.midX - size.width / 2, y: target.maxY + gap, width: size.width, height: size.height), vis.maxY - target.maxY),
-            (CGRect(x: target.maxX + gap, y: target.midY - size.height / 2, width: size.width, height: size.height), vis.maxX - target.maxX),
-            (CGRect(x: target.minX - gap - size.width, y: target.midY - size.height / 2, width: size.width, height: size.height), target.minX - vis.minX),
-        ]
-        for (rect, _) in candidates.sorted(by: { $0.1 > $1.1 }) {
-            var r = rect
-            r.origin.x = min(max(r.minX, vis.minX), vis.maxX - r.width)
-            r.origin.y = min(max(r.minY, vis.minY), vis.maxY - r.height)
-            if !r.intersects(target.insetBy(dx: -6, dy: -6)) { return r }
-        }
-        return CGRect(origin: CGPoint(x: vis.minX, y: vis.minY), size: size)
+        return PointerPanelLayout.frame(size: size, avoiding: target, anchor: anchor,
+                                        visibleFrame: screen.visibleFrame)
     }
 }
 
