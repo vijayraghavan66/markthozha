@@ -165,6 +165,26 @@ final class BrowserExtensionEnvironmentTests: XCTestCase {
         XCTAssertTrue(accepted)
     }
 
+    func testNavigateUsesTheObservedTabWithoutAControlTarget() async throws {
+        let broker = BrowserCommandBroker(), env = BrowserExtensionEnvironment(broker: broker, taskID: "task-nav")
+        let observing = Task { try await env.observe(app: nil) }
+        let initial = try await nextCommand(broker)
+        XCTAssertTrue(broker.complete(taskID: initial.taskID, commandID: initial.commandID,
+                                      result: .object(["title": .string("A"), "url": .string("https://example.invalid/"),
+                                                       "documentToken": .string("doc"), "tabId": .number(7),
+                                                       "text": .string("A"), "elements": .array([])])))
+        let observation = try await observing.value
+        let navigation = Task { try await env.perform(PlanStep(action: "navigate", target: "https://example.invalid/next"), on: nil, in: observation) }
+        let command = try await nextCommand(broker)
+        XCTAssertEqual(command.method, "navigate")
+        XCTAssertEqual(command.payload["tabId"], .number(7))
+        XCTAssertEqual(command.payload["url"], .string("https://example.invalid/next"))
+        XCTAssertTrue(broker.complete(taskID: command.taskID, commandID: command.commandID,
+                                      result: .object(["dispatched": .bool(true), "confirmed": .bool(true)])))
+        let accepted = try await navigation.value
+        XCTAssertTrue(accepted)
+    }
+
     func testObjectiveEngineVerifiesAChangeThroughTheBrowserAdapter() async throws {
         let broker = BrowserCommandBroker(), taskID = "task-browser-verified"
         let environment = BrowserExtensionEnvironment(broker: broker, taskID: taskID)

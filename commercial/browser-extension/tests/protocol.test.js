@@ -28,3 +28,9 @@ test('native-origin commands accept only scoped observe, action and cancel shape
   assert.equal(validateBrowserCommand({ taskId: 't1', commandId: 'c4', method: 'act', payload: { tabId: 7, documentToken: 'doc', action: { action: 'click', targetId: 'd2', javascript: 'alert(1)' } } }), false);
   assert.equal(validateBrowserCommand({ taskId: 't1', commandId: 'c5', method: 'observe', payload: { tabId: 7, allTabs: true } }), false);
 });
+
+test('navigation commands require one active tab and credential-free HTTP(S) URL', () => {
+  assert.equal(validateBrowserCommand({ taskId: 't', commandId: 'c', method: 'navigate', payload: { tabId: 1, url: 'https://example.com/docs' } }), true);
+  assert.equal(validateBrowserCommand({ taskId: 't', commandId: 'c', method: 'navigate', payload: { url: 'file:///etc/passwd' } }), false);
+  assert.equal(validateBrowserCommand({ taskId: 't', commandId: 'c', method: 'navigate', payload: { tabId: 1, url: 'javascript:alert(1)' } }), false);
+});

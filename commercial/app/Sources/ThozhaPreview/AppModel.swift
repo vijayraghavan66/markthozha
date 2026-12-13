@@ -942,8 +942,16 @@ final class AppModel: ObservableObject {
             conversations.append(Message(role: .system, text: "Chrome companion is not connected. The browser request was not dispatched."), to: conv)
             refresh(); return
         }
+        guard tasks.persistenceFailure == nil else {
+            conversations.append(Message(role: .system, text: "Browser task storage is unavailable. The request was not dispatched."), to: conv)
+            refresh(); return
+        }
         let task = tasks.create(objective: intent.objective, role: "browser", conversation: conv)
         tasks.setState(task.id, .running)
+        guard tasks.persistenceFailure == nil else {
+            conversations.append(Message(role: .system, text: "Browser task state could not be saved. Nothing was dispatched."), to: conv)
+            refresh(); return
+        }
         let environment = BrowserExtensionEnvironment(broker: browserCommands, taskID: task.id, objective: intent.objective)
         let engine = ObjectiveEngine(env: environment, planner: ModelPlanner(provider: provider))
         engine.isCancelled = { [tasks] in tasks.get(task.id)?.state == .cancelled }

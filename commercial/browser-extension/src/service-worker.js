@@ -81,6 +81,16 @@ async function injectAndObserve(tabId, query) {
 async function executeBrowserRequest(method, payload, taskId) {
   if (cancelledTasks.has(taskId)) throw Object.assign(new Error('Task was cancelled'), { code: 'cancelled' });
   const tab = await activeTab(payload.tabId);
+  if (method === 'navigate') {
+    if (typeof payload.url !== 'string' || payload.url.length > 2048) throw Object.assign(new Error('Invalid navigation URL'), { code: 'invalid_request' });
+    let target;
+    try { target = new URL(payload.url); } catch { throw Object.assign(new Error('Invalid navigation URL'), { code: 'invalid_request' }); }
+    if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password) throw Object.assign(new Error('Only HTTP(S) navigation is allowed'), { code: 'invalid_request' });
+    const updated = await chrome.tabs.update(tab.id, { url: target.href });
+    const actual = new URL(updated.url || 'about:blank');
+    const confirmed = actual.origin === target.origin && actual.pathname === target.pathname && actual.search === target.search && actual.hash === target.hash;
+    return { dispatched: true, confirmed, url: `${actual.origin}${actual.pathname}`, tabId: tab.id };
+  }
   if (method === 'observe') {
     if (payload.query !== undefined && typeof payload.query !== 'string') throw new Error('Invalid observation query');
     return injectAndObserve(tab.id, payload.query);

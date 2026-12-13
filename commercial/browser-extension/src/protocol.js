@@ -32,7 +32,7 @@ export function validateBrowserCommand(command) {
   if (!command || typeof command !== 'object' || Array.isArray(command) ||
       typeof command.taskId !== 'string' || !/^[a-zA-Z0-9_-]{1,96}$/.test(command.taskId) ||
       typeof command.commandId !== 'string' || !/^[a-zA-Z0-9_-]{1,96}$/.test(command.commandId) ||
-      !['observe', 'act', 'cancel'].includes(command.method) ||
+      !['observe', 'act', 'navigate', 'cancel'].includes(command.method) ||
       !command.payload || typeof command.payload !== 'object' || Array.isArray(command.payload)) return false;
   if (command.method === 'observe') return Object.keys(command.payload).every(k => ['tabId', 'query'].includes(k)) &&
     (command.payload.tabId === undefined || Number.isInteger(command.payload.tabId)) &&
@@ -44,6 +44,12 @@ export function validateBrowserCommand(command) {
     ['click', 'fill', 'select', 'scroll'].includes(command.payload.action.action) &&
     typeof command.payload.action.targetId === 'string' && /^d\d{1,5}$/.test(command.payload.action.targetId) &&
     (command.payload.action.value === undefined || typeof command.payload.action.value === 'string' && command.payload.action.value.length <= 2000);
+  if (command.method === 'navigate') {
+    if (!Object.keys(command.payload).every(k => ['tabId', 'url'].includes(k)) ||
+        !Number.isInteger(command.payload.tabId) || typeof command.payload.url !== 'string' || command.payload.url.length > 2048) return false;
+    try { const url = new URL(command.payload.url); return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password; }
+    catch { return false; }
+  }
   return Object.keys(command.payload).every(k => k === 'tabId') &&
     (command.payload.tabId === undefined || Number.isInteger(command.payload.tabId));
 }

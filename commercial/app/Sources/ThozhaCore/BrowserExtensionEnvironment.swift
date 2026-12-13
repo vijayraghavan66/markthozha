@@ -46,7 +46,17 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
     }
 
     public func perform(_ step: PlanStep, on element: UIElement?, in obs: Observation) async throws -> Bool {
-        guard let element, let currentTab = lock.withLock({ tabID }), let token = lock.withLock({ documentToken }) else { return false }
+        guard let currentTab = lock.withLock({ tabID }), let token = lock.withLock({ documentToken }) else { return false }
+        if step.action == "navigate" {
+            guard let url = URLComponents(string: step.target), let scheme = url.scheme?.lowercased(),
+                  ["http", "https"].contains(scheme), url.host != nil, url.user == nil, url.password == nil,
+                  let tabNumber = Double(currentTab) else { return false }
+            let result = try await broker.perform(taskID: taskID, method: "navigate",
+                                                  payload: ["tabId": .number(tabNumber), "url": .string(step.target)])
+            guard case .object(let resultObject) = result, case .bool(true)? = resultObject["confirmed"] else { return false }
+            return true
+        }
+        guard let element else { return false }
         let action: String
         var value: String?
         switch step.action {

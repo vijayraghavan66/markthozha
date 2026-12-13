@@ -25,6 +25,11 @@ struct FlakyPlanner: ObjectivePlanner {
 }
 
 final class PlannerRobustnessTests: XCTestCase {
+    func testBrowserNavigateAcceptsHTTPAndRejectsCredentialURLs() throws {
+        try PlanValidator.validate(Plan(steps: [PlanStep(action: "navigate", target: "https://example.com/docs?q=guide")]))
+        XCTAssertThrowsError(try PlanValidator.validate(Plan(steps: [PlanStep(action: "navigate", target: "file:///etc/passwd")])) )
+        XCTAssertThrowsError(try PlanValidator.validate(Plan(steps: [PlanStep(action: "navigate", target: "https://user:secret@example.com/")])) )
+    }
     func testNullTargetDecodesForDone() throws {
         // The exact reply shape that crashed the Calculator objective.
         let p = try ModelPlanner.decode(#"{"steps":[{"action":"done","target":null,"text":null,"expect":null}],"completion":"value:408"}"#)
