@@ -4,6 +4,7 @@ import Foundation
 /// customer's own key (BYOK). Original implementation from the public REST docs.
 public struct GeminiProvider: ReasoningProvider {
     public let name = "Gemini"
+    public var modelIdentifier: String { model }
     let secrets: SecretStore
     let model: String
     let session: URLSession

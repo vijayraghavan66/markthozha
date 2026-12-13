@@ -2,7 +2,7 @@
 
 ## Safe setup
 
-Run only during an explicitly coordinated idle testing window. No desktop input automation is part of this plan. Use only the disposable fixture at `http://127.0.0.1:18766/`; do not enumerate, observe, or change other tabs.
+Run only in the explicitly enabled headless Preview test mode. No physical desktop input is part of this plan. Test tasks open a new active fixture tab through `chrome.tabs.create` and operate only on `http://127.0.0.1:18766/`; do not enumerate, observe, or change any other tab.
 
 Start the local fixture when needed:
 
@@ -24,9 +24,26 @@ Before live testing, verify the loaded unpacked extension reports the current so
 
 Steps 1–7 require live app/browser acceptance; source tests alone do not satisfy them. Steps involving natural-language planning also require an already configured, approved reasoning provider. A user must perform the site-origin permission gesture if the browser does not already have that exact grant.
 
-## Direct-API trigger constraint
+## Direct-API test harness
 
-The Dia profile permission is present, and its extension service worker has started. The installed Dia process does not expose a local DevTools/CDP listener. In the current app bridge, the extension can poll queued commands, report completion/progress, and accept task control, but it cannot create a new app browser task; `startBrowserExtension` is entered from app text/voice dispatch. Therefore live observe/click/task/cancel acceptance cannot be initiated from a headless script against this running app without either an app-provided task-submission API or the app's user-facing dispatch. The test plan does not bypass that boundary or claim the mocked worker tests are live Dia acceptance.
+The Preview build provides an owner-authorized browser acceptance API only when explicitly launched with both `--browser-acceptance` and `--browser-acceptance-headless`. It is disabled in normal and Commercial launches. It reuses the existing private native-messaging Unix socket, browser task store, `startBrowserExtension`, `BrowserExtensionEnvironment`, `ObjectiveEngine`, Gemini planner, cancellation, and progress path. The test environment is pinned to `http://127.0.0.1:18766`; the acceptance environment rejects other origins, tab enumeration/switching and code execution.
+
+The API writes a fresh owner-only `browser-acceptance-auth.json` token file in the Preview data directory. The CLI reads it without printing the token. Example:
+
+```sh
+commercial/tools/build_preview.sh --build-only
+# Start the built ThozhaPreview executable with:
+# --browser-acceptance --browser-acceptance-headless
+swift run --package-path commercial/app ThozhaAcceptance acceptance-run "Click Toggle fixture, fill Disposable note with Acceptance note, then click Save note and verify the result."
+swift run --package-path commercial/app ThozhaAcceptance acceptance-submit-paused "Click Toggle fixture"
+swift run --package-path commercial/app ThozhaAcceptance acceptance-status task_ID
+swift run --package-path commercial/app ThozhaAcceptance acceptance-cancel task_ID
+swift run --package-path commercial/app ThozhaAcceptance acceptance-cancel-after-first-action task_ID
+swift run --package-path commercial/app ThozhaAcceptance acceptance-reconnect
+curl --noproxy '*' http://127.0.0.1:18766/api/state
+```
+
+The paused submission verifies cancellation before the first browser command; it does not open a tab or touch the fixture. `acceptance-cancel-after-first-action` waits for the first browser-step event at an action boundary, cancels there, and waits for the terminal cancellation result. API submissions are authenticated by a per-run owner token (0600 file under the 0700 Preview data directory), limited to 12 per minute, and serialized against other interface tasks. Status responses omit objectives, page text, action labels and task result strings. The reconnect command cycles the app socket only when no browser task is active, then requires a newer extension poll sequence. The CLI and service require an already configured Gemini key, a paired/connected Dia extension, and the exact fixture permission.
 
 ## Automated source/API checks
 
@@ -37,4 +54,4 @@ npm test
 npm run validate
 ```
 
-These tests exercise protocol validation, mocked Chromium API calls, and the loopback fixture state API. They do not claim Dia runtime compatibility, real native messaging, a live page action, or human acceptance.
+These tests exercise protocol validation, mocked Chromium API calls, owner-token authentication, and the loopback fixture state API. They do not claim Dia runtime compatibility, real native messaging, a live page action, or human acceptance.

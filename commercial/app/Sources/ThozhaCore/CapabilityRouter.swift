@@ -183,7 +183,7 @@ public struct CapabilityReadiness: Sendable {
                     if !accessibilityGranted {
                         descriptor.availability = .permissionUnavailable("Accessibility permission is required for this desktop objective.")
                     } else if !reasoningAvailable {
-                        descriptor.availability = .unsupported("Choose and test a reasoning engine before this desktop objective.")
+                        descriptor.availability = .unsupported("Gemini reasoning is required for general desktop objectives. Add a Gemini API key in Settings → Conversation.")
                     }
                 }
             case .guidance:
@@ -191,7 +191,7 @@ public struct CapabilityReadiness: Sendable {
                     if !accessibilityGranted {
                         descriptor.availability = .permissionUnavailable("Accessibility permission is required for guided desktop help.")
                     } else if !reasoningAvailable {
-                        descriptor.availability = .unsupported("Choose and test a reasoning engine before starting guided help.")
+                        descriptor.availability = .unsupported("Gemini reasoning is required for guided desktop help. Add a Gemini API key in Settings → Conversation.")
                     }
                 }
             case .codingAgent:
@@ -200,7 +200,7 @@ public struct CapabilityReadiness: Sendable {
                 }
             case .backgroundAgent:
                 if request.route == .agents && !reasoningAvailable {
-                    descriptor.availability = .unsupported("Choose and test a reasoning engine before starting background work.")
+                    descriptor.availability = .unsupported("Gemini reasoning is required for background tasks. Add a Gemini API key in Settings → Conversation.")
                 }
             case .browserExtension:
                 if request.route == .browser {
@@ -209,14 +209,14 @@ public struct CapabilityReadiness: Sendable {
                     if !companionSupported {
                         descriptor.availability = .unsupported("The paired companion extension cannot operate this browser.")
                     } else if !reasoningAvailable {
-                        descriptor.availability = .unsupported("Choose and test a reasoning engine before starting a browser task.")
+                        descriptor.availability = .unsupported("Gemini reasoning is required for browser tasks. Add a Gemini API key in Settings → Conversation.")
                     } else {
                         descriptor.availability = browserPaired && browserConnected ? .available : .disconnected
                     }
                 }
             case .browserNative:
                 if request.route == .browser && !request.deterministicLocal && !reasoningAvailable {
-                    descriptor.availability = .unsupported("Choose and test a reasoning engine before asking Thozha to work with a web page.")
+                    descriptor.availability = .unsupported("Gemini reasoning is required for browser tasks. Add a Gemini API key in Settings → Conversation.")
                 }
             case .conversation, .taskControl: break
             }

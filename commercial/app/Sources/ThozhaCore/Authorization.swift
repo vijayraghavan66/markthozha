@@ -86,6 +86,9 @@ public enum UntrustedContent {
 /// Redacts secrets from any string headed for logs or diagnostics.
 public enum Redactor {
     static let patterns = [#"sk-[A-Za-z0-9_\-]{16,}"#, #"AIza[0-9A-Za-z_\-]{30,}"#, #"(?i)bearer\s+[A-Za-z0-9._\-]{12,}"#,
+                           #"(?i)\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|client[_-]?secret)\s*[:=]\s*[\"']?[^\s,;\"']{4,}"#,
+                           #"(?i)\b(?:cookie|set-cookie)\s*:\s*[^\r\n]{1,512}"#,
+                           #"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"#,
                            #"\b[0-9]{13,19}\b"#, #"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#]
     public static func redact(_ s: String) -> String {
         var out = s

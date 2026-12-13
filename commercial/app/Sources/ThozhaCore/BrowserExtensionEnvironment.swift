@@ -7,15 +7,18 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
     private let taskID: String
     private let objective: String
     private let browserName: String
+    private let allowedOrigin: String?
     private let includeTabs: Bool
     private let lock = NSLock()
     private var tabID: String?
     private var documentToken: String?
 
-    public init(broker: BrowserCommandBroker, taskID: String, objective: String = "", browserName: String = "Browser") {
+    public init(broker: BrowserCommandBroker, taskID: String, objective: String = "", browserName: String = "Browser",
+                allowedOrigin: String? = nil) {
         self.broker = broker; self.taskID = taskID; self.objective = String(objective.prefix(512))
         self.browserName = String(browserName.prefix(80))
-        self.includeTabs = Self.needsTabMetadata(objective)
+        self.allowedOrigin = allowedOrigin
+        self.includeTabs = allowedOrigin == nil && Self.needsTabMetadata(objective)
     }
 
     static func needsTabMetadata(_ objective: String) -> Bool {
@@ -34,6 +37,7 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
               case .string(let token)? = object["documentToken"],
               let rawTab = Self.tabString(object["tabId"]),
               case .array(let rawElements)? = object["elements"] else { throw BrowserEnvironmentError.malformed }
+        if let allowedOrigin, URL(string: url)?.origin != allowedOrigin { throw BrowserEnvironmentError.outsideAcceptanceOrigin }
         lock.withLock { tabID = rawTab; documentToken = token }
         var elements: [UIElement] = []
         for item in rawElements {
@@ -69,6 +73,7 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
     /// just to open a user-requested destination.
     public func openNewTab(_ url: URL) async throws -> Bool {
         guard let safe = Self.webURL(url.absoluteString) else { throw BrowserEnvironmentError.malformed }
+        if let allowedOrigin, safe.origin != allowedOrigin { throw BrowserEnvironmentError.outsideAcceptanceOrigin }
         let reply = try await broker.perform(taskID: taskID, method: "openTab", payload: ["url": .string(safe.absoluteString)])
         guard case .object(let result) = reply, case .bool(true)? = result["confirmed"],
               let newTab = Self.tabString(result["tabId"]) else { return false }
@@ -80,6 +85,7 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
         guard let currentTab = lock.withLock({ tabID }), let token = lock.withLock({ documentToken }) else { return false }
         if step.action == "open_tab" {
             guard let url = Self.webURL(step.target) else { return false }
+            if let allowedOrigin, url.origin != allowedOrigin { return false }
             let result = try await broker.perform(taskID: taskID, method: "openTab", payload: ["url": .string(url.absoluteString)])
             guard case .object(let resultObject) = result, case .bool(true)? = resultObject["confirmed"],
                   let newTab = Self.tabString(resultObject["tabId"]) else { return false }
@@ -87,6 +93,7 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
             return true
         }
         if step.action == "activate_tab" {
+            guard allowedOrigin == nil else { return false }
             guard element?.role == "browser-tab", let idText = element?.id.dropFirst(4), let id = Double(idText) else { return false }
             let reply = try await broker.perform(taskID: taskID, method: "activateTab", payload: ["tabId": .number(id)])
             guard case .object(let result) = reply, case .bool(true)? = result["confirmed"] else { return false }
@@ -96,6 +103,7 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
         if step.action == "navigate" {
             guard let url = Self.webURL(step.target),
                   let tabNumber = Double(currentTab) else { return false }
+            if let allowedOrigin, url.origin != allowedOrigin { return false }
             let result = try await broker.perform(taskID: taskID, method: "navigate",
                                                   payload: ["tabId": .number(tabNumber), "url": .string(url.absoluteString)])
             guard case .object(let resultObject) = result, case .bool(true)? = resultObject["confirmed"] else { return false }
@@ -144,8 +152,17 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
     }
 }
 
-public enum BrowserEnvironmentError: Error { case malformed }
+public enum BrowserEnvironmentError: Error { case malformed, outsideAcceptanceOrigin }
 
 private extension NSLock {
     func withLock<T>(_ body: () -> T) -> T { lock(); defer { unlock() }; return body() }
+}
+
+private extension URL {
+    var origin: String? {
+        guard let scheme = scheme?.lowercased(), let host = host?.lowercased(), !host.isEmpty,
+              ["http", "https"].contains(scheme), user == nil, password == nil else { return nil }
+        let portPart = port.map { ":\($0)" } ?? ""
+        return "\(scheme)://\(host)\(portPart)"
+    }
 }

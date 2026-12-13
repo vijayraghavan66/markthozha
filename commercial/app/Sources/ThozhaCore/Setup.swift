@@ -59,6 +59,10 @@ public struct SetupState: Codable, Equatable, Sendable {
     public var autoListen: Bool?
     /// Tier-2 fast planner. Optional for backward-compatible decoding; nil = off.
     public var fastPlanner: FastPlannerConfig?
+    /// nil keeps existing profiles on basic, content-free execution tracing.
+    public var executionTraceLevel: ExecutionTraceLevel?
+    /// Raw instructions are stored only when this is explicitly enabled.
+    public var captureDiagnosticContent: Bool?
     public init() {}
 }
 
@@ -129,6 +133,7 @@ public enum VoiceCatalog {
 /// Never silently substitutes another provider.
 public struct UnconfiguredProvider: ReasoningProvider {
     public let name = "None"
+    public var modelIdentifier: String { "unconfigured" }
     public let reason: String
     public init(reason: String) { self.reason = reason }
     public func complete(system: String, user: String, effort: String) async throws -> ModelReply {
@@ -141,6 +146,7 @@ public struct UnconfiguredProvider: ReasoningProvider {
 public struct FallbackProvider: ReasoningProvider {
     public let primary: ReasoningProvider, secondary: ReasoningProvider
     public var name: String { primary.name }
+    public var modelIdentifier: String { primary.modelIdentifier }
     public init(primary: ReasoningProvider, secondary: ReasoningProvider) { self.primary = primary; self.secondary = secondary }
     public func complete(system: String, user: String, effort: String) async throws -> ModelReply {
         do { return try await primary.complete(system: system, user: user, effort: effort) }

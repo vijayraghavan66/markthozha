@@ -21,7 +21,7 @@ final class CapabilityRouterTests: XCTestCase {
         let complex = CapabilityRequest(route: .computer, objective: "open an unfamiliar control")
         let noModel = CapabilityReadiness(reasoningAvailable: false, accessibilityGranted: true, codingAvailable: false)
         XCTAssertEqual(CapabilityRouter(noModel.descriptors(for: complex)).select(complex),
-                       .unsupported("Choose and test a reasoning engine before this desktop objective."))
+                       .unsupported("Gemini reasoning is required for general desktop objectives. Add a Gemini API key in Settings → Conversation."))
 
         let noAX = CapabilityReadiness(reasoningAvailable: true, accessibilityGranted: false, codingAvailable: true)
         XCTAssertEqual(CapabilityRouter(noAX.descriptors(for: complex)).select(complex),

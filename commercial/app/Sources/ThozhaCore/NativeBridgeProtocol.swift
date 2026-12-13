@@ -81,15 +81,19 @@ public final class NativeBridgeProtocol: @unchecked Sendable {
     public typealias PairingVerifier = @Sendable (_ clientID: String, _ oneTimeCode: String) -> Bool
     public typealias PairedState = @Sendable (_ clientID: String) -> Bool
     public typealias Unpair = @Sendable (_ clientID: String) -> Void
+    public typealias AcceptanceVerifier = @Sendable (_ clientID: String, _ token: String) -> Bool
     public typealias Operation = @Sendable (_ request: NativeBridgeRequest) -> [String: NativeBridgeJSON]?
     private let pairingVerifier: PairingVerifier
     private let pairedState: PairedState
     private let unpair: Unpair
+    private let acceptanceVerifier: AcceptanceVerifier
     private let operation: Operation
 
     public init(pairingVerifier: @escaping PairingVerifier = { _, _ in false }, pairedState: @escaping PairedState = { _ in false },
-                unpair: @escaping Unpair = { _ in }, operation: @escaping Operation = { _ in nil }) {
-        self.pairingVerifier = pairingVerifier; self.pairedState = pairedState; self.unpair = unpair; self.operation = operation
+                unpair: @escaping Unpair = { _ in }, acceptanceVerifier: @escaping AcceptanceVerifier = { _, _ in false },
+                operation: @escaping Operation = { _ in nil }) {
+        self.pairingVerifier = pairingVerifier; self.pairedState = pairedState; self.unpair = unpair
+        self.acceptanceVerifier = acceptanceVerifier; self.operation = operation
     }
 
     public func handle(_ data: Data) -> Data {
@@ -106,6 +110,14 @@ public final class NativeBridgeProtocol: @unchecked Sendable {
                 }
                 reply = NativeBridgeReply(id: request.id, result: ["paired": .bool(true)])
             case "unpair": unpair(request.clientID); reply = NativeBridgeReply(id: request.id, result: ["paired": .bool(false)])
+            case "acceptanceSubmit", "acceptanceStatus", "acceptanceCancel", "acceptanceBridgeStatus", "acceptanceReconnect":
+                let token = request.payload["token"] as? String ?? ""
+                guard acceptanceVerifier(request.clientID, token) else {
+                    reply = NativeBridgeReply(id: request.id, errorCode: "acceptance_auth_failed", message: "Local acceptance authorization was rejected.")
+                    break
+                }
+                if let result = operation(request) { reply = NativeBridgeReply(id: request.id, result: result) }
+                else { reply = NativeBridgeReply(id: request.id, errorCode: "unsupported_operation", message: "Local browser acceptance is unavailable.") }
             default:
                 guard pairedState(request.clientID) else { reply = NativeBridgeReply(id: request.id, errorCode: "not_paired", message: "Pair this browser from Thozha first."); break }
                 if let result = operation(request) { reply = NativeBridgeReply(id: request.id, result: result) }
@@ -118,7 +130,7 @@ public final class NativeBridgeProtocol: @unchecked Sendable {
     }
 
     private struct BridgeValidationError: Error { let code: String; let message: String }
-    private static let methods: Set<String> = ["hello", "status", "pair", "unpair", "listTabs", "activateTab", "observe", "act", "cancel", "poll", "complete", "taskControl"]
+    private static let methods: Set<String> = ["hello", "status", "pair", "unpair", "listTabs", "activateTab", "observe", "act", "cancel", "poll", "complete", "taskControl", "acceptanceSubmit", "acceptanceStatus", "acceptanceCancel", "acceptanceBridgeStatus", "acceptanceReconnect"]
     private static func requestID(_ data: Data) -> String? { ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["id"] as? String }
     private static func decode(_ data: Data) throws -> NativeBridgeRequest {
         func bad() -> BridgeValidationError { .init(code: "invalid_request", message: "Invalid request schema.") }
@@ -142,6 +154,9 @@ public final class NativeBridgeProtocol: @unchecked Sendable {
         case "cancel": keys = ["clientID", "taskId"]
         case "complete": keys = payload["ok"] as? Bool == true ? ["clientID", "taskId", "commandId", "ok", "result"] : ["clientID", "taskId", "commandId", "ok", "error"]
         case "taskControl": keys = ["clientID", "taskId", "action"]
+        case "acceptanceSubmit": keys = ["clientID", "token", "origin", "objective", "startPaused"]
+        case "acceptanceStatus", "acceptanceCancel": keys = ["clientID", "token", "taskId"]
+        case "acceptanceBridgeStatus", "acceptanceReconnect": keys = ["clientID", "token"]
         default: throw bad()
         }
         if method == "observe" { guard Set(payload.keys).isSubset(of: keys) else { throw bad() } }
@@ -171,6 +186,17 @@ public final class NativeBridgeProtocol: @unchecked Sendable {
             }
         case "taskControl":
             guard let t = str("taskId", 128), !t.isEmpty, let a = str("action", 16), ["cancel", "pause", "resume"].contains(a) else { throw bad() }
+        case "acceptanceSubmit":
+            guard str("token", 64)?.range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil,
+                  payload["origin"] as? String == "http://127.0.0.1:18766",
+                  payload["startPaused"] as? Bool != nil,
+                  let objective = str("objective", 1200), !objective.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !objective.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) && !["\n", "\r", "\t"].contains(String($0)) }) else { throw bad() }
+        case "acceptanceStatus", "acceptanceCancel":
+            guard str("token", 64)?.range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil,
+                  let taskID = str("taskId", 96), taskID.range(of: #"^task_[a-zA-Z0-9_-]{1,80}$"#, options: .regularExpression) != nil else { throw bad() }
+        case "acceptanceBridgeStatus", "acceptanceReconnect":
+            guard str("token", 64)?.range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil else { throw bad() }
         default: break
         }
         let clientID = payload["clientID"] as? String ?? ""

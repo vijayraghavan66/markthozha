@@ -16,7 +16,7 @@ final class CodingRegistry {
 extension AppModel {
     var codingBackend: CodingAgent.Backend? {
         if let p = config.primary, p.method == .cli, Self.cliAllowed { return .cli(p.vendor == .openai ? .codex : .claude) }
-        let prov = provider
+        let prov = selectedProvider
         if (prov as? MeteredProvider)?.inner is UnconfiguredProvider { return nil }
         return .api(prov)
     }

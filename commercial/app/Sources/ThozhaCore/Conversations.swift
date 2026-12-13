@@ -56,11 +56,11 @@ public final class ConversationStore: @unchecked Sendable {
     }
 
     @discardableResult
-    public func create(title: String = "New conversation") -> Conversation {
+    public func create(title: String = "New conversation", select: Bool = true) -> Conversation {
         let now = Date()
         let c = Conversation(id: newID("conv"), title: title, titleIsUserSet: false, created: now,
                              updated: now, archived: false, messages: [])
-        mutate { $0.conversations.append(c); $0.currentID = c.id }
+        mutate { d in d.conversations.append(c); if select { d.currentID = c.id } }
         return c
     }
 

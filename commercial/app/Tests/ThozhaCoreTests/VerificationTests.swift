@@ -29,6 +29,16 @@ final class VerificationTests: XCTestCase {
             UIElement(id: "2", role: "button", label: "Save")])
         XCTAssertNil(ObjectiveEngine.resolve("Save", in: duplicates))
     }
+
+    func testResolveAcceptsRoleQualifiedSemanticLabelFromPlanner() {
+        let observation = Observation(app: "Dia", window: "Fixture", elements: [
+            UIElement(id: "toggle", role: "button", label: "Toggle fixture"),
+            UIElement(id: "note", role: "textbox", label: "Disposable note")
+        ])
+        XCTAssertEqual(ObjectiveEngine.resolve("button \"Toggle fixture\"", in: observation)?.id, "toggle")
+        XCTAssertEqual(ObjectiveEngine.resolve("textbox: Disposable note", in: observation)?.id, "note")
+        XCTAssertNil(ObjectiveEngine.resolve("button \"Disposable note\"", in: observation))
+    }
 }
 
 final class FixedSkillSafetyTests: XCTestCase {

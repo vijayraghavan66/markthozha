@@ -6,7 +6,12 @@ public struct ModelReply: Sendable { public var text: String; public var tokensI
 
 public protocol ReasoningProvider: Sendable {
     var name: String { get }
+    var modelIdentifier: String { get }
     func complete(system: String, user: String, effort: String) async throws -> ModelReply
+}
+
+public extension ReasoningProvider {
+    var modelIdentifier: String { "unspecified" }
 }
 
 public enum ProviderError: Error, Equatable, CustomStringConvertible {
@@ -25,6 +30,7 @@ public enum ProviderError: Error, Equatable, CustomStringConvertible {
 /// OpenAI Responses API over URLSession (official API, customer's own key).
 public struct OpenAIProvider: ReasoningProvider {
     public let name = "OpenAI"
+    public var modelIdentifier: String { model }
     let secrets: SecretStore
     let model: String
     let session: URLSession
@@ -106,6 +112,7 @@ public final class UsageLedger: @unchecked Sendable {
 public struct MeteredProvider: ReasoningProvider {
     public let inner: ReasoningProvider; public let ledger: UsageLedger
     public var name: String { inner.name }
+    public var modelIdentifier: String { inner.modelIdentifier }
     public init(inner: ReasoningProvider, ledger: UsageLedger) { self.inner = inner; self.ledger = ledger }
     public func complete(system: String, user: String, effort: String) async throws -> ModelReply {
         guard ledger.allows() else { throw ProviderError.budgetExceeded }

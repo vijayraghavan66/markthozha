@@ -4,6 +4,7 @@ import Foundation
 /// Original implementation from Anthropic's public API reference.
 public struct AnthropicProvider: ReasoningProvider {
     public let name = "Anthropic"
+    public var modelIdentifier: String { model }
     let secrets: SecretStore
     let model: String
     let session: URLSession

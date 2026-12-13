@@ -196,7 +196,8 @@ struct ReasoningCards: View {
                             HStack {
                                 Text(vendor == .claude ? "CLAUDE" : "OPENAI").font(.system(size: 15, weight: .bold)).tracking(2)
                                 Spacer()
-                                if isPrimary { StatusPill(text: "Primary", tone: .ok) } else if isSecondary { StatusPill(text: "Secondary", tone: .warn) }
+                                if isPrimary { StatusPill(text: "Coding engine", tone: .ok) }
+                                else if isSecondary { StatusPill(text: cfg.secondary?.method == .api ? "Gemini fallback" : "Selected CLI", tone: .warn) }
                             }
                             Text(vendor == .claude ? "Anthropic's Claude models" : "OpenAI's GPT models").font(T.caption).foregroundStyle(T.muted)
                             ForEach(AuthMethod.allCases, id: \.self) { method in
@@ -227,10 +228,13 @@ struct ReasoningCards: View {
             FastPlannerPanel()
             HStack {
                 if cfg.secondary != nil {
-                    Toggle("Use the secondary engine only if the primary fails", isOn: Binding(get: { cfg.allowFallback }, set: { v in m.configure { $0.allowFallback = v } }))
+                    Toggle(cfg.secondary?.method == .api
+                           ? "Use secondary API if Gemini or the coding engine fails"
+                           : "Use secondary CLI only if the coding engine fails",
+                           isOn: Binding(get: { cfg.allowFallback }, set: { v in m.configure { $0.allowFallback = v } }))
                     Button("Remove secondary") { m.configure { $0.secondary = nil; $0.allowFallback = false } }.buttonStyle(.link)
                 } else {
-                    Text("Tip: choose one card as primary, then pick a method on the other card to add an optional secondary.").font(T.caption).foregroundStyle(T.muted)
+                    Text("Choose a selected engine for coding and an optional API fallback for Gemini. General chat and computer work use Gemini.").font(T.caption).foregroundStyle(T.muted)
                 }
             }
             Text("CLI sign-ins (Codex, Claude Code) use your personal subscription through the tool's own login. Thozha never reads their credential files. They're for personal use only and are excluded from the commercial product, which uses API keys.")
@@ -423,9 +427,9 @@ struct Onboarding: View {
 
     var skipLabel: String? {
         switch stage {
-        case .conversation where !m.hasGeminiKey: "Skip — text only, no voice"
-        case .reasoning where m.config.primary == nil: "Skip — chat only"
-        case .authentication where !m.reasoningReady: "Set up later"
+        case .conversation where !m.hasGeminiKey: "Set up Gemini later"
+        case .reasoning where m.config.primary == nil && m.hasGeminiKey: "Skip — continue with Gemini"
+        case .authentication where !m.reasoningReady: "Skip coding setup"
         case .pointer: "Skip demo"
         default: nil
         }
@@ -434,8 +438,8 @@ struct Onboarding: View {
         switch stage {
         case .personalize: !m.config.assistantName.trimmingCharacters(in: .whitespaces).isEmpty
         case .conversation: m.hasGeminiKey
-        case .reasoning: m.config.primary != nil
-        case .authentication: m.reasoningReady
+        case .reasoning: m.hasGeminiKey
+        case .authentication: m.reasoningReady || m.hasGeminiKey
         default: true
         }
     }
@@ -494,8 +498,8 @@ struct Onboarding: View {
             ReasoningCards()
         case .authentication:
             Heading(kicker: "SIGN IN", title: "Connect your reasoning engine.", sub: "Each connection is checked with a real, minimal request. Nothing is marked ready until it answers.")
-            if let p = m.config.primary { ReasoningAuthPanel(choice: p, role: "Primary") }
-            if let s = m.config.secondary { ReasoningAuthPanel(choice: s, role: "Secondary") }
+            if let p = m.config.primary { ReasoningAuthPanel(choice: p, role: "Coding engine") }
+            if let s = m.config.secondary { ReasoningAuthPanel(choice: s, role: "Fallback") }
         case .permissions:
             Heading(kicker: "PERMISSIONS", title: "Grant only what you want.", sub: "Each permission unlocks one capability. Already-granted permissions aren't requested again.")
             PermissionsPanel(p: m.permissions)
@@ -662,7 +666,7 @@ struct SettingsView: View {
             Button("Run setup again") { m.restartOnboarding() }.buttonStyle(PearlButton())
             Text("Keeps your conversations, memory, keys and skills.").font(T.caption).foregroundStyle(T.muted)
         case .conversation:
-            Heading(kicker: "CONVERSATION", title: "Gemini Live", sub: "Real-time voice. Independent of the reasoning engine.")
+            Heading(kicker: "GEMINI", title: "General reasoning & Live voice", sub: "Gemini handles general conversation and computer objectives. The same configured API key also enables Gemini Live voice.")
             GlassCard { CredentialField(title: "Gemini API key", account: "gemini", placeholder: "AIza…", helpURL: "https://aistudio.google.com/apikey") }
             Picker("Live model", selection: Binding(get: { m.config.liveModel }, set: { v in m.configure { $0.liveModel = v } })) {
                 Text("Gemini 4 Live (current)").tag("models/gemini-4-live")
@@ -672,7 +676,7 @@ struct SettingsView: View {
             }.frame(width: 420)
             Text("Status: \(m.voiceStatus)").font(T.caption).foregroundStyle(T.muted)
         case .reasoning:
-            Heading(kicker: "REASONING", title: "Reasoning engines", sub: "Currently answering: \(m.providerName).")
+            Heading(kicker: "REASONING", title: "Reasoning engines", sub: "Gemini handles general conversation and computer objectives. The selected engine remains available for dedicated coding; fallback is used only when enabled.")
             ReasoningCards()
             if let p = m.config.primary { ReasoningAuthPanel(choice: p, role: "Primary") }
             if let s = m.config.secondary { ReasoningAuthPanel(choice: s, role: "Secondary") }

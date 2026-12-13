@@ -18,6 +18,35 @@ private final class BrowserPairingEvents: @unchecked Sendable {
     }
 }
 
+private final class BrowserAcceptanceSubmission: @unchecked Sendable {
+    private let lock = NSLock()
+    private var handler: (@Sendable (String, Bool) -> String?)?
+    func configure(_ handler: @escaping @Sendable (String, Bool) -> String?) { lock.lock(); self.handler = handler; lock.unlock() }
+    func submit(_ objective: String, startPaused: Bool) -> String? { lock.lock(); let h = handler; lock.unlock(); return h?(objective, startPaused) }
+}
+
+private final class BrowserAcceptanceBridgeControl: @unchecked Sendable {
+    private let lock = NSLock()
+    private var server: NativeMessagingServer?
+
+    func install(_ server: NativeMessagingServer) { lock.lock(); self.server = server; lock.unlock() }
+
+    func scheduleReconnect(after delay: TimeInterval = 0.7) -> Bool {
+        lock.lock(); let server = self.server; lock.unlock()
+        guard let server else { return false }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay) {
+            server.stop()
+            Thread.sleep(forTimeInterval: 0.35)
+            try? server.start()
+        }
+        return true
+    }
+}
+
+private final class WeakAppModelBox: @unchecked Sendable {
+    weak var value: AppModel?
+}
+
 /// Single source of truth for the UI. Everything shown is read from the stores.
 @MainActor
 final class AppModel: ObservableObject {
@@ -26,10 +55,15 @@ final class AppModel: ObservableObject {
     let memory: MemoryStore
     @Published var memoryReview: MemoryReview?
     let tasks: TaskStore
+    let executionTraces: ExecutionTraceStore
     let skills: SkillStore
     let routines: RoutineStore
     let browserPairing = BrowserPairingState()
     let browserCommands = BrowserCommandBroker()
+    private let browserAcceptanceSubmission = BrowserAcceptanceSubmission()
+    private let browserAcceptanceBridgeControl = BrowserAcceptanceBridgeControl()
+    private(set) var browserAcceptanceAuthorization: LocalAcceptanceAuthorization? = nil
+    private(set) var browserAcceptanceConversationID: String? = nil
     private(set) var nativeMessagingServer: NativeMessagingServer?
     @Published var browserPairingCode: String?
     @Published var browserBridgeStatus = "Native browser bridge unavailable"
@@ -61,11 +95,23 @@ final class AppModel: ObservableObject {
         conversations = ConversationStore(paths: paths)
         memory = MemoryStore(paths: paths)
         tasks = TaskStore(paths: paths)
+        executionTraces = ExecutionTraceStore(paths: paths)
         skills = SkillStore(paths: paths)
         routines = RoutineStore(paths: paths)
         ledger = UsageLedger(paths: paths)
         setup = SetupStore(paths: paths)
+        let acceptsLocalBrowserTests = !offlineFixture && CommandLine.arguments.contains("--browser-acceptance")
+            && CredentialBackend.edition().lowercased() == "preview"
+        if acceptsLocalBrowserTests, let authorization = try? LocalAcceptanceAuthorization(paths: paths) {
+            browserAcceptanceAuthorization = authorization
+            browserAcceptanceConversationID = conversations.active.first(where: { $0.title == "Thozha Browser Acceptance" })?.id
+                ?? conversations.create(title: "Thozha Browser Acceptance", select: false).id
+        }
         let pairingEvents = BrowserPairingEvents()
+        let acceptanceAuth = browserAcceptanceAuthorization
+        let acceptanceSubmitter = browserAcceptanceSubmission
+        let acceptanceBridge = browserAcceptanceBridgeControl
+        let acceptanceConversation = browserAcceptanceConversationID
         if !offlineFixture {
             let pairing = browserPairing
             let commands = browserCommands
@@ -85,6 +131,7 @@ final class AppModel: ObservableObject {
                     }
                     pairingEvents.send(false)
                 },
+                acceptanceVerifier: { clientID, token in acceptanceAuth?.verify(clientID: clientID, token: token) ?? false },
                 operation: { request in
                     switch request.method {
                     case "poll":
@@ -128,11 +175,61 @@ final class AppModel: ObservableObject {
                         default: return nil
                         }
                         return ["accepted": .bool(true)]
+                    case "acceptanceSubmit":
+                        guard let auth = acceptanceAuth,
+                              let token = request.payload["token"] as? String,
+                              auth.reserveSubmission(clientID: request.clientID, token: token),
+                              taskStore.running.filter({ $0.role == "browser" }).isEmpty,
+                              let objective = request.payload["objective"] as? String,
+                              let startPaused = request.payload["startPaused"] as? Bool,
+                              let taskID = acceptanceSubmitter.submit(objective, startPaused: startPaused) else { return nil }
+                        return ["taskId": .string(taskID), "state": .string("queued")]
+                    case "acceptanceStatus":
+                        guard let auth = acceptanceAuth,
+                              auth.verify(clientID: request.clientID, token: request.payload["token"] as? String ?? ""),
+                              let taskID = request.payload["taskId"] as? String,
+                              let conversation = acceptanceConversation,
+                              let task = taskStore.get(taskID), task.role == "browser",
+                              task.conversationID == conversation else { return nil }
+                        let progress = task.events.suffix(12).map { event in
+                            NativeBridgeJSON.object(["at": .string(ISO8601DateFormatter().string(from: event.at)),
+                                                      "kind": .string(event.kind)])
+                        }
+                        return ["taskId": .string(task.id), "state": .string(task.state.rawValue),
+                                "terminal": .bool(task.state.isTerminal), "eventCount": .number(Double(task.events.count)),
+                                "progress": .array(progress),
+                                "updatedAt": .string(ISO8601DateFormatter().string(from: task.updated))]
+                    case "acceptanceCancel":
+                        guard let auth = acceptanceAuth,
+                              auth.verify(clientID: request.clientID, token: request.payload["token"] as? String ?? ""),
+                              let taskID = request.payload["taskId"] as? String,
+                              let conversation = acceptanceConversation,
+                              let task = taskStore.get(taskID), task.role == "browser",
+                              task.conversationID == conversation, !task.state.isTerminal else { return nil }
+                        commands.cancel(taskID: taskID)
+                        taskStore.setState(taskID, .cancelled, result: "Cancelled through the local fixture acceptance API")
+                        return ["taskId": .string(taskID), "cancelled": .bool(true)]
+                    case "acceptanceBridgeStatus":
+                        guard let auth = acceptanceAuth,
+                              auth.verify(clientID: request.clientID, token: request.payload["token"] as? String ?? "") else { return nil }
+                        return ["paired": .bool(pairing.isPaired), "connected": .bool(commands.connected),
+                                "pollSequence": .number(Double(commands.pollsReceived))]
+                    case "acceptanceReconnect":
+                        guard let auth = acceptanceAuth,
+                              auth.verify(clientID: request.clientID, token: request.payload["token"] as? String ?? ""),
+                              pairing.isPaired, commands.connected,
+                              taskStore.running.filter({ $0.role == "browser" }).isEmpty,
+                              DesktopInputLock.shared.current == nil,
+                              acceptanceBridge.scheduleReconnect() else { return nil }
+                        return ["scheduled": .bool(true), "pollSequence": .number(Double(commands.pollsReceived))]
                     default: return nil
                     }
                 })
             let server = NativeMessagingServer(path: paths.file("native-messaging.sock"), protocolHandler: protocolHandler)
-            do { try server.start(); nativeMessagingServer = server; browserBridgeStatus = "Bridge listening; pairing required" }
+            do {
+                try server.start(); nativeMessagingServer = server; browserBridgeStatus = "Bridge listening; pairing required"
+                acceptanceBridge.install(server)
+            }
             catch { browserBridgeStatus = "Bridge unavailable: \(error.localizedDescription)" }
         }
         // Earlier previews wrote an "onboarded" marker without a full setup; the
@@ -148,8 +245,60 @@ final class AppModel: ObservableObject {
             setup.update { $0.primary = ReasoningChoice(vendor: .openai, method: .api) }
         }
         recovered = tasks.recoverAfterRestart()
+        if let acceptanceConversationID = browserAcceptanceConversationID {
+            for task in tasks.all where task.role == "browser" && task.conversationID == acceptanceConversationID && !task.state.isTerminal {
+                browserCommands.cancel(task.id)
+                tasks.setState(task.id, .interrupted, result: "The previous local browser acceptance session ended.")
+            }
+        }
         currentID = conversations.currentOrFirst().id
-        tasks.onChange = { [weak self] in Task { @MainActor in self?.revision += 1 } }
+        if let acceptanceConversation = browserAcceptanceConversationID {
+            let model = WeakAppModelBox(); model.value = self
+            browserAcceptanceSubmission.configure { [model] objective, startPaused in
+                let submit: @Sendable () -> String? = {
+                    MainActor.assumeIsolated {
+                        model.value?.startBrowserExtension(
+                            RoutedIntent(route: .browser, objective: objective, app: "Dia"),
+                            conversation: acceptanceConversation, acceptanceFixture: true, startPaused: startPaused
+                        )
+                    }
+                }
+                return Thread.isMainThread ? submit() : DispatchQueue.main.sync(execute: submit)
+            }
+        }
+        let traceStore = executionTraces
+        let taskStore = tasks
+        let setupStore = setup
+        tasks.onChange = { [weak self] in
+            let settings = setupStore.state
+            if settings.executionTraceLevel != .off {
+              for task in taskStore.all {
+                if !traceStore.contains(task.id), Date().timeIntervalSince(task.created) < 5 {
+                    let provider: String? = task.role == "local" ? "Native deterministic" :
+                        (["computer", "browser", "guide", "supervisor", "research", "development", "verification"].contains(task.role) ? "Gemini" : nil)
+                    let model = task.role == "local" ? "LocalIntent" : (provider == "Gemini" ? GeminiProvider.defaultModel : nil)
+                    traceStore.begin(ExecutionTraceRecord(
+                        id: task.id, conversationID: task.conversationID, capability: task.role,
+                        provider: provider, model: model, instruction: task.objective,
+                        level: settings.executionTraceLevel ?? .basic,
+                        captureInstruction: settings.captureDiagnosticContent == true
+                    ))
+                    traceStore.append(.init(stage: "task_created", outcome: task.state.rawValue), to: task.id)
+                }
+                if task.state.isTerminal {
+                    let failure: String? = switch task.state {
+                    case .unverified: "postcondition_unverified"
+                    case .failed: "execution_failed"
+                    case .cancelled: "cancelled"
+                    case .interrupted: "interrupted"
+                    default: nil
+                    }
+                    traceStore.finish(task.id, outcome: task.state.rawValue, failureCategory: failure)
+                }
+              }
+            }
+            Task { @MainActor in self?.revision += 1 }
+        }
         voice.onConfigurationChange = { [weak self] in
             Task { @MainActor in
                 guard let self, self.voiceOn else { return }
@@ -279,14 +428,29 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Reasoning for routing and agents: the user's chosen engine. If none is
-    /// chosen but a Gemini key exists, Gemini text is used and labelled as such.
-    var provider: ReasoningProvider {
+    /// The selected engine remains available to dedicated coding tasks.
+    var selectedProvider: ReasoningProvider {
         var inner = ReasoningFactory.make(config, secrets: secrets, cliAllowed: Self.cliAllowed)
         if inner is UnconfiguredProvider, config.primary == nil, hasGeminiKey { inner = GeminiProvider(secrets: secrets) }
         return MeteredProvider(inner: inner, ledger: ledger)
     }
-    var providerName: String { (provider as? MeteredProvider)?.inner.name ?? "None" }
+
+    /// Gemini owns general conversation, intent reasoning, computer objectives
+    /// and browser planning. Another reasoning engine is only a fallback after
+    /// the user explicitly enables fallback and configures an API secondary.
+    var provider: ReasoningProvider {
+        let gemini: ReasoningProvider? = hasGeminiKey ? GeminiProvider(secrets: secrets) : nil
+        let fallback: ReasoningProvider?
+        if config.allowFallback, let choice = config.secondary, choice.method == .api {
+            let candidate = ReasoningFactory.make(choice, secrets: secrets, cliAllowed: Self.cliAllowed)
+            fallback = candidate is UnconfiguredProvider ? nil : candidate
+        } else { fallback = nil }
+        let selected = AssistantProviderPolicy.general(gemini: gemini, fallback: fallback,
+                                                       allowFallback: config.allowFallback)
+        if selected is UnconfiguredProvider { return selected }
+        return MeteredProvider(inner: selected, ledger: ledger)
+    }
+    var providerName: String { hasGeminiKey ? "Gemini" : "Gemini (API key missing)" }
 
     /// Shared across tasks so the daily cap is global.
     lazy var fastPlannerBudget = FastPlannerBudget(url: paths.file("fast-planner-budget.json"))
@@ -346,6 +510,17 @@ final class AppModel: ObservableObject {
             conversations.append(Message(role: .system, text: "Task storage is unavailable; nothing was started: \(why)"), to: conversation)
             refresh(); return nil
         }
+        let settings = setup.state
+        let traceLevel = settings.executionTraceLevel ?? .basic
+        let selectedProvider = ["computer", "browser", "supervisor", "research", "development", "verification"].contains(role)
+            ? provider : nil
+        executionTraces.begin(ExecutionTraceRecord(
+            id: task.id, conversationID: conversation, capability: role,
+            provider: selectedProvider?.name, model: selectedProvider?.modelIdentifier,
+            instruction: objective, level: traceLevel,
+            captureInstruction: settings.captureDiagnosticContent == true
+        ))
+        executionTraces.append(.init(stage: "task_created", outcome: "queued"), to: task.id)
         return task
     }
 
@@ -700,7 +875,9 @@ final class AppModel: ObservableObject {
         }
         let localAction = LocalIntent.parse(intent.objective, knownApp: Self.knownApp)
         let deterministic = localAction != nil
-        let reasoningAvailable = config.primary == nil ? hasGeminiKey : reasoningReady
+        let reasoningAvailable = intent.route == .coding
+            ? (reasoningReady || (config.primary == nil && hasGeminiKey))
+            : hasGeminiKey
         let operation = localAction.map { action -> String in
             switch action {
             case .openApp: "open_app"
@@ -1084,26 +1261,55 @@ final class AppModel: ObservableObject {
 
     /// Browser Extension uses the existing ObjectiveEngine state machine. The
     /// extension only provides tab-scoped observations/actions; it never plans.
-    func startBrowserExtension(_ intent: RoutedIntent, conversation conv: String) {
+    @discardableResult
+    func startBrowserExtension(_ intent: RoutedIntent, conversation conv: String, acceptanceFixture: Bool = false,
+                               startPaused: Bool = false) -> String? {
         guard browserPairing.isPaired, browserCommands.connected else {
             conversations.append(Message(role: .system, text: "The paired browser companion is not connected. The page request was not dispatched."), to: conv)
-            refresh(); return
+            refresh(); return nil
+        }
+        let directURL = acceptanceFixture ? nil : LocalIntent.explicitNewTabURL(in: intent.objective)
+        guard directURL != nil || hasGeminiKey else {
+            conversations.append(Message(role: .system, text: "Autonomous browser tasks use Gemini reasoning. Add a Gemini API key in Settings before requesting page actions."), to: conv)
+            refresh(); return nil
         }
         guard tasks.persistenceFailure == nil else {
             conversations.append(Message(role: .system, text: "Browser task storage is unavailable. The request was not dispatched."), to: conv)
-            refresh(); return
+            refresh(); return nil
         }
-        guard let task = createDurableTask(objective: intent.objective, role: "browser", conversation: conv) else { return }
-        guard markTaskRunningDurably(task, conversation: conv) else { return }
-        let browserName = intent.app ?? "Browser"
+        guard let task = createDurableTask(objective: intent.objective, role: "browser", conversation: conv) else { return nil }
+        if startPaused {
+            tasks.setState(task.id, .paused, result: "Paused before the first browser command by the acceptance harness")
+            executionTraces.append(.init(stage: "acceptance_gate", outcome: "paused", action: "none"), to: task.id)
+            return task.id
+        }
+        if let owner = DesktopInputLock.shared.acquire(task.id) {
+            tasks.setState(task.id, .failed, result: "Another desktop/browser task (\(owner)) owns the active interface; this request was not started.")
+            conversations.append(Message(role: .task, text: "Waiting is safer: another interface task is still running. Try again after it finishes.", taskID: task.id), to: conv)
+            refresh(); return nil
+        }
+        guard markTaskRunningDurably(task, conversation: conv) else {
+            DesktopInputLock.shared.release(task.id); return nil
+        }
+        let browserName = acceptanceFixture ? "Dia" : (intent.app ?? "Browser")
+        let acceptanceOrigin = "http://127.0.0.1:18766"
         let environment = BrowserExtensionEnvironment(broker: browserCommands, taskID: task.id,
-                                                      objective: intent.objective, browserName: browserName)
-        if let url = LocalIntent.explicitNewTabURL(in: intent.objective) {
-            Task.detached { [tasks, conversations] in
+                                                      objective: intent.objective, browserName: browserName,
+                                                      allowedOrigin: acceptanceFixture ? acceptanceOrigin : nil)
+        if let url = directURL {
+            executionTraces.updateContext(task.id, provider: "Local browser command", model: "tabs.create",
+                                          targetApplication: browserName, targetBundleID: bundleIdentifier(for: browserName))
+            executionTraces.append(.init(stage: "browser_dispatch", outcome: "started", action: "openTab", targetRole: "browser_tab"), to: task.id)
+            let traces = executionTraces
+            Task.detached { [tasks, conversations, traces] in
+                defer { DesktopInputLock.shared.release(task.id) }
                 do {
                     let confirmed = try await environment.openNewTab(url)
                     guard tasks.get(task.id)?.state != .cancelled else { return }
                     let state: TaskRecord.State = confirmed ? .done : .unverified
+                    traces.append(.init(stage: "browser_verification", outcome: confirmed ? "verified" : "unverified",
+                                        failureCategory: confirmed ? nil : "tab_not_confirmed", action: "openTab",
+                                        targetRole: "browser_tab"), to: task.id)
                     let destination = (url.host ?? "local page") + url.path
                     let summary = confirmed
                         ? "Opened a new active tab at \(destination). Existing tabs and page contents were not inspected."
@@ -1114,22 +1320,48 @@ final class AppModel: ObservableObject {
                     await MainActor.run { self.refresh(); self.announceToVoice(conv, "\(browserName) task \(state.rawValue): \(summary)") }
                 } catch {
                     guard tasks.get(task.id)?.state != .cancelled else { return }
+                    traces.append(.init(stage: "browser_dispatch", outcome: "failed",
+                                        failureCategory: "browser_command_failed", action: "openTab"), to: task.id)
                     let summary = "New-tab request failed: \(String(describing: error)). No existing page was inspected."
                     tasks.setState(task.id, .failed, result: summary)
                     conversations.append(Message(role: .task, text: "\(browserName) task failed: \(summary)", taskID: task.id), to: conv)
                     await MainActor.run { self.refresh() }
                 }
             }
-            return
+            return task.id
         }
-        let engine = ObjectiveEngine(env: environment, planner: ModelPlanner(provider: provider))
+        let browserProvider = provider
+        executionTraces.updateContext(task.id, provider: browserProvider.name, model: browserProvider.modelIdentifier,
+                                      targetApplication: browserName, targetBundleID: bundleIdentifier(for: browserName))
+        let engine = ObjectiveEngine(env: environment, planner: ModelPlanner(provider: browserProvider))
+        let traces = executionTraces
+        engine.onDiagnostic = { event in traces.append(event, to: task.id) }
+        if acceptanceFixture {
+            engine.onAfterAction = { _ in try? await Task.sleep(for: .milliseconds(300)) }
+        }
         engine.isCancelled = { [tasks] in tasks.get(task.id)?.state == .cancelled }
         engine.onStep = { [tasks] entry in
             tasks.event(task.id, "browser-step", "\(entry.step.action): \(entry.outcome.rawValue)")
         }
         let objective = intent.objective
-        Task.detached { [tasks, conversations] in
-            let result = await engine.run(objective: objective, app: browserName, context: "")
+        let recentContext = (conversations.get(conv)?.messages.suffix(6) ?? [])
+            .map { "\($0.role.rawValue): \(String($0.text.prefix(400)))" }.joined(separator: "\n")
+        let taskContext = recentContext + "\n" + executionHistory.contextBlock(conv)
+        Task.detached { [tasks, conversations, traces] in
+            defer { DesktopInputLock.shared.release(task.id) }
+            if acceptanceFixture, let fixtureURL = URL(string: acceptanceOrigin + "/") {
+                do {
+                    guard try await environment.openNewTab(fixtureURL) else { throw BrowserEnvironmentError.outsideAcceptanceOrigin }
+                    traces.append(.init(stage: "acceptance_fixture", outcome: "opened", action: "openTab", targetRole: "browser_tab"), to: task.id)
+                } catch {
+                    traces.append(.init(stage: "acceptance_fixture", outcome: "failed", failureCategory: "fixture_tab_not_opened"), to: task.id)
+                    tasks.setState(task.id, .failed, result: "The authorized local fixture tab could not be opened.")
+                    conversations.append(Message(role: .task, text: "Browser acceptance task failed before observing a page.", taskID: task.id), to: conv)
+                    await MainActor.run { self.refresh() }
+                    return
+                }
+            }
+            let result = await engine.run(objective: objective, app: browserName, context: taskContext)
             let state: TaskRecord.State = switch result.status {
             case .verified: .done
             case .unverified: .unverified
@@ -1142,6 +1374,7 @@ final class AppModel: ObservableObject {
             conversations.append(Message(role: .task, text: "\(browserName) task \(state.rawValue): \(result.summary)", taskID: task.id), to: conv)
             await MainActor.run { self.refresh(); self.announceToVoice(conv, "\(browserName) task \(state.rawValue): \(result.summary)") }
         }
+        return task.id
     }
 
     // MARK: pointer: show & guide
@@ -1287,21 +1520,21 @@ final class AppModel: ObservableObject {
     "What is it doing", "what happened", "why didn't it work", "stop that", "continue", "show me the site": task_control, answering only from its result (for why-questions, explain the recovery_attempts and learned evidence it returns). "Do that again" / "again with 52" performs the action again with a new self-contained objective built from the executed objectives below, not the old result. "Try another way" / "fix it yourself" re-issues the same objective to the same executor; executors diagnose failures and switch strategy themselves. "Now save it" / "now open it" continue in the same app as the last executed objective.
     """
 
-    func makeEngine(taskID: String, objective: String? = nil, app: String? = nil) -> ObjectiveEngine {
-        let planner: ObjectivePlanner
-        if let objective, let app,
-           ApplicationTargetResolver.capability(for: app) == .arithmetic,
-           let arithmetic = ArithmeticObjective.parse(objective) {
-            planner = ArithmeticAppPlanner(arithmetic: arithmetic)
-        } else {
-            planner = makePlanner()
-        }
+    func makeEngine(taskID: String, app: String? = nil) -> ObjectiveEngine {
+        let planner = makePlanner()
+        let traceProvider = provider
+        let traceProviderName = traceProvider.name
+        let traceModel = traceProvider.modelIdentifier
+        executionTraces.updateContext(taskID, provider: traceProviderName, model: traceModel,
+                                      targetApplication: app, targetBundleID: bundleIdentifier(for: app))
         let engine = ObjectiveEngine(env: AXEnvironment(), planner: planner)
+        let traces = executionTraces
+        engine.onDiagnostic = { event in traces.append(event, to: taskID) }
         // Ownership never lapses while the engine is alive: each cancellation probe heartbeats it,
         // and losing ownership is treated as cancellation (no input after another owner took over).
         engine.isCancelled = { [tasks] in tasks.get(taskID)?.state == .cancelled || !DesktopInputLock.shared.heartbeat(taskID) }
         engine.onStep = { [tasks] e in
-            tasks.event(taskID, e.outcome.rawValue, "\(e.step.action) \(e.step.target)")
+            tasks.event(taskID, e.outcome.rawValue, e.step.action)
         }
         engine.onActionAccepted = { step, el, obs in
             guard step.action == "press", PointerBridge.shared.enabled,
@@ -1323,6 +1556,14 @@ final class AppModel: ObservableObject {
             }
         }
         return engine
+    }
+
+    func bundleIdentifier(for app: String?) -> String? {
+        guard let app, !app.isEmpty else { return nil }
+        if let running = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName?.caseInsensitiveCompare(app) == .orderedSame }),
+           let id = running.bundleIdentifier { return id }
+        guard let url = AXEnvironment.installedURL(app) else { return nil }
+        return Bundle(url: url)?.bundleIdentifier
     }
 
     // MARK: voice
@@ -1660,6 +1901,10 @@ final class AppModel: ObservableObject {
 
     func startObjective(_ rawObjective: String, app rawApp: String?, conversation: String, continuing existing: String? = nil) {
         guard AXEnvironment.trusted else { needAX(conversation); return }
+        guard hasGeminiKey else {
+            conversations.append(Message(role: .system, text: "Autonomous computer objectives use Gemini reasoning. Add a Gemini API key in Settings before requesting multi-step desktop actions."), to: conversation)
+            refresh(); return
+        }
         // Personal follow-up contract: "do that again", "change it back", "now save it" bind to
         // this conversation's last executed objective (app revalidated by observation).
         var objective = rawObjective, app = rawApp
@@ -1693,7 +1938,7 @@ final class AppModel: ObservableObject {
             DesktopInputLock.shared.release(t.id); return
         }
         if existing != nil { tasks.event(t.id, "replan", "escalated to planning executor (same objective)") }
-        let engine = makeEngine(taskID: t.id, objective: objective, app: target)
+        let engine = makeEngine(taskID: t.id, app: target)
         let tiered = engine.planner as? TieredPlanner
         let ctx = (conversations.get(conversation)?.messages.suffix(6) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n")
             + "\n" + executionHistory.contextBlock(conversation)

@@ -1,4 +1,6 @@
 import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
 import ThozhaCore
 import ThozhaAX
 
@@ -456,6 +458,7 @@ struct RoutinesPanel: View {
 
 struct DiagnosticsView: View {
     @EnvironmentObject var m: AppModel
+    @State private var traceExportStatus: String?
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Diagnostics").font(T.title)
@@ -472,6 +475,50 @@ struct DiagnosticsView: View {
                 Button("Retry saving tasks") { _ = m.tasks.retryPersistence(); m.refresh() }
                 Text("If the original task file could not be read, it remains protected and cannot be replaced by this retry.")
                     .font(T.caption).foregroundStyle(T.muted)
+            }
+            SectionHeader(text: "Execution diagnostics (local, bounded, no screen capture)")
+            Picker("Trace level", selection: Binding(get: { m.config.executionTraceLevel ?? .basic },
+                                                       set: { value in m.configure { $0.executionTraceLevel = value } })) {
+                Text("Off").tag(ExecutionTraceLevel.off)
+                Text("Basic metadata").tag(ExecutionTraceLevel.basic)
+                Text("Detailed stages").tag(ExecutionTraceLevel.detailed)
+            }.frame(width: 260)
+            Toggle("Capture original instructions and detailed action text", isOn: Binding(
+                get: { m.config.captureDiagnosticContent ?? false },
+                set: { value in m.configure { $0.captureDiagnosticContent = value } }
+            ))
+            Text("Off by default. When enabled, new traces may retain redacted task text and action details. Credentials, cookies, emails and long numeric identifiers are redacted. No audio, screenshots, unrelated windows or keys are stored.")
+                .font(T.caption).foregroundStyle(T.muted)
+            if let failure = m.executionTraces.persistenceFailure {
+                Text("Execution trace storage: \(failure)").font(T.caption).foregroundStyle(T.danger)
+            }
+            HStack {
+                Button("Export sanitized traces…") { exportTraces() }.buttonStyle(PearlButton())
+                Button("Clear traces") { m.executionTraces.removeAll(); m.refresh() }.buttonStyle(PearlButton())
+                if let traceExportStatus { Text(traceExportStatus).font(T.caption).foregroundStyle(T.muted) }
+            }
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                let _ = m.revision
+                let traces = Array(m.executionTraces.all.sorted { $0.startedAt > $1.startedAt }.prefix(12))
+                if traces.isEmpty {
+                    Text("No execution traces yet.").font(T.caption).foregroundStyle(T.muted)
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(traces) { trace in
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("\(trace.startedAt.formatted(date: .abbreviated, time: .shortened)) · \(trace.capability) · \(trace.outcome ?? "running") · \(trace.durationMs.map { "\($0) ms" } ?? "—")")
+                                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                                Text("\(trace.provider ?? "—") / \(trace.model ?? "—") · \(trace.targetApplication ?? "target not resolved") · \(trace.targetBundleID ?? "bundle ID unknown") · \(trace.instructionLength) input bytes")
+                                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(T.muted)
+                                Text(trace.events.suffix(8).map { event in
+                                    "\(event.stage): \(event.outcome)\(event.failureCategory.map { " [\($0)]" } ?? "")\(event.durationMs.map { " (\($0) ms)" } ?? "")"
+                                }.joined(separator: "  →  "))
+                                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(T.muted)
+                            }
+                            .padding(8).background(T.graphite2, in: RoundedRectangle(cornerRadius: 8))
+                        }
+                    }
+                }
             }
             SectionHeader(text: "Voice pipeline (live counters, no audio stored)")
             TimelineView(.periodic(from: .now, by: 0.5)) { _ in
@@ -509,6 +556,20 @@ struct DiagnosticsView: View {
             }
             Spacer()
         }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func exportTraces() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "thozha-execution-traces.json"
+        panel.allowedContentTypes = [.json]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try m.executionTraces.sanitizedExport().write(to: url, options: .atomic)
+            traceExportStatus = "Sanitized export saved."
+        } catch {
+            traceExportStatus = "Export failed: \(Redactor.redact(String(describing: error)))"
+        }
     }
 }
 

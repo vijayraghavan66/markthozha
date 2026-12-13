@@ -28,6 +28,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if CommandLine.arguments.contains("--selftest") {
             let m = model; Task { @MainActor in await SelfTest.run(model: m) }; return
         }
+        if CommandLine.arguments.contains("--browser-acceptance-headless") {
+            // Explicit Preview-only local acceptance mode: keep the task/native
+            // bridge alive without opening a window, activating another app,
+            // or enabling the microphone.
+            NSApp.setActivationPolicy(.accessory)
+            return
+        }
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 740),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                          backing: .buffered, defer: false)
@@ -53,6 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         model.nativeMessagingServer?.stop()
+        model.browserAcceptanceAuthorization?.revoke()
         model.stopPreview()
         if model.micTesting { model.toggleMicTest() }
         model.stopVoice()
@@ -61,6 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if CommandLine.arguments.contains("--browser-acceptance-headless") { return false }
         if let window {
             if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
@@ -111,6 +120,6 @@ MainActor.assumeIsolated {
     let app = NSApplication.shared
     let delegate = AppDelegate()
     app.delegate = delegate
-    app.setActivationPolicy(.regular)
+    app.setActivationPolicy(CommandLine.arguments.contains("--browser-acceptance-headless") ? .accessory : .regular)
     withExtendedLifetime(delegate) { app.run() }
 }

@@ -7,15 +7,39 @@ import ThozhaAX
 /// environment (THOZHA_GEMINI_KEY / THOZHA_OPENAI_KEY) and are never printed.
 /// Usage: thozha-accept <routing|live|desktop|agents|browser|all>  → JSON on stdout.
 
+let earlyMode = CommandLine.arguments.dropFirst().first ?? "all"
+if ["acceptance-submit", "acceptance-submit-paused", "acceptance-run", "acceptance-status", "acceptance-cancel", "acceptance-cancel-after-first-action", "acceptance-bridge-status", "acceptance-reconnect"].contains(earlyMode) {
+    do {
+        let result = try BrowserAcceptanceClient.run(mode: earlyMode, arguments: Array(CommandLine.arguments.dropFirst(2)))
+        let data = try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])
+        print(String(decoding: data, as: UTF8.self)); exit(0)
+    } catch {
+        print(#"{"error":"local browser acceptance request failed; verify the headless acceptance Preview is running and authorized"}"#)
+        exit(2)
+    }
+}
+
 let env = ProcessInfo.processInfo.environment
-let secrets = MemorySecretStore()
-if let k = env["THOZHA_GEMINI_KEY"] { try? secrets.set(k, for: "gemini") }
-if let k = env["THOZHA_OPENAI_KEY"] { try? secrets.set(k, for: "openai") }
+let requestedMode = earlyMode
+let secrets: SecretStore
+if env["THOZHA_USE_PREVIEW_CREDENTIALS"] == "1" {
+    do { secrets = try DevelopmentSecretStore(directory: AppPaths.default().root) }
+    catch {
+        print(#"{"error":"Preview credential store is unavailable"}"#); exit(2)
+    }
+} else {
+    let memory = MemorySecretStore()
+    if let k = env["THOZHA_GEMINI_KEY"] { try? memory.set(k, for: "gemini") }
+    if let k = env["THOZHA_OPENAI_KEY"] { try? memory.set(k, for: "openai") }
+    secrets = memory
+}
 let offlineModes: Set<String> = ["skills", "browserctl", "guidedetect", "offline", "axprobe", "axfixture", "browserfetch", "awareness", "diaprobe", "scrollclick", "coding"]
-let requestedMode = CommandLine.arguments.dropFirst().first ?? "all"
 struct NoKey: ReasoningProvider { let name = "none"; func complete(system: String, user: String, effort: String) async throws -> ModelReply { throw ProviderError.missingKey("any") } }
 let cliBase: ReasoningProvider? = env["THOZHA_USE_CODEX"] == "1" ? CLIReasoningProvider(tool: .codex) : nil
-guard let base = cliBase ?? preferredProvider(secrets: secrets) ?? (offlineModes.contains(requestedMode) ? NoKey() : nil) else { print(#"{"error":"no provider key in env"}"#); exit(2) }
+let selectedBase: ReasoningProvider? = requestedMode == "gemini-plan"
+    ? (secrets.get("gemini").flatMap { $0.isEmpty ? nil : GeminiProvider(secrets: secrets) })
+    : (cliBase ?? preferredProvider(secrets: secrets) ?? (offlineModes.contains(requestedMode) ? NoKey() : nil))
+guard let base = selectedBase else { print(#"{"error":"no configured provider for requested acceptance mode"}"#); exit(2) }
 let tmp = AppPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent("thz-accept-\(UUID().uuidString)"))
 let ledger = UsageLedger(paths: tmp)
 let provider = MeteredProvider(inner: base, ledger: ledger)
@@ -587,6 +611,30 @@ Task {
             report["provider_probe"] = ["verified": reply.text.trimmingCharacters(in: .whitespacesAndNewlines) == "125", "ms": ms(t)]
         } catch {
             report["provider_probe"] = ["verified": false, "ms": ms(t), "error": "\(error)"]
+        }
+    }
+    if mode == "gemini-plan" {
+        let observation = Observation(app: "Dia", window: "Thozha Disposable Browser Fixture", elements: [
+            UIElement(id: "d0", role: "statictext", label: "State: ready"),
+            UIElement(id: "d1", role: "button", label: "Toggle fixture"),
+            UIElement(id: "d2", role: "textbox", label: "Disposable note"),
+            UIElement(id: "d3", role: "button", label: "Save note")
+        ], appTerminated: false)
+        let started = Date()
+        do {
+            let plan = try await ModelPlanner(provider: provider).plan(
+                objective: "Click Toggle fixture and verify that its state becomes advanced.",
+                observation: observation, trace: [], context: "This is the only authorized local test fixture."
+            )
+            try PlanValidator.validate(plan)
+            report["gemini_plan"] = ["provider": base.name, "model": base.modelIdentifier,
+                                     "ms": ms(started), "step_count": plan.steps.count,
+                                     "actions": plan.steps.map { "\($0.action):\($0.target)" },
+                                     "targets_resolved": plan.steps.map { ObjectiveEngine.resolve($0.target, in: observation) != nil },
+                                     "completion_present": plan.completion != nil]
+        } catch {
+            report["gemini_plan"] = ["provider": base.name, "model": base.modelIdentifier,
+                                     "ms": ms(started), "error": Redactor.redact(String(describing: error))]
         }
     }
     if mode == "team-desktop" { report["team_desktop"] = await teamDesktop(provider: provider, root: tmp.root) }

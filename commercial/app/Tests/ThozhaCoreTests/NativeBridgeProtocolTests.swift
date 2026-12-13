@@ -72,9 +72,38 @@ final class NativeBridgeProtocolTests: XCTestCase {
         let complete = try request("complete", ["clientID": clientA, "taskId": "t", "commandId": "c", "ok": false, "error": ["code": "stale_target"]])
         XCTAssertEqual(((try response(handler.handle(complete))["result"] as? [String: Any])?["completed"] as? Bool), true)
     }
+
+    func testOwnerAcceptanceSubmissionUsesSeparateTokenAndFixtureOriginAllowlist() throws {
+        let acceptanceID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        let token = String(repeating: "b", count: 64)
+        let handler = NativeBridgeProtocol(
+            acceptanceVerifier: { $0 == acceptanceID && $1 == token },
+            operation: { request in
+                request.method == "acceptanceSubmit" ? ["taskID": .string("task_acceptance1")] : nil
+            }
+        )
+        let payload: [String: Any] = ["clientID": acceptanceID, "token": token,
+                                      "origin": "http://127.0.0.1:18766", "objective": "Click the fixture toggle",
+                                      "startPaused": false]
+        let accepted = try response(handler.handle(request("acceptanceSubmit", payload)))
+        XCTAssertEqual((accepted["result"] as? [String: Any])?["taskID"] as? String, "task_acceptance1")
+
+        var wrongOrigin = payload; wrongOrigin["origin"] = "https://example.com"
+        XCTAssertEqual(errorCode(try response(handler.handle(request("acceptanceSubmit", wrongOrigin)))), "invalid_request")
+        var wrongToken = payload; wrongToken["token"] = String(repeating: "c", count: 64)
+        XCTAssertEqual(errorCode(try response(handler.handle(request("acceptanceSubmit", wrongToken)))), "acceptance_auth_failed")
+    }
 }
 
 final class BrowserCommandBrokerTests: XCTestCase {
+    func testPollSequenceProvidesContentFreeReconnectEvidence() {
+        let broker = BrowserCommandBroker()
+        XCTAssertEqual(broker.pollsReceived, 0)
+        _ = broker.poll()
+        _ = broker.poll()
+        XCTAssertEqual(broker.pollsReceived, 2)
+    }
+
     func testPollCorrelatesStructuredObservationAndRejectsLateReplies() async throws {
         let broker = BrowserCommandBroker()
         let taskID = "task-browser-1"

@@ -3,6 +3,12 @@ import XCTest
 @testable import ThozhaCore
 
 final class BrowserIntegrationSimulationTests: XCTestCase {
+    func testDiaUsesSharedBrowserPlanningActions() {
+        XCTAssertTrue(ModelPlanner.supportsBrowserOperations(for: "Dia"))
+        XCTAssertTrue(ModelPlanner.supportsBrowserOperations(for: "Google Chrome"))
+        XCTAssertFalse(ModelPlanner.supportsBrowserOperations(for: "Calculator"))
+    }
+
     func testOpeningNewTabDoesNotRequestMetadataPermission() {
         XCTAssertFalse(BrowserExtensionEnvironment.needsTabMetadata("Open https://example.com in a new tab"))
         XCTAssertTrue(BrowserExtensionEnvironment.needsTabMetadata("Switch to the other tab"))
@@ -116,5 +122,19 @@ final class BrowserIntegrationSimulationTests: XCTestCase {
         ])))
         let opened = try await opening.value
         XCTAssertTrue(opened)
+    }
+
+    func testAcceptanceBrowserEnvironmentCannotLeaveAuthorizedFixtureOrigin() async throws {
+        let broker = BrowserCommandBroker()
+        let environment = BrowserExtensionEnvironment(broker: broker, taskID: "fixture-scope",
+                                                      objective: "open another site", browserName: "Dia",
+                                                      allowedOrigin: "http://127.0.0.1:18766")
+        do {
+            _ = try await environment.openNewTab(URL(string: "https://example.com/")!)
+            XCTFail("acceptance-scoped environment allowed an external origin")
+        } catch BrowserEnvironmentError.outsideAcceptanceOrigin {
+            // expected: rejected before any browser command is queued
+        }
+        XCTAssertNil(broker.poll()["command"])
     }
 }
