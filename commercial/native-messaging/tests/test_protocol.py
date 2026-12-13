@@ -50,5 +50,35 @@ class NativeHostProtocolTests(unittest.TestCase):
         self.assertEqual(reply["id"], "req-3")
         self.assertEqual(reply["error"]["code"], "native_unavailable")
 
+    def test_one_persistent_native_host_handles_sequential_frames(self):
+        proc = subprocess.Popen([HOST], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        requests = [
+            {"version": 1, "id": "frame-1", "method": "unknown", "payload": {}},
+            {"version": 1, "id": "frame-2", "method": "status", "payload": {}},
+            {"version": 1, "id": "frame-3", "method": "pair", "payload": {}},
+        ]
+        try:
+            frames = []
+            for request in requests:
+                body = json.dumps(request, separators=(",", ":")).encode()
+                frames.append(struct.pack("<I", len(body)) + body)
+            proc.stdin.write(b"".join(frames)); proc.stdin.close()
+            replies = []
+            for expected_id in ("frame-1", "frame-2", "frame-3"):
+                header = proc.stdout.read(4)
+                self.assertEqual(len(header), 4)
+                size = struct.unpack("<I", header)[0]
+                body = proc.stdout.read(size)
+                self.assertEqual(len(body), size)
+                response = json.loads(body)
+                self.assertEqual(response["id"], expected_id)
+                replies.append(response)
+            self.assertEqual(proc.wait(timeout=3), 0)
+            self.assertEqual([r["error"]["code"] for r in replies],
+                             ["invalid_request", "native_unavailable", "invalid_request"])
+        finally:
+            if proc.poll() is None:
+                proc.kill(); proc.wait()
+
 if __name__ == "__main__":
     unittest.main()
