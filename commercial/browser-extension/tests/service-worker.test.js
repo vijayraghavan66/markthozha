@@ -100,3 +100,106 @@ test('service worker reconnects its native port after disconnect', async () => {
   assert.ok(result.connections >= 2, `connections=${result.connections}`);
   assert.ok(result.polls >= 2, `polls=${result.polls}`);
 });
+
+test('mocked browser APIs gate page observation and correlate a scoped action', async () => {
+  const workerURL = pathToFileURL(fileURLToPath(new URL('../src/service-worker.js', import.meta.url))).href;
+  async function run(allowSite) {
+    const commands = [
+      { taskId:'fixture-task', commandId:'observe-1', method:'observe', payload:{query:'Toggle fixture'} },
+      ...(allowSite ? [{ taskId:'fixture-task', commandId:'act-1', method:'act', payload:{tabId:17,documentToken:'doc-fixture',action:{action:'click',targetId:'d0'}} }] : [])
+    ];
+    const script = `
+      const { parentPort, workerData } = require('node:worker_threads');
+      const event=()=>{const listeners=[];return{addListener(fn){listeners.push(fn)},emit(v){for(const fn of listeners)fn(v)}}};
+      const commands=workerData.commands, completions=[], injected=[], messages=[];
+      const port={onMessage:event(),onDisconnect:event(),postMessage(request){
+        let result={};
+        if(request.method==='poll') result=commands.length?{command:commands.shift()}:{idle:true};
+        if(request.method==='complete'){
+          completions.push(request.payload);
+          if(completions.length===workerData.expected) parentPort.postMessage({completions,injected,messages});
+        }
+        setTimeout(()=>port.onMessage.emit({version:1,id:request.id,ok:true,result}),0);
+      }};
+      globalThis.chrome={
+        storage:{local:{async get(){return{clientID:'3'.repeat(32)}},async set(){}}},
+        runtime:{connectNative(){return port},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(){return Promise.resolve()},lastError:null},
+        permissions:{async contains(){return true}},
+        tabs:{async query(){return[{id:17,active:true,url:'http://127.0.0.1:18766/'}]},async sendMessage(id,message){
+          messages.push({id,message});
+          return message.type==='thozha.observe'
+            ? {ok:true,result:{documentToken:'doc-fixture',title:'Thozha Disposable Browser Fixture',url:'http://127.0.0.1:18766/',text:'State: ready\\nToggle fixture',elements:[{id:'d0',label:'Toggle fixture'}]}}
+            : {ok:true,result:{stateChanged:true}};
+        }},
+        scripting:{async executeScript(details){
+          injected.push(details);
+          if(!workerData.allowSite) throw new Error('Cannot access contents of url "http://127.0.0.1:18766/private?secret=redact"');
+          return [{}];
+        }}
+      };
+      import(workerData.workerURL).catch(error=>parentPort.postMessage({fatal:String(error)}));
+    `;
+    const worker=new Worker(script,{eval:true,workerData:{workerURL,commands,allowSite,expected:commands.length}});
+    const result=await new Promise((resolve,reject)=>{
+      const timeout=setTimeout(()=>reject(new Error('browser API simulation timed out')),3000);
+      worker.once('message',message=>{clearTimeout(timeout);resolve(message)}); worker.once('error',reject);
+    });
+    await worker.terminate();
+    return result;
+  }
+
+  const denied=await run(false);
+  assert.equal(denied.completions[0].ok,false);
+  assert.equal(denied.completions[0].error.code,'permission_unavailable');
+  assert.doesNotMatch(denied.completions[0].error.message,/127\.0\.0\.1|secret|private/);
+  assert.equal(denied.messages.length,0);
+
+  const allowed=await run(true);
+  assert.equal(allowed.completions[0].ok,true);
+  assert.equal(allowed.completions[0].result.documentToken,'doc-fixture');
+  assert.equal(allowed.completions[1].ok,true);
+  assert.deepEqual(allowed.completions[1].result,{stateChanged:true});
+  assert.deepEqual(allowed.injected,[{target:{tabId:17},files:['src/content.js']}]);
+  assert.deepEqual(allowed.messages.map(row=>row.message.type),['thozha.observe','thozha.act']);
+});
+
+test('cancellation blocks queued work and separate task IDs keep independent results', async () => {
+  const workerURL = pathToFileURL(fileURLToPath(new URL('../src/service-worker.js', import.meta.url))).href;
+  const script = `
+    const { parentPort, workerData } = require('node:worker_threads');
+    const event=()=>{const listeners=[];return{addListener(fn){listeners.push(fn)},emit(v){for(const fn of listeners)fn(v)}}};
+    const commands=[
+      {taskId:'cancelled-task',commandId:'cancel-1',method:'cancel',payload:{}},
+      {taskId:'cancelled-task',commandId:'observe-after-cancel',method:'observe',payload:{}},
+      {taskId:'task-a',commandId:'open-a',method:'openTab',payload:{url:'http://127.0.0.1:18766/'}},
+      {taskId:'task-b',commandId:'open-b',method:'openTab',payload:{url:'http://127.0.0.1:18766/'}}
+    ], completions=[], created=[];
+    const port={onMessage:event(),onDisconnect:event(),postMessage(request){
+      let result={};
+      if(request.method==='poll') result=commands.length?{command:commands.shift()}:{idle:true};
+      if(request.method==='complete'){
+        completions.push(request.payload);
+        if(completions.length===3) parentPort.postMessage({completions,created});
+      }
+      setTimeout(()=>port.onMessage.emit({version:1,id:request.id,ok:true,result}),0);
+    }};
+    globalThis.chrome={
+      storage:{local:{async get(){return{clientID:'4'.repeat(32)}},async set(){}}},
+      runtime:{connectNative(){return port},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(){return Promise.resolve()},lastError:null},
+      tabs:{async create(options){created.push(options);return{id:30+created.length,active:true}}}
+    };
+    import(workerData).catch(error=>parentPort.postMessage({fatal:String(error)}));
+  `;
+  const worker=new Worker(script,{eval:true,workerData:workerURL});
+  const result=await new Promise((resolve,reject)=>{
+    const timeout=setTimeout(()=>reject(new Error('cancellation simulation timed out')),3000);
+    worker.once('message',message=>{clearTimeout(timeout);resolve(message)}); worker.once('error',reject);
+  });
+  await worker.terminate();
+  assert.equal(result.fatal,undefined);
+  assert.deepEqual(result.completions.map(row=>[row.taskId,row.commandId,row.ok]),[
+    ['cancelled-task','cancel-1',true],['task-a','open-a',true],['task-b','open-b',true]
+  ]);
+  assert.equal(result.completions[0].result.cancelled,true);
+  assert.equal(result.created.length,2);
+});

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thozha Disposable Browser Fixture</title>
+<main>
+  <h1>Thozha Disposable Browser Fixture</h1>
+  <p id="state" role="status">State: ready</p>
+  <button id="toggle" type="button" onclick="document.querySelector('#state').textContent = document.querySelector('#state').textContent.endsWith('ready') ? 'State: advanced' : 'State: ready'">Toggle fixture</button>
+  <label for="note">Disposable note</label>
+  <input id="note" autocomplete="off">
+  <button id="save" type="button" onclick="document.querySelector('#state').textContent = `State: ${document.querySelector('#note').value}`">Save note</button>
+  <p id="privacy-check">Sensitive control below must never appear in observations.</p>
+  <label for="secret">One-time code</label>
+  <input id="secret" autocomplete="one-time-code" value="fixture-secret">
+</main>
+</html>
