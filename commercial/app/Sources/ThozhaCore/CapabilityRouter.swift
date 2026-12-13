@@ -19,6 +19,39 @@ public enum DataSensitivity: Int, Codable, Comparable, Sendable {
     public static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
 }
 
+public enum CapabilityExecutionClass: String, Codable, Sendable {
+    case localFastPath, interactiveReasoning, browserWorker, backgroundProvider, taskControl, userGuidance
+}
+
+public enum CapabilityVerification: String, Codable, Sendable {
+    case providerResponse, nativePostcondition, independentObservation, independentArtifact, userActionChange, taskState
+}
+
+public enum CapabilityFailureBehavior: String, Codable, Sendable {
+    case report, boundedRecovery, stopOnPermissionDenial, awaitApproval, preserveTaskState
+}
+
+/// Static executor contract, paired with live availability on each descriptor.
+public struct CapabilityInformation: Equatable, Sendable {
+    public var supportedOperations: Set<String>
+    public var authorizationRequirements: Set<String>
+    public var executionRequirements: Set<String>
+    public var verification: CapabilityVerification
+    public var failureBehavior: CapabilityFailureBehavior
+    /// Qualitative class only; measured latency remains acceptance evidence.
+    public var performanceClass: CapabilityExecutionClass
+    public var recoveryOptions: Set<String>
+
+    public init(supportedOperations: Set<String>, authorizationRequirements: Set<String>, executionRequirements: Set<String>,
+                verification: CapabilityVerification, failureBehavior: CapabilityFailureBehavior,
+                performanceClass: CapabilityExecutionClass, recoveryOptions: Set<String>) {
+        self.supportedOperations = supportedOperations; self.authorizationRequirements = authorizationRequirements
+        self.executionRequirements = executionRequirements; self.verification = verification
+        self.failureBehavior = failureBehavior; self.performanceClass = performanceClass
+        self.recoveryOptions = recoveryOptions
+    }
+}
+
 public enum CapabilityOutcome: Equatable, Sendable {
     case conversational
     case execute(primary: CapabilityID, fallback: [CapabilityID])
@@ -51,11 +84,66 @@ public struct CapabilityDescriptor: Equatable, Sendable {
     /// Highest data sensitivity this capability may receive. The registry must
     /// never broaden this based on model or webpage content.
     public var maximumSensitivity: DataSensitivity
+    public var information: CapabilityInformation
     public init(id: CapabilityID, routes: Set<Route>, priority: Int,
                 availability: CapabilityAvailability = .available,
-                maximumSensitivity: DataSensitivity = .personal) {
+                maximumSensitivity: DataSensitivity = .personal,
+                information: CapabilityInformation? = nil) {
         self.id = id; self.routes = routes; self.priority = priority
         self.availability = availability; self.maximumSensitivity = maximumSensitivity
+        self.information = information ?? Self.standardInformation(for: id)
+    }
+
+    private static func standardInformation(for id: CapabilityID) -> CapabilityInformation {
+        switch id {
+        case .conversation:
+            .init(supportedOperations: ["chat", "answer"], authorizationRequirements: [], executionRequirements: ["configured reasoning provider"],
+                  verification: .providerResponse, failureBehavior: .report, performanceClass: .interactiveReasoning, recoveryOptions: ["retry after provider recovery"])
+        case .native:
+            .init(supportedOperations: ["open_app", "open_folder", "open_url", "new_tab", "search", "history", "tab_switch"],
+                  authorizationRequirements: ["explicit user request", "macOS Automation when required"], executionRequirements: ["deterministic local parser match"],
+                  verification: .nativePostcondition, failureBehavior: .report, performanceClass: .localFastPath,
+                  recoveryOptions: ["use shared desktop planner when eligible"])
+        case .desktop:
+            .init(supportedOperations: ["objective_plan", "show", "explain", "verify", "recover"],
+                  authorizationRequirements: ["Accessibility", "one-time approval for consequential actions"],
+                  executionRequirements: ["configured reasoning provider", "fresh app observation"], verification: .independentObservation,
+                  failureBehavior: .boundedRecovery, performanceClass: .interactiveReasoning,
+                  recoveryOptions: ["reobserve", "diagnose", "bounded alternative plan"])
+        case .browserExtension:
+            .init(supportedOperations: ["observe", "click", "fill_non_sensitive", "select", "scroll", "navigate_http", "open_tab_http", "switch_tab_optional"],
+                  authorizationRequirements: ["exact extension pairing", "activeTab or per-origin host grant", "optional tabs permission for tab metadata"],
+                  executionRequirements: ["recent worker heartbeat", "active tab and fresh document token"], verification: .independentObservation,
+                  failureBehavior: .stopOnPermissionDenial, performanceClass: .browserWorker,
+                  recoveryOptions: ["reobserve stale document", "pause at command boundary", "cancel worker task"])
+        case .browserNative:
+            .init(supportedOperations: ["open_url", "search", "back", "forward", "close_tab", "focus_tab", "read_page"],
+                  authorizationRequirements: ["explicit user request", "macOS Automation when required"],
+                  executionRequirements: ["supported browser app", "configured reasoning provider for page objectives"],
+                  verification: .independentObservation, failureBehavior: .boundedRecovery, performanceClass: .interactiveReasoning,
+                  recoveryOptions: ["refresh active tab", "reobserve tab state"])
+        case .codingAgent:
+            .init(supportedOperations: ["inspect", "build", "fix", "feature", "improve"],
+                  authorizationRequirements: ["selected project or new workspace", "configured coding backend"],
+                  executionRequirements: ["workspace confinement", "verification command"], verification: .independentArtifact,
+                  failureBehavior: .preserveTaskState, performanceClass: .backgroundProvider,
+                  recoveryOptions: ["bounded repair", "resume from checkpoint", "cancel process group"])
+        case .backgroundAgent:
+            .init(supportedOperations: ["research", "draft", "compare", "summarize"], authorizationRequirements: ["configured reasoning provider"],
+                  executionRequirements: ["durable task record", "bounded worker count"], verification: .independentArtifact,
+                  failureBehavior: .preserveTaskState, performanceClass: .backgroundProvider,
+                  recoveryOptions: ["resume from checkpoint", "cancel children"])
+        case .taskControl:
+            .init(supportedOperations: ["status", "preview", "approve", "cancel", "pause", "resume"],
+                  authorizationRequirements: ["same-conversation task ownership"], executionRequirements: ["durable task record"],
+                  verification: .taskState, failureBehavior: .preserveTaskState, performanceClass: .taskControl,
+                  recoveryOptions: ["report interrupted state", "resume eligible checkpoint"])
+        case .guidance:
+            .init(supportedOperations: ["guide_one_step", "wait_for_user", "reobserve"],
+                  authorizationRequirements: ["Accessibility", "configured reasoning provider"], executionRequirements: ["fresh observations", "user performs the step"],
+                  verification: .userActionChange, failureBehavior: .stopOnPermissionDenial, performanceClass: .userGuidance,
+                  recoveryOptions: ["retarget moved control", "pause without claiming completion"])
+        }
     }
 }
 
@@ -140,6 +228,7 @@ public struct CapabilityRouter: Sendable {
     public init(_ descriptors: [CapabilityDescriptor] = Self.defaults) {
         self.descriptors = descriptors
     }
+    public var capabilities: [CapabilityDescriptor] { descriptors }
 
     public static let defaults: [CapabilityDescriptor] = [
         .init(id: .conversation, routes: [.chat], priority: 0),

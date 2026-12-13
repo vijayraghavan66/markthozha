@@ -2,6 +2,21 @@ import XCTest
 @testable import ThozhaCore
 
 final class CapabilityRouterTests: XCTestCase {
+    func testCapabilityCatalogExposesExecutionContract() {
+        let catalog = CapabilityRouter().capabilities
+        XCTAssertEqual(Set(catalog.map(\.id)), Set(CapabilityID.allCases))
+        for capability in catalog {
+            XCTAssertFalse(capability.information.supportedOperations.isEmpty, "\(capability.id)")
+            XCTAssertFalse(capability.information.executionRequirements.isEmpty, "\(capability.id)")
+        }
+        let browser = try! XCTUnwrap(catalog.first { $0.id == .browserExtension })
+        XCTAssertTrue(browser.information.supportedOperations.contains("open_tab_http"))
+        XCTAssertTrue(browser.information.authorizationRequirements.contains("optional tabs permission for tab metadata"))
+        XCTAssertEqual(browser.information.failureBehavior, .stopOnPermissionDenial)
+        let coding = try! XCTUnwrap(catalog.first { $0.id == .codingAgent })
+        XCTAssertEqual(coding.information.verification, .independentArtifact)
+    }
+
     func testLiveReadinessSeparatesModelPermissionAndLocalFastPath() {
         let complex = CapabilityRequest(route: .computer, objective: "open an unfamiliar control")
         let noModel = CapabilityReadiness(reasoningAvailable: false, accessibilityGranted: true, codingAvailable: false)
