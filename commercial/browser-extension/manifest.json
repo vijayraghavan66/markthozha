@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "description": "A user-paired browser execution surface for Thozha.",
   "minimum_chrome_version": "116",
-  "permissions": ["activeTab", "scripting", "nativeMessaging"],
+  "permissions": ["activeTab", "scripting", "nativeMessaging", "storage"],
   "background": { "service_worker": "src/service-worker.js", "type": "module" },
   "action": {
     "default_title": "Thozha Browser Companion",

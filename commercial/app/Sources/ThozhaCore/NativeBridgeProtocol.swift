@@ -52,6 +52,7 @@ import CoreFoundation
 
 public struct NativeBridgeRequest: @unchecked Sendable {
     public let id: String
+    public let clientID: String
     public let method: String
     public let payload: [String: Any]
 }
@@ -77,17 +78,17 @@ public struct NativeBridgeReply: Codable, Sendable {
 /// closure is the seam through which AppModel brokers browser commands to the
 /// existing objective/task engine; no reasoning is performed in this layer.
 public final class NativeBridgeProtocol: @unchecked Sendable {
-    public typealias PairingVerifier = @Sendable (_ oneTimeCode: String) -> Bool
-    public typealias PairedState = @Sendable () -> Bool
-    public typealias Unpair = @Sendable () -> Void
+    public typealias PairingVerifier = @Sendable (_ clientID: String, _ oneTimeCode: String) -> Bool
+    public typealias PairedState = @Sendable (_ clientID: String) -> Bool
+    public typealias Unpair = @Sendable (_ clientID: String) -> Void
     public typealias Operation = @Sendable (_ request: NativeBridgeRequest) -> [String: NativeBridgeJSON]?
     private let pairingVerifier: PairingVerifier
     private let pairedState: PairedState
     private let unpair: Unpair
     private let operation: Operation
 
-    public init(pairingVerifier: @escaping PairingVerifier = { _ in false }, pairedState: @escaping PairedState = { false },
-                unpair: @escaping Unpair = {}, operation: @escaping Operation = { _ in nil }) {
+    public init(pairingVerifier: @escaping PairingVerifier = { _, _ in false }, pairedState: @escaping PairedState = { _ in false },
+                unpair: @escaping Unpair = { _ in }, operation: @escaping Operation = { _ in nil }) {
         self.pairingVerifier = pairingVerifier; self.pairedState = pairedState; self.unpair = unpair; self.operation = operation
     }
 
@@ -97,16 +98,16 @@ public final class NativeBridgeProtocol: @unchecked Sendable {
             let request = try Self.decode(data)
             let reply: NativeBridgeReply
             switch request.method {
-            case "hello": reply = NativeBridgeReply(id: request.id, result: ["protocol": .string("1"), "paired": .bool(pairedState())])
-            case "status": reply = NativeBridgeReply(id: request.id, result: ["paired": .bool(pairedState()), "native": .string("ready")])
+            case "hello": reply = NativeBridgeReply(id: request.id, result: ["protocol": .string("1")])
+            case "status": reply = NativeBridgeReply(id: request.id, result: ["paired": .bool(pairedState(request.clientID)), "native": .string("ready")])
             case "pair":
-                guard !pairedState(), let code = request.payload["code"] as? String, pairingVerifier(code) else {
+                guard !pairedState(request.clientID), let code = request.payload["code"] as? String, pairingVerifier(request.clientID, code) else {
                     reply = NativeBridgeReply(id: request.id, errorCode: "pairing_rejected", message: "Pairing was not approved by Thozha."); break
                 }
                 reply = NativeBridgeReply(id: request.id, result: ["paired": .bool(true)])
-            case "unpair": unpair(); reply = NativeBridgeReply(id: request.id, result: ["paired": .bool(false)])
+            case "unpair": unpair(request.clientID); reply = NativeBridgeReply(id: request.id, result: ["paired": .bool(false)])
             default:
-                guard pairedState() else { reply = NativeBridgeReply(id: request.id, errorCode: "not_paired", message: "Pair this browser from Thozha first."); break }
+                guard pairedState(request.clientID) else { reply = NativeBridgeReply(id: request.id, errorCode: "not_paired", message: "Pair this browser from Thozha first."); break }
                 if let result = operation(request) { reply = NativeBridgeReply(id: request.id, result: result) }
                 else { reply = NativeBridgeReply(id: request.id, errorCode: "unsupported_operation", message: "Thozha does not support this browser operation.") }
             }
@@ -126,25 +127,27 @@ public final class NativeBridgeProtocol: @unchecked Sendable {
               let method = obj["method"] as? String, methods.contains(method), let payload = obj["payload"] as? [String: Any] else { throw bad() }
         let keys: Set<String>
         switch method {
-        case "hello", "status", "unpair", "listTabs", "poll": keys = []
-        case "pair": keys = ["code"]
-        case "activateTab": keys = ["tabId"]
+        case "hello": keys = ["clientID"]
+        case "status", "unpair", "poll", "listTabs": keys = ["clientID"]
+        case "pair": keys = ["clientID", "code"]
+        case "activateTab": keys = ["clientID", "tabId"]
         case "observe":
-            let allowed: Set<String> = ["tabId", "query"]
+            let allowed: Set<String> = ["clientID", "tabId", "query"]
             guard Set(payload.keys).isSubset(of: allowed) else { throw bad() }
             keys = Set(payload.keys)
         case "act":
-            let allowed: Set<String> = ["tabId", "documentToken", "action"]
+            let allowed: Set<String> = ["clientID", "tabId", "documentToken", "action"]
             guard Set(payload.keys).isSubset(of: allowed) else { throw bad() }
             keys = Set(payload.keys)
-        case "cancel": keys = ["taskId"]
-        case "complete": keys = payload["ok"] as? Bool == true ? ["taskId", "commandId", "ok", "result"] : ["taskId", "commandId", "ok", "error"]
-        case "taskControl": keys = ["taskId", "action"]
+        case "cancel": keys = ["clientID", "taskId"]
+        case "complete": keys = payload["ok"] as? Bool == true ? ["clientID", "taskId", "commandId", "ok", "result"] : ["clientID", "taskId", "commandId", "ok", "error"]
+        case "taskControl": keys = ["clientID", "taskId", "action"]
         default: throw bad()
         }
         if method == "observe" { guard Set(payload.keys).isSubset(of: keys) else { throw bad() } }
         else { guard Set(payload.keys) == keys else { throw bad() } }
         func str(_ key: String, _ limit: Int) -> String? { guard let s = payload[key] as? String, s.utf8.count <= limit else { return nil }; return s }
+        guard let client = str("clientID", 32), client.range(of: #"^[0-9a-f]{32}$"#, options: .regularExpression) != nil else { throw bad() }
         switch method {
         case "pair": guard let s = str("code", 128), s.utf8.count >= 8 else { throw bad() }
         case "activateTab": guard validTabID(payload["tabId"]) else { throw bad() }
@@ -170,7 +173,8 @@ public final class NativeBridgeProtocol: @unchecked Sendable {
             guard let t = str("taskId", 128), !t.isEmpty, let a = str("action", 16), a == "cancel" else { throw bad() }
         default: break
         }
-        return NativeBridgeRequest(id: id, method: method, payload: payload)
+        let clientID = payload["clientID"] as? String ?? ""
+        return NativeBridgeRequest(id: id, clientID: clientID, method: method, payload: payload)
     }
 
     private static func validTabID(_ value: Any?) -> Bool {

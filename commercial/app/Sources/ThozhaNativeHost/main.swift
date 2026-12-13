@@ -73,18 +73,21 @@ private func validate(_ request: Request) throws {
     let p = request.payload
     func exact(_ keys: Set<String>) throws { guard Set(p.keys) == keys else { throw HostError.invalid } }
     switch request.method {
-    case "hello", "status", "unpair", "listTabs", "poll": try exact([])
+    case "hello": try exact(["clientID"])
+    case "status", "unpair", "poll": try exact(["clientID"])
+    case "listTabs": try exact(["clientID"])
     case "pair":
-        try exact(["code"])
+        try exact(["clientID", "code"])
+        guard let client = p["clientID"]?.string, client.range(of: #"^[0-9a-f]{32}$"#, options: .regularExpression) != nil else { throw HostError.invalid }
         guard let code = p["code"]?.string, (8...128).contains(code.utf8.count) else { throw HostError.invalid }
     case "activateTab":
-        try exact(["tabId"])
+        try exact(["clientID", "tabId"])
         guard validTabID(p["tabId"]) else { throw HostError.invalid }
     case "observe":
-        guard Set(p.keys).isSubset(of: ["tabId", "query"]), p["tabId"] == nil || validTabID(p["tabId"]) else { throw HostError.invalid }
+        guard Set(p.keys).isSubset(of: ["clientID", "tabId", "query"]), p["tabId"] == nil || validTabID(p["tabId"]) else { throw HostError.invalid }
         if let query = p["query"], query.string?.utf8.count ?? 1_000_001 > 512 { throw HostError.invalid }
     case "act":
-        guard Set(p.keys).isSubset(of: ["tabId", "documentToken", "action"]),
+        guard Set(p.keys).isSubset(of: ["clientID", "tabId", "documentToken", "action"]),
               validTabID(p["tabId"]),
               let token = p["documentToken"]?.string, !token.isEmpty, token.utf8.count <= 80,
               case .object(let action)? = p["action"], Set(action.keys).isSubset(of: ["action", "targetId", "value"]),
@@ -93,19 +96,20 @@ private func validate(_ request: Request) throws {
               (verb == "scroll" && target == "__page__" || target.range(of: #"^d\d{1,5}$"#, options: .regularExpression) != nil),
               action["value"] == nil || (action["value"]?.string?.utf8.count ?? 4097) <= 4096 else { throw HostError.invalid }
     case "cancel":
-        try exact(["taskId"])
+        try exact(["clientID", "taskId"])
         guard let id = p["taskId"]?.string, !id.isEmpty, id.utf8.count <= 128 else { throw HostError.invalid }
     case "taskControl":
-        try exact(["taskId", "action"])
+        try exact(["clientID", "taskId", "action"])
         guard let id = p["taskId"]?.string, !id.isEmpty, id.utf8.count <= 128,
               let action = p["action"]?.string, action == "cancel" else { throw HostError.invalid }
     case "complete":
         guard let success = p["ok"] else { throw HostError.invalid }
         switch success {
-        case .bool(true): try exact(["taskId", "commandId", "ok", "result"])
-        case .bool(false): try exact(["taskId", "commandId", "ok", "error"])
+        case .bool(true): try exact(["clientID", "taskId", "commandId", "ok", "result"])
+        case .bool(false): try exact(["clientID", "taskId", "commandId", "ok", "error"])
         default: throw HostError.invalid
         }
+        guard let client = p["clientID"]?.string, client.range(of: #"^[0-9a-f]{32}$"#, options: .regularExpression) != nil else { throw HostError.invalid }
         guard let task = p["taskId"]?.string, !task.isEmpty, task.utf8.count <= 128,
               let command = p["commandId"]?.string, !command.isEmpty, command.utf8.count <= 128 else { throw HostError.invalid }
         guard let completion = p["result"] ?? p["error"] else { throw HostError.invalid }
@@ -113,6 +117,7 @@ private func validate(_ request: Request) throws {
         guard encoded.count <= 64_000 else { throw HostError.invalid }
     default: throw HostError.invalid
     }
+    guard let client = p["clientID"]?.string, client.range(of: #"^[0-9a-f]{32}$"#, options: .regularExpression) != nil else { throw HostError.invalid }
 }
 
 private func validTabID(_ value: JSONValue?) -> Bool {

@@ -29,18 +29,22 @@ final class BrowserPairingStateTests: XCTestCase {
         let code = try! XCTUnwrap(state.issueCode(now: now))
         XCTAssertEqual(code.count, 8)
         XCTAssertFalse(state.isPaired)
-        XCTAssertFalse(state.approve("00000000", now: now))
-        XCTAssertFalse(state.approve(code, now: now.addingTimeInterval(301)))
+        XCTAssertFalse(state.approve("00000000", clientID: "extension-A", now: now))
+        XCTAssertFalse(state.approve(code, clientID: "extension-A", now: now.addingTimeInterval(301)))
         XCTAssertFalse(state.isPaired)
         let next = try! XCTUnwrap(state.issueCode(now: now))
-        XCTAssertTrue(state.approve(next, now: now.addingTimeInterval(10)))
+        XCTAssertTrue(state.approve(next, clientID: "extension-A", now: now.addingTimeInterval(10)))
         XCTAssertTrue(state.isPaired)
-        XCTAssertFalse(state.approve(next, now: now.addingTimeInterval(11)))
+        XCTAssertEqual(state.pairedClientID, "extension-A")
+        XCTAssertFalse(state.accepts("extension-B"))
+        XCTAssertFalse(state.approve(next, clientID: "extension-A", now: now.addingTimeInterval(11)))
+        _ = state.issueCode(now: now.addingTimeInterval(12))
+        XCTAssertFalse(state.accepts("extension-A"), "Starting a new pairing flow must invalidate the previous extension identity")
         state.unpair()
         XCTAssertFalse(state.isPaired)
         let exhausted = try! XCTUnwrap(state.issueCode(now: now))
-        for _ in 0..<5 { XCTAssertFalse(state.approve("00000000", now: now)) }
-        XCTAssertFalse(state.approve(exhausted, now: now))
+        for _ in 0..<5 { XCTAssertFalse(state.approve("00000000", clientID: "extension-A", now: now)) }
+        XCTAssertFalse(state.approve(exhausted, clientID: "extension-A", now: now))
     }
 }
 

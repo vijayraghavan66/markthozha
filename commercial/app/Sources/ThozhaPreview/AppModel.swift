@@ -56,7 +56,10 @@ final class AppModel: ObservableObject {
             let commands = browserCommands
             let taskStore = tasks
             let protocolHandler = NativeBridgeProtocol(
-                pairingVerifier: { pairing.approve($0) }, pairedState: { pairing.isPaired }, unpair: {
+                pairingVerifier: { clientID, code in pairing.approve(code, clientID: clientID) },
+                pairedState: { pairing.accepts($0) },
+                unpair: { clientID in
+                    guard pairing.accepts(clientID) else { return }
                     pairing.unpair(); commands.cancelAll()
                     for task in taskStore.running where task.role == "browser" {
                         taskStore.setState(task.id, .cancelled, result: "Browser companion was unpaired")

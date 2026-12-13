@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makeRequest, parseResponse, cleanText, validateBrowserCommand } from '../src/protocol.js';
+import { makeRequest, parseResponse, cleanText, validateBrowserCommand, enrichNativeRequest, contentActionPayload, extensionClientId } from '../src/protocol.js';
 
 test('request has versioned ID and object payload', () => {
   const request = makeRequest('observe', { tabId: 3 }, 'req-1');
@@ -30,6 +30,19 @@ test('native-origin commands accept only scoped observe, action and cancel shape
   assert.equal(validateBrowserCommand({ taskId: 't1', commandId: 'c3', method: 'cancel', payload: {} }), true);
   assert.equal(validateBrowserCommand({ taskId: 't1', commandId: 'c4', method: 'act', payload: { tabId: 7, documentToken: 'doc', action: { action: 'click', targetId: 'd2', javascript: 'alert(1)' } } }), false);
   assert.equal(validateBrowserCommand({ taskId: 't1', commandId: 'c5', method: 'observe', payload: { tabId: 7, allTabs: true } }), false);
+});
+
+test('per-install client identity enriches every RPC without mutating request or page payload', () => {
+  const clientID = extensionClientId(new Uint8Array(16));
+  assert.equal(clientID, '0'.repeat(32));
+  assert.match(clientID, /^[0-9a-f]{32}$/);
+  const request = makeRequest('pair', { code: '123456' }, 'pair-1');
+  const nativeRequest = enrichNativeRequest(request, clientID);
+  assert.deepEqual(nativeRequest.payload, { code: '123456', clientID });
+  assert.deepEqual(request.payload, { code: '123456' });
+  const pagePayload = contentActionPayload({ action: 'fill', targetId: 'd1', value: 'hello', clientID: 'leak' }, 'doc');
+  assert.deepEqual(pagePayload, { action: 'fill', targetId: 'd1', value: 'hello', documentToken: 'doc' });
+  assert.equal(Object.hasOwn(pagePayload, 'clientID'), false);
 });
 
 test('navigation commands require one active tab and credential-free HTTP(S) URL', () => {

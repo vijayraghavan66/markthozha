@@ -13,6 +13,36 @@ export function makeRequest(method, payload = {}, id = crypto.randomUUID()) {
   return { version: PROTOCOL_VERSION, id, method, payload };
 }
 
+export function enrichNativeRequest(request, clientID) {
+  if (!request || !request.payload || typeof request.payload !== 'object' || Array.isArray(request.payload) ||
+      typeof clientID !== 'string' || !/^[0-9a-f]{32}$/.test(clientID)) throw new TypeError('Invalid native client identity');
+  return { ...request, payload: { ...request.payload, clientID } };
+}
+
+export function extensionClientId(randomBytes = crypto.getRandomValues(new Uint8Array(16))) {
+  if (!(randomBytes instanceof Uint8Array) || randomBytes.length !== 16) throw new TypeError('Client ID seed must be 16 random bytes');
+  return [...randomBytes].map(byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+export async function readOrCreateClientID(read, write, generate = extensionClientId) {
+  const existing = await read();
+  if (typeof existing === 'string' && /^[0-9a-f]{32}$/.test(existing)) return existing;
+  const created = generate();
+  if (!/^[0-9a-f]{32}$/.test(created)) throw new TypeError('Generated client ID is invalid');
+  await write(created);
+  const persisted = await read();
+  return typeof persisted === 'string' && /^[0-9a-f]{32}$/.test(persisted) ? persisted : created;
+}
+
+export function contentActionPayload(action, documentToken) {
+  if (!action || typeof action !== 'object' || Array.isArray(action) || typeof documentToken !== 'string') {
+    throw new TypeError('Invalid content action');
+  }
+  // Explicit field copy is the privacy boundary: native client identity and
+  // other broker metadata never enter the webpage content-script channel.
+  return { action: action.action, targetId: action.targetId, value: action.value, documentToken };
+}
+
 export function parseResponse(message, expectedId) {
   if (!message || message.version !== PROTOCOL_VERSION || message.id !== expectedId ||
       typeof message.ok !== 'boolean') throw new Error('Invalid native response');
