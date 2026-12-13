@@ -806,12 +806,15 @@ final class AppModel: ObservableObject {
         let definitions: [(String, ApplicationTargetResolver.Capability)] = [
             ("Calculator", .arithmetic), ("Notes", .notes), ("TextEdit", .textEditing),
             ("Safari", .browsing), ("Google Chrome", .browsing), ("Dia", .browsing),
-            ("Photos", .imageCapture), ("Photo Booth", .imageCapture),
+            ("Photos", .imageCapture), ("Photo Booth", .imageCapture), ("Camera", .imageCapture),
         ]
-        let installed = definitions.compactMap { name, capability in
+        var installed = definitions.compactMap { name, capability in
             Self.knownApp(name).map { ApplicationTargetResolver.InstalledApp(name: $0, capability: capability) }
         }
         let resolved = Self.knownApp(requested)
+        if let resolved, !installed.contains(where: { $0.name.caseInsensitiveCompare(resolved) == .orderedSame }) {
+            installed.append(.init(name: resolved, capability: nil))
+        }
         return ApplicationTargetResolver.clarification(requested: resolved ?? requested,
                                                        objective: intent.objective, installed: installed)
     }

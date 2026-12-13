@@ -19,8 +19,8 @@ public enum ApplicationTargetResolver {
 
     public struct InstalledApp: Equatable, Sendable {
         public var name: String
-        public var capability: Capability
-        public init(name: String, capability: Capability) { self.name = name; self.capability = capability }
+        public var capability: Capability?
+        public init(name: String, capability: Capability?) { self.name = name; self.capability = capability }
     }
 
     /// Extracts an app explicitly named as an app in a model objective when the
@@ -59,7 +59,7 @@ public enum ApplicationTargetResolver {
             }
             return "I couldn't find an installed app named \(quoted(name)) for this \(required.label) task. Which app did you mean? I haven't started it."
         }
-        guard let required, app.capability != required else { return nil }
+        guard let required, let appCapability = app.capability, appCapability != required else { return nil }
         let candidates = installed.filter { $0.capability == required && fold($0.name) != fold(name) }
         if candidates.count == 1, let candidate = candidates.first {
             return "You named \(quoted(app.name)), but this task needs \(required.label). Did you mean \(quoted(candidate.name))? I haven't started it."

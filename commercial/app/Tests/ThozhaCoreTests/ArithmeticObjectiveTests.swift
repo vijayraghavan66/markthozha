@@ -1,0 +1,111 @@
+import XCTest
+@testable import ThozhaCore
+
+final class ArithmeticObjectiveTests: XCTestCase {
+    func testParsesNaturalArithmeticWithoutEvaluatingCode() {
+        XCTAssertEqual(ArithmeticObjective.parse("multiply 24 by 17")?.expectedText, "408")
+        XCTAssertEqual(ArithmeticObjective.parse("Can you calculate 36 times 19 in Calculator?")?.expectedText, "684")
+        XCTAssertEqual(ArithmeticObjective.parse("calculate 25 into 16")?.expectedText, "400")
+        XCTAssertEqual(ArithmeticObjective.parse("add 14 and 5")?.expectedText, "19")
+        XCTAssertEqual(ArithmeticObjective.parse("subtract 5 from 14")?.expectedText, "9")
+        XCTAssertEqual(ArithmeticObjective.parse("divide 84 by 2")?.expectedText, "42")
+    }
+
+    func testRejectsDivisionByZeroAndOutOfBudgetNumbers() {
+        XCTAssertNil(ArithmeticObjective.parse("calculate 12 divided by 0"))
+        XCTAssertNil(ArithmeticObjective.parse("calculate 999999999999999 times 2"))
+    }
+
+    func testExpressionIsNotAcceptedAsDisplayedResult() {
+        let objective = ArithmeticObjective.parse("multiply 24 by 17")!
+        let expression = Observation(app: "Calculator", window: "Calculator", elements: [
+            UIElement(id: "display", role: "textfield", label: "24 × 17", value: "24 × 17")
+        ])
+        let result = Observation(app: "Calculator", window: "Calculator", elements: [
+            UIElement(id: "result", role: "statictext", label: "408")
+        ])
+        XCTAssertFalse(objective.resultVisible(in: expression))
+        XCTAssertTrue(objective.expressionVisible(in: expression))
+        XCTAssertTrue(objective.resultVisible(in: result))
+    }
+
+    func testObjectiveEngineReplansUntilEqualsProducesTheComputedNumber() async {
+        final class CalculatorFixture: DesktopEnvironment, @unchecked Sendable {
+            private var lhs: Double = 0
+            private var input = ""
+            private var expression = ""
+            private var display = "0"
+            private var operationPending = false
+            private(set) var pressed: [String] = []
+
+            func observe(app: String?) async throws -> Observation {
+                let labels = ["2", "4", "1", "7", "Multiply", "Equals"]
+                return Observation(app: "Calculator", window: "Calculator",
+                    elements: [UIElement(id: "display", role: "textfield", label: display, value: display)]
+                        + labels.map { UIElement(id: "button-\($0)", role: "button", label: $0) })
+            }
+
+            func perform(_ step: PlanStep, on element: UIElement?, in observation: Observation) async throws -> Bool {
+                pressed.append(step.target)
+                switch step.target {
+                case "Multiply": lhs = Double(input) ?? 0; input = ""; operationPending = true; expression = "\(Int(lhs)) ×"
+                case "Equals":
+                    guard operationPending else { return false }
+                    let result = lhs * (Double(input) ?? 0); input = String(Int(result)); display = input; operationPending = false
+                case "2", "4", "1", "7": input += step.target; display = operationPending ? "\(expression) \(input)" : input
+                default: return false
+                }
+                if operationPending { display = "\(expression) \(input)" }
+                else if !input.isEmpty { display = input }
+                return true
+            }
+        }
+
+        struct Planner: ObjectivePlanner {
+            let plans: [Plan]
+            final class Counter: @unchecked Sendable { var value = 0 }
+            let counter = Counter()
+            func plan(objective: String, observation: Observation, trace: [TraceEntry], context: String) async throws -> Plan {
+                let index = min(counter.value, plans.count - 1); counter.value += 1
+                return plans[index]
+            }
+        }
+
+        let expressionOnly = Plan(steps: [
+            PlanStep(action: "press", target: "2"), PlanStep(action: "press", target: "4"),
+            PlanStep(action: "press", target: "Multiply"), PlanStep(action: "press", target: "1"),
+            PlanStep(action: "press", target: "7"), PlanStep(action: "done", target: "")
+        ], completion: "value:24 × 17")
+        let calculator = CalculatorFixture()
+        let engine = ObjectiveEngine(env: calculator, planner: Planner(plans: [expressionOnly]))
+        let result = await engine.run(objective: "Open Calculator and multiply 24 by 17", app: "Calculator")
+
+        XCTAssertEqual(result.status, .verified)
+        XCTAssertEqual(result.plannerCalls, 1)
+        XCTAssertTrue(calculator.pressed.contains("Equals"))
+        XCTAssertTrue(result.summary.contains("408"), result.summary)
+    }
+
+    func testObjectiveEngineDoesNotAcceptExpressionAsArithmeticCompletion() async {
+        struct Planner: ObjectivePlanner {
+            func plan(objective: String, observation: Observation, trace: [TraceEntry], context: String) async throws -> Plan {
+                Plan(steps: [PlanStep(action: "press", target: "2"), PlanStep(action: "done", target: "")],
+                     completion: "value:24 × 17")
+            }
+        }
+        final class ExpressionFixture: DesktopEnvironment, @unchecked Sendable {
+            func observe(app: String?) async throws -> Observation {
+                Observation(app: "Calculator", window: "Calculator", elements: [
+                    UIElement(id: "display", role: "textfield", label: "24 × 17", value: "24 × 17"),
+                    UIElement(id: "two", role: "button", label: "2")
+                ])
+            }
+            func perform(_ step: PlanStep, on element: UIElement?, in observation: Observation) async throws -> Bool { true }
+        }
+        let engine = ObjectiveEngine(env: ExpressionFixture(), planner: Planner())
+        engine.maxPlannerCalls = 2
+        let result = await engine.run(objective: "multiply 24 by 17", app: "Calculator")
+        XCTAssertNotEqual(result.status, .verified)
+        XCTAssertFalse(result.summary.hasPrefix("Completed"), result.summary)
+    }
+}
