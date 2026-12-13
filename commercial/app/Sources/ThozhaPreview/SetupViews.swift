@@ -687,8 +687,10 @@ struct SettingsView: View {
             Toggle("Reduce motion", isOn: $preduce).onChange(of: preduce) { _, v in PointerBridge.shared.configure(["reduce_motion": v]) }
             PointerDemo()
         case .browser:
-            Heading(kicker: "BROWSER COMPANION", title: "Chrome connection", sub: "Pair only with the exact extension installed in an authorized profile. Browser task execution is not active until the native task relay is available.")
-            Text(m.browserBridgeStatus).font(T.body)
+            Heading(kicker: "BROWSER COMPANION", title: "Chrome connection", sub: "Pair the exact extension in the Chrome profile you want Thozha to use. Tasks run through the shared objective engine while the extension is connected.")
+            Text(m.browserPairing.isPaired
+                 ? (m.browserCommands.connected ? "Chrome extension connected." : "Paired, but the extension has not checked in recently; browser tasks will not dispatch.")
+                 : m.browserBridgeStatus).font(T.body)
             Text(m.browserPairing.isPaired ? "Paired" : "Not paired").font(T.caption).foregroundStyle(m.browserPairing.isPaired ? T.ok : T.muted)
             if let code = m.browserPairingCode, !m.browserPairing.isPaired {
                 Text(code).font(.system(size: 28, weight: .semibold, design: .monospaced)).textSelection(.enabled)
@@ -698,7 +700,7 @@ struct SettingsView: View {
                 Button("Generate pairing code") { m.createBrowserPairingCode() }.buttonStyle(PearlButton(prominent: true)).disabled(m.browserPairing.isPaired || m.nativeMessagingServer == nil)
                 if m.browserPairing.isPaired { Button("Unpair") { m.unpairBrowser() }.buttonStyle(PearlButton()) }
             }
-            Text("The extension source is not registered in Chrome on this managed Mac. The app bridge currently supports pairing and status only; it cannot dispatch browser tasks yet.").font(T.caption).foregroundStyle(T.amber)
+            Text("Page access requires the extension's active-tab grant or a user-granted permission for that site. Listing and switching tabs requires the optional tabs permission. Thozha checks page actions against fresh observations and reports when permissions prevent verification.").font(T.caption).foregroundStyle(T.muted)
         case .permissions:
             Heading(kicker: "PERMISSIONS", title: "macOS permissions", sub: "Detected live from macOS.")
             PermissionsPanel(p: m.permissions)
