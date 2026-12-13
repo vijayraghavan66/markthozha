@@ -4,6 +4,19 @@ Persistent tracker derived from the 36-section master specification and `IMPLEME
 Status levels: `todo` · `impl` (implemented) · `unit` (unit tested) · `integ` (integrated in app build) ·
 `live` (verified in the signed installed app) · `human` (accepted by user). Only evidence-backed states are recorded.
 
+## Current continuation state — 13 December 2026
+
+This is an active engineering plan. Historical milestone statuses below describe their recorded evidence and are not a current release verdict. Branch: `codex/commercial-integration`; publish only to `markthozha`, never `origin`. Preserve untracked `commercial/.build/`. The MDM rules prohibit installing the extension/app, registering a real host, desktop/browser automation, synthetic input, screenshots and microphone acceptance on this Mac.
+
+Current source work completed in this pass: desktop parity fixture ownership hardened; exact-ID Chrome host install/uninstall tooling added; CLI subprocess timeout/output handling tested; restore-token signing errors now propagate. Current isolated checks pass: Swift 244/244; extension 9/9; native-host protocol/installer 10/10. Preview `--build-only` and bundle audit passed for `ab5d5ed-dirty` (valid local signature, no Team ID); rebuild at the next published checkpoint. No real browser, app, provider or hardware acceptance is claimed.
+
+Next tasks, in order:
+
+1. Rebuild and independently audit the next published source checkpoint using `commercial/tools/build_preview.sh --build-only`; do not install or alter rollback bundles.
+2. Continue source-level completion of remaining integration and adversarial verification gaps across browser, router, ObjectiveEngine, memory, coding lifecycle, voice and task recovery; update this plan and ledger with evidence.
+3. Prepare the consolidated authorized acceptance package and conduct no active browser/desktop/mic acceptance until a personally owned or explicitly authorized isolated environment is available.
+4. Keep Gate A technical acceptance and Gate B public-sale authorization separate. Neither is currently passed.
+
 ## Milestone 1 — Complete working assistant
 | # | Item | Spec § | Status | Evidence / notes |
 |---|------|--------|--------|------------------|

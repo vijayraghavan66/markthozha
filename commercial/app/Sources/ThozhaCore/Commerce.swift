@@ -130,7 +130,10 @@ public final class CommerceLedger: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         let mine = s.subs.values.filter { $0.email == email.lowercased() && $0.state != .refunded }
         guard !mine.isEmpty else { throw CommerceError.noPurchase }
-        return try mine.sorted { $0.id < $1.id }.compactMap { sub in products[sub.productID].map { try? issue(sub, $0, at: now) } ?? nil }
+        return try mine.sorted { $0.id < $1.id }.compactMap { sub in
+            guard let product = products[sub.productID] else { return nil }
+            return try issue(sub, product, at: now)
+        }
     }
 
     public func activate(licenseID: String, device: String) throws {

@@ -1,6 +1,6 @@
 # Commercial capability ownership ledger
 
-Updated 13 December 2026 from source, Git history, documentation and committed evidence only. This is an ownership and release-gate ledger, not a claim that the product is stable.
+Updated 13 December 2026 from source, Git history, documentation and isolated software checks. This is an ownership and release-gate ledger, not a claim that the product is stable.
 
 ## Current environment and repository
 
@@ -55,7 +55,7 @@ Each row reports the highest supported evidence level and the remaining release 
 | Security / privacy boundary | IMPLEMENTED | Central authorization, provider boundary, sensitive-app exclusion and workspace safeguards described in source and prior ledger | Security | Independent review outstanding; MDM bars active testing here. Do not inspect company/client data or weaken endpoint controls. |
 | Performance vs Personal 5.5.1 | FAILED | Personal reference 14 s median is recorded; historical parity timing is not a comparable broad benchmark. Recent desktop cases include 10–15 s planner latency and a 25.8 s repeated objective | Performance | Controlled equivalent objectives, median/p95, success rate and resource profiles required on authorized environment. No superiority claim. |
 | Extended stability / resource soak | BLOCKED | Historical short observations only; no completed soak evidence identified at ff2 | Stability/QA | Run measured duration only in authorized isolated environment; test restart, network loss, task recovery and resource growth. |
-| Commercial/legal release gate | BLOCKED | `RELEASE-BLOCKERS.md`, `LICENSING-MATRIX.md` | Product owner/counsel | Clean-room/IP, employment, provider terms, Apple Developer ID/notarization, production licensing/payment and explicit launch approval unresolved. |
+| Commercial/legal release gate | BLOCKED | `RELEASE-RUNBOOK.md`, `DISTRIBUTION.md`, `LICENSING-MATRIX.md` | Product owner/counsel | Clean-room/IP, employment, provider terms, Apple Developer ID/notarization, production licensing/payment and explicit launch approval unresolved. |
 
 ## Immediate safe sequence
 
@@ -145,3 +145,5 @@ Each row reports the highest supported evidence level and the remaining release 
 - The Chrome tab list UI now has explicit grant/revoke controls: `tabs` metadata is opt-in and each origin's optional host access is requested/revoked individually. The manifest validator now asserts required extension-local storage plus the exact optional permission set. Node protocol/manifest/syntax checks pass; no browser profile was modified.
 - Refreshed offline handoff bundle at `/tmp/thozha-authorized-browser-bundle-9d1a4c2/` after optional tab/site permission UI. Current extension ZIP SHA-256 `a41e05b56315272bb2a8251e99a2db0fb66bdc76f89216504234285ca723c7e9`; release native host SHA-256 `eed08eb5e57e989c119b6cf20263f19998e050db4cdc550b85ef3dd104c25f38`. Package script reran 9 Node tests/manifest validation; standalone host build and 6 protocol tests passed. Artifacts are development-only and unregistered.
 - Acceptance harness fixture-safety follow-up: `parity55` now creates a unique mode-0700 temporary directory, opens and checks only its own Finder fixture window, and tracks TextEdit document IDs created during the run so cleanup cannot close pre-existing documents. Corrected the held-out italic case label. The acceptance target compiles; no desktop automation was run on this MDM-managed Mac. This is harness source evidence only, not acceptance evidence.
+- Native-host handoff follow-up: added user-scoped Chrome manifest install/uninstall scripts. They validate the Chrome extension ID, refuse symlink executables/directories and overwrites, create a mode-0600 exact-origin manifest, and remove only an exact host-path/ID match. Four offline fixture tests pass; no browser profile or real host registration was touched.
+- Current isolated checks: all 244 Swift tests passed; browser extension tests passed 9/9; native-host framing and installer tests passed 10/10 using a release-built local host. The required `build_preview.sh --build-only` and independent bundle audit passed at `ab5d5ed-dirty`; local signature valid, no Team ID, and no runtime, notarization or distribution claim. Rebuild and audit the next committed source checkpoint before treating that artifact as current.

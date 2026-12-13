@@ -82,6 +82,20 @@ public struct CLIStatus: Sendable, Equatable {
     public var detail: String
 }
 
+private final class ProcessTimeoutCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var item: DispatchWorkItem?
+
+    func install(_ item: DispatchWorkItem) {
+        lock.lock(); self.item = item; lock.unlock()
+    }
+
+    func cancel() {
+        lock.lock(); let item = self.item; lock.unlock()
+        item?.cancel()
+    }
+}
+
 public enum CLIRunner {
     static let searchPaths = ["/opt/homebrew/bin", "/usr/local/bin", "\(NSHomeDirectory())/.local/bin",
                               "\(NSHomeDirectory())/.npm-global/bin", "/usr/bin"]
@@ -112,6 +126,7 @@ public enum CLIRunner {
                 once.lock(); defer { once.unlock() }
                 guard !resumed else { return }; resumed = true; cont.resume(returning: r)
             }
+            let timeoutCancellation = ProcessTimeoutCancellation()
             let timer = DispatchWorkItem {
                 if p.isRunning { p.terminate() }
                 // Grandchildren can keep the output pipes open; give them a moment, then report.
@@ -120,13 +135,14 @@ public enum CLIRunner {
                     finish((-2, "", "timed out after \(Int(timeout)) s"))
                 }
             }
+            timeoutCancellation.install(timer)
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: timer)
             DispatchQueue.global().async {
                 if let s = stdin { try? i.fileHandleForWriting.write(contentsOf: Data(s.utf8)) }
                 try? i.fileHandleForWriting.close()
             }
             DispatchQueue.global().async {
-                p.waitUntilExit(); group.wait(); timer.cancel()
+                p.waitUntilExit(); group.wait(); timeoutCancellation.cancel()
                 finish((p.terminationStatus, Redactor.redact(String(decoding: od, as: UTF8.self)),
                         Redactor.redact(String(decoding: ed, as: UTF8.self))))
             }

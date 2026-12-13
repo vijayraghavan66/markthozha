@@ -24,8 +24,8 @@ Run the official Preview build-only pipeline before installation. It must remain
 
 1. Create a fresh Chrome profile using Chrome's supported profile UI on the authorized Mac. Do not reuse the normal profile.
 2. Load `commercial/browser-extension` as an unpacked extension using Chrome's supported developer workflow.
-3. Record the exact extension ID from Chrome. Substitute that ID and the verified absolute host executable path into `commercial/native-messaging/com.vijayraghavan.thozha.json.template`. The allowed origin must contain that one exact ID; never use a wildcard.
-4. Register the host only in that profile's supported per-user Native Messaging Hosts location. Verify registration with Chrome's supported diagnostics. Do not change enterprise policy or install into a managed profile.
+3. Record the exact extension ID from Chrome and the verified absolute host executable path. Register it in the current user's Chrome host directory with `commercial/native-messaging/install_chrome_host.sh <extension-id> <absolute-host-path>`. The installer refuses invalid IDs, symlink executables and overwriting an existing manifest. For an offline installer test, pass an isolated third-argument directory; do not point that test at a browser profile.
+4. Verify registration with Chrome's supported diagnostics. The installer writes only the current user's Chrome Native Messaging Hosts directory. Do not change enterprise policy or install into a managed profile.
 5. Launch the isolated Preview application, open Settings → Browser companion, generate a one-time code, and pair from the extension popup. Pairing binds the native app to this extension installation's persistent client ID as well as Chrome's exact host allowlist. Confirm status and then unpair once to verify revocation.
 
 ## Browser acceptance
@@ -36,6 +36,6 @@ Do not test password, payment, authentication, account, corporate or client work
 
 ## Cleanup and rollback
 
-Close the isolated Preview application. Unpair in Settings, remove only the per-user native host manifest created for this test, and remove the test extension/profile through Chrome's supported UI. Delete only fixtures and artifacts created by this run after confirming their exact paths. Preserve the signed Preview and user data that existed before the session. Roll back by restoring the exact previous app bundle from the recorded backup; never replace Thozha Personal.
+Close the isolated Preview application. Unpair in Settings, then run `commercial/native-messaging/uninstall_chrome_host.sh <extension-id> <absolute-host-path>` to remove only the exact manifest created by the installer; it refuses any manifest whose contents differ. Remove the test extension/profile through Chrome's supported UI. Delete only fixtures and artifacts created by this run after confirming their exact paths. Preserve the signed Preview and user data that existed before the session. Roll back by restoring the exact previous app bundle from the recorded backup; never replace Thozha Personal.
 
 This procedure has not been run on the managed development Mac. Registration, pairing, real Chrome APIs, app-driven browser execution, Dia compatibility, real voice and signed-app acceptance remain unverified until an authorized run completes.
