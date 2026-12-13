@@ -1,22 +1,21 @@
 import Foundation
 import Darwin
-import ThozhaCore
 
 /// Per-user Unix socket transport for Chrome's native messaging host.
 /// The server is constructed with app-owned pairing and operation closures;
 /// it never opens browser APIs or provider credentials itself.
-final class NativeMessagingServer: @unchecked Sendable {
+public final class NativeMessagingServer: @unchecked Sendable {
     private let path: URL
     private let protocolHandler: NativeBridgeProtocol
     private let lock = NSLock()
     private var listener: Int32 = -1
     private var stopped = false
 
-    init(path: URL, protocolHandler: NativeBridgeProtocol) {
+    public init(path: URL, protocolHandler: NativeBridgeProtocol) {
         self.path = path; self.protocolHandler = protocolHandler
     }
 
-    func start() throws {
+    public func start() throws {
         lock.lock(); defer { lock.unlock() }
         guard listener < 0 else { return }
         let parent = path.deletingLastPathComponent()
@@ -68,7 +67,7 @@ final class NativeMessagingServer: @unchecked Sendable {
         DispatchQueue.global(qos: .utility).async { [weak self] in self?.acceptLoop(fd) }
     }
 
-    func stop() {
+    public func stop() {
         lock.lock(); stopped = true; let fd = listener; listener = -1; lock.unlock()
         if fd >= 0 { shutdown(fd, SHUT_RDWR); close(fd) }
         var info = stat()

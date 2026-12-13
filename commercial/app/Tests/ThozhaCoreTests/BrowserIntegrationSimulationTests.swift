@@ -1,0 +1,71 @@
+import Foundation
+import XCTest
+@testable import ThozhaCore
+
+final class BrowserIntegrationSimulationTests: XCTestCase {
+    private func next(_ broker: BrowserCommandBroker) async throws -> (String, String, String, [String: NativeBridgeJSON]) {
+        for _ in 0..<100 {
+            if case .object(let c)? = broker.poll()["command"],
+               case .string(let task)? = c["taskId"], case .string(let id)? = c["commandId"],
+               case .string(let method)? = c["method"], case .object(let payload)? = c["payload"] {
+                return (task, id, method, payload)
+            }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        throw BrowserCommandBroker.BrokerError.timeout
+    }
+
+    func testObjectiveEngineObservesActsAndIndependentlyVerifiesBrowserChange() async throws {
+        struct Planner: ObjectivePlanner {
+            func plan(objective: String, observation: Observation, trace: [TraceEntry], context: String) async throws -> Plan {
+                Plan(steps: [PlanStep(action: "press", target: "Continue", expect: "value:Done")], completion: "value:Done")
+            }
+        }
+        let broker = BrowserCommandBroker(), taskID = "browser-sim-1"
+        let env = BrowserExtensionEnvironment(broker: broker, taskID: taskID)
+        let engine = ObjectiveEngine(env: env, planner: Planner())
+        let worker = Task {
+            var changed = false
+            while !Task.isCancelled {
+                let task: String, command: String, method: String
+                do { (task, command, method, _) = try await next(broker) }
+                catch { if Task.isCancelled { return }; continue }
+                if method == "observe" {
+                    let page = NativeBridgeJSON.object([
+                        "title": .string("Fixture"), "url": .string("https://example.invalid/"),
+                        "documentToken": .string("doc-1"), "tabId": .number(42),
+                        "text": .string(changed ? "Done" : "Ready"),
+                        "elements": .array([.object(["id": .string("d0"), "role": .string("button"),
+                                                       "label": .string("Continue"), "disabled": .bool(false)])])
+                    ])
+                    _ = broker.complete(taskID: task, commandID: command, result: page)
+                } else if method == "act" {
+                    changed = true
+                    _ = broker.complete(taskID: task, commandID: command,
+                                        result: .object(["dispatched": .bool(true), "stateChanged": .bool(true)]))
+                } else { XCTFail("Unexpected method \(method)") }
+            }
+        }
+        let result = await engine.run(objective: "Continue", app: "Chrome", context: "")
+        worker.cancel()
+        XCTAssertEqual(result.status, .verified)
+    }
+
+    func testNavigationUsesScopedActiveTabAndIsIndependentlyCheckedByAdapter() async throws {
+        let broker = BrowserCommandBroker(), env = BrowserExtensionEnvironment(broker: broker, taskID: "browser-nav-1")
+        let observing = Task { try await env.observe(app: nil) }
+        let (task, command, method, _) = try await next(broker)
+        XCTAssertEqual(method, "observe")
+        XCTAssertTrue(broker.complete(taskID: task, commandID: command, result: .object([
+            "title": .string("Fixture"), "url": .string("https://example.invalid/"), "documentToken": .string("doc"),
+            "tabId": .number(9), "text": .string("Page"), "elements": .array([])
+        ])))
+        let observation = try await observing.value
+        let navigation = Task { try await env.perform(PlanStep(action: "navigate", target: "https://example.invalid/new"), on: nil, in: observation) }
+        let (navTask, navCommand, navMethod, payload) = try await next(broker)
+        XCTAssertEqual(navMethod, "navigate"); XCTAssertEqual(payload["tabId"], .number(9))
+        XCTAssertTrue(broker.complete(taskID: navTask, commandID: navCommand, result: .object(["confirmed": .bool(true)])))
+        let accepted = try await navigation.value
+        XCTAssertTrue(accepted)
+    }
+}
