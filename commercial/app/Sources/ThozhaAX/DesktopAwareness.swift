@@ -239,6 +239,11 @@ public enum DesktopAwareness {
         return nil
     }
 
+    public static func explicitlyRequestsBrowserPage(_ request: String) -> Bool {
+        let words = Set(request.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
+        return !words.isDisjoint(with: ["tab", "tabs", "page", "webpage", "website", "site", "form", "link"])
+    }
+
     static func explain(_ e: Error, browser: String) -> String {
         let m = "\(e)"
         if m.contains("-1743") || m.lowercased().contains("not authorized") || m.lowercased().contains("not allowed") {

@@ -648,11 +648,16 @@ final class AppModel: ObservableObject {
                     + UntrustedContent.fence(snap.promptSummary, source: "computer state")
                 let firstToken = Date(), t0 = Date()
                 var sawFirst = false
-                let (intent, _) = try await router.routeStreaming(history: history, identity: ident, runningApps: apps, memory: mem) { t in
+                var (intent, _) = try await router.routeStreaming(history: history, identity: ident, runningApps: apps, memory: mem) { t in
                     Task { @MainActor in
                         if !sawFirst { sawFirst = true; self.lastFirstTokenMs = Int(Date().timeIntervalSince(firstToken) * 1000) }
                         self.streamingText = t
                     }
+                }
+                if intent.route == .computer, let namedBrowser,
+                   DesktopAwareness.explicitlyRequestsBrowserPage(text) {
+                    intent.route = .browser
+                    intent.app = namedBrowser
                 }
                 lastReplyMs = Int(Date().timeIntervalSince(t0) * 1000)
                 streamingText = nil

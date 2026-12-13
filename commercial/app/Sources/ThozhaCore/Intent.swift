@@ -31,6 +31,7 @@ public struct IntentRouter: Sendable {
         - chat: conversation, questions, explanations you can answer directly. Put the full answer in reply.
         - computer: the user wants you to operate a Mac app (click, type, menus, change settings in an app). Thozha does it.
         - browser: open/search/read a web page or operate a website.
+        - When the user names a browser and asks about a page, tab, website, form, link or webpage control, route browser and set app to that browser. Use computer for native browser chrome, browser settings, or macOS controls.
         - coding: build a software project/app/website/script, fix a bug, add a feature, improve or explain code in a project. A real coding agent edits files in a project folder.
         - task: ask about, stop, cancel, continue or preview running/previous background work ("what is the coding agent doing", "stop that", "continue").
         - agents: in-depth research, documents, multi-part non-code deliverables.

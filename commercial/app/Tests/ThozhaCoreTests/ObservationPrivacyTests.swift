@@ -57,6 +57,8 @@ final class ObservationPrivacyTests: XCTestCase {
         XCTAssertEqual(DesktopAwareness.namedBrowser(in: "On the active Dia tab, click Toggle fixture"), "Dia")
         XCTAssertEqual(DesktopAwareness.namedBrowser(in: "Open the page in Arc"), "Arc")
         XCTAssertNil(DesktopAwareness.namedBrowser(in: "Research an arc lamp"))
+        XCTAssertTrue(DesktopAwareness.explicitlyRequestsBrowserPage("On the active Dia tab, click Toggle fixture"))
+        XCTAssertFalse(DesktopAwareness.explicitlyRequestsBrowserPage("Open Dia settings"))
         XCTAssertTrue(BrowserController.diaCurrentTab.contains("active tab of front window"))
         XCTAssertFalse(BrowserController.diaCurrentTab.contains("title of tabs"))
         XCTAssertFalse(BrowserController.diaCurrentTab.contains("URL of tabs"))
