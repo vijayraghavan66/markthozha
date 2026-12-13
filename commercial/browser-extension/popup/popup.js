@@ -70,14 +70,20 @@ $('#list-tabs').addEventListener('click', async () => {
       try {
         const url = new URL(tab.url);
         if (['http:', 'https:'].includes(url.protocol)) {
-          const grant = document.createElement('button'); grant.className = 'secondary'; grant.textContent = 'Allow this site';
-          grant.addEventListener('click', async () => {
+          const originPermission = `${url.origin}/*`;
+          const allowed = await chrome.permissions.contains({ origins: [originPermission] });
+          const siteButton = document.createElement('button'); siteButton.className = 'secondary';
+          siteButton.textContent = allowed ? 'Revoke site access' : 'Allow this site';
+          siteButton.addEventListener('click', async () => {
             try {
-              const allowed = await chrome.permissions.request({ origins: [`${url.origin}/*`] });
-              grant.textContent = allowed ? 'Site allowed' : 'Not allowed'; grant.disabled = true;
+              const changed = allowed
+                ? await chrome.permissions.remove({ origins: [originPermission] })
+                : await chrome.permissions.request({ origins: [originPermission] });
+              siteButton.textContent = changed ? (allowed ? 'Access revoked' : 'Site allowed') : 'No change';
+              siteButton.disabled = true;
             } catch (error) { showError(error); }
           });
-          row.append(grant);
+          row.append(siteButton);
         }
       } catch {}
       $('#tabs').append(row);

@@ -312,6 +312,10 @@ final class AppModel: ObservableObject {
     func refresh() { revision += 1 }
 
     func createBrowserPairingCode() {
+        guard !browserPairing.isPaired else {
+            browserBridgeStatus = "This Chrome installation is already paired. Unpair it before pairing another one."
+            return
+        }
         browserPairingCode = browserPairing.issueCode()
         if browserPairingCode == nil { browserBridgeStatus = "Could not generate a pairing code." }
         else { browserBridgeStatus = "Pairing code expires in 5 minutes. No browser access is enabled until pairing completes." }
