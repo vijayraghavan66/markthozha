@@ -45,6 +45,13 @@ final class BrowserPairingStateTests: XCTestCase {
 }
 
 final class LiveParseTests: XCTestCase {
+    func testParseAsynchronousInteractionStatus() {
+        var resume: String?
+        let progress = LiveSession.parse(Data(#"{"serverContent":{"interactionStatus":"IN_PROGRESS"}}"#.utf8), resume: &resume)
+        let idle = LiveSession.parse(Data(#"{"serverContent":{"interaction_status":"IDLE"}}"#.utf8), resume: &resume)
+        XCTAssertTrue(progress.contains { if case .interactionStatus("IN_PROGRESS") = $0 { true } else { false } })
+        XCTAssertTrue(idle.contains { if case .interactionStatus("IDLE") = $0 { true } else { false } })
+    }
     func testParseEvents() {
         var h: String?
         let audio = Data([1, 2, 3, 4]).base64EncodedString()

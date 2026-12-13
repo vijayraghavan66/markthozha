@@ -277,6 +277,8 @@ final class AppModel: ObservableObject {
     private var turnSpeechAt: Date?
     private var meterTimer: Timer?
     private var userUtterance = "", modelUtterance = ""
+    private var liveInteractionInProgress = false
+    private var liveTurnAwaitingIdle = false
     private var pendingVoiceOutcomes: [String] = []
     private var announcementTask: Task<Void, Never>?
     private var voiceConversation = ""
@@ -1224,7 +1226,7 @@ final class AppModel: ObservableObject {
         voiceWatchdog?.cancel(); voiceRetry?.cancel(); voiceChange?.cancel(); voiceChange = nil
         if voiceOn { flushTurn(voiceConversation) }
         voiceOn = false; live?.close(); if let live { lastTransport = live.transportStats }; live = nil; voice.stop(); voice.onMic = nil
-        reconnects = 0; turnSpeechAt = nil
+        reconnects = 0; turnSpeechAt = nil; liveInteractionInProgress = false; liveTurnAwaitingIdle = false
         stopMeters(); voiceStatus = "Off"
     }
 
@@ -1241,9 +1243,18 @@ final class AppModel: ObservableObject {
         case .modelText(let t): modelUtterance += t
         case .interrupted: voice.interrupt(); voiceStatus = "Listening"; flushTurn(conv)
         case .turnComplete:
-            voiceStatus = "Listening"; flushTurn(conv); reconnects = 0
-            scheduleVoiceOutcome()
-            if voiceChange != nil { restartWithVoicePreferences() }
+            reconnects = 0
+            if liveInteractionInProgress {
+                liveTurnAwaitingIdle = true; voiceStatus = "Thinking"
+            } else { finishLiveTurn(conv) }
+        case .interactionStatus(let status):
+            if status == "IN_PROGRESS" {
+                liveInteractionInProgress = true; voiceStatus = "Thinking"
+            } else if status == "IDLE" {
+                liveInteractionInProgress = false
+                if liveTurnAwaitingIdle { finishLiveTurn(conv) }
+                else if !voice.isSpeaking { voiceStatus = "Listening" }
+            }
         case .toolCallCancellation:
             conversations.append(Message(role: .system, text: "The voice provider withdrew a tool call. A task already submitted may still be running; check Activity for its state."), to: conv)
             refresh()
@@ -1369,7 +1380,8 @@ final class AppModel: ObservableObject {
             guard reconnects <= 3 else { stopVoice(); fail("Gemini Live disconnected: \(why)"); return }
             voiceWatchdog?.cancel(); voiceRetry?.cancel(); voiceChange?.cancel(); voiceChange = nil
             voiceGeneration = UUID(); let generation = voiceGeneration
-            flushTurn(conv); live?.close(); if let live { lastTransport = live.transportStats }; live = nil; voice.stop(); stopMeters()
+            flushTurn(conv); liveInteractionInProgress = false; liveTurnAwaitingIdle = false
+            live?.close(); if let live { lastTransport = live.transportStats }; live = nil; voice.stop(); stopMeters()
             voiceStatus = "Reconnecting: \(why)"
             let delay = reconnects
             voiceRetry = Task { [weak self] in
@@ -1383,6 +1395,12 @@ final class AppModel: ObservableObject {
     private func restartWithVoicePreferences() {
         voiceChange?.cancel(); voiceChange = nil
         stopVoice(); startVoice()
+    }
+
+    private func finishLiveTurn(_ conversation: String) {
+        liveTurnAwaitingIdle = false; voiceStatus = "Listening"; flushTurn(conversation)
+        scheduleVoiceOutcome()
+        if voiceChange != nil { restartWithVoicePreferences() }
     }
 
     private func flushTurn(_ conv: String) {

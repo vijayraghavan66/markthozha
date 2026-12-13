@@ -34,7 +34,7 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
         // [String: Any] isn't Sendable; tools are immutable after init.
     }
     public enum Event: Sendable {
-        case ready, audio(Data), userText(String), modelText(String), interrupted, turnComplete
+        case ready, audio(Data), userText(String), modelText(String), interrupted, turnComplete, interactionStatus(String)
         case toolCall(id: String, name: String, args: String), toolCallCancellation([String]), closed(String)
     }
 
@@ -315,6 +315,9 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
         if let u = o["sessionResumptionUpdate"] as? [String: Any], u["resumable"] as? Bool == true,
            let h = u["newHandle"] as? String, !h.isEmpty { resume = h }
         if let sc = o["serverContent"] as? [String: Any] {
+            if let status = (sc["interactionStatus"] as? String) ?? (sc["interaction_status"] as? String) {
+                out.append(.interactionStatus(status.uppercased()))
+            }
             if sc["interrupted"] as? Bool == true { out.append(.interrupted) }
             if let t = (sc["inputTranscription"] as? [String: Any])?["text"] as? String, !t.isEmpty { out.append(.userText(t)) }
             if let t = (sc["outputTranscription"] as? [String: Any])?["text"] as? String, !t.isEmpty { out.append(.modelText(t)) }

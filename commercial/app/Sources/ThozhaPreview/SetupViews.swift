@@ -474,6 +474,8 @@ struct Onboarding: View {
             Heading(kicker: "CONVERSATION ENGINE", title: "Connect Gemini Live.", sub: "Gemini Live powers real-time voice conversation and interruptions. It's separate from the reasoning engine you choose next.")
             GlassCard { CredentialField(title: "Gemini API key", account: "gemini", placeholder: "AIza…", helpURL: "https://aistudio.google.com/apikey") }
             Picker("Live model", selection: Binding(get: { m.config.liveModel }, set: { v in m.configure { $0.liveModel = v } })) {
+                Text("Gemini 4 Live (current)").tag("models/gemini-4-live")
+                Text("Gemini 3.8 Live").tag("models/gemini-3.8-live")
                 Text("Gemini 3.1 Flash Live (preview)").tag("models/gemini-3.1-flash-live-preview")
                 Text("Gemini 2.5 Flash native audio").tag("models/gemini-2.5-flash-native-audio-preview-09-2025")
             }.frame(width: 420)
@@ -659,6 +661,8 @@ struct SettingsView: View {
             Heading(kicker: "CONVERSATION", title: "Gemini Live", sub: "Real-time voice. Independent of the reasoning engine.")
             GlassCard { CredentialField(title: "Gemini API key", account: "gemini", placeholder: "AIza…", helpURL: "https://aistudio.google.com/apikey") }
             Picker("Live model", selection: Binding(get: { m.config.liveModel }, set: { v in m.configure { $0.liveModel = v } })) {
+                Text("Gemini 4 Live (current)").tag("models/gemini-4-live")
+                Text("Gemini 3.8 Live").tag("models/gemini-3.8-live")
                 Text("Gemini 3.1 Flash Live (preview)").tag("models/gemini-3.1-flash-live-preview")
                 Text("Gemini 2.5 Flash native audio").tag("models/gemini-2.5-flash-native-audio-preview-09-2025")
             }.frame(width: 420)
