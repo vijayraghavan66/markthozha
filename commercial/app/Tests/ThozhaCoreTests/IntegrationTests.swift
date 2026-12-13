@@ -49,6 +49,13 @@ final class BrowserPairingStateTests: XCTestCase {
 }
 
 final class LiveParseTests: XCTestCase {
+    func testTranscriptionHintsKeepEnglishTamilAndTanglishAppNamesAvailable() {
+        let hints = LiveSession.TranscriptionHints.forLanguage(.tamil)
+        XCTAssertEqual(hints.languageCodes, ["ta-IN", "en-US", "hi-IN"])
+        XCTAssertTrue(hints.customVocabulary.contains("Calculator"))
+        XCTAssertEqual(hints.payload["mode"] as? String, "VERBATIM")
+    }
+
     func testParseAsynchronousInteractionStatus() {
         var resume: String?
         let progress = LiveSession.parse(Data(#"{"serverContent":{"interactionStatus":"IN_PROGRESS"}}"#.utf8), resume: &resume)

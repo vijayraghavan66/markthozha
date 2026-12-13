@@ -30,8 +30,37 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
         public var voice = "Puck"
         public var system = ""
         public var tools: [[String: Any]] = []
+        public var transcriptionHints = TranscriptionHints()
         public init() {}
         // [String: Any] isn't Sendable; tools are immutable after init.
+    }
+    public struct TranscriptionHints: Equatable, Sendable {
+        public var languageCodes: [String]
+        public var customVocabulary: [String]
+        public init(languageCodes: [String] = [], customVocabulary: [String] = []) {
+            self.languageCodes = languageCodes; self.customVocabulary = customVocabulary
+        }
+        public static func forLanguage(_ language: SpeechLanguage) -> Self {
+            let languages: [String] = switch language {
+            // All modes retain code-switching support: the selected setting is
+            // the reply language, while users may still speak English/Tamil/Hindi
+            // app names together in one request.
+            case .english: ["en-US", "ta-IN", "hi-IN"]
+            case .tamil: ["ta-IN", "en-US", "hi-IN"]
+            case .tanglish, .auto: ["en-US", "ta-IN", "hi-IN"]
+            }
+            return Self(languageCodes: languages, customVocabulary: [
+                "Calculator", "Notes", "TextEdit", "Finder", "Safari", "Google Chrome", "Dia",
+                "Thozha", "calculate", "multiply", "times", "divide", "Tanglish"
+            ])
+        }
+        var payload: [String: Any] {
+            var value: [String: Any] = [:]
+            if !languageCodes.isEmpty { value["languageCodes"] = languageCodes }
+            if !customVocabulary.isEmpty { value["customVocabulary"] = customVocabulary }
+            value["mode"] = "VERBATIM"
+            return value
+        }
     }
     public enum Event: Sendable {
         case ready, audio(Data), userText(String), modelText(String), interrupted, turnComplete, interactionStatus(String)
@@ -93,7 +122,7 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
             "generationConfig": ["responseModalities": ["AUDIO"],
                                  "speechConfig": ["voiceConfig": ["prebuiltVoiceConfig": ["voiceName": config.voice]]]],
             "systemInstruction": ["parts": [["text": config.system]]],
-            "inputAudioTranscription": [String: Any](),
+            "inputAudioTranscription": config.transcriptionHints.payload,
             "outputAudioTranscription": [String: Any](),
             "realtimeInputConfig": ["automaticActivityDetection": ["disabled": false],
                                     "activityHandling": "START_OF_ACTIVITY_INTERRUPTS"],

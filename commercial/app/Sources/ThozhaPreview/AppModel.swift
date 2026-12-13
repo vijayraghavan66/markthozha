@@ -1342,6 +1342,7 @@ final class AppModel: ObservableObject {
         voiceConversation = currentID
         var cfg = LiveSession.Config()
         cfg.voice = config.voice; cfg.model = config.liveModel
+        cfg.transcriptionHints = LiveSession.TranscriptionHints.forLanguage(config.language)
         // A resumed provider session already owns its prior context. Only seed
         // history when creating a new session, avoiding duplicate conversation.
         let history = resume == nil ? (conversations.get(currentID)?.messages.suffix(10) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n") : ""
