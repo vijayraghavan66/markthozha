@@ -79,6 +79,8 @@ class NativeHostProtocolTests(unittest.TestCase):
         finally:
             if proc.poll() is None:
                 proc.kill(); proc.wait()
+            if proc.stdout: proc.stdout.close()
+            if proc.stderr: proc.stderr.close()
 
 if __name__ == "__main__":
     unittest.main()
