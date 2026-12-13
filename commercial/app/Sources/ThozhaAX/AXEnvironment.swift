@@ -29,6 +29,18 @@ public struct AXEnvironment: DesktopEnvironment {
         return NSWorkspace.shared.frontmostApplication
     }
 
+    /// Wait for an already-running target to finish launching without opening or activating it.
+    /// Observation must not undo a user's request to quit an application.
+    static func waitForExistingApp(_ app: NSRunningApplication, timeout: TimeInterval = 8) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            guard !app.isTerminated, kill(app.processIdentifier, 0) == 0 else { return false }
+            if app.isFinishedLaunching { return true }
+            try? await Task.sleep(nanoseconds: 120_000_000)
+        }
+        return !app.isTerminated && kill(app.processIdentifier, 0) == 0 && app.isFinishedLaunching
+    }
+
     /// The exact process the observation was taken from (by PID), falling back to name.
     /// Name lookup alone breaks after a relaunch while the process list is still stale.
     static func target(for obs: Observation) -> NSRunningApplication? {
@@ -157,7 +169,12 @@ public struct AXEnvironment: DesktopEnvironment {
     public func observe(app name: String?) async throws -> Observation {
         guard Self.trusted else { throw ObservationError.accessibilityDenied }
         let ra: NSRunningApplication
-        if let n = name { ra = try await Self.ensureReady(n) }
+        if let n = name {
+            guard let existing = Self.app(named: n), await Self.waitForExistingApp(existing) else {
+                return Observation(app: n, window: "", elements: [], appTerminated: true)
+            }
+            ra = existing
+        }
         else if let f = NSWorkspace.shared.frontmostApplication { ra = f }
         else { throw ObservationError.appNotFound("frontmost app") }
         let root = AXUIElementCreateApplication(ra.processIdentifier)
@@ -189,7 +206,8 @@ public struct AXEnvironment: DesktopEnvironment {
         AXRefCache.shared.set(refs, menuRoot: root, appPID: ra.processIdentifier)
         AXRefCacheFrames.set(elements)
         return Observation(app: ra.localizedName ?? "", window: win.flatMap { Self.attr($0, kAXTitleAttribute) } ?? "",
-                           elements: elements, menus: menus, checkedMenus: checked, ownedByAssistant: own, dialog: dialog)
+                           elements: elements, menus: menus, checkedMenus: checked, ownedByAssistant: own, dialog: dialog,
+                           appTerminated: false)
     }
 
     /// Finds an attached sheet or a dialog window and its default button (AXDefaultButton).

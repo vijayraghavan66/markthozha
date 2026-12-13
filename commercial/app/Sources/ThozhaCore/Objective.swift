@@ -38,10 +38,14 @@ public struct Observation: Equatable, Sendable {
     public var checkedMenus: Set<String>
     public var ownedByAssistant: Bool  // frontmost window belongs to Thozha
     public var dialog: ModalDialog?
+    /// `true` only when the target process is absent; nil means the observer cannot determine it.
+    public var appTerminated: Bool?
     public init(app: String, window: String, elements: [UIElement], menus: [String: Bool] = [:],
-                checkedMenus: Set<String> = [], ownedByAssistant: Bool = false, dialog: ModalDialog? = nil) {
+                checkedMenus: Set<String> = [], ownedByAssistant: Bool = false, dialog: ModalDialog? = nil,
+                appTerminated: Bool? = nil) {
         self.app = app; self.window = window; self.elements = elements; self.menus = menus
         self.checkedMenus = checkedMenus; self.ownedByAssistant = ownedByAssistant; self.dialog = dialog
+        self.appTerminated = appTerminated
     }
     /// Facts visible for postcondition checks.
     public var facts: Set<String> {
@@ -55,6 +59,7 @@ public struct Observation: Equatable, Sendable {
         for m in checkedMenus { s.insert("checked:\(m)".lowercased()) }
         // Menu availability changes are real state (e.g. "Make Plain Text" → "Make Rich Text").
         for (m, enabled) in menus where enabled { s.insert("menu:\(m)".lowercased()) }
+        if let appTerminated { s.insert(appTerminated ? "app-state:closed" : "app-state:running") }
         s.insert("window:\(window)".lowercased()); s.insert("app:\(app)".lowercased())
         return s
     }
@@ -687,6 +692,7 @@ extension ObjectiveEngine {
     /// menu titles that flipped (Make Plain ↔ Rich Text), a dialog, the pressed control's
     /// own selection/enabled state, or controls appearing/disappearing in bulk.
     public static func stepEffect(before b: Observation, after a: Observation, step: PlanStep) -> String? {
+        if b.appTerminated != true, a.appTerminated == true { return "application \(a.app) is no longer running" }
         if a.window != b.window { return "window is now “\(a.window.prefix(50))”" }
         if a.dialog != b.dialog { return a.dialog == nil ? "dialog closed" : "dialog “\(a.dialog!.title.prefix(40))” opened" }
         let newly = a.checkedMenus.subtracting(b.checkedMenus)
@@ -801,7 +807,8 @@ public struct ModelPlanner: ObjectivePlanner {
         let enabled = o.menus.filter { $0.value }.keys
         let menus = (enabled.filter { $0.components(separatedBy: " > ").count <= 2 }.sorted()
             + enabled.filter { $0.components(separatedBy: " > ").count > 2 }.sorted()).prefix(400)
-        let screen = "App: \(o.app)\nWindow: \(o.window)\nControls:\n" + elements.joined(separator: "\n")
+        let appState = o.appTerminated.map { $0 ? "not running" : "running" } ?? "unknown"
+        let screen = "App: \(o.app)\nApplication process: \(appState)\nWindow: \(o.window)\nControls:\n" + elements.joined(separator: "\n")
             + "\nEnabled menu items:\n" + menus.joined(separator: "\n") + "\nChecked: " + o.checkedMenus.sorted().joined(separator: ", ")
         let done = trace.map { "\($0.step.action) \($0.step.target) → \($0.outcome.rawValue)\($0.note.isEmpty ? "" : " (\($0.note))")" }.joined(separator: "\n")
         let recovery = Self.recoveryGuidance(trace)

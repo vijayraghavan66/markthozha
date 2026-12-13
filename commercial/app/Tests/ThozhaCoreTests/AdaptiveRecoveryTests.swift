@@ -29,6 +29,23 @@ private final class RecordingPlanner: ObjectivePlanner, @unchecked Sendable {
     }
 }
 
+private final class QuitTargetEnvironment: DesktopEnvironment, @unchecked Sendable {
+    var terminated = false
+    var launches = 0
+
+    func observe(app: String?) async throws -> Observation {
+        let closed = terminated
+        return Observation(app: app ?? "Fixture App", window: closed ? "" : "Fixture Window", elements: [],
+                           menus: closed ? [:] : ["App > Quit Fixture App": true], appTerminated: closed)
+    }
+
+    func perform(_ step: PlanStep, on element: UIElement?, in observation: Observation) async throws -> Bool {
+        if step.action == "open_app" { launches += 1; terminated = false; return true }
+        if step.action == "menu", step.target == "App > Quit Fixture App" { terminated = true; return true }
+        return false
+    }
+}
+
 final class AdaptiveRecoveryTests: XCTestCase {
     func testOpenAppMovesObjectiveToNewAppAndCompletes() async {
         let env = TwoApps()
@@ -48,5 +65,17 @@ final class AdaptiveRecoveryTests: XCTestCase {
         let r = TraceEntry(step: PlanStep(action: "press", target: "Delete"), outcome: .refused, ms: 0, note: "consequential")
         XCTAssertTrue(ModelPlanner.recoveryGuidance([r]).contains("do not retry"))
         XCTAssertEqual(ModelPlanner.recoveryGuidance([]), "")
+    }
+
+    func testQuittingAnAppIsVerifiedFromItsProcessExitWithoutRelaunch() async {
+        let env = QuitTargetEnvironment()
+        let plan = Plan(steps: [PlanStep(action: "menu", target: "App > Quit Fixture App")],
+                        completion: "app-state:closed")
+        let result = await ObjectiveEngine(env: env, planner: RecordingPlanner([plan]))
+            .run(objective: "close the Fixture App application", app: "Fixture App")
+        XCTAssertEqual(result.status, .verified, result.summary)
+        XCTAssertTrue(env.terminated)
+        XCTAssertEqual(env.launches, 0, "verifying a quit must not re-open its target")
+        XCTAssertTrue(result.trace.contains { $0.outcome == .verified && $0.note.contains("no longer running") })
     }
 }
