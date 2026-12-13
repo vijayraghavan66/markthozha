@@ -516,8 +516,9 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 let requestedExecutions = Self.requestedRepeatCount(objective)
                 if isRepeatableSideEffect && priorExecutions >= requestedExecutions {
                     record(.init(step: step, outcome: .refused, ms: 0, note: "already performed; not repeated"))
-                    // Force a fresh observation and plan. Never run the rest of a stale batch
-                    // after discovering that it would toggle the same control again.
+                    // Never run the duplicate. If this batch already contains a distinct next
+                    // action, continue only after that action's normal fresh-target validation.
+                    if idx + 1 < plan.steps.count { continue }
                     replan = true; break
                 }
                 var el = Self.resolve(step.target, in: obs)
@@ -1059,7 +1060,13 @@ public struct ModelPlanner: ObjectivePlanner {
             } else if n.contains("menu item missing") || n.contains("disabled") {
                 hint = "menu “\(t)” is missing or disabled: the precondition is not met (e.g. select content or open a document first), or use a listed control instead."
             } else if n.contains("already performed") {
-                hint = "“\(t)” already ran; do not repeat it. Check whether the objective is already satisfied, otherwise take the next step."
+                if e.step.action == "type" {
+                    hint = "Typing into “\(t)” was already dispatched; do not type it again. Field values are intentionally hidden from observations. Continue immediately with the next user-requested action (for example, Save or Submit), then verify the resulting visible state."
+                } else {
+                    hint = "“\(t)” already ran; do not repeat it. Check whether the objective is already satisfied, otherwise take the next step."
+                }
+            } else if e.outcome == .unverified && e.step.action == "type" {
+                hint = "Typing into “\(t)” was dispatched, but field values are intentionally hidden from observations. Do not repeat the text. Continue with the next requested action and verify its visible result."
             } else if e.outcome == .failed && e.step.action == "press" {
                 hint = "pressing “\(t)” was rejected: try action click on the same listed control, its menu equivalent, or a keyboard shortcut."
             } else if e.outcome == .failed && e.step.action == "type" {

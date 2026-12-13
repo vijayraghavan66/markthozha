@@ -264,6 +264,19 @@ final class ObjectiveTests: XCTestCase {
         XCTAssertEqual(app.presses, ["Bold", "Bold"])
         XCTAssertFalse(app.bold, "two explicit toggles return to the initial state")
     }
+    func testDuplicateClickIsSkippedBeforeASeparateRequestedAction() async {
+        let app = FakeApp()
+        let plan = Plan(steps: [PlanStep(action: "click", target: "Bold"),
+                                PlanStep(action: "click", target: "Bold"),
+                                PlanStep(action: "menu", target: "File > New")],
+                        completion: "window:Untitled 2", reason: nil)
+        let r = await ObjectiveEngine(env: app, planner: ScriptPlanner(plans: [plan]))
+            .run(objective: "toggle Bold and open a new document", app: nil)
+        XCTAssertEqual(r.status, .verified)
+        XCTAssertEqual(app.presses, ["Bold", "File > New"])
+        XCTAssertTrue(app.bold)
+        XCTAssertEqual(app.docs, 2)
+    }
     func testMissingTargetReplansAndCancel() async {
         let app = FakeApp()
         let e = ObjectiveEngine(env: app, planner: ScriptPlanner(plans: [
