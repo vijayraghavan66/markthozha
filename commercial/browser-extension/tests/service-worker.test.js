@@ -203,3 +203,30 @@ test('cancellation blocks queued work and separate task IDs keep independent res
   assert.equal(result.completions[0].result.cancelled,true);
   assert.equal(result.created.length,2);
 });
+
+test('native task progress is forwarded without exposing objective or page text', async () => {
+  const workerURL = pathToFileURL(fileURLToPath(new URL('../src/service-worker.js', import.meta.url))).href;
+  const script = `
+    const { parentPort, workerData } = require('node:worker_threads');
+    const event=()=>{const listeners=[];return{addListener(fn){listeners.push(fn)},emit(value){for(const fn of listeners)fn(value)}}};
+    const port={onMessage:event(),onDisconnect:event(),postMessage(request){
+      const result=request.method==='poll'?{progress:{taskId:'task-progress',state:'running',message:'Working in the authorized tab',objective:'private objective',pageText:'private page'}}:{};
+      setTimeout(()=>port.onMessage.emit({version:1,id:request.id,ok:true,result}),0);
+    }};
+    globalThis.chrome={
+      storage:{local:{async get(){return{clientID:'5'.repeat(32)}},async set(){}}},
+      runtime:{connectNative(){return port},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(message){
+        if(message?.type==='thozha.task') parentPort.postMessage(message);
+        return Promise.resolve();
+      },lastError:null}
+    };
+    import(workerData).catch(error=>parentPort.postMessage({fatal:String(error)}));
+  `;
+  const worker=new Worker(script,{eval:true,workerData:workerURL});
+  const progress=await new Promise((resolve,reject)=>{
+    const timeout=setTimeout(()=>reject(new Error('progress relay simulation timed out')),2000);
+    worker.once('message',message=>{clearTimeout(timeout);resolve(message)}); worker.once('error',reject);
+  });
+  await worker.terminate();
+  assert.deepEqual(progress,{type:'thozha.task',taskId:'task-progress',state:'running',message:'Working in the authorized tab'});
+});

@@ -58,6 +58,24 @@ export function cleanText(value, max = MAX_TEXT) {
   return String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
+const TASK_STATES = new Set(['queued', 'running', 'awaitingApproval', 'verifying', 'done', 'unverified', 'failed', 'cancelled', 'interrupted', 'paused']);
+const BROWSER_METHODS = new Set(['observe', 'act', 'navigate', 'openTab', 'listTabs', 'activateTab', 'cancel']);
+
+/// Progress is diagnostic UI data, not a page or objective transport.
+/// Explicitly copy its display fields so an unexpected native payload cannot
+/// leak objectives, DOM text, or other broker metadata to the extension UI.
+export function sanitizeTaskProgress(progress) {
+  if (!progress || typeof progress !== 'object' || Array.isArray(progress) ||
+      typeof progress.taskId !== 'string' || !/^[a-zA-Z0-9_-]{1,96}$/.test(progress.taskId) ||
+      typeof progress.state !== 'string' || !TASK_STATES.has(progress.state)) return null;
+  return {
+    taskId: progress.taskId,
+    state: progress.state,
+    ...(typeof progress.message === 'string' ? { message: cleanText(progress.message, 160) } : {}),
+    ...(typeof progress.method === 'string' && BROWSER_METHODS.has(progress.method) ? { method: progress.method } : {})
+  };
+}
+
 /// Exact per-origin optional host permission for a user-approved current page.
 /// Never accepts files, extension URLs, credentials, or opaque origins.
 export function sitePermissionPattern(rawURL) {

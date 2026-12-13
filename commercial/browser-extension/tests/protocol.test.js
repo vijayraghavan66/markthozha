@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makeRequest, parseResponse, cleanText, validateBrowserCommand, enrichNativeRequest, contentActionPayload, extensionClientId, confirmCreatedTab, sitePermissionPattern, classifyInjectionError } from '../src/protocol.js';
+import { makeRequest, parseResponse, cleanText, validateBrowserCommand, enrichNativeRequest, contentActionPayload, extensionClientId, confirmCreatedTab, sitePermissionPattern, classifyInjectionError, sanitizeTaskProgress } from '../src/protocol.js';
 
 test('request has versioned ID and object payload', () => {
   const request = makeRequest('observe', { tabId: 3 }, 'req-1');
@@ -80,6 +80,13 @@ test('page-injection errors distinguish permission denial without leaking page U
   assert.equal(denied.code, 'permission_unavailable');
   assert.doesNotMatch(denied.message, /127\.0\.0\.1|private/);
   assert.equal(classifyInjectionError(new Error('Script execution context was destroyed')).code, 'injection_failed');
+});
+
+test('task progress allowlists display fields and rejects invalid state or identity', () => {
+  assert.deepEqual(sanitizeTaskProgress({ taskId:'task-1', state:'running', message:'Working', method:'observe', objective:'secret', pageText:'private' }),
+    { taskId:'task-1', state:'running', message:'Working', method:'observe' });
+  assert.equal(sanitizeTaskProgress({ taskId:'task-1', state:'unknown', message:'x' }), null);
+  assert.equal(sanitizeTaskProgress({ taskId:'../other', state:'running' }), null);
 });
 
 test('page scroll can target the document without inventing an element ID', () => {

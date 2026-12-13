@@ -17,7 +17,7 @@ npm test
 npm run validate
 ```
 
-These checks validate the versioned message envelope, response matching, text bounds, mocked Chromium API calls and manifest permissions. They do not load a browser extension into Dia or establish live browser compatibility. The disposable acceptance fixture and coordinated live test sequence are in [ACCEPTANCE.md](ACCEPTANCE.md).
+These checks validate the versioned message envelope, response matching, text bounds, mocked Chromium API calls, loopback fixture state API and manifest permissions. They do not load a browser extension into Dia or establish live browser compatibility. The disposable acceptance fixture and coordinated live test sequence are in [ACCEPTANCE.md](ACCEPTANCE.md).
 
 ## Authorized browser setup
 

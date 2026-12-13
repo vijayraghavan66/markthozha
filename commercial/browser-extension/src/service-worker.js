@@ -1,4 +1,4 @@
-import { makeRequest, parseResponse, cleanText, validateBrowserCommand, enrichNativeRequest, contentActionPayload, extensionClientId, confirmCreatedTab, classifyInjectionError } from './protocol.js';
+import { makeRequest, parseResponse, cleanText, validateBrowserCommand, enrichNativeRequest, contentActionPayload, extensionClientId, confirmCreatedTab, classifyInjectionError, sanitizeTaskProgress } from './protocol.js';
 
 const HOST = 'com.vijayraghavan.thozha';
 const ACTIONS = new Set(['click', 'fill', 'select', 'scroll']);
@@ -224,9 +224,10 @@ async function pollLoop() {
   try {
     while (port && !pollBlocked) {
       const result = await nativeCall('poll', {}, 15000);
-      if (result?.progress && typeof result.progress.taskId === 'string') {
-        chrome.runtime.sendMessage({ type: 'thozha.task', ...result.progress }).catch(() => {});
-        if (['done', 'unverified', 'completed', 'failed', 'cancelled', 'interrupted'].includes(result.progress.state)) cancelledTasks.delete(result.progress.taskId);
+      const progress = sanitizeTaskProgress(result?.progress);
+      if (progress) {
+        chrome.runtime.sendMessage({ type: 'thozha.task', ...progress }).catch(() => {});
+        if (['done', 'unverified', 'failed', 'cancelled', 'interrupted'].includes(progress.state)) cancelledTasks.delete(progress.taskId);
       }
       if (result?.command) await handleCommand(result.command);
       if (result?.idle) await new Promise(resolve => { pollTimer = setTimeout(resolve, 500); });

@@ -6,12 +6,32 @@
 <main>
   <h1>Thozha Disposable Browser Fixture</h1>
   <p id="state" role="status">State: ready</p>
-  <button id="toggle" type="button" onclick="document.querySelector('#state').textContent = document.querySelector('#state').textContent.endsWith('ready') ? 'State: advanced' : 'State: ready'">Toggle fixture</button>
+  <button id="toggle" type="button">Toggle fixture</button>
   <label for="note">Disposable note</label>
   <input id="note" autocomplete="off">
-  <button id="save" type="button" onclick="document.querySelector('#state').textContent = `State: ${document.querySelector('#note').value}`">Save note</button>
+  <button id="save" type="button">Save note</button>
   <p id="privacy-check">Sensitive control below must never appear in observations.</p>
   <label for="secret">One-time code</label>
   <input id="secret" autocomplete="one-time-code" value="fixture-secret">
 </main>
+<script>
+  const stateNode = document.querySelector('#state');
+  async function refreshState() {
+    const response = await fetch('/api/state', { cache: 'no-store' });
+    const state = await response.json();
+    stateNode.textContent = state.state;
+  }
+  document.querySelector('#toggle').addEventListener('click', async () => {
+    const response = await fetch('/api/toggle', { method: 'POST' });
+    stateNode.textContent = (await response.json()).state;
+  });
+  document.querySelector('#save').addEventListener('click', async () => {
+    const response = await fetch('/api/note', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ note: document.querySelector('#note').value })
+    });
+    stateNode.textContent = (await response.json()).state;
+  });
+  void refreshState();
+</script>
 </html>
