@@ -14,6 +14,10 @@ final class AppModel: ObservableObject {
     let tasks: TaskStore
     let skills: SkillStore
     let routines: RoutineStore
+    let browserPairing = BrowserPairingState()
+    private(set) var nativeMessagingServer: NativeMessagingServer?
+    @Published var browserPairingCode: String?
+    @Published var browserBridgeStatus = "Native browser bridge unavailable"
     var routineTimer: Timer?
     let ledger: UsageLedger
     /// One process-wide cached credential manager (see CachedSecretStore): renders,
@@ -39,6 +43,18 @@ final class AppModel: ObservableObject {
     init(paths: AppPaths = .default(), secrets: SecretStore = CachedSecretStore(), offlineFixture: Bool = false) {
         self.paths = paths
         self.secrets = secrets
+        if !offlineFixture {
+            let pairing = browserPairing
+            let protocolHandler = NativeBridgeProtocol(
+                pairingVerifier: { pairing.approve($0) },
+                pairedState: { pairing.isPaired },
+                unpair: { pairing.unpair() },
+                operation: { _ in nil })
+            let socket = paths.file("native-messaging.sock")
+            let server = NativeMessagingServer(path: socket, protocolHandler: protocolHandler)
+            do { try server.start(); nativeMessagingServer = server; browserBridgeStatus = "Bridge listening; pairing required" }
+            catch { browserBridgeStatus = "Bridge unavailable: \(error.localizedDescription)" }
+        }
         conversations = ConversationStore(paths: paths)
         memory = MemoryStore(paths: paths)
         tasks = TaskStore(paths: paths)
@@ -239,6 +255,13 @@ final class AppModel: ObservableObject {
     let executionHistory = ExecutionHistory()
 
     func refresh() { revision += 1 }
+
+    func createBrowserPairingCode() {
+        browserPairingCode = browserPairing.issueCode()
+        if browserPairingCode == nil { browserBridgeStatus = "Could not generate a pairing code." }
+        else { browserBridgeStatus = "Pairing code expires in 5 minutes. No browser access is enabled until pairing completes." }
+    }
+    func unpairBrowser() { browserPairing.unpair(); browserPairingCode = nil; browserBridgeStatus = "Unpaired" }
 
     func select(_ id: String) {
         let restart = voiceOn && id != currentID
@@ -548,6 +571,13 @@ final class AppModel: ObservableObject {
                 // fail closed and let the router choose an existing native path.
                 descriptor.availability = .disconnected
             }
+            if descriptor.id == .native, i.route == .computer, !deterministic {
+                descriptor.availability = .unsupported("No deterministic native action matched this objective.")
+            }
+            if descriptor.id == .desktop, !AXEnvironment.trusted,
+               [.computer, .show, .explain, .guide].contains(i.route) {
+                descriptor.availability = .permissionUnavailable("Accessibility permission is required for this desktop objective.")
+            }
             return descriptor
         }
         let outcome = CapabilityRouter(capabilities).select(CapabilityRequest(
@@ -556,7 +586,13 @@ final class AppModel: ObservableObject {
         switch outcome {
         case .permissionRequired(let reason), .approvalRequired(let reason), .unavailable(let reason), .unsupported(let reason):
             conversations.append(Message(role: .assistant, text: reason), to: conv); refresh(); return
-        case .conversational, .execute: break
+        case .conversational: break
+        case .execute(let primary, let fallback):
+            // This switch is the executor integration boundary: its concrete
+            // implementations remain the existing production entry points.
+            // The extension ID is never selected until its bridge is live.
+            if primary == .browserExtension { conversations.append(Message(role: .system, text: "Browser extension connection is not active; the request cannot be dispatched through it."), to: conv); refresh(); return }
+            _ = fallback
         }
         if !i.reply.isEmpty { conversations.append(Message(role: .assistant, text: i.reply), to: conv) }
         if i.route != .chat, let a = i.app { lastAppByConversation[conv] = a }

@@ -90,3 +90,10 @@ Each row reports the highest supported evidence level and the remaining release 
 - **End-to-end browser integration is not implemented yet.** The native app has no Unix-socket server, pairing code UI/state or task/progress relay. Pairing cannot complete and AppModel cannot dispatch a browser task to the extension. Do not describe the popup/manual diagnostic as a working Thozha browser executor.
 - Chrome is installed, but the host is DEP/MDM managed and effective Chrome policies force-install organization extensions and disable sync. No unpacked extension was installed and no browser profile/tab was accessed. Installation, pairing and browser acceptance remain BLOCKED pending an authorized isolated environment and exact extension-ID allowlisting.
 - No provider credentials are included in the extension. The host template has no wildcard origin. Dia compatibility and end-to-end Chrome task performance remain untested.
+
+## Pairing service follow-up — 13 December 2026
+
+- App-side per-user AF_UNIX server is now started by normal AppModel initialization and stopped at app termination. Socket path is owner-checked, directory is private, socket is mode 0600, frames are bounded, and I/O has timeouts.
+- Settings → Browser companion now offers a five-minute single-use 8-digit pairing code with five-attempt lockout, paired-state display and unpair. Protocol tests cover invalid fields, request ID echo and unsupported/unpaired calls; pairing-state tests cover expiry, one-use and attempt exhaustion.
+- Pairing does not enable browser task dispatch: operation handler intentionally returns unsupported, and AppModel keeps the extension capability disconnected. Native host remains unregistered; no Chrome profile was changed. Extension manual active-tab Inspect and click are not native objective orchestration.
+- The browser extension package has 3 Node protocol tests, Manifest V3 validation and JavaScript syntax checks; the app-side selected suite passed 9 tests. Provenance gate passed for 109 Swift files and SBOM was refreshed.

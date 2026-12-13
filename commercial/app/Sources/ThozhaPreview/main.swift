@@ -50,6 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        model.nativeMessagingServer?.stop()
         model.stopPreview()
         if model.micTesting { model.toggleMicTest() }
         model.stopVoice()

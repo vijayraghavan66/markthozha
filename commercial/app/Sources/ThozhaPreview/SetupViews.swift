@@ -617,7 +617,7 @@ struct LiveChecks: View {
 
 enum SettingsSection: String, CaseIterable, Identifiable {
     case profile = "Profile", conversation = "Conversation", reasoning = "Reasoning", voice = "Voice & audio",
-         pointer = "Pointer", permissions = "Permissions", privacy = "Privacy & memory", usage = "Usage & limits"
+         pointer = "Pointer", browser = "Browser companion", permissions = "Permissions", privacy = "Privacy & memory", usage = "Usage & limits"
     var id: String { rawValue }
 }
 
@@ -682,6 +682,19 @@ struct SettingsView: View {
             Toggle("Instruction panel", isOn: $ppanel).onChange(of: ppanel) { _, v in PointerBridge.shared.configure(["panel": v]) }
             Toggle("Reduce motion", isOn: $preduce).onChange(of: preduce) { _, v in PointerBridge.shared.configure(["reduce_motion": v]) }
             PointerDemo()
+        case .browser:
+            Heading(kicker: "BROWSER COMPANION", title: "Chrome connection", sub: "Pair only with the exact extension installed in an authorized profile. Browser task execution is not active until the native task relay is available.")
+            Text(m.browserBridgeStatus).font(T.body)
+            Text(m.browserPairing.isPaired ? "Paired" : "Not paired").font(T.caption).foregroundStyle(m.browserPairing.isPaired ? T.ok : T.muted)
+            if let code = m.browserPairingCode, !m.browserPairing.isPaired {
+                Text(code).font(.system(size: 28, weight: .semibold, design: .monospaced)).textSelection(.enabled)
+                Text("Enter this one-time code in the Thozha extension popup within five minutes. It is not a provider credential.").font(T.caption).foregroundStyle(T.muted)
+            }
+            HStack {
+                Button("Generate pairing code") { m.createBrowserPairingCode() }.buttonStyle(PearlButton(prominent: true)).disabled(m.browserPairing.isPaired || m.nativeMessagingServer == nil)
+                if m.browserPairing.isPaired { Button("Unpair") { m.unpairBrowser() }.buttonStyle(PearlButton()) }
+            }
+            Text("The extension source is not registered in Chrome on this managed Mac. The app bridge currently supports pairing and status only; it cannot dispatch browser tasks yet.").font(T.caption).foregroundStyle(T.amber)
         case .permissions:
             Heading(kicker: "PERMISSIONS", title: "macOS permissions", sub: "Detected live from macOS.")
             PermissionsPanel(p: m.permissions)

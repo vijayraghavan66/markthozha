@@ -19,6 +19,31 @@ final class IntentTests: XCTestCase {
     }
 }
 
+final class BrowserPairingStateTests: XCTestCase {
+    func testPairingCodeIsSingleUseAndExpires() {
+        let suite = "ThozhaPairingTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = BrowserPairingState(defaults: defaults)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let code = try! XCTUnwrap(state.issueCode(now: now))
+        XCTAssertEqual(code.count, 8)
+        XCTAssertFalse(state.isPaired)
+        XCTAssertFalse(state.approve("00000000", now: now))
+        XCTAssertFalse(state.approve(code, now: now.addingTimeInterval(301)))
+        XCTAssertFalse(state.isPaired)
+        let next = try! XCTUnwrap(state.issueCode(now: now))
+        XCTAssertTrue(state.approve(next, now: now.addingTimeInterval(10)))
+        XCTAssertTrue(state.isPaired)
+        XCTAssertFalse(state.approve(next, now: now.addingTimeInterval(11)))
+        state.unpair()
+        XCTAssertFalse(state.isPaired)
+        let exhausted = try! XCTUnwrap(state.issueCode(now: now))
+        for _ in 0..<5 { XCTAssertFalse(state.approve("00000000", now: now)) }
+        XCTAssertFalse(state.approve(exhausted, now: now))
+    }
+}
+
 final class LiveParseTests: XCTestCase {
     func testParseEvents() {
         var h: String?
