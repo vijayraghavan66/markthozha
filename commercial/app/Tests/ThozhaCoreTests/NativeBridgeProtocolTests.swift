@@ -144,6 +144,15 @@ final class BrowserCommandBrokerTests: XCTestCase {
             return XCTFail("Timed out command did not cancel its browser worker")
         }
     }
+
+    func testConnectionFreshnessOutlastsBoundedSingleBrowserAction() {
+        let broker = BrowserCommandBroker()
+        XCTAssertFalse(broker.connected)
+        _ = broker.poll()
+        let now = Date()
+        XCTAssertTrue(broker.isConnected(at: now.addingTimeInterval(20)))
+        XCTAssertFalse(broker.isConnected(at: now.addingTimeInterval(36)))
+    }
 }
 
 final class BrowserExtensionEnvironmentTests: XCTestCase {

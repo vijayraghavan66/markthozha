@@ -8,7 +8,24 @@ let reconnectDelay = 250;
 let reconnectTimer = null;
 let pollTimer = null;
 let pollActive = false;
-const cancelledTasks = new Set();
+const cancelledTasks = new Map();
+const CANCELLED_TTL_MS = 60_000;
+const MAX_CANCELLED_TASKS = 512;
+function isCancelled(taskId) {
+  const expires = cancelledTasks.get(taskId);
+  if (!expires) return false;
+  if (Date.now() >= expires) { cancelledTasks.delete(taskId); return false; }
+  return true;
+}
+function rememberCancelled(taskId) {
+  const now = Date.now();
+  for (const [id, expires] of cancelledTasks) if (expires <= now) cancelledTasks.delete(id);
+  if (!cancelledTasks.has(taskId) && cancelledTasks.size >= MAX_CANCELLED_TASKS) {
+    const oldest = cancelledTasks.keys().next().value;
+    if (oldest) cancelledTasks.delete(oldest);
+  }
+  cancelledTasks.set(taskId, now + CANCELLED_TTL_MS);
+}
 
 function connectNative() {
   if (port) return port;
@@ -79,7 +96,7 @@ async function injectAndObserve(tabId, query) {
 }
 
 async function executeBrowserRequest(method, payload, taskId) {
-  if (cancelledTasks.has(taskId)) throw Object.assign(new Error('Task was cancelled'), { code: 'cancelled' });
+  if (isCancelled(taskId)) throw Object.assign(new Error('Task was cancelled'), { code: 'cancelled' });
   const tab = await activeTab(payload.tabId);
   if (method === 'navigate') {
     if (typeof payload.url !== 'string' || payload.url.length > 2048) throw Object.assign(new Error('Invalid navigation URL'), { code: 'invalid_request' });
@@ -102,7 +119,7 @@ async function executeBrowserRequest(method, payload, taskId) {
       (payload.action.value !== undefined && (typeof payload.action.value !== 'string' || payload.action.value.length > 2000))) {
     throw Object.assign(new Error('Invalid browser command'), { code: 'invalid_request' });
   }
-  if (cancelledTasks.has(taskId)) throw Object.assign(new Error('Task was cancelled'), { code: 'cancelled' });
+  if (isCancelled(taskId)) throw Object.assign(new Error('Task was cancelled'), { code: 'cancelled' });
   const reply = await chrome.tabs.sendMessage(tab.id, {
     type: 'thozha.act', payload: { ...payload.action, documentToken: payload.documentToken }
   });
@@ -129,12 +146,12 @@ async function handleCommand(command) {
     return;
   }
   if (command.method === 'cancel') {
-    cancelledTasks.add(command.taskId);
+    rememberCancelled(command.taskId);
     try { await completeCommand(command, { cancelled: true }); } catch {}
     chrome.runtime.sendMessage({ type: 'thozha.task', taskId: command.taskId, state: 'cancelled' }).catch(() => {});
     return;
   }
-  if (cancelledTasks.has(command.taskId)) return;
+  if (isCancelled(command.taskId)) return;
   chrome.runtime.sendMessage({ type: 'thozha.task', taskId: command.taskId, state: 'running', method: command.method }).catch(() => {});
   try {
     const result = await executeBrowserRequest(command.method, command.payload, command.taskId);

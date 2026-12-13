@@ -31,10 +31,10 @@
     if (labelledBy) for (const id of labelledBy.split(/\s+/)) {
       const label = document.getElementById(id); if (label) labels.push(label.innerText);
     }
-    return clean(el.getAttribute('aria-label') || labels.join(' ') || el.innerText || el.getAttribute('title') || el.getAttribute('placeholder') || el.value || '');
+    return clean(el.getAttribute('aria-label') || labels.join(' ') || el.innerText || el.getAttribute('title') || el.getAttribute('placeholder') || '');
   };
   const roleOf = el => clean(el.getAttribute('role') || ({ BUTTON: 'button', A: 'link', INPUT: 'textbox', TEXTAREA: 'textbox', SELECT: 'combobox' }[el.tagName]) || el.tagName.toLowerCase(), 40);
-  const sensitive = el => el.matches('input[type=password], input[autocomplete*=password i], input[autocomplete*=cc- i], input[autocomplete*=one-time-code i]') || /password|secret|token|credit.?card|cvv|one.?time/i.test(`${el.name} ${el.id} ${el.autocomplete}`);
+  const sensitive = el => el.matches('input[type=hidden], input[type=password], input[type=file], input[autocomplete*=password i], input[autocomplete*=cc- i], input[autocomplete*=one-time-code i]') || /password|secret|token|credit.?card|cvv|one.?time/i.test(`${el.name} ${el.id} ${el.autocomplete}`);
   const elementId = el => {
     let id = ids.get(el);
     if (!id) { id = `d${nextId++}`; ids.set(el, id); nodes.set(id, el); }

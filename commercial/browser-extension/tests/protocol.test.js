@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { makeRequest, parseResponse, cleanText, validateBrowserCommand } from '../src/protocol.js';
 
 test('request has versioned ID and object payload', () => {
@@ -42,4 +45,13 @@ test('page scroll can target the document without inventing an element ID', () =
   assert.equal(validateBrowserCommand({ taskId: 't', commandId: 'c', method: 'act', payload: {
     tabId: 1, documentToken: 'doc', action: { action: 'click', targetId: '__page__' }
   } }), false);
+});
+
+test('content labels never fall back to input values and hides sensitive input types', () => {
+  const source = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/content.js'), 'utf8');
+  const labelBody = source.match(/const labelOf = el => \{([\s\S]*?)\n  \};/);
+  assert.ok(labelBody, 'label extraction function exists');
+  assert.doesNotMatch(labelBody[1], /\bel\.value\b/, 'field values must not become labels');
+  assert.match(source, /input\[type=hidden\]/);
+  assert.match(source, /one-time-code/);
 });

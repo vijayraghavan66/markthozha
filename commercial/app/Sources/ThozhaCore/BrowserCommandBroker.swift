@@ -63,7 +63,10 @@ public final class BrowserCommandBroker: @unchecked Sendable {
         ])]
     }
 
-    public var connected: Bool { lock.lock(); defer { lock.unlock() }; return Date().timeIntervalSince(lastPoll) < 10 }
+    /// The worker finishes a single DOM command before its next poll; keep the
+    /// freshness window slightly above that command's 30-second timeout.
+    public var connected: Bool { isConnected(at: Date()) }
+    public func isConnected(at date: Date) -> Bool { lock.lock(); defer { lock.unlock() }; return date.timeIntervalSince(lastPoll) < 35 }
 
     /// Completes exactly one app-issued command. Unknown or late IDs are refused.
     @discardableResult
