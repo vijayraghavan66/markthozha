@@ -144,6 +144,7 @@ extension AppModel {
             return ["status": stopped ? "cancelled" : "cancellation_pending", "task_id": t.id,
                     "note": stopped ? "Executor stopped." : "Termination signalled; processes are shutting down."]
         case "resume":
+            guard tasks.persistenceFailure == nil else { return ["status": "unavailable", "note": "Task storage is unavailable; nothing was resumed."] }
             guard let t = target else { return ["status": "none"] }
             if t.role == "coding" {
                 guard let cp = t.checkpoint.flatMap({ try? JSONDecoder().decode(CodingAgent.Checkpoint.self, from: Data($0.utf8)) }),
@@ -158,7 +159,12 @@ extension AppModel {
                 let agent = makeCodingAgent(backend)
                 let req = CodingRequest(operation: CodingOperation(rawValue: cp.operation) == .build ? .improve : CodingOperation(rawValue: cp.operation) ?? .improve,
                                         objective: cp.objective, workspace: URL(fileURLWithPath: cp.workspace), conversation: conv, resumeOf: t.id)
-                let n = agent.submit(req); let h = CodingProcess()
+                let n = agent.submit(req)
+                if tasks.persistenceFailure != nil {
+                    tasks.setState(n.id, .interrupted, result: "Resume was not started because task persistence failed.")
+                    return ["status": "unavailable", "note": "Task state could not be saved; no coding process was launched."]
+                }
+                let h = CodingProcess()
                 CodingRegistry.shared.handles[n.id] = h; CodingRegistry.shared.lastCodingTask[conv] = n.id
                 launchCoding(agent, n.id, req, h)
                 return ["status": "queued", "task_id": n.id, "resumes": t.id, "note": "Continues in the same workspace; existing files are kept."]

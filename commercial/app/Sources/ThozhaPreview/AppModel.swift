@@ -311,6 +311,27 @@ final class AppModel: ObservableObject {
 
     func refresh() { revision += 1 }
 
+    /// Side-effecting tasks must have a durable queued record before they can
+    /// start; a persistence failure is surfaced before any tool or input runs.
+    func createDurableTask(objective: String, role: String, conversation: String) -> TaskRecord? {
+        guard let task = tasks.createDurable(objective: objective, role: role, conversation: conversation) else {
+            let why = tasks.persistenceFailure ?? "The task record could not be saved."
+            conversations.append(Message(role: .system, text: "Task storage is unavailable; nothing was started: \(why)"), to: conversation)
+            refresh(); return nil
+        }
+        return task
+    }
+
+    /// A queued record is not enough: the running transition itself must persist
+    /// before input, capture, provider calls or browser commands are dispatched.
+    func markTaskRunningDurably(_ task: TaskRecord, conversation: String) -> Bool {
+        tasks.setState(task.id, .running)
+        guard let why = tasks.persistenceFailure else { return true }
+        tasks.setState(task.id, .interrupted, result: "Not started because task persistence failed: \(why)")
+        conversations.append(Message(role: .system, text: "Task state could not be saved, so no action was dispatched."), to: conversation)
+        refresh(); return false
+    }
+
     func createBrowserPairingCode() {
         guard !browserPairing.isPaired else {
             browserBridgeStatus = "This Chrome installation is already paired. Unpair it before pairing another one."
@@ -730,14 +751,16 @@ final class AppModel: ObservableObject {
 
     @discardableResult
     func runLocalAction(_ action: LocalAction, text: String, conversation conv: String) -> String {
-        let t = tasks.create(objective: text, role: "local", conversation: conv)
+        guard let t = createDurableTask(objective: text, role: "local", conversation: conv) else { return "" }
         // Every input-producing executor shares desktop ownership (browser history keys, tab
         // switches, app activation) so it can't interleave with a running click or objective.
         if let owner = DesktopInputLock.shared.acquire(t.id) {
             tasks.setState(t.id, .failed, result: "Another desktop task (\(owner)) is using the keyboard and mouse; not started.")
             refresh(); return t.id
         }
-        tasks.setState(t.id, .running)
+        guard markTaskRunningDurably(t, conversation: conv) else {
+            DesktopInputLock.shared.release(t.id); return t.id
+        }
         let t0 = Date()
         Task { @MainActor in
             defer { DesktopInputLock.shared.release(t.id) }
@@ -918,8 +941,8 @@ final class AppModel: ObservableObject {
     // MARK: browser
 
     func startBrowser(_ i: RoutedIntent, conversation conv: String) {
-        let t = tasks.create(objective: i.objective, role: "browser", conversation: conv)
-        tasks.setState(t.id, .running)
+        guard let t = createDurableTask(objective: i.objective, role: "browser", conversation: conv) else { return }
+        guard markTaskRunningDurably(t, conversation: conv) else { return }
         let p = provider
         Task.detached { [tasks, conversations] in
             var text: String; var state: TaskRecord.State = .done
@@ -981,12 +1004,8 @@ final class AppModel: ObservableObject {
             conversations.append(Message(role: .system, text: "Browser task storage is unavailable. The request was not dispatched."), to: conv)
             refresh(); return
         }
-        let task = tasks.create(objective: intent.objective, role: "browser", conversation: conv)
-        tasks.setState(task.id, .running)
-        guard tasks.persistenceFailure == nil else {
-            conversations.append(Message(role: .system, text: "Browser task state could not be saved. Nothing was dispatched."), to: conv)
-            refresh(); return
-        }
+        guard let task = createDurableTask(objective: intent.objective, role: "browser", conversation: conv) else { return }
+        guard markTaskRunningDurably(task, conversation: conv) else { return }
         let environment = BrowserExtensionEnvironment(broker: browserCommands, taskID: task.id, objective: intent.objective)
         let engine = ObjectiveEngine(env: environment, planner: ModelPlanner(provider: provider))
         engine.isCancelled = { [tasks] in tasks.get(task.id)?.state == .cancelled }
@@ -1079,8 +1098,8 @@ final class AppModel: ObservableObject {
 
     func startGuide(_ objective: String, app: String?, conversation conv: String) {
         guard AXEnvironment.trusted else { needAX(conv); return }
-        let t = tasks.create(objective: objective, role: "guide", conversation: conv)
-        tasks.setState(t.id, .running)
+        guard let t = createDurableTask(objective: objective, role: "guide", conversation: conv) else { return }
+        guard markTaskRunningDurably(t, conversation: conv) else { return }
         let s = GuideSession(env: AXEnvironment(), provider: provider)
         s.isCancelled = { [tasks] in tasks.get(t.id)?.state == .cancelled }
         let pres = Presenter(onStep: { [tasks] st, i in tasks.event(t.id, "guide", "step \(i): \(st.instruction)") },
@@ -1108,9 +1127,9 @@ final class AppModel: ObservableObject {
         guard AXEnvironment.trusted else { needAX(conv); return }
         guard let steps = try? skills.instantiate(skill, args) else {
             conversations.append(Message(role: .assistant, text: "“\(skill.name)” needs: \(skill.parameters.joined(separator: ", "))."), to: conv); refresh(); return }
+        guard let t = createDurableTask(objective: "Skill: \(skill.name)", role: "skill", conversation: conv) else { return }
+        guard markTaskRunningDurably(t, conversation: conv) else { return }
         if !skill.app.isEmpty { NSWorkspace.shared.runningApplications.first { $0.localizedName == skill.app }?.activate() }
-        let t = tasks.create(objective: "Skill: \(skill.name)", role: "skill", conversation: conv)
-        tasks.setState(t.id, .running)
         let engine = makeEngine(taskID: t.id)
         let started = Date()
         Task.detached { [tasks, conversations, skills] in
@@ -1340,6 +1359,10 @@ final class AppModel: ObservableObject {
                 if (o["show_only"] as? Bool) != true, let action = LocalIntent.parse(utter, knownApp: Self.knownApp) {
                     let tid = self.runLocalAction(action, text: utter, conversation: conv)
                     guard self.voiceGeneration == generation else { return }
+                    if tid.isEmpty {
+                        self.live?.respondTool(id: id, name: name, result: ["status": "unavailable", "error": "Task storage is unavailable; the action was not started."])
+                        return
+                    }
                     self.live?.respondTool(id: id, name: name, result: ["status": "native", "task_id": tid,
                         "note": "Handled natively (no click or screenshot needed); the verified result will be announced."])
                     return
@@ -1441,6 +1464,10 @@ final class AppModel: ObservableObject {
     }
 
     func startAgents(objective: String, conversation: String) {
+        guard tasks.persistenceFailure == nil else {
+            conversations.append(Message(role: .system, text: "Task storage is unavailable; background work was not started."), to: conversation)
+            refresh(); return
+        }
         let sup = Supervisor(tasks: tasks, provider: provider, memory: memory)
         let ws = paths.root.appendingPathComponent("workspaces").appendingPathComponent(newID("ws"))
         conversations.append(Message(role: .assistant, text: "Submitting the background request. Activity shows its actual status."), to: conversation)
@@ -1512,13 +1539,24 @@ final class AppModel: ObservableObject {
         }
         lastAppByConversation[conversation] = target
         // Recovery escalation continues the SAME objective/task rather than spawning a new one.
-        let t = existing.flatMap { tasks.get($0) } ?? tasks.create(objective: objective, role: "computer", conversation: conversation)
+        guard tasks.persistenceFailure == nil else {
+            conversations.append(Message(role: .system, text: "Task storage is unavailable; the desktop action was not started."), to: conversation)
+            refresh(); return
+        }
+        let t: TaskRecord
+        if let current = existing.flatMap({ tasks.get($0) }) { t = current }
+        else {
+            guard let created = createDurableTask(objective: objective, role: "computer", conversation: conversation) else { return }
+            t = created
+        }
         if let owner = DesktopInputLock.shared.acquire(t.id) {
             tasks.setState(t.id, .failed, result: "Another desktop task (\(owner)) is using the keyboard and mouse; not started to avoid conflicting input.")
             conversations.append(Message(role: .task, text: "Waiting is safer: another desktop task is still running. Say stop that, or try again when it finishes.", taskID: t.id), to: conversation)
             refresh(); return
         }
-        tasks.setState(t.id, .running)
+        guard markTaskRunningDurably(t, conversation: conversation) else {
+            DesktopInputLock.shared.release(t.id); return
+        }
         if existing != nil { tasks.event(t.id, "replan", "escalated to planning executor (same objective)") }
         let engine = makeEngine(taskID: t.id)
         let tiered = engine.planner as? TieredPlanner

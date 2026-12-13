@@ -85,6 +85,30 @@ public final class TaskStore: @unchecked Sendable {
         return t
     }
 
+    /// Creates a task only when its queued record is durably saved. Executors that
+    /// can cause side effects must use this before acquiring resources or dispatching.
+    @discardableResult
+    public func createDurable(objective: String, role: String, conversation: String, parent: String? = nil,
+                              dependsOn: [String] = [], resumable: Bool = false) -> TaskRecord? {
+        let now = Date()
+        let task = TaskRecord(id: newID("task"), parentID: parent, conversationID: conversation, role: role,
+                              objective: objective, state: .queued, dependsOn: dependsOn, created: now, updated: now,
+                              events: [.init(at: now, kind: "created", detail: role)], result: nil, artifacts: [],
+                              checkpoint: nil, resumable: resumable, tokensIn: 0, tokensOut: 0)
+        lock.lock()
+        guard persistenceProblem == nil else { lock.unlock(); return nil }
+        var next = tasks
+        next.append(task)
+        do { try store.save(next) }
+        catch {
+            persistenceProblem = store.lastFailure ?? "Task changes could not be saved."
+            lock.unlock(); onChange?(); return nil
+        }
+        tasks = next
+        lock.unlock(); onChange?()
+        return task
+    }
+
     public func update(_ id: String, _ body: (inout TaskRecord) -> Void) {
         mutate { ts in
             guard let i = ts.firstIndex(where: { $0.id == id }) else { return }

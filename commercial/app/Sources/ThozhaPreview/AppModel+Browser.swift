@@ -51,6 +51,7 @@ extension AppModel {
         }
         guard let local else { return ["status": "rejected"] }
         let id = runLocalAction(local, text: "Browser: \(action) \(o["query"] as? String ?? o["url"] as? String ?? "")", conversation: conv)
+        guard !id.isEmpty else { return ["status": "unavailable", "error": "Task storage is unavailable; browser action was not started."] }
         // Wait (bounded) for the verified outcome of the task just created.
         let deadline = ContinuousClock.now + .seconds(8)
         while ContinuousClock.now < deadline {

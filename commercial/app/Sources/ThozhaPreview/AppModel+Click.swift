@@ -45,13 +45,20 @@ extension AppModel {
         let utterance = userUtterance ?? lastUserUtterance(conv)
         let visualAuthorized = VisualAuthorization.authorizes(utterance: utterance, target: target)
         lastAppByConversation[conv] = app
-        let t = tasks.create(objective: "\(showOnly ? "Show" : "Click") “\(target.prefix(60))” in \(app)", role: "computer", conversation: conv)
+        guard let t = createDurableTask(objective: "\(showOnly ? "Show" : "Click") “\(target.prefix(60))” in \(app)",
+                                        role: "computer", conversation: conv) else {
+            return ["status": "unavailable", "error": "Task storage is unavailable; the control was not acted on."]
+        }
         if !showOnly, let owner = DesktopInputLock.shared.acquire(t.id) {
             tasks.setState(t.id, .failed, result: "Another desktop task (\(owner)) is using the keyboard and mouse.")
             refresh()
             return ["status": "busy", "error": "Another desktop task is running; not clicking to avoid conflicting input.", "owner": owner, "task_id": t.id]
         }
-        tasks.setState(t.id, .running); refresh()
+        guard markTaskRunningDurably(t, conversation: conv) else {
+            if !showOnly { DesktopInputLock.shared.release(t.id) }
+            return ["status": "unavailable", "error": "Task state could not be saved; the control was not acted on."]
+        }
+        refresh()
         let t0 = Date()
         // Cancellation also covers losing desktop ownership; every check heartbeats the lock.
         let cancelled: () -> Bool = { [tasks] in

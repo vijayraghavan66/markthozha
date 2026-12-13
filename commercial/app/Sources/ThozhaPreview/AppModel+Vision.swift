@@ -15,8 +15,13 @@ extension AppModel {
         guard caps.visionAvailable else {
             return ["status": "unavailable", "error": "I can capture the screen, but no Gemini key is configured to interpret it."]
         }
-        let t = tasks.create(objective: "Look at screen: \(question.prefix(80))", role: "vision", conversation: conversation)
-        tasks.setState(t.id, .running); refresh()
+        guard let t = createDurableTask(objective: "Look at screen: \(question.prefix(80))", role: "vision", conversation: conversation) else {
+            return ["status": "unavailable", "error": "Task storage is unavailable; no screen was captured or sent."]
+        }
+        guard markTaskRunningDurably(t, conversation: conversation) else {
+            return ["status": "unavailable", "error": "Task state could not be saved; no screen was captured or sent."]
+        }
+        refresh()
         let started = Date()
         do {
             let scope = ScreenVision.scope(for: question)

@@ -50,6 +50,28 @@ final class PersistenceReliabilityTests: XCTestCase {
         XCTAssertEqual(TaskStore(paths: paths).get(task.id)?.objective, "Test")
     }
 
+    func testDurableTaskCreationRefusesCorruptStoreWithoutAddingMemoryRecord() throws {
+        let dir = try temporaryDirectory()
+        let file = AppPaths(root: dir).file("tasks.json")
+        let original = Data("corrupt".utf8)
+        try original.write(to: file)
+        let tasks = TaskStore(paths: AppPaths(root: dir))
+        XCTAssertNil(tasks.createDurable(objective: "open a page", role: "browser", conversation: "c"))
+        XCTAssertTrue(tasks.all.isEmpty)
+        XCTAssertEqual(try Data(contentsOf: file), original)
+    }
+
+    func testDurableTaskCreationCanBeRecoveredFromDisk() throws {
+        let dir = try temporaryDirectory(), paths = AppPaths(root: dir)
+        let tasks = TaskStore(paths: paths)
+        let task = try XCTUnwrap(tasks.createDurable(objective: "open a page", role: "browser", conversation: "c"))
+        let reloaded = try XCTUnwrap(TaskStore(paths: paths).get(task.id))
+        XCTAssertEqual(reloaded.id, task.id)
+        XCTAssertEqual(reloaded.objective, task.objective)
+        XCTAssertEqual(reloaded.role, task.role)
+        XCTAssertEqual(reloaded.state, .queued)
+    }
+
     func testWriteFailureIsObservableAndCanBeRetried() throws {
         let dir = try temporaryDirectory()
         let parent = dir.appendingPathComponent("parent")
