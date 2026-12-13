@@ -60,6 +60,13 @@ test('page scroll can target the document without inventing an element ID', () =
   } }), false);
 });
 
+test('tab discovery and switching accept only numeric IDs and bounded methods', () => {
+  assert.equal(validateBrowserCommand({ taskId: 't', commandId: 'c', method: 'listTabs', payload: {} }), true);
+  assert.equal(validateBrowserCommand({ taskId: 't', commandId: 'c', method: 'activateTab', payload: { tabId: 12 } }), true);
+  assert.equal(validateBrowserCommand({ taskId: 't', commandId: 'c', method: 'activateTab', payload: { tabId: true } }), false);
+  assert.equal(validateBrowserCommand({ taskId: 't', commandId: 'c', method: 'listTabs', payload: { allWindows: true } }), false);
+});
+
 test('content labels never fall back to input values and hides sensitive input types', () => {
   const source = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/content.js'), 'utf8');
   const labelBody = source.match(/const labelOf = el => \{([\s\S]*?)\n  \};/);

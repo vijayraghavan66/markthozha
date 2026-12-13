@@ -142,7 +142,7 @@ public enum PlanProblem: Error, Equatable, CustomStringConvertible {
 
 /// Semantic validation per action. Never executes ambiguous steps.
 public enum PlanValidator {
-    public static let actions: Set<String> = ["press", "click", "scroll", "menu", "type", "open_app", "navigate", "key", "done", "fail"]
+    public static let actions: Set<String> = ["press", "click", "scroll", "menu", "type", "open_app", "navigate", "activate_tab", "key", "done", "fail"]
     public static func validate(_ p: Plan) throws {
         guard !p.steps.isEmpty else { throw PlanProblem.noSteps }
         for (i, s) in p.steps.enumerated() {
@@ -160,6 +160,8 @@ public enum PlanValidator {
                       let host = url.host, !host.isEmpty, url.user == nil, url.password == nil else {
                     throw PlanProblem.missingField(i, s.action, "absolute HTTP(S) URL")
                 }
+            case "activate_tab":
+                if s.target.isEmpty { throw PlanProblem.missingField(i, s.action, "tab title or URL") }
             case "type":
                 if (s.text ?? "").isEmpty { throw PlanProblem.missingField(i, s.action, "text") }
             case "key":
@@ -731,8 +733,8 @@ public struct ModelPlanner: ObjectivePlanner {
         let done = trace.map { "\($0.step.action) \($0.step.target) → \($0.outcome.rawValue)\($0.note.isEmpty ? "" : " (\($0.note))")" }.joined(separator: "\n")
         let recovery = Self.recoveryGuidance(trace)
         let browserMode = o.app == "Chrome"
-        let actions = browserMode ? "press|click|scroll|menu|type|key|open_app|navigate|done|fail" : "press|click|scroll|menu|type|key|open_app|done|fail"
-        let browserInstruction = browserMode ? " navigate requires target = an absolute HTTP(S) URL; the browser adapter re-observes the active tab after navigation." : ""
+        let actions = browserMode ? "press|click|scroll|menu|type|key|open_app|navigate|activate_tab|done|fail" : "press|click|scroll|menu|type|key|open_app|done|fail"
+        let browserInstruction = browserMode ? " navigate requires an absolute HTTP(S) URL; activate_tab requires a listed tab title or URL and is available only when the user granted tab-list permission. Re-observe after switching tabs." : ""
         let system = """
         You plan macOS UI actions. Reply with JSON only: {"steps":[{"action":"\(actions)","target":"exact label, menu path, app name or URL (empty string for key/done/fail; scroll target may be empty)","text":"","expect":"role:label | selected:label | checked:Menu > Item | menu:Menu > Item | window:title | value:text"}],"completion":"ONE fact in that exact format proving the objective is complete","reason":""}
         Every field must be a string (use "" when not applicable, never null). press/menu require target; click is a real click on a listed browser control; scroll uses text "up|down|left|right" on a listed scroll area; type requires text for a non-sensitive field; key requires supported key input; open_app requires an application name. Prefer verified direct operations when available.\(browserInstruction) Typed text appears as "value:<text>" only when safely observable. Displayed values appear as "value:<text>" facts. A saved file is proven with "file:<absolute or ~ path>".

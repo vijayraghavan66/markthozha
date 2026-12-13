@@ -6,17 +6,20 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
     private let broker: BrowserCommandBroker
     private let taskID: String
     private let objective: String
+    private let includeTabs: Bool
     private let lock = NSLock()
     private var tabID: String?
     private var documentToken: String?
 
     public init(broker: BrowserCommandBroker, taskID: String, objective: String = "") {
         self.broker = broker; self.taskID = taskID; self.objective = String(objective.prefix(512))
+        self.includeTabs = objective.range(of: #"\b(tab|tabs|switch|other tab)\b"#, options: .regularExpression)?.isEmpty == false
     }
 
     public func observe(app: String?) async throws -> Observation {
         var payload: [String: NativeBridgeJSON] = ["query": .string(String(objective.prefix(80)))]
         if let tabID = lock.withLock({ self.tabID }), let number = Double(tabID) { payload["tabId"] = .number(number) }
+        if includeTabs { payload["includeTabs"] = .bool(true) }
         let result = try await broker.perform(taskID: taskID, method: "observe", payload: payload)
         guard case .object(let object) = result,
               case .string(let title)? = object["title"],
@@ -42,11 +45,27 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
             elements.append(UIElement(id: "browser-page-text", role: "statictext", label: String(text.prefix(12_000))))
         }
         if !url.isEmpty { elements.append(UIElement(id: "browser-page-url", role: "statictext", label: String(url.prefix(1000)))) }
+        if includeTabs, case .array(let tabs)? = object["tabs"] {
+            for item in tabs {
+                guard case .object(let tab) = item, case .number(let id)? = tab["tabId"],
+                      case .string(let tabTitle)? = tab["title"] else { continue }
+                let tabURL: String = { if case .string(let value)? = tab["url"] { return value }; return "" }()
+                let active: Bool = { if case .bool(let value)? = tab["active"] { return value }; return false }()
+                elements.append(UIElement(id: "tab-\(Int(id))", role: "browser-tab", label: tabURL.isEmpty ? tabTitle : "\(tabTitle) · \(tabURL)", selected: active))
+            }
+        }
         return Observation(app: "Chrome", window: String(title.prefix(240)), elements: elements)
     }
 
     public func perform(_ step: PlanStep, on element: UIElement?, in obs: Observation) async throws -> Bool {
         guard let currentTab = lock.withLock({ tabID }), let token = lock.withLock({ documentToken }) else { return false }
+        if step.action == "activate_tab" {
+            guard element?.role == "browser-tab", let idText = element?.id.dropFirst(4), let id = Double(idText) else { return false }
+            let reply = try await broker.perform(taskID: taskID, method: "activateTab", payload: ["tabId": .number(id)])
+            guard case .object(let result) = reply, case .bool(true)? = result["confirmed"] else { return false }
+            lock.withLock { tabID = String(Int(id)); documentToken = nil }
+            return true
+        }
         if step.action == "navigate" {
             guard let url = URLComponents(string: step.target), let scheme = url.scheme?.lowercased(),
                   ["http", "https"].contains(scheme), url.host != nil, url.user == nil, url.password == nil,

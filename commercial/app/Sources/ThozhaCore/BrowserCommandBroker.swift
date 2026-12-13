@@ -21,7 +21,8 @@ public final class BrowserCommandBroker: @unchecked Sendable {
     public init(commandTimeout: Duration = .seconds(30)) { self.commandTimeout = commandTimeout }
 
     public func perform(taskID: String, method: String, payload: [String: NativeBridgeJSON]) async throws -> NativeBridgeJSON {
-        guard !taskID.isEmpty, taskID.utf8.count <= 96, ["observe", "act", "navigate"].contains(method) else {
+        guard !taskID.isEmpty, taskID.utf8.count <= 96,
+              ["observe", "act", "navigate", "listTabs", "activateTab"].contains(method) else {
             throw BrokerError.invalid
         }
         return try await withThrowingTaskGroup(of: NativeBridgeJSON.self) { group in

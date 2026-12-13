@@ -13,4 +13,8 @@ for (const file of [manifest.background.service_worker, manifest.action.default_
   if (!fs.existsSync(path.join(root, file))) throw new Error(`Missing extension file: ${file}`);
 }
 if (manifest.host_permissions?.length) throw new Error('Host permissions must remain absent until individually granted');
+for (const permission of manifest.optional_permissions || []) if (permission !== 'tabs') throw new Error(`Unexpected optional permission: ${permission}`);
+const optionalHosts = manifest.optional_host_permissions || [];
+if (!optionalHosts.every(host => ['http://*/*', 'https://*/*'].includes(host))) throw new Error('Optional host permissions must be scoped to HTTP(S) origins requested by the user');
+if (optionalHosts.length && optionalHosts.length !== 2) throw new Error('Expected only optional HTTP and HTTPS host access');
 console.log('Manifest V3 is structurally valid; permissions are limited to activeTab, scripting and nativeMessaging.');

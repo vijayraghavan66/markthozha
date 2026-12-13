@@ -37,6 +37,41 @@ $('#cancel-task').addEventListener('click', async () => {
 });
 
 $('#refresh').addEventListener('click', refreshStatus);
+$('#list-tabs').addEventListener('click', async () => {
+  clearError(); $('#tabs').replaceChildren();
+  try {
+    const permission = await chrome.permissions.request({ permissions: ['tabs'] });
+    if (!permission) { showError(Object.assign(new Error('Tab listing permission was not granted'), { code: 'permission_unavailable' })); return; }
+    const result = await rpc('listTabs');
+    for (const tab of result?.tabs || []) {
+      const row = document.createElement('li');
+      const label = document.createElement('span');
+      label.textContent = `${tab.active ? 'Active · ' : ''}${tab.title} ${tab.url || ''}`;
+      row.append(label);
+      const activate = document.createElement('button'); activate.className = 'secondary'; activate.textContent = 'Switch';
+      activate.disabled = !Number.isInteger(tab.tabId) || Boolean(tab.active);
+      activate.addEventListener('click', async () => {
+        try { await rpc('activateTab', { tabId: tab.tabId }); activate.textContent = 'Switched'; activate.disabled = true; }
+        catch (error) { showError(error); }
+      });
+      row.append(activate);
+      try {
+        const url = new URL(tab.url);
+        if (['http:', 'https:'].includes(url.protocol)) {
+          const grant = document.createElement('button'); grant.className = 'secondary'; grant.textContent = 'Allow this site';
+          grant.addEventListener('click', async () => {
+            try {
+              const allowed = await chrome.permissions.request({ origins: [`${url.origin}/*`] });
+              grant.textContent = allowed ? 'Site allowed' : 'Not allowed'; grant.disabled = true;
+            } catch (error) { showError(error); }
+          });
+          row.append(grant);
+        }
+      } catch {}
+      $('#tabs').append(row);
+    }
+  } catch (error) { showError(error); }
+});
 $('#pair-form').addEventListener('submit', async event => {
   event.preventDefault(); clearError();
   try {

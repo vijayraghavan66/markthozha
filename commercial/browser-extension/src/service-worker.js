@@ -114,14 +114,37 @@ function sendContentAction(tabId, action, documentToken) {
 }
 
 async function injectAndObserve(tabId, query) {
-  await chrome.scripting.executeScript({ target: { tabId }, files: ['src/content.js'] });
+  try { await chrome.scripting.executeScript({ target: { tabId }, files: ['src/content.js'] }); }
+  catch {
+    throw Object.assign(new Error('Chrome has not granted this site to Thozha. Open the extension popup and choose Allow this site.'), { code: 'permission_unavailable' });
+  }
   const reply = await chrome.tabs.sendMessage(tabId, { type: 'thozha.observe', query: cleanText(query, 80) });
   if (!reply?.ok) throw Object.assign(new Error(reply?.error || 'Page observation failed'), { code: 'observe_failed' });
   return { ...reply.result, tabId };
 }
 
+async function listCurrentWindowTabs() {
+  if (!await chrome.permissions.contains({ permissions: ['tabs'] })) {
+    throw Object.assign(new Error('Tab listing permission has not been granted'), { code: 'permission_unavailable' });
+  }
+  const tabs = await chrome.tabs.query({ currentWindow: true });
+  return tabs.slice(0, 100).map(tab => {
+    let url = '';
+    try { const parsed = new URL(tab.url || ''); parsed.search = ''; parsed.hash = ''; url = parsed.href; } catch {}
+    return { tabId: tab.id, title: cleanText(tab.title || 'Untitled tab', 160), url,
+      active: Boolean(tab.active), windowId: tab.windowId };
+  });
+}
+
 async function executeBrowserRequest(method, payload, taskId) {
   if (isCancelled(taskId)) throw Object.assign(new Error('Task was cancelled'), { code: 'cancelled' });
+  if (method === 'listTabs') return { tabs: await listCurrentWindowTabs() };
+  if (method === 'activateTab') {
+    if (!Number.isInteger(payload.tabId)) throw Object.assign(new Error('Invalid tab ID'), { code: 'invalid_request' });
+    if (!await chrome.permissions.contains({ permissions: ['tabs'] })) throw Object.assign(new Error('Tab switching permission has not been granted'), { code: 'permission_unavailable' });
+    const updated = await chrome.tabs.update(payload.tabId, { active: true });
+    return { confirmed: updated.active === true, tabId: updated.id };
+  }
   const tab = await activeTab(payload.tabId);
   if (method === 'navigate') {
     if (typeof payload.url !== 'string' || payload.url.length > 2048) throw Object.assign(new Error('Invalid navigation URL'), { code: 'invalid_request' });
@@ -135,7 +158,9 @@ async function executeBrowserRequest(method, payload, taskId) {
   }
   if (method === 'observe') {
     if (payload.query !== undefined && typeof payload.query !== 'string') throw new Error('Invalid observation query');
-    return injectAndObserve(tab.id, payload.query);
+    const observation = await injectAndObserve(tab.id, payload.query);
+    if (payload.includeTabs === true) observation.tabs = await listCurrentWindowTabs();
+    return observation;
   }
   if (method !== 'act' || typeof payload.documentToken !== 'string' || payload.documentToken.length > 80 ||
       !payload.action || typeof payload.action !== 'object' || Array.isArray(payload.action) ||
@@ -214,6 +239,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       ? executeBrowserRequest('observe', message.payload || {}, 'popup-diagnostic')
       : message.method === 'clickActiveElement'
         ? executeBrowserRequest('act', message.payload || {}, 'popup-diagnostic')
+        : message.method === 'listTabs'
+          ? executeBrowserRequest('listTabs', {}, 'popup-diagnostic')
+          : message.method === 'activateTab'
+            ? executeBrowserRequest('activateTab', message.payload || {}, 'popup-diagnostic')
         : nativeCall(message.method, message.payload || {});
     request.then(
       result => {
