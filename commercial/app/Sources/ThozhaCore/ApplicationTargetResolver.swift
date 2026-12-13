@@ -23,6 +23,19 @@ public enum ApplicationTargetResolver {
         public init(name: String, capability: Capability?) { self.name = name; self.capability = capability }
     }
 
+    /// Known application roles are metadata used for compatibility checks and
+    /// capability selection, not canned phrase-to-command mappings.
+    public static func capability(for application: String) -> Capability? {
+        switch fold(application) {
+        case "calculator", "calc": .arithmetic
+        case "notes", "notion", "obsidian": .notes
+        case "textedit", "texteditor", "pages", "microsoftword", "word": .textEditing
+        case "safari", "googlechrome", "chrome", "dia", "arc", "bravebrowser", "firefox": .browsing
+        case "photos", "photobooth", "camera": .imageCapture
+        default: nil
+        }
+    }
+
     /// Extracts an app explicitly named as an app in a model objective when the
     /// structured `app` field was omitted. Other objective words are untouched.
     public static func explicitApp(in objective: String) -> String? {

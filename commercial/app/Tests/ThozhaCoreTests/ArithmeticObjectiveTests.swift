@@ -29,7 +29,7 @@ final class ArithmeticObjectiveTests: XCTestCase {
         XCTAssertTrue(objective.resultVisible(in: result))
     }
 
-    func testObjectiveEngineReplansUntilEqualsProducesTheComputedNumber() async {
+    func testArithmeticPlannerEvaluatesAndVerifiesDisplayedResult() async {
         final class CalculatorFixture: DesktopEnvironment, @unchecked Sendable {
             private var lhs: Double = 0
             private var input = ""
@@ -39,7 +39,7 @@ final class ArithmeticObjectiveTests: XCTestCase {
             private(set) var pressed: [String] = []
 
             func observe(app: String?) async throws -> Observation {
-                let labels = ["2", "4", "1", "7", "Multiply", "Equals"]
+                let labels = ["All Clear", "2", "4", "1", "7", "Multiply", "Equals"]
                 return Observation(app: "Calculator", window: "Calculator",
                     elements: [UIElement(id: "display", role: "textfield", label: display, value: display)]
                         + labels.map { UIElement(id: "button-\($0)", role: "button", label: $0) })
@@ -48,6 +48,7 @@ final class ArithmeticObjectiveTests: XCTestCase {
             func perform(_ step: PlanStep, on element: UIElement?, in observation: Observation) async throws -> Bool {
                 pressed.append(step.target)
                 switch step.target {
+                case "All Clear": lhs = 0; input = ""; expression = ""; display = "0"; operationPending = false
                 case "Multiply": lhs = Double(input) ?? 0; input = ""; operationPending = true; expression = "\(Int(lhs)) ×"
                 case "Equals":
                     guard operationPending else { return false }
@@ -61,23 +62,9 @@ final class ArithmeticObjectiveTests: XCTestCase {
             }
         }
 
-        struct Planner: ObjectivePlanner {
-            let plans: [Plan]
-            final class Counter: @unchecked Sendable { var value = 0 }
-            let counter = Counter()
-            func plan(objective: String, observation: Observation, trace: [TraceEntry], context: String) async throws -> Plan {
-                let index = min(counter.value, plans.count - 1); counter.value += 1
-                return plans[index]
-            }
-        }
-
-        let expressionOnly = Plan(steps: [
-            PlanStep(action: "press", target: "2"), PlanStep(action: "press", target: "4"),
-            PlanStep(action: "press", target: "Multiply"), PlanStep(action: "press", target: "1"),
-            PlanStep(action: "press", target: "7"), PlanStep(action: "done", target: "")
-        ], completion: "value:24 × 17")
+        let arithmetic = ArithmeticObjective.parse("multiply 24 by 17")!
         let calculator = CalculatorFixture()
-        let engine = ObjectiveEngine(env: calculator, planner: Planner(plans: [expressionOnly]))
+        let engine = ObjectiveEngine(env: calculator, planner: ArithmeticAppPlanner(arithmetic: arithmetic))
         let result = await engine.run(objective: "Open Calculator and multiply 24 by 17", app: "Calculator")
 
         XCTAssertEqual(result.status, .verified)
@@ -107,5 +94,32 @@ final class ArithmeticObjectiveTests: XCTestCase {
         let result = await engine.run(objective: "multiply 24 by 17", app: "Calculator")
         XCTAssertNotEqual(result.status, .verified)
         XCTAssertFalse(result.summary.hasPrefix("Completed"), result.summary)
+    }
+
+    func testObjectiveEngineEvaluatesAnObservedExpressionBeforeAcceptingDone() async {
+        struct Planner: ObjectivePlanner {
+            func plan(objective: String, observation: Observation, trace: [TraceEntry], context: String) async throws -> Plan {
+                Plan(steps: [PlanStep(action: "done", target: "")], completion: "value:24 × 17")
+            }
+        }
+        final class ExpressionFixture: DesktopEnvironment, @unchecked Sendable {
+            private(set) var pressed: [String] = []
+            private var display = "24 × 17"
+            func observe(app: String?) async throws -> Observation {
+                Observation(app: "Calculator", window: "Calculator", elements: [
+                    UIElement(id: "display", role: "textfield", label: display, value: display),
+                    UIElement(id: "equals", role: "button", label: "Equals")
+                ])
+            }
+            func perform(_ step: PlanStep, on element: UIElement?, in observation: Observation) async throws -> Bool {
+                pressed.append(step.target); display = "408"; return true
+            }
+        }
+        let app = ExpressionFixture()
+        let engine = ObjectiveEngine(env: app, planner: Planner())
+        let result = await engine.run(objective: "multiply 24 by 17", app: "Calculator")
+        XCTAssertEqual(result.status, .verified)
+        XCTAssertEqual(app.pressed, ["Equals"])
+        XCTAssertTrue(result.summary.contains("408"))
     }
 }

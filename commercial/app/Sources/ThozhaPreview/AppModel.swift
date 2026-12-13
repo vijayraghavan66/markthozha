@@ -1263,8 +1263,16 @@ final class AppModel: ObservableObject {
     "What is it doing", "what happened", "why didn't it work", "stop that", "continue", "show me the site": task_control, answering only from its result (for why-questions, explain the recovery_attempts and learned evidence it returns). "Do that again" / "again with 52" performs the action again with a new self-contained objective built from the executed objectives below, not the old result. "Try another way" / "fix it yourself" re-issues the same objective to the same executor; executors diagnose failures and switch strategy themselves. "Now save it" / "now open it" continue in the same app as the last executed objective.
     """
 
-    func makeEngine(taskID: String) -> ObjectiveEngine {
-        let engine = ObjectiveEngine(env: AXEnvironment(), planner: makePlanner())
+    func makeEngine(taskID: String, objective: String? = nil, app: String? = nil) -> ObjectiveEngine {
+        let planner: ObjectivePlanner
+        if let objective, let app,
+           ApplicationTargetResolver.capability(for: app) == .arithmetic,
+           let arithmetic = ArithmeticObjective.parse(objective) {
+            planner = ArithmeticAppPlanner(arithmetic: arithmetic)
+        } else {
+            planner = makePlanner()
+        }
+        let engine = ObjectiveEngine(env: AXEnvironment(), planner: planner)
         // Ownership never lapses while the engine is alive: each cancellation probe heartbeats it,
         // and losing ownership is treated as cancellation (no input after another owner took over).
         engine.isCancelled = { [tasks] in tasks.get(taskID)?.state == .cancelled || !DesktopInputLock.shared.heartbeat(taskID) }
@@ -1660,7 +1668,7 @@ final class AppModel: ObservableObject {
             DesktopInputLock.shared.release(t.id); return
         }
         if existing != nil { tasks.event(t.id, "replan", "escalated to planning executor (same objective)") }
-        let engine = makeEngine(taskID: t.id)
+        let engine = makeEngine(taskID: t.id, objective: objective, app: target)
         let tiered = engine.planner as? TieredPlanner
         let ctx = (conversations.get(conversation)?.messages.suffix(6) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n")
             + "\n" + executionHistory.contextBlock(conversation)

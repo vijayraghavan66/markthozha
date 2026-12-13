@@ -98,3 +98,73 @@ public struct ArithmeticObjective: Equatable, Sendable {
         return (String(text[a]), String(text[b]))
     }
 }
+
+/// Deterministic plan builder for a recognized arithmetic objective when the
+/// chosen app exposes a standard accessible keypad. ObjectiveEngine still owns
+/// dispatch, cancellation, observation and numeric postcondition verification.
+public struct ArithmeticAppPlanner: ObjectivePlanner {
+    public let arithmetic: ArithmeticObjective
+    public init(arithmetic: ArithmeticObjective) { self.arithmetic = arithmetic }
+
+    public func plan(objective: String, observation: Observation, trace: [TraceEntry], context: String) async throws -> Plan {
+        let buttons = observation.elements.filter { $0.role == "button" && $0.enabled }
+        func label(_ variants: [String]) -> String? {
+            buttons.first { button in variants.contains { button.label.caseInsensitiveCompare($0) == .orderedSame } }?.label
+        }
+        func fail(_ reason: String) -> Plan {
+            Plan(steps: [PlanStep(action: "fail", target: "")], reason: reason)
+        }
+        func enter(_ value: Double) -> [PlanStep]? {
+            let raw = String(format: "%.12g", abs(value))
+            guard !raw.lowercased().contains("e") else { return nil }
+            var result: [PlanStep] = []
+            for character in raw {
+                let variants: [String]
+                switch character {
+                case "0": variants = ["0", "Zero"]
+                case "1": variants = ["1", "One"]
+                case "2": variants = ["2", "Two"]
+                case "3": variants = ["3", "Three"]
+                case "4": variants = ["4", "Four"]
+                case "5": variants = ["5", "Five"]
+                case "6": variants = ["6", "Six"]
+                case "7": variants = ["7", "Seven"]
+                case "8": variants = ["8", "Eight"]
+                case "9": variants = ["9", "Nine"]
+                case ".": variants = ["Point", "Decimal", "."]
+                default: return nil
+                }
+                guard let button = label(variants) else { return nil }
+                result.append(PlanStep(action: "press", target: button))
+            }
+            if value < 0 {
+                guard let sign = label(["Change Sign", "Negate", "±"]) else { return nil }
+                result.append(PlanStep(action: "press", target: sign))
+            }
+            return result
+        }
+
+        guard let clear = label(["All Clear", "Clear", "AC"]),
+              let equals = label(["Equals", "="]) else {
+            return fail("The selected arithmetic app does not expose an accessible clear and equals control")
+        }
+        guard let left = enter(arithmetic.left), let right = enter(arithmetic.right) else {
+            return fail("The selected arithmetic app is missing a keypad control for these operands")
+        }
+        let operatorNames: [String] = switch arithmetic.operation {
+        case .add: ["Add", "Plus", "+"]
+        case .subtract: ["Subtract", "Minus", "−", "-"]
+        case .multiply: ["Multiply", "×", "x"]
+        case .divide: ["Divide", "÷", "/"]
+        }
+        guard let operation = label(operatorNames) else {
+            return fail("The selected arithmetic app does not expose the required operation control")
+        }
+        var steps = [PlanStep(action: "press", target: clear)] + left
+        steps.append(PlanStep(action: "press", target: operation))
+        steps += right
+        steps.append(PlanStep(action: "press", target: equals, expect: arithmetic.expectedFact))
+        steps.append(PlanStep(action: "done", target: "", expect: arithmetic.expectedFact))
+        return Plan(steps: steps, completion: arithmetic.expectedFact)
+    }
+}
