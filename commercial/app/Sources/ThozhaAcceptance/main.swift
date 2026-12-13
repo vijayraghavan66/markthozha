@@ -286,11 +286,17 @@ func axFixture() async {
             if o.window.contains(windowToken) { observation = o; break }
             try await Task.sleep(for: .milliseconds(100))
         }
-        guard let before = observation, let el = before.elements.first(where: { $0.role == "textarea" }) else {
+        guard let before = observation else {
             throw ObservationError.notReady("disposable TextEdit document")
         }
         let marker = "AX integration confirmed"
-        let typed = try await ax.perform(PlanStep(action: "type", target: el.label, text: marker), on: el, in: before)
+        let positioned = try await ax.perform(PlanStep(action: "key", target: "", text: "cmd+down"), on: nil, in: before)
+        let atEnd = try await ax.observe(app: "TextEdit")
+        guard atEnd.window.contains(windowToken),
+              let editor = atEnd.elements.first(where: { $0.role == "textarea" }) else {
+            throw ObservationError.notReady("fixture editor lost focus")
+        }
+        let typed = try await ax.perform(PlanStep(action: "type", target: editor.label, text: marker), on: editor, in: atEnd)
         let after = try await ax.observe(app: "TextEdit")
         guard after.window.contains(windowToken) else { throw ObservationError.notReady("fixture lost focus") }
         let saved = try await ax.perform(PlanStep(action: "key", target: "", text: "cmd+s"), on: nil, in: after)
@@ -301,10 +307,15 @@ func axFixture() async {
             try await Task.sleep(for: .milliseconds(100))
         }
         let independentlySaved = contents == "Disposable fixture: " + marker
-        out["textedit"] = ["typed_dispatch": typed, "save_dispatch": saved, "saved_file_verified": independentlySaved]
-        // Close only after checking both the fixture identity and its saved bytes.
-        if independentlySaved, let latest = try? await ax.observe(app: "TextEdit"), latest.window.contains(windowToken) {
-            _ = try? await ax.perform(PlanStep(action: "key", target: "", text: "cmd+w"), on: nil, in: latest)
+        out["textedit"] = ["cursor_to_end_dispatch": positioned, "typed_dispatch": typed,
+                           "save_dispatch": saved, "saved_file_verified": independentlySaved]
+        // Save and close only the uniquely named disposable fixture document. Remove
+        // its directory only after the matching window accepted the close command.
+        if let latest = try? await ax.observe(app: "TextEdit"), latest.window.contains(windowToken) {
+            _ = try? await ax.perform(PlanStep(action: "key", target: "", text: "cmd+s"), on: nil, in: latest)
+            let closed = (try? await ax.perform(PlanStep(action: "key", target: "", text: "cmd+w"), on: nil, in: latest)) ?? false
+            out["closed_disposable_window"] = closed
+            if closed { try? FileManager.default.removeItem(at: dir) }
         }
     } catch { out["textedit"] = ["error": "\(error)"] }
     // Calculator has state shared with the user; only test a process we launch.
