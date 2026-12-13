@@ -126,8 +126,17 @@ private func validTabID(_ value: JSONValue?) -> Bool {
 }
 
 private func bridgeURL() throws -> String {
-    let app = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Thozha Preview", isDirectory: true)
+    let app: URL
+    if let override = ProcessInfo.processInfo.environment["THOZHA_PREVIEW_HOME"], !override.isEmpty {
+        guard override.hasPrefix("/") else { throw HostError.unavailable }
+        app = URL(fileURLWithPath: override, isDirectory: true).standardizedFileURL
+        var directory = stat()
+        guard lstat(app.path, &directory) == 0, (directory.st_mode & S_IFMT) == S_IFDIR,
+              directory.st_uid == getuid(), (directory.st_mode & 0o022) == 0 else { throw HostError.unavailable }
+    } else {
+        app = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Thozha Preview", isDirectory: true)
+    }
     let socket = app.appendingPathComponent("native-messaging.sock")
     var info = stat()
     guard lstat(socket.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFSOCK,

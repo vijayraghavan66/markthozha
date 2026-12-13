@@ -4,6 +4,20 @@ import UserNotifications
 import ThozhaCore
 import ThozhaAX
 
+private final class BrowserPairingEvents: @unchecked Sendable {
+    private let lock = NSLock()
+    private var handler: (@Sendable (Bool) -> Void)?
+
+    func setHandler(_ handler: @escaping @Sendable (Bool) -> Void) {
+        lock.lock(); self.handler = handler; lock.unlock()
+    }
+
+    func send(_ paired: Bool) {
+        lock.lock(); let handler = self.handler; lock.unlock()
+        handler?(paired)
+    }
+}
+
 /// Single source of truth for the UI. Everything shown is read from the stores.
 @MainActor
 final class AppModel: ObservableObject {
@@ -51,12 +65,17 @@ final class AppModel: ObservableObject {
         routines = RoutineStore(paths: paths)
         ledger = UsageLedger(paths: paths)
         setup = SetupStore(paths: paths)
+        let pairingEvents = BrowserPairingEvents()
         if !offlineFixture {
             let pairing = browserPairing
             let commands = browserCommands
             let taskStore = tasks
             let protocolHandler = NativeBridgeProtocol(
-                pairingVerifier: { clientID, code in pairing.approve(code, clientID: clientID) },
+                pairingVerifier: { clientID, code in
+                    let accepted = pairing.approve(code, clientID: clientID)
+                    if accepted { pairingEvents.send(true) }
+                    return accepted
+                },
                 pairedState: { pairing.accepts($0) },
                 unpair: { clientID in
                     guard pairing.accepts(clientID) else { return }
@@ -64,6 +83,7 @@ final class AppModel: ObservableObject {
                     for task in taskStore.running where task.role == "browser" {
                         taskStore.setState(task.id, .cancelled, result: "Browser companion was unpaired")
                     }
+                    pairingEvents.send(false)
                 },
                 operation: { request in
                     switch request.method {
@@ -144,6 +164,13 @@ final class AppModel: ObservableObject {
             // Launching the workspace must not silently spend provider credits.
         }
         if !offlineFixture { startRoutines(); recheckCLIAtLaunch() }
+        pairingEvents.setHandler { [weak self] paired in
+            Task { @MainActor [weak self] in
+                self?.browserPairingCode = nil
+                self?.browserBridgeStatus = paired ? "Browser companion paired." : "Browser companion unpaired."
+                self?.refresh()
+            }
+        }
     }
 
     func resumeObjective(_ id: String) {
@@ -334,14 +361,16 @@ final class AppModel: ObservableObject {
 
     func createBrowserPairingCode() {
         guard !browserPairing.isPaired else {
-            browserBridgeStatus = "This Chrome installation is already paired. Unpair it before pairing another one."
+            browserBridgeStatus = "This browser installation is already paired. Unpair it before pairing another one."
+            refresh()
             return
         }
         browserPairingCode = browserPairing.issueCode()
         if browserPairingCode == nil { browserBridgeStatus = "Could not generate a pairing code." }
         else { browserBridgeStatus = "Pairing code expires in 5 minutes. No browser access is enabled until pairing completes." }
+        refresh()
     }
-    func unpairBrowser() { browserPairing.unpair(); browserPairingCode = nil; browserBridgeStatus = "Unpaired" }
+    func unpairBrowser() { browserPairing.unpair(); browserPairingCode = nil; browserBridgeStatus = "Browser companion unpaired."; refresh() }
 
     func select(_ id: String) {
         let restart = voiceOn && id != currentID

@@ -13,7 +13,7 @@ async function refreshStatus() {
   clearError();
   try {
     const status = await rpc('status');
-    $('#connection').textContent = status?.paired ? `Paired · ${status.browser || 'Chrome'}` : 'Not paired';
+    $('#connection').textContent = status?.paired ? `Paired · ${status.browser || 'Browser'}` : 'Not paired';
   } catch (error) {
     $('#connection').textContent = 'Native Thozha companion unavailable'; showError(error);
   }

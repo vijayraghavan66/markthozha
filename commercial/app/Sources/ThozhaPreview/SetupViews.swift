@@ -687,9 +687,9 @@ struct SettingsView: View {
             Toggle("Reduce motion", isOn: $preduce).onChange(of: preduce) { _, v in PointerBridge.shared.configure(["reduce_motion": v]) }
             PointerDemo()
         case .browser:
-            Heading(kicker: "BROWSER COMPANION", title: "Chrome connection", sub: "Pair the exact extension in the Chrome profile you want Thozha to use. Tasks run through the shared objective engine while the extension is connected.")
+            Heading(kicker: "BROWSER COMPANION", title: "Browser connection", sub: "Pair the exact extension in the browser profile you want Thozha to use. Tasks run through the shared objective engine while the extension is connected.")
             Text(m.browserPairing.isPaired
-                 ? (m.browserCommands.connected ? "Chrome extension connected." : "Paired, but the extension has not checked in recently; browser tasks will not dispatch.")
+                 ? (m.browserCommands.connected ? "Browser companion connected." : "Paired, but the extension has not checked in recently; browser tasks will not dispatch.")
                  : m.browserBridgeStatus).font(T.body)
             Text(m.browserPairing.isPaired ? "Paired" : "Not paired").font(T.caption).foregroundStyle(m.browserPairing.isPaired ? T.ok : T.muted)
             if let code = m.browserPairingCode, !m.browserPairing.isPaired {
