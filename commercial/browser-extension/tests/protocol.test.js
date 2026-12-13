@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makeRequest, parseResponse, cleanText, validateBrowserCommand, enrichNativeRequest, contentActionPayload, extensionClientId, confirmCreatedTab, sitePermissionPattern } from '../src/protocol.js';
+import { makeRequest, parseResponse, cleanText, validateBrowserCommand, enrichNativeRequest, contentActionPayload, extensionClientId, confirmCreatedTab, sitePermissionPattern, classifyInjectionError } from '../src/protocol.js';
 
 test('request has versioned ID and object payload', () => {
   const request = makeRequest('observe', { tabId: 3 }, 'req-1');
@@ -73,6 +73,13 @@ test('current-site permission is exact-origin, HTTP(S)-only, and credential-free
   for (const url of ['file:///etc/hosts', 'chrome-extension://id/popup.html', 'https://user:pass@example.com/', 'not a url']) {
     assert.equal(sitePermissionPattern(url), null, url);
   }
+});
+
+test('page-injection errors distinguish permission denial without leaking page URLs', () => {
+  const denied = classifyInjectionError(new Error('Cannot access contents of url "http://127.0.0.1:18766/private"'));
+  assert.equal(denied.code, 'permission_unavailable');
+  assert.doesNotMatch(denied.message, /127\.0\.0\.1|private/);
+  assert.equal(classifyInjectionError(new Error('Script execution context was destroyed')).code, 'injection_failed');
 });
 
 test('page scroll can target the document without inventing an element ID', () => {

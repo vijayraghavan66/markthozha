@@ -1,4 +1,4 @@
-import { makeRequest, parseResponse, cleanText, validateBrowserCommand, enrichNativeRequest, contentActionPayload, extensionClientId, confirmCreatedTab } from './protocol.js';
+import { makeRequest, parseResponse, cleanText, validateBrowserCommand, enrichNativeRequest, contentActionPayload, extensionClientId, confirmCreatedTab, classifyInjectionError } from './protocol.js';
 
 const HOST = 'com.vijayraghavan.thozha';
 const ACTIONS = new Set(['click', 'fill', 'select', 'scroll']);
@@ -115,8 +115,9 @@ function sendContentAction(tabId, action, documentToken) {
 
 async function injectAndObserve(tabId, query) {
   try { await chrome.scripting.executeScript({ target: { tabId }, files: ['src/content.js'] }); }
-  catch {
-    throw Object.assign(new Error('Chrome has not granted this site to Thozha. Open the extension popup and choose Allow this site.'), { code: 'permission_unavailable' });
+  catch (error) {
+    const safe = classifyInjectionError(error);
+    throw Object.assign(new Error(safe.message), { code: safe.code });
   }
   const reply = await chrome.tabs.sendMessage(tabId, { type: 'thozha.observe', query: cleanText(query, 80) });
   if (!reply?.ok) throw Object.assign(new Error(reply?.error || 'Page observation failed'), { code: 'observe_failed' });

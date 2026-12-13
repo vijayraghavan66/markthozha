@@ -68,6 +68,16 @@ export function sitePermissionPattern(rawURL) {
   } catch { return null; }
 }
 
+/// Redacted failure classification for content-script injection. Browser
+/// exceptions may contain the full active-page URL, so never forward them.
+export function classifyInjectionError(error) {
+  const detail = String(error?.message ?? error ?? '').toLowerCase();
+  const denied = /permission|not allowed|cannot access|host permission|access denied|restricted url/.test(detail);
+  return denied
+    ? { code: 'permission_unavailable', message: 'The browser denied access to the active site. Grant this exact origin in Thozha’s extension controls.' }
+    : { code: 'injection_failed', message: 'The browser could not inject Thozha’s page observer into the active site.' };
+}
+
 // Chrome may omit URL fields from a newly created Tab until the user grants
 // matching host access or `tabs`. A successful create response still proves an
 // active tab was created; when URL is readable, require it to match exactly.
