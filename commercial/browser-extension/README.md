@@ -6,6 +6,8 @@ Manifest V3 source for an explicitly invoked Chromium browser companion, accepta
 
 The required permissions are `activeTab`, `scripting`, `nativeMessaging`, and extension-local `storage`. There are no required host, cookies, history, webRequest or debugger permissions. The user may explicitly grant optional `tabs` permission to list/switch tabs, and per-origin HTTP(S) host permission from the popup for a particular site. Those grants can be revoked in the same tab list. The content script reports bounded relevant visible text and controls, omits field values, strips URL query/fragment data, and excludes hidden/password/token/payment/one-time-code, SSN, tax-ID, bank-account, routing and authentication-code fields using input metadata and associated labels. Element IDs are ephemeral and invalidated after navigation/re-observation. Native-origin commands have strict method, per-install client, identifier and nested-payload allowlists; actions require the active tab and observed document token. Page content is untrusted data. A dispatched action is reported as locally state-changing only when the immediate target-state fingerprint changes; otherwise it remains unverified.
 
+The popup's **Allow current site** button requests only the active HTTP(S) origin using `activeTab`; it does not request tab-list access. New-tab creation can run without inspecting or enumerating the previously active page.
+
 ## Local source checks
 
 From this directory:
@@ -26,6 +28,7 @@ The native app creates the per-user socket and offers a single-use pairing code 
 ## Current limitations
 
 - The popup's Inspect action is a manual active-tab diagnostic. Native tasks can relay individual browser commands, but the native app still owns multi-step reasoning and final-objective verification.
+- The popup's **Allow current site** action requests optional host access for only the active HTTP(S) origin. It uses the action popup's `activeTab` grant and does not require the broader optional `tabs` permission.
 - A DOM action already dispatched cannot be undone by extension cancellation. Dia Native Messaging registration, pairing, a host reconnect and a disposable fixture action are verified; no live app-originated task/cancellation was available without a configured reasoning provider.
 - Tab discovery and activation are available only after the user grants optional `tabs` permission. Native objectives request tab metadata only when the user's request concerns tab selection; browser operations remain bounded to the selected active tab.
 - Explicit new-tab creation does not require the optional `tabs` permission. Without a user-granted `tabs` or matching per-site host permission, Chrome may withhold the new tab's URL/title; the app reports the create result but leaves page-level completion unverified until it can inspect the tab.

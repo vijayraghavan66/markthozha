@@ -58,6 +58,16 @@ export function cleanText(value, max = MAX_TEXT) {
   return String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
+/// Exact per-origin optional host permission for a user-approved current page.
+/// Never accepts files, extension URLs, credentials, or opaque origins.
+export function sitePermissionPattern(rawURL) {
+  try {
+    const url = new URL(rawURL);
+    if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password || url.origin === 'null') return null;
+    return `${url.origin}/*`;
+  } catch { return null; }
+}
+
 // Chrome may omit URL fields from a newly created Tab until the user grants
 // matching host access or `tabs`. A successful create response still proves an
 // active tab was created; when URL is readable, require it to match exactly.

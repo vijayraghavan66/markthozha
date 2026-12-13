@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makeRequest, parseResponse, cleanText, validateBrowserCommand, enrichNativeRequest, contentActionPayload, extensionClientId, confirmCreatedTab } from '../src/protocol.js';
+import { makeRequest, parseResponse, cleanText, validateBrowserCommand, enrichNativeRequest, contentActionPayload, extensionClientId, confirmCreatedTab, sitePermissionPattern } from '../src/protocol.js';
 
 test('request has versioned ID and object payload', () => {
   const request = makeRequest('observe', { tabId: 3 }, 'req-1');
@@ -65,6 +65,14 @@ test('new-tab confirmation works without optional URL access and rejects visible
   assert.equal(confirmCreatedTab({ id: 12, active: true, url: 'https://example.com/new' }, 'https://example.com/new'), true);
   assert.equal(confirmCreatedTab({ id: 12, active: true, url: 'https://other.example/' }, 'https://example.com/new'), false);
   assert.equal(confirmCreatedTab({ id: 12, active: false }, 'https://example.com/new'), false);
+});
+
+test('current-site permission is exact-origin, HTTP(S)-only, and credential-free', () => {
+  assert.equal(sitePermissionPattern('http://127.0.0.1:18766/fixture'), 'http://127.0.0.1:18766/*');
+  assert.equal(sitePermissionPattern('https://example.com/path?q=secret'), 'https://example.com/*');
+  for (const url of ['file:///etc/hosts', 'chrome-extension://id/popup.html', 'https://user:pass@example.com/', 'not a url']) {
+    assert.equal(sitePermissionPattern(url), null, url);
+  }
 });
 
 test('page scroll can target the document without inventing an element ID', () => {

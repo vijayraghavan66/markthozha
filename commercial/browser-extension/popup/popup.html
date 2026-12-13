@@ -24,7 +24,8 @@
       <ul id="tabs" aria-label="Open tabs"></ul>
     </section>
     <section class="card" aria-labelledby="page-heading">
-      <div class="section-title"><h2 id="page-heading">This tab</h2><button id="observe" type="button" class="secondary">Inspect</button></div>
+      <div class="section-title"><h2 id="page-heading">This tab</h2><div><button id="allow-current-site" type="button" class="secondary">Allow current site</button><button id="observe" type="button" class="secondary">Inspect</button></div></div>
+      <p id="site-access-status" class="muted" role="status" aria-live="polite">Site permission is limited to this active HTTP(S) origin and is requested only after you choose Allow.</p>
       <p id="page-title" class="page-title">Page details appear after you choose Inspect.</p>
       <p id="page-url" class="muted"></p>
       <p id="page-text" class="page-text"></p>

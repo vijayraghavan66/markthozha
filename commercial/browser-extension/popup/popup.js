@@ -1,5 +1,9 @@
+import { sitePermissionPattern } from '../src/protocol.js';
+
 const $ = selector => document.querySelector(selector);
 const errorBox = $('#error');
+let currentSitePattern = null;
+let currentSiteHost = null;
 
 async function rpc(method, payload = {}) {
   const response = await chrome.runtime.sendMessage({ type: 'thozha.rpc', method, payload });
@@ -49,6 +53,37 @@ $('#cancel-task').addEventListener('click', async () => {
 });
 
 $('#refresh').addEventListener('click', refreshStatus);
+async function loadCurrentSiteAccess() {
+  const status = $('#site-access-status'), button = $('#allow-current-site');
+  try {
+    // The action popup is user-invoked; read only the current tab's URL under
+    // activeTab, without requesting the optional tabs permission.
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    currentSitePattern = sitePermissionPattern(tab?.url || '');
+    if (!currentSitePattern) { status.textContent = 'Open an HTTP(S) page to grant per-site access.'; button.disabled = true; return; }
+    currentSiteHost = new URL(tab.url).host;
+    const allowed = await chrome.permissions.contains({ origins: [currentSitePattern] });
+    status.textContent = allowed ? `Site access is allowed for ${currentSiteHost}.` : `Thozha can read only ${currentSiteHost} after you choose Allow.`;
+    button.textContent = allowed ? 'Site allowed' : 'Allow current site';
+    button.disabled = allowed;
+  } catch {
+    currentSitePattern = null; currentSiteHost = null;
+    status.textContent = 'Current site permission status is unavailable.'; button.disabled = true;
+  }
+}
+$('#allow-current-site').addEventListener('click', async () => {
+  clearError();
+  if (!currentSitePattern || !currentSiteHost) { showError(new Error('Open the local fixture page first.')); return; }
+  try {
+    // Request directly in the click handler to preserve the user-gesture grant.
+    const granted = await chrome.permissions.request({ origins: [currentSitePattern] });
+    const status = $('#site-access-status'), button = $('#allow-current-site');
+    status.textContent = granted ? `Site access is allowed for ${currentSiteHost}.` : `No access was granted for ${currentSiteHost}.`;
+    button.textContent = granted ? 'Site allowed' : 'Allow current site';
+    button.disabled = Boolean(granted);
+  } catch (error) { showError(error); }
+});
+void loadCurrentSiteAccess();
 $('#list-tabs').addEventListener('click', async () => {
   clearError(); $('#tabs').replaceChildren();
   try {
