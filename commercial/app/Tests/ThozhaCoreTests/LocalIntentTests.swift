@@ -62,6 +62,7 @@ final class LocalIntentTests: XCTestCase {
         let request = "In Dia, use the Thozha companion to open http://127.0.0.1:18766/ in a new tab. Do not inspect existing tabs."
         XCTAssertEqual(LocalIntent.explicitNewTabURL(in: request)?.absoluteString, "http://127.0.0.1:18766/")
         XCTAssertNil(LocalIntent.explicitNewTabURL(in: "Open https://example.com in a new tab, then click Submit"))
+        XCTAssertNil(LocalIntent.explicitNewTabURL(in: "Open https://example.com in a new tab and click Submit"))
         XCTAssertNil(LocalIntent.explicitNewTabURL(in: "Open https://user:secret@example.com in a new tab"))
     }
     func testSearchAndTabs() {

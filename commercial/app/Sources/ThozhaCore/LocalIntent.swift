@@ -144,7 +144,7 @@ public enum LocalIntent {
         let lower = text.lowercased()
         guard m(lower, #"\bnew tab\b"#),
               m(lower, #"\b(open|launch|visit|navigate|go to|load)\b"#),
-              !m(lower, #"\b(?:and then|then)\s+(?:click|press|tap|type|fill|select|scroll|submit|save|write|create|delete|close)\b"#),
+              !m(lower, #"\b(?:and\s+then|then|after that|and)\s+(?:open|click|press|tap|type|fill|select|scroll|submit|save|write|create|delete|close|navigate|switch|read|inspect|verify|check|search)\b"#),
               let rawURL = cap(text, #"(https?://[^\s\"'<>]+)"#)?.first else { return nil }
         let cleaned = rawURL.trimmingCharacters(in: CharacterSet(charactersIn: ".,!?);]"))
         guard let parts = URLComponents(string: cleaned),
