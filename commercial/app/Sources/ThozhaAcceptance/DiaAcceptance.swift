@@ -7,7 +7,7 @@ import ThozhaCore
 func diaAcceptance() async -> [String: Any] {
     var out: [String: Any] = [:]
     func now() -> Date { Date() }
-    func log(_ m: String) { FileHandle.standardError.write(Data("[dia] \(m)\n".utf8)) }
+    let log: @Sendable (String) -> Void = { m in FileHandle.standardError.write(Data("[dia] \(m)\n".utf8)) }
     func diaActive() -> String { osa(#"tell application "Dia" to return (title of active tab of front window) & " | " & (URL of active tab of front window)"#) }
     let original = diaActive()
     out["independent_initial_active"] = original

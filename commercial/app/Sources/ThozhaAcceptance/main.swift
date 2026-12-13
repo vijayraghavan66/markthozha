@@ -20,7 +20,7 @@ let tmp = AppPaths(root: FileManager.default.temporaryDirectory.appendingPathCom
 let ledger = UsageLedger(paths: tmp)
 let provider = MeteredProvider(inner: base, ledger: ledger)
 var report: [String: Any] = ["provider": base.name]
-func ms(_ d: Date) -> Int { Int(Date().timeIntervalSince(d) * 1000) }
+let ms: @Sendable (Date) -> Int = { Int(Date().timeIntervalSince($0) * 1000) }
 
 func routing() async {
     let cases: [(String, Route)] = [

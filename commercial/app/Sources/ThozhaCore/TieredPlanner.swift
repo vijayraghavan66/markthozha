@@ -28,7 +28,7 @@ public final class FastPlannerBudget: @unchecked Sendable {
     private let lock = NSLock()
     private let today: @Sendable () -> String
 
-    public init(url: URL?, today: @escaping @Sendable () -> String = FastPlannerBudget.localDay) {
+    public init(url: URL?, today: @escaping @Sendable () -> String = { FastPlannerBudget.localDay() }) {
         self.today = today
         store = url.map { JSONStore(url: $0) }
         state = store?.load(default: State(day: today(), calls: 0)) ?? State(day: today(), calls: 0)

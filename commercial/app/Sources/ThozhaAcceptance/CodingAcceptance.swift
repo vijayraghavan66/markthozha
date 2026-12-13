@@ -181,10 +181,12 @@ final class ScriptedProvider: ReasoningProvider, @unchecked Sendable {
     let name = "scripted-fixture"
     private let lock = NSLock(); private var replies: [String]
     init(replies: [String]) { self.replies = replies }
-    func complete(system: String, user: String, effort: String) async throws -> ModelReply {
+    private func nextReply() -> String {
         lock.lock(); defer { lock.unlock() }
-        let r = replies.isEmpty ? #"{"tool":"finish","summary":"done"}"# : replies.removeFirst()
-        return ModelReply(text: r, tokensIn: 0, tokensOut: 0)
+        return replies.isEmpty ? #"{"tool":"finish","summary":"done"}"# : replies.removeFirst()
+    }
+    func complete(system: String, user: String, effort: String) async throws -> ModelReply {
+        ModelReply(text: nextReply(), tokensIn: 0, tokensOut: 0)
     }
 }
 

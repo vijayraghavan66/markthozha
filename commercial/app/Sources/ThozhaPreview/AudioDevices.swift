@@ -8,12 +8,15 @@ import UserNotifications
 struct AudioDevice: Identifiable, Hashable { let id: AudioDeviceID; let uid: String; let name: String }
 
 enum AudioDevices {
-    private static func prop<T>(_ obj: AudioObjectID, _ sel: AudioObjectPropertySelector,
-                                _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal, _ empty: T) -> T {
-        var addr = AudioObjectPropertyAddress(mSelector: sel, mScope: scope, mElement: kAudioObjectPropertyElementMain)
-        var v = empty; var size = UInt32(MemoryLayout<T>.size)
-        _ = AudioObjectGetPropertyData(obj, &addr, 0, nil, &size, &v)
-        return v
+    private static func stringProperty(_ obj: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String {
+        var addr = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+                                              mElement: kAudioObjectPropertyElementMain)
+        var value: CFString?
+        var size = UInt32(MemoryLayout<CFString?>.size)
+        let status = withUnsafeMutablePointer(to: &value) { pointer in
+            AudioObjectGetPropertyData(obj, &addr, 0, nil, &size, UnsafeMutableRawPointer(pointer))
+        }
+        return status == noErr ? (value as String? ?? "") : ""
     }
     static func list(input: Bool) -> [AudioDevice] {
         var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices, mScope: kAudioObjectPropertyScopeGlobal,
@@ -32,8 +35,8 @@ enum AudioDevices {
             guard AudioObjectGetPropertyData(id, &sa, 0, nil, &bs, raw) == noErr else { return nil }
             let abl = UnsafeMutableAudioBufferListPointer(raw.assumingMemoryBound(to: AudioBufferList.self))
             guard abl.reduce(0, { $0 + Int($1.mNumberChannels) }) > 0 else { return nil }
-            let uid = prop(id, kAudioDevicePropertyDeviceUID, kAudioObjectPropertyScopeGlobal, "" as CFString) as String
-            let name = prop(id, kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, "" as CFString) as String
+            let uid = stringProperty(id, kAudioDevicePropertyDeviceUID)
+            let name = stringProperty(id, kAudioObjectPropertyName)
             return AudioDevice(id: id, uid: uid, name: name)
         }
     }
