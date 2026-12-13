@@ -122,11 +122,11 @@ public final class MemoryStore: @unchecked Sendable {
 
     /// Local-only records never enter provider memory context. Workers receive
     /// factual records only when the objective supplies a relevant query.
-    public func contextBlock(forAgent: Bool, query: String = "") -> String {
+    public func contextBlock(forAgent _: Bool, query: String = "") -> String {
         var pick = activeItems.filter { !$0.sensitive }.sorted { $0.updated > $1.updated }
         if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             pick = pick.filter { $0.kind == .instruction || $0.kind == .preference || Self.relevant($0, query) }
-        } else if forAgent {
+        } else {
             pick = pick.filter { $0.kind != .fact }
         }
         guard !pick.isEmpty else { return "" }

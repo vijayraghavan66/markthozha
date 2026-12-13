@@ -61,6 +61,7 @@ final class ReviewedMemoryTests: XCTestCase {
         let relevant = store.contextBlock(forAgent: false, query: "reply style")
         XCTAssertTrue(relevant.contains("concise"))
         XCTAssertFalse(relevant.contains("health information"))
+        XCTAssertFalse(store.contextBlock(forAgent: false).contains("health information"))
         store.remember(String(repeating: "x", count: 4_000), kind: .fact, topic: "large-a")
         store.remember(String(repeating: "y", count: 4_000), kind: .fact, topic: "large-b")
         store.remember(String(repeating: "z", count: 4_000), kind: .fact, topic: "large-c")
