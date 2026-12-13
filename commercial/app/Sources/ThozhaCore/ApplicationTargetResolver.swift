@@ -27,11 +27,11 @@ public enum ApplicationTargetResolver {
     /// capability selection, not canned phrase-to-command mappings.
     public static func capability(for application: String) -> Capability? {
         switch fold(application) {
-        case "calculator", "calc": .arithmetic
-        case "notes", "notion", "obsidian": .notes
-        case "textedit", "texteditor", "pages", "microsoftword", "word": .textEditing
-        case "safari", "googlechrome", "chrome", "dia", "arc", "bravebrowser", "firefox": .browsing
-        case "photos", "photobooth", "camera": .imageCapture
+        case "calculator", "calc", "comapplecalculator": .arithmetic
+        case "notes", "comapplenotes", "notion", "obsidian": .notes
+        case "textedit", "comappletextedit", "texteditor", "pages", "microsoftword", "word": .textEditing
+        case "safari", "comapplesafari", "googlechrome", "comgooglechrome", "chrome", "dia", "companythebrowserdia", "arc", "bravebrowser", "firefox": .browsing
+        case "photos", "comapplephotos", "photobooth", "comapplephotobooth", "camera": .imageCapture
         default: nil
         }
     }

@@ -13,6 +13,7 @@ final class ApplicationTargetResolverTests: XCTestCase {
     func testPreservesAnInstalledCompatibleAppName() {
         XCTAssertNil(ApplicationTargetResolver.clarification(
             requested: "Calculator", objective: "Calculate 24 times 17", installed: installed))
+        XCTAssertEqual(ApplicationTargetResolver.capability(for: "com.apple.calculator"), .arithmetic)
     }
 
     func testExtractsOnlyAnExplicitAppMentionFromObjective() {
