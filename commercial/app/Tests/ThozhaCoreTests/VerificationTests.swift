@@ -10,6 +10,13 @@ final class VerificationTests: XCTestCase {
         XCTAssertTrue(doc("Hello Thozha types this.").has("value:thozha types this"))
         XCTAssertFalse(doc("Hello").has("value:thozha"))
     }
+    func testVisiblePostconditionMatchesALineInsideMultilinePageText() {
+        let page = Observation(app: "Dia", window: "Fixture", elements: [
+            UIElement(id: "page", role: "statictext", label: "Thozha Disposable Browser Fixture\nState: advanced\nToggle fixture")
+        ])
+        XCTAssertTrue(page.has("value:State: advanced"))
+        XCTAssertFalse(page.has("value:State: missing"))
+    }
     func testStaleContentIsNotNewProof() {
         // Text already present before the objective began must not verify it (history-style false positive).
         let before = doc("408"), after = doc("408")

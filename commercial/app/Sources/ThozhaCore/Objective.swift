@@ -52,9 +52,14 @@ public struct Observation: Equatable, Sendable {
         var s = Set(elements.map { "\($0.role):\($0.label)".lowercased() })
         for e in elements where e.selected { s.insert("selected:\(e.label)".lowercased()) }
         for e in elements where e.role == "statictext" || e.role == "textfield" {
-            // Displayed values (e.g. a calculator result); strip formatting characters.
-            let v = e.label.filter { !"\u{200E}\u{200F}\u{202A}\u{202C},".contains($0) }.trimmingCharacters(in: .whitespaces)
-            if !v.isEmpty { s.insert("value:\(v)".lowercased()) }
+            // AX may return a multi-line static-text block (common on browser pages).
+            // Index bounded lines separately so a postcondition can match the exact
+            // visible line without requiring the whole page summary to match.
+            for line in e.label.components(separatedBy: .newlines).prefix(80) {
+                let v = line.filter { !"\u{200E}\u{200F}\u{202A}\u{202C},".contains($0) }
+                    .trimmingCharacters(in: .whitespaces)
+                if !v.isEmpty { s.insert("value:\(v)".lowercased()) }
+            }
         }
         for m in checkedMenus { s.insert("checked:\(m)".lowercased()) }
         // Menu availability changes are real state (e.g. "Make Plain Text" → "Make Rich Text").
