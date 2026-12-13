@@ -63,15 +63,16 @@ def main():
     ptr = PointerClient()
     ptr.configure(size=1.0, glow=0.7, trail=True, speed=1.0, panel=True)
     results = []
+    modes = ["show", "guide", "explain", "execute"]
     for i, el in enumerate(targets):
         x, y, w, h = frame(el)
-        mode = "execute" if i % 2 else "guide"
+        mode = modes[i % len(modes)]
         t0 = time.perf_counter()
-        ptr.move(x + w / 2, y + h / 2, mode=mode)
+        ptr.move(x + w / 2, y + h / 2, mode="execute" if mode == "execute" else "guide")
         dispatch_ms = (time.perf_counter() - t0) * 1000
         ptr.highlight(x, y, w, h, radius=6)
         ptr.guide(f"{ax(el, 'AXRole')[2:]} {i + 1} of {len(targets)}", title=f"Step {i + 1}",
-                  kind="do" if mode == "execute" else "guide")
+                  kind="do" if mode == "execute" else mode)
         arrived = ptr.wait_arrived(4)
         travel_ms = (time.perf_counter() - t0) * 1000
         if mode == "execute":
@@ -92,6 +93,7 @@ def main():
                     'tell application "TextEdit" to close front document saving no'])
     out = {
         "targets": results,
+        "modes_exercised": sorted({r["mode"] for r in results}),
         "all_hotspots_exact": all(r["hotspot_on_target"] for r in results),
         "max_dispatch_ms": max(r["dispatch_ms"] for r in results),
         "interrupted_retarget_arrived": bool(retarget and abs(retarget["x"] - 600) < 1),

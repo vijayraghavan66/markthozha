@@ -84,6 +84,8 @@ Chrome and Dia are separate browser acceptance targets. On 13 December 2026, Dia
 
 Native macOS lifecycle smoke passed on 13 December 2026: regular activation, workspace close while the Dynamic Island remained visible, Launch Services reopen, minimize/restore, Pointer IPC, and helper shutdown. The official icon is embedded and independently bundle-audited. No reasoning API key is set in the isolated Preview (OpenAI/Anthropic report “Not set”); provider-backed browser, voice, coding and comparative-performance tasks remain blocked on authorized provider authentication.
 
+The native Pointer acceptance harness also exercised all four presentation modes against a fresh blank TextEdit document: seven exact Accessibility hotspots, interrupted retarget and reduced-motion arrival passed, focus stayed in TextEdit, and the helper exited. Its evidence reports overlay targeting and frame timing; it does not substitute for human review of the overlay artwork or provider-driven desktop execution.
+
 ## Native macOS lifecycle and Dock branding
 
 The Preview bundle must include the official `macos/Thozha.icns` resource, select it with `CFBundleIconFile`, remain a regular Dock application, and prohibit Launch Services duplicate instances. The `--ui-lifecycle-smoke` acceptance path uses disposable data and synthetic level updates; it verifies activation policy, workspace close while the Island remains visible, reopen, minimize/restore, Island screen rebuilds, Pointer IPC and helper shutdown. This smoke does not claim microphone, speaker, external provider or human voice acceptance. Use only `build_preview.sh --build-only` until an explicit install/release authorization is recorded.

@@ -2,56 +2,62 @@
   "targets": [
     {
       "role": "AXButton",
-      "mode": "guide",
+      "mode": "show",
       "hotspot_on_target": true,
-      "dispatch_ms": 0.07,
-      "travel_ms": 480
-    },
-    {
-      "role": "AXButton",
-      "mode": "execute",
-      "hotspot_on_target": true,
-      "dispatch_ms": 0.04,
-      "travel_ms": 256
+      "dispatch_ms": 0.02,
+      "travel_ms": 460
     },
     {
       "role": "AXButton",
       "mode": "guide",
       "hotspot_on_target": true,
       "dispatch_ms": 0.04,
-      "travel_ms": 762
+      "travel_ms": 397
+    },
+    {
+      "role": "AXButton",
+      "mode": "explain",
+      "hotspot_on_target": true,
+      "dispatch_ms": 0.09,
+      "travel_ms": 571
     },
     {
       "role": "AXButton",
       "mode": "execute",
       "hotspot_on_target": true,
-      "dispatch_ms": 0.05,
+      "dispatch_ms": 0.09,
       "travel_ms": 381
     },
     {
       "role": "AXButton",
-      "mode": "guide",
+      "mode": "show",
       "hotspot_on_target": true,
-      "dispatch_ms": 0.04,
-      "travel_ms": 452
+      "dispatch_ms": 0.07,
+      "travel_ms": 455
     },
     {
       "role": "AXButton",
-      "mode": "execute",
+      "mode": "guide",
       "hotspot_on_target": true,
-      "dispatch_ms": 0.07,
-      "travel_ms": 244
+      "dispatch_ms": 0.1,
+      "travel_ms": 385
     },
     {
       "role": "AXTextArea",
-      "mode": "guide",
+      "mode": "explain",
       "hotspot_on_target": true,
-      "dispatch_ms": 0.04,
-      "travel_ms": 627
+      "dispatch_ms": 0.06,
+      "travel_ms": 628
     }
   ],
+  "modes_exercised": [
+    "execute",
+    "explain",
+    "guide",
+    "show"
+  ],
   "all_hotspots_exact": true,
-  "max_dispatch_ms": 0.07,
+  "max_dispatch_ms": 0.1,
   "interrupted_retarget_arrived": true,
   "reduced_motion_arrived": true,
   "frontmost_before": "com.apple.TextEdit",
@@ -59,9 +65,9 @@
   "focus_preserved": true,
   "frame_stats": {
     "event": "stats",
-    "p50_ms": 8.333333331393078,
     "hz": 120,
-    "frames": 673,
-    "p99_ms": 8.333333345944993
+    "frames": 709,
+    "p99_ms": 8.333333360496908,
+    "p50_ms": 8.333333331393078
   }
 }
