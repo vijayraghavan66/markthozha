@@ -420,14 +420,47 @@ func parity() async {
 /// Personal `tools/acceptance_desktop_55.py`, against the production ObjectiveEngine +
 /// AXEnvironment. Disposable fixtures only (temp folder, new TextEdit documents).
 func parity55() async -> [[String: Any]] {
-    let fx = NSTemporaryDirectory() + "thozha-acceptance-55"
-    try? FileManager.default.createDirectory(atPath: fx, withIntermediateDirectories: true)
-    func teReset() { _ = osa(#"tell application "TextEdit" to close every document saving no"#) }
+    // Use a unique private fixture per run. Cleanup is limited to TextEdit
+    // documents created during this run; user documents are never closed.
+    let fx = NSTemporaryDirectory() + "thozha-acceptance-55-\(UUID().uuidString)"
+    do {
+        try FileManager.default.createDirectory(atPath: fx, withIntermediateDirectories: false,
+                                                  attributes: [.posixPermissions: 0o700])
+    } catch {
+        return [["case": "fixture_setup", "independent_check": false, "check": "could not create isolated fixture: \(error)"]]
+    }
+    func teDocIDs() -> Set<Int> {
+        Set(osa(#"tell application "TextEdit" to get id of every document"#)
+            .split { !$0.isNumber }.compactMap { Int($0) })
+    }
+    var ownedTextEditIDs = Set<Int>()
+    func teTrackNewDocuments(since known: Set<Int>) { ownedTextEditIDs.formUnion(teDocIDs().subtracting(known)) }
+    func teReset() {
+        for id in ownedTextEditIDs {
+            _ = osa("tell application \"TextEdit\" to close (first document whose id is \(id)) saving no")
+        }
+        ownedTextEditIDs.removeAll()
+    }
+    let initialTextEditIDs = teDocIDs()
     func teDocs() -> Int { Int(osa(#"tell application "TextEdit" to count documents"#)) ?? -1 }
     func teText() -> String { osa(#"tell application "TextEdit" to return text of front document"#) }
     func teFont() -> String { osa(#"tell application "TextEdit" to return font of characters 1 thru 3 of text of front document"#) }
-    func finderOpen() { _ = osa("tell application \"Finder\" to open (POSIX file \"\(fx)\" as alias)"); _ = osa(#"tell application "Finder" to activate"#) }
-    func finderView() -> String { osa(#"tell application "Finder" to get current view of front window"#) }
+    var ownedFinderWindowID: Int?
+    func finderOpen() {
+        closeFinderFixtureWindow()
+        let result = osa("tell application \"Finder\" to set newWindow to make new Finder window to (POSIX file \"\(fx)\" as alias)\nget id of newWindow")
+        ownedFinderWindowID = Int(result.trimmingCharacters(in: .whitespacesAndNewlines))
+        _ = osa(#"tell application "Finder" to activate"#)
+    }
+    func finderView() -> String {
+        guard let id = ownedFinderWindowID else { return "fixture window unavailable" }
+        return osa("tell application \"Finder\" to get current view of (first window whose id is \(id))")
+    }
+    func closeFinderFixtureWindow() {
+        guard let id = ownedFinderWindowID else { return }
+        _ = osa("tell application \"Finder\" to close (first window whose id is \(id))")
+        ownedFinderWindowID = nil
+    }
     func calChecked() async -> [String] {
         guard let o = try? await AXEnvironment().observe(app: "Calendar") else { return [] }
         return o.checkedMenus.filter { $0.hasPrefix("View > ") }.sorted()
@@ -481,14 +514,17 @@ func parity55() async -> [[String: Any]] {
         ("unseen_calculator_compute", "Calculator", "Work out 37 multiplied by 19 on the calculator",
          { _ = osa(#"tell application "Calculator" to activate"#); try? await Task.sleep(for: .seconds(1)); _ = osa(#"tell application "System Events" to key code 53"#); _ = osa(#"tell application "System Events" to key code 53"#); try? await Task.sleep(for: .milliseconds(300)) },
          { let o = try? await AXEnvironment().observe(app: "Calculator"); let ok = o?.has("value:703") ?? false; return (ok, "display_703=\(ok)") }),
-        ("unseen_textedit_italic_underline", "TextEdit", "Type 'Mango ledger' into the open TextEdit document and make all of it italic",
+        ("unseen_textedit_italic", "TextEdit", "Type 'Mango ledger' into the open TextEdit document and make all of it italic",
          { teReset(); _ = osa(#"tell application "TextEdit" to make new document"#); try? await Task.sleep(for: .milliseconds(700)) },
          { let t = teText(), f = teFont(); return (t.contains("Mango ledger") && (f.lowercased().contains("italic") || f.lowercased().contains("oblique")), "text_ok=\(t.contains("Mango")) font=\(f)") }),
     ]
     let only = Set((env["THOZHA_P55_ONLY"] ?? "").split(separator: ",").map(String.init))
     var rows: [[String: Any]] = []
     for c in cases where only.isEmpty || only.contains(c.name) {
+        teReset()
+        let knownTextEditIDs = teDocIDs().union(initialTextEditIDs)
         await c.setup()
+        teTrackNewDocuments(since: knownTextEditIDs)
         NSWorkspace.shared.runningApplications.first { $0.localizedName == c.app }?.activate()
         try? await Task.sleep(for: .milliseconds(400))
         let e = ObjectiveEngine(env: AXEnvironment(), planner: ModelPlanner(provider: provider))
@@ -496,6 +532,7 @@ func parity55() async -> [[String: Any]] {
         let t = Date()
         let goal = history.resolveFollowUp(c.goal, conversation: conv)?.objective ?? c.goal
         let r = await e.run(objective: goal, app: c.app, context: history.contextBlock(conv))
+        teTrackNewDocuments(since: knownTextEditIDs)
         let total = ms(t)
         if c.name != "followup_do_that_again" { history.record(conv, objective: c.goal, app: c.app, result: r) }
         try? await Task.sleep(for: .milliseconds(400))
@@ -507,7 +544,9 @@ func parity55() async -> [[String: Any]] {
                      "trace": r.trace.map { "\($0.step.action) \($0.step.target) → \($0.outcome.rawValue)" }])
         print("\(ok ? "PASS" : "FAIL") \(c.name) [\(r.status.rawValue)] \(total)ms planner=\(r.plannerCalls) \(check)\n     \(r.trace.map { "\($0.step.action) \($0.step.target)→\($0.outcome.rawValue)" }.joined(separator: " | "))\n     \(r.summary.prefix(160))")
     }
-    _ = osa(#"tell application "TextEdit" to close every document saving no"#)
+    teReset()
+    closeFinderFixtureWindow()
+    try? FileManager.default.removeItem(atPath: fx)
     return rows
 }
 
