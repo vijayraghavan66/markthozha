@@ -116,8 +116,11 @@ public final class BrowserCommandBroker: @unchecked Sendable {
         let item: Pending?
         if let queuedIndex { item = queue.remove(at: queuedIndex) }
         else { item = inFlight.removeValue(forKey: commandID) }
-        if let item, item.method != "cancel", queue.count + inFlight.count < maxCommands {
-            queue.append(Pending(taskID: item.taskID, commandID: newID("cmd"), method: "cancel", payload: [:], continuation: nil))
+        if let item, item.method != "cancel" {
+            pausedTasks.remove(item.taskID)
+            if queue.count + inFlight.count < maxCommands {
+                queue.append(Pending(taskID: item.taskID, commandID: newID("cmd"), method: "cancel", payload: [:], continuation: nil))
+            }
         }
         lock.unlock()
         item?.continuation?.resume(throwing: CancellationError())

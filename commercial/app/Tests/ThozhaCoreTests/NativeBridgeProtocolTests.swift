@@ -110,6 +110,19 @@ final class BrowserCommandBrokerTests: XCTestCase {
         _ = try await work.value
     }
 
+    func testCommandTimeoutUnpausesAndRelaysCancellation() async {
+        let broker = BrowserCommandBroker(commandTimeout: .milliseconds(10))
+        broker.pause(taskID: "timeout-me")
+        do {
+            _ = try await broker.perform(taskID: "timeout-me", method: "observe", payload: [:])
+            XCTFail("Expected command timeout")
+        } catch let error as BrowserCommandBroker.BrokerError {
+            if case .timeout = error {} else { XCTFail("Unexpected error: \(error)") }
+        } catch { XCTFail("Unexpected error: \(error)") }
+        guard case .object(let command)? = broker.poll()["command"],
+              case .string("cancel")? = command["method"] else { XCTFail("Timed out browser work did not receive cancellation"); return }
+    }
+
     private func waitForCommand(_ broker: BrowserCommandBroker) async throws -> String {
         for _ in 0..<100 {
             if case .object(let command)? = broker.poll()["command"], case .string(let id)? = command["commandId"] { return id }
