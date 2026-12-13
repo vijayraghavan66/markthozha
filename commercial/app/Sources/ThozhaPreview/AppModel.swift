@@ -694,6 +694,10 @@ final class AppModel: ObservableObject {
             if [.chat, .computer].contains(intent.route) { intent.route = .browser }
             if intent.route == .browser { intent.app = namedBrowser }
         }
+        if let clarification = Self.applicationTargetClarification(intent) {
+            conversations.append(Message(role: .assistant, text: clarification), to: conv)
+            refresh(); return
+        }
         let localAction = LocalIntent.parse(intent.objective, knownApp: Self.knownApp)
         let deterministic = localAction != nil
         let reasoningAvailable = config.primary == nil ? hasGeminiKey : reasoningReady
@@ -784,6 +788,27 @@ final class AppModel: ObservableObject {
         }
         guard let u = AXEnvironment.installedURL(n) ?? AXEnvironment.installedURL(n.capitalized) else { return nil }
         return u.deletingPathExtension().lastPathComponent
+    }
+
+    /// Model-supplied app fields are untrusted until they resolve locally. A
+    /// strong mismatch between the app role and the task must be confirmed,
+    /// never silently redirected to another application.
+    static func applicationTargetClarification(_ intent: RoutedIntent) -> String? {
+        let objectiveApp = ApplicationTargetResolver.explicitApp(in: intent.objective)
+        guard [.computer, .show, .explain, .guide, .browser].contains(intent.route),
+              let requested = (intent.app ?? objectiveApp)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !requested.isEmpty, intent.route != .browser || requested != "Browser" else { return nil }
+        let definitions: [(String, ApplicationTargetResolver.Capability)] = [
+            ("Calculator", .arithmetic), ("Notes", .notes), ("TextEdit", .textEditing),
+            ("Safari", .browsing), ("Google Chrome", .browsing), ("Dia", .browsing),
+            ("Photos", .imageCapture), ("Photo Booth", .imageCapture),
+        ]
+        let installed = definitions.compactMap { name, capability in
+            Self.knownApp(name).map { ApplicationTargetResolver.InstalledApp(name: $0, capability: capability) }
+        }
+        let resolved = Self.knownApp(requested)
+        return ApplicationTargetResolver.clarification(requested: resolved ?? requested,
+                                                       objective: intent.objective, installed: installed)
     }
 
     /// Runs a locally understood objective. Returns false if the text isn't one.
@@ -1218,7 +1243,7 @@ final class AppModel: ObservableObject {
     [ONE ACTION]
     Switch to an already-open tab: browser focus_tab (never open_url, never a new tab). Open a URL, back, forward, close tab: browser. Click, press, tap or select ONE visible control, or point at one (show_only): click_control with the control's words; for "that button" / "the other one" resolve the label from the conversation and executed objectives.
     [OBJECTIVES]
-    For a request with several steps inside apps or a web page (type, menus, save, fill a form, "open X then do Y"), call delegate route=computer ONCE with the COMPLETE request as a self-contained objective; do not split it into single clicks yourself. It runs in the background: say briefly that you're on it and keep talking; the verified result arrives later. An intermediate success is not completion. If a result says unverified, do not repeat the action; tell the user what is uncertain.
+    Preserve any explicitly named application exactly in both `app` and `objective`; never silently substitute another app. If the app is unavailable or does not fit the requested task, ask a concise clarification and wait. For a request with several steps inside apps or a web page (type, menus, save, fill a form, "open X then do Y"), call delegate route=computer ONCE with the COMPLETE request as a self-contained objective; do not split it into single clicks yourself. It runs in the background: say briefly that you're on it and keep talking; the verified result arrives later. An intermediate success is not completion. If a result says unverified, do not repeat the action; tell the user what is uncertain.
     [DELEGATION]
     You are the conversational front end; do not do substantial work in speech. ANY software request (build an app, website, script or project; fix a bug; add a feature; improve or explain a project) goes to coding_agent in the same turn, even if the user never says "agent" (use_selected_project=true for "my project", "the same project", "that project"). In-depth research, comparisons, reports or non-code documents: delegate route=agents. Teaching step by step: delegate route=guide; explaining a control without operating it: route=explain. Say one short sentence that it started, then keep talking. Never claim work is running unless the tool returned a task_id with state queued or running; never say it finished until the result is announced.
     [TASKS AND FOLLOW-UPS]
@@ -1474,6 +1499,11 @@ final class AppModel: ObservableObject {
                   !i.objective.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 live?.respondTool(id: id, name: name, result: ["status": "rejected", "note": "No valid executable objective"])
                 return
+            }
+            if let clarification = Self.applicationTargetClarification(i) {
+                conversations.append(Message(role: .assistant, text: clarification), to: conv)
+                live?.respondTool(id: id, name: name, result: ["status": "clarification_required", "note": clarification])
+                refresh(); return
             }
             // Report the real task the dispatch created (if any), not a generic "submitted".
             let before = Set(tasks.all.map(\.id))

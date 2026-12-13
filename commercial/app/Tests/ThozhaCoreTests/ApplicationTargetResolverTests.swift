@@ -1,0 +1,47 @@
+import XCTest
+@testable import ThozhaCore
+
+final class ApplicationTargetResolverTests: XCTestCase {
+    private let installed = [
+        ApplicationTargetResolver.InstalledApp(name: "Calculator", capability: .arithmetic),
+        ApplicationTargetResolver.InstalledApp(name: "Notes", capability: .notes),
+        ApplicationTargetResolver.InstalledApp(name: "TextEdit", capability: .textEditing),
+        ApplicationTargetResolver.InstalledApp(name: "Safari", capability: .browsing),
+        ApplicationTargetResolver.InstalledApp(name: "Camera", capability: .imageCapture),
+    ]
+
+    func testPreservesAnInstalledCompatibleAppName() {
+        XCTAssertNil(ApplicationTargetResolver.clarification(
+            requested: "Calculator", objective: "Calculate 24 times 17", installed: installed))
+    }
+
+    func testExtractsOnlyAnExplicitAppMentionFromObjective() {
+        XCTAssertEqual(ApplicationTargetResolver.explicitApp(in: "Open the Camera app and say '24 times 17'"), "Camera")
+        XCTAssertNil(ApplicationTargetResolver.explicitApp(in: "Open the page and click Continue"))
+    }
+
+    func testClarifiesWhenInstalledAppConflictsWithTheRequestedTask() {
+        let message = ApplicationTargetResolver.clarification(
+            requested: "Camera", objective: "Open Camera and calculate 24 times 17", installed: installed)
+        XCTAssertEqual(message, "You named “Camera”, but this task needs calculation. Did you mean “Calculator”? I haven't started it.")
+    }
+
+    func testMissingAppCanSuggestOneCompatibleInstalledAppWithoutSubstitutingIt() {
+        let message = ApplicationTargetResolver.clarification(
+            requested: "Camara", objective: "Open Camara and calculate 24 time 17", installed: installed)
+        XCTAssertEqual(message, "I heard “Camara”, but it isn't installed. This task appears to need calculation; did you mean “Calculator”? I haven't started it.")
+    }
+
+    func testAmbiguousCapabilityAsksWithoutChoosingAnApp() {
+        let choices = installed + [ApplicationTargetResolver.InstalledApp(name: "Numbers", capability: .arithmetic)]
+        let message = ApplicationTargetResolver.clarification(
+            requested: "Other app", objective: "Compute 24 times 17", installed: choices)
+        XCTAssertEqual(message, "I couldn't find an installed app named “Other app” for this calculation task. Which app did you mean? I haven't started it.")
+    }
+
+    func testUnclassifiedTaskOnlyReportsMissingTarget() {
+        let message = ApplicationTargetResolver.clarification(
+            requested: "Missing app", objective: "Open it and inspect", installed: installed)
+        XCTAssertEqual(message, "I couldn't find an installed app named “Missing app”. Which app did you mean? I haven't started the task.")
+    }
+}
