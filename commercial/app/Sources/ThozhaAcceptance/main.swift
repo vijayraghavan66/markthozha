@@ -335,6 +335,64 @@ func axFixture() async {
     report["ax_fixture"] = out
 }
 
+/// Prevents a native Gemini acceptance objective from acting outside its unique fixture window.
+struct AcceptanceWindowEnvironment: DesktopEnvironment {
+    let base = AXEnvironment()
+    let windowToken: String
+    func observe(app: String?) async throws -> Observation {
+        let observation = try await base.observe(app: "TextEdit")
+        guard observation.window.contains(windowToken) else { throw ObservationError.notReady("acceptance fixture window changed") }
+        return observation
+    }
+    func perform(_ step: PlanStep, on element: UIElement?, in observation: Observation) async throws -> Bool {
+        guard observation.window.contains(windowToken) else { return false }
+        return try await base.perform(step, on: element, in: observation)
+    }
+}
+
+/// General Gemini planning against one disposable real TextEdit file, verified from disk.
+func nativeTextEditFixture() async {
+    guard AXEnvironment.trusted else { report["native_textedit_fixture"] = ["error": "Accessibility not granted"]; return }
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("thozha-gemini-textedit-\(UUID().uuidString)")
+    let file = dir.appendingPathComponent("Gemini-TextEdit-\(UUID().uuidString).txt")
+    let token = file.deletingPathExtension().lastPathComponent
+    do {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data().write(to: file, options: .atomic)
+        guard let textEditURL = AXEnvironment.installedURL("TextEdit") else { throw ObservationError.appNotFound("TextEdit") }
+        let configuration = NSWorkspace.OpenConfiguration(); configuration.activates = true
+        _ = try await NSWorkspace.shared.open([file], withApplicationAt: textEditURL, configuration: configuration)
+        let environment = AcceptanceWindowEnvironment(windowToken: token)
+        var ready = false
+        var documentPathAvailable = false
+        for _ in 0..<40 {
+            if let observation = try? await environment.observe(app: "TextEdit") {
+                ready = true; documentPathAvailable = observation.documentPath != nil; break
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        guard ready else { throw ObservationError.notReady("unique TextEdit fixture window") }
+        let engine = ObjectiveEngine(env: environment, planner: ModelPlanner(provider: provider))
+        engine.requestApproval = { _, _ in false }
+        let started = Date()
+        let result = await engine.run(objective: "Type the exact phrase Gemini native acceptance into this document and save it.", app: "TextEdit")
+        let contents = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+        let verified = contents == "Gemini native acceptance"
+        var closed = false
+        if verified, let current = try? await environment.observe(app: "TextEdit") {
+            closed = (try? await environment.perform(PlanStep(action: "key", target: "", text: "cmd+w"), on: nil, in: current)) ?? false
+        }
+        if verified && closed { try? FileManager.default.removeItem(at: dir) }
+        report["native_textedit_fixture"] = ["status": result.status.rawValue, "summary": result.summary,
+                                             "independent_file_verified": verified, "fixture_window_closed": closed,
+                                             "document_path_available": documentPathAvailable,
+                                             "planner_calls": result.plannerCalls, "duration_ms": ms(started),
+                                             "steps": result.trace.map { "\($0.step.action):\($0.outcome.rawValue)" }]
+    } catch {
+        report["native_textedit_fixture"] = ["error": Redactor.redact(String(describing: error))]
+    }
+}
+
 /// Reviewed-skill replay with zero provider calls, independently probed.
 func skillReplay() async {
     guard AXEnvironment.trusted else { report["skills"] = "accessibility not granted"; return }
@@ -651,6 +709,7 @@ Task {
     if mode == "team-desktop" { report["team_desktop"] = await teamDesktop(provider: provider, root: tmp.root) }
     if mode == "team-agents" { report["team_agents"] = await teamAgents(provider: provider, paths: tmp) }
     if mode == "axfixture" { await axFixture() }
+    if mode == "native-textedit-fixture" { await nativeTextEditFixture() }
     if mode == "coding" { report["coding"] = await codingAcceptance(paths: tmp) }
     if mode == "browserfetch" {
         do {

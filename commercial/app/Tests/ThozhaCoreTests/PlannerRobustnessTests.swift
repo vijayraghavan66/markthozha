@@ -116,4 +116,20 @@ final class PlannerPromptOrderingTests: XCTestCase {
                                                          trace: [], context: "")
         XCTAssertTrue(cap.user.contains("Ask ChatGPT"))
     }
+    func testSaveObjectiveReceivesCurrentDocumentPathButOtherObjectivesDoNot() async throws {
+        final class Capture: ReasoningProvider, @unchecked Sendable {
+            let name = "capture"; var user = ""
+            func complete(system: String, user: String, effort: String) async throws -> ModelReply {
+                self.user = user
+                return ModelReply(text: #"{"steps":[{"action":"done","target":"","text":"","expect":""}],"completion":"","reason":""}"#, tokensIn: 0, tokensOut: 0)
+            }
+        }
+        let path = "/tmp/Gemini-acceptance.txt"
+        let observation = Observation(app: "TextEdit", window: "Gemini-acceptance.txt", elements: [], documentPath: path)
+        let capture = Capture(), planner = ModelPlanner(provider: capture)
+        _ = try await planner.plan(objective: "Type the result and save it", observation: observation, trace: [], context: "")
+        XCTAssertTrue(capture.user.contains("Open document file fact: file:\(path)"))
+        _ = try await planner.plan(objective: "Make the current text bold", observation: observation, trace: [], context: "")
+        XCTAssertFalse(capture.user.contains(path), "document paths are sent only when saving is requested")
+    }
 }

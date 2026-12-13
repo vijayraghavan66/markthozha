@@ -183,6 +183,16 @@ public struct AXEnvironment: DesktopEnvironment {
         // when an assistive client asks for it. This is the documented opt-in, not a bypass.
         if Self.enableWebAccessibility(root, pid: ra.processIdentifier) { try? await Task.sleep(nanoseconds: 350_000_000) }
         let win: AXUIElement? = Self.attr(root, kAXFocusedWindowAttribute) ?? Self.attr(root, kAXMainWindowAttribute)
+        var documentPath: String?
+        for element in [win, Optional(root)].compactMap({ $0 }) {
+            if let raw: String = Self.attr(element, kAXDocumentAttribute) {
+                if raw.hasPrefix("/"), !raw.contains("\n") { documentPath = URL(fileURLWithPath: raw).standardizedFileURL.path; break }
+                if let url = URL(string: raw), url.isFileURL { documentPath = url.standardizedFileURL.path; break }
+            }
+            if let url: URL = Self.attr(element, kAXDocumentAttribute), url.isFileURL {
+                documentPath = url.standardizedFileURL.path; break
+            }
+        }
         var elements: [UIElement] = []
         var refs: [String: AXUIElement] = [:]
         let observationID = UUID().uuidString
@@ -207,7 +217,7 @@ public struct AXEnvironment: DesktopEnvironment {
         AXRefCacheFrames.set(elements)
         return Observation(app: ra.localizedName ?? "", window: win.flatMap { Self.attr($0, kAXTitleAttribute) } ?? "",
                            elements: elements, menus: menus, checkedMenus: checked, ownedByAssistant: own, dialog: dialog,
-                           appTerminated: false)
+                           appTerminated: false, documentPath: documentPath)
     }
 
     /// Finds an attached sheet or a dialog window and its default button (AXDefaultButton).

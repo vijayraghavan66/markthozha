@@ -10,6 +10,10 @@ final class VerificationTests: XCTestCase {
         XCTAssertTrue(doc("Hello Thozha types this.").has("value:thozha types this"))
         XCTAssertFalse(doc("Hello").has("value:thozha"))
     }
+    func testOpenDocumentPathIsAnIndependentFileFact() {
+        let o = Observation(app: "TextEdit", window: "Draft", elements: [], documentPath: "/tmp/Gemini-acceptance.txt")
+        XCTAssertTrue(o.has("file:/tmp/gemini-acceptance.txt"))
+    }
     func testVisiblePostconditionMatchesALineInsideMultilinePageText() {
         let page = Observation(app: "Dia", window: "Fixture", elements: [
             UIElement(id: "page", role: "statictext", label: "Thozha Disposable Browser Fixture\nState: advanced\nToggle fixture")
