@@ -1098,6 +1098,30 @@ final class AppModel: ObservableObject {
         let browserName = intent.app ?? "Browser"
         let environment = BrowserExtensionEnvironment(broker: browserCommands, taskID: task.id,
                                                       objective: intent.objective, browserName: browserName)
+        if let url = LocalIntent.explicitNewTabURL(in: intent.objective) {
+            Task.detached { [tasks, conversations] in
+                do {
+                    let confirmed = try await environment.openNewTab(url)
+                    guard tasks.get(task.id)?.state != .cancelled else { return }
+                    let state: TaskRecord.State = confirmed ? .done : .unverified
+                    let destination = (url.host ?? "local page") + url.path
+                    let summary = confirmed
+                        ? "Opened a new active tab at \(destination). Existing tabs and page contents were not inspected."
+                        : "The browser did not confirm the new active tab. Existing tabs and page contents were not inspected."
+                    tasks.event(task.id, "browser-step", "openTab: \(state.rawValue)")
+                    tasks.setState(task.id, state, result: summary)
+                    conversations.append(Message(role: .task, text: "\(browserName) task \(state.rawValue): \(summary)", taskID: task.id), to: conv)
+                    await MainActor.run { self.refresh(); self.announceToVoice(conv, "\(browserName) task \(state.rawValue): \(summary)") }
+                } catch {
+                    guard tasks.get(task.id)?.state != .cancelled else { return }
+                    let summary = "New-tab request failed: \(String(describing: error)). No existing page was inspected."
+                    tasks.setState(task.id, .failed, result: summary)
+                    conversations.append(Message(role: .task, text: "\(browserName) task failed: \(summary)", taskID: task.id), to: conv)
+                    await MainActor.run { self.refresh() }
+                }
+            }
+            return
+        }
         let engine = ObjectiveEngine(env: environment, planner: ModelPlanner(provider: provider))
         engine.isCancelled = { [tasks] in tasks.get(task.id)?.state == .cancelled }
         engine.onStep = { [tasks] entry in

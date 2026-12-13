@@ -104,4 +104,17 @@ final class BrowserIntegrationSimulationTests: XCTestCase {
         let newObservation = try await nextObservation.value
         XCTAssertEqual(newObservation.window, "New tab")
     }
+
+    func testDirectNewTabOperationSkipsObservationOfThePreviouslyActivePage() async throws {
+        let broker = BrowserCommandBroker(), env = BrowserExtensionEnvironment(broker: broker, taskID: "browser-open-direct-1")
+        let opening = Task { try await env.openNewTab(URL(string: "http://127.0.0.1:18766/")!) }
+        let (task, command, method, payload) = try await next(broker)
+        XCTAssertEqual(method, "openTab")
+        XCTAssertEqual(payload["url"], .string("http://127.0.0.1:18766/"))
+        XCTAssertTrue(broker.complete(taskID: task, commandID: command, result: .object([
+            "confirmed": .bool(true), "tabId": .number(42)
+        ])))
+        let opened = try await opening.value
+        XCTAssertTrue(opened)
+    }
 }

@@ -136,6 +136,24 @@ public enum LocalIntent {
         return nil
     }
 
+    /// Extracts a user-authorized, standalone HTTP(S) new-tab request from a
+    /// browser objective. It deliberately rejects compound follow-up actions;
+    /// those continue through the observed multi-step planner.
+    public static func explicitNewTabURL(in raw: String) -> URL? {
+        let text = raw.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        let lower = text.lowercased()
+        guard m(lower, #"\bnew tab\b"#),
+              m(lower, #"\b(open|launch|visit|navigate|go to|load)\b"#),
+              !m(lower, #"\b(?:and then|then)\s+(?:click|press|tap|type|fill|select|scroll|submit|save|write|create|delete|close)\b"#),
+              let rawURL = cap(text, #"(https?://[^\s\"'<>]+)"#)?.first else { return nil }
+        let cleaned = rawURL.trimmingCharacters(in: CharacterSet(charactersIn: ".,!?);]"))
+        guard let parts = URLComponents(string: cleaned),
+              let scheme = parts.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil,
+              cleaned.utf8.count <= 2048 else { return nil }
+        return parts.url
+    }
+
     /// URL from a known site name, an explicit domain, or an HTTP(S) URL.
     public static func url(from raw: String, requireSiteForm: Bool = false) -> URL? {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)

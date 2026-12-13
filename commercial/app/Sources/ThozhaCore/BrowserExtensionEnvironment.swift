@@ -64,6 +64,18 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
         return Observation(app: browserName, window: String(title.prefix(240)), elements: elements)
     }
 
+    /// Creates an explicitly requested active tab without observing the page
+    /// that was active beforehand. This avoids requiring existing-site access
+    /// just to open a user-requested destination.
+    public func openNewTab(_ url: URL) async throws -> Bool {
+        guard let safe = Self.webURL(url.absoluteString) else { throw BrowserEnvironmentError.malformed }
+        let reply = try await broker.perform(taskID: taskID, method: "openTab", payload: ["url": .string(safe.absoluteString)])
+        guard case .object(let result) = reply, case .bool(true)? = result["confirmed"],
+              let newTab = Self.tabString(result["tabId"]) else { return false }
+        lock.withLock { tabID = newTab; documentToken = nil }
+        return true
+    }
+
     public func perform(_ step: PlanStep, on element: UIElement?, in obs: Observation) async throws -> Bool {
         guard let currentTab = lock.withLock({ tabID }), let token = lock.withLock({ documentToken }) else { return false }
         if step.action == "open_tab" {

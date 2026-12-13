@@ -58,6 +58,12 @@ final class LocalIntentTests: XCTestCase {
                        .openURL(URL(string: "https://chatgpt.com")!, browser: "Google Chrome", newTab: true))
         XCTAssertNil(p("open unsafe file:///etc/passwd in a new tab"))
     }
+    func testExplicitExtensionNewTabDoesNotNeedCurrentPageObservation() {
+        let request = "In Dia, use the Thozha companion to open http://127.0.0.1:18766/ in a new tab. Do not inspect existing tabs."
+        XCTAssertEqual(LocalIntent.explicitNewTabURL(in: request)?.absoluteString, "http://127.0.0.1:18766/")
+        XCTAssertNil(LocalIntent.explicitNewTabURL(in: "Open https://example.com in a new tab, then click Submit"))
+        XCTAssertNil(LocalIntent.explicitNewTabURL(in: "Open https://user:secret@example.com in a new tab"))
+    }
     func testSearchAndTabs() {
         XCTAssertEqual(p("search for lofi music on youtube"), .search(query: "lofi music", site: "youtube", browser: nil))
         XCTAssertEqual(p("search youtube for tamil songs"), .search(query: "tamil songs", site: "youtube", browser: nil))
