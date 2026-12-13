@@ -122,6 +122,28 @@ public final class TaskStore: @unchecked Sendable {
         return claimed
     }
 
+    /// A queued coding task may be dispatched only once and only after its
+    /// running state has been persisted. This also prevents a duplicate caller
+    /// from sharing the same workspace lock under the same task ID.
+    public func claimCodingStart(_ id: String) -> TaskRecord? {
+        lock.lock()
+        guard persistenceProblem == nil, let i = tasks.firstIndex(where: {
+            $0.id == id && $0.role == "coding" && $0.state == .queued
+        }) else { lock.unlock(); return nil }
+        var next = tasks
+        next[i].state = .running
+        next[i].updated = Date()
+        next[i].events.append(.init(at: next[i].updated, kind: "state", detail: "running"))
+        do { try store.save(next) }
+        catch {
+            persistenceProblem = store.lastFailure ?? "Task changes could not be saved."
+            lock.unlock(); onChange?(); return nil
+        }
+        let claimed = next[i]; tasks = next
+        lock.unlock(); onChange?()
+        return claimed
+    }
+
     /// Called at launch. Anything that was mid-flight is not silently resumed:
     /// resumable tasks go back to queued; others become `interrupted` for review.
     @discardableResult

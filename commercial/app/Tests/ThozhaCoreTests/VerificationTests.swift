@@ -97,16 +97,36 @@ final class ContextualRepeatTests: XCTestCase {
         }
         func perform(_ step: PlanStep, on element: UIElement?, in obs: Observation) async throws -> Bool { performed += 1; return true }
     }
-    func testRepeatedTypeAndSaveVerifiesFromActionEvidenceInOneCall() async {
+    func testAcceptedTypeAndSaveCannotVerifyUnchangedPreexistingText() async {
         let plan = Plan(steps: [PlanStep(action: "key", target: "", text: "cmd+a"),
                                 PlanStep(action: "type", target: "text area", text: "Thozha repeat sentence."),
                                 PlanStep(action: "key", target: "", text: "cmd+s")],
                         completion: "value:thozha repeat sentence.")
         let env = SameDoc()
         let r = await ObjectiveEngine(env: env, planner: ScriptPlanner(plans: [plan, plan, plan])).run(objective: "do that again", app: "TextEdit")
-        XCTAssertEqual(r.status, .verified)
+        // This fixture accepts input but never changes the document. Dispatch
+        // acceptance alone must not turn the old value into evidence of success.
+        XCTAssertEqual(r.status, .unverified)
         XCTAssertEqual(r.plannerCalls, 1)
         XCTAssertEqual(env.performed, 3)
+    }
+
+    final class ChangingDoc: DesktopEnvironment, @unchecked Sendable {
+        var text = "old"
+        func observe(app: String?) async throws -> Observation {
+            Observation(app: "TextEdit", window: "fixture.txt", elements: [
+                UIElement(id: "t", role: "textarea", label: "text area", value: text)])
+        }
+        func perform(_ step: PlanStep, on element: UIElement?, in obs: Observation) async throws -> Bool {
+            if step.action == "type" { text = step.text ?? "" }
+            return true
+        }
+    }
+    func testObservedNewTextStillVerifies() async {
+        let plan = Plan(steps: [PlanStep(action: "type", target: "text area", text: "new sentence")],
+                        completion: "value:new sentence")
+        let r = await ObjectiveEngine(env: ChangingDoc(), planner: ScriptPlanner(plans: [plan])).run(objective: "type", app: "TextEdit")
+        XCTAssertEqual(r.status, .verified)
     }
     func testUnrelatedActionsOnUnchangedResultStopWithoutBudgetBurn() async {
         let plan = Plan(steps: [PlanStep(action: "key", target: "", text: "cmd+s")], completion: "value:thozha repeat sentence.")

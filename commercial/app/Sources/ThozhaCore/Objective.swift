@@ -473,13 +473,9 @@ public final class ObjectiveEngine: @unchecked Sendable {
                    let ev = Self.equivalentProof(proof, now: o, before: baseline) {
                     return finish(.verified, "Completed: \(ev) (\(last.note))")
                 }
-                // Repeated objective whose result equals the pre-existing state: accept only
-                // direct action evidence from this run — every step of this batch was accepted
-                // by the platform and one of our own type steps wrote the proof text, which is
-                // present now. Otherwise stop honestly instead of replanning the same actions.
-                if o.has(proof), Self.batchWroteProof(plan, proof: proof, trace: trace) {
-                    return finish(.verified, "Completed (action evidence): \(proof)")
-                }
+                // Dispatch acceptance does not prove typing changed the target: focus may
+                // have moved, or the application may have ignored input. A matching value
+                // already present before this run therefore remains unverified.
                 if o.has(proof), acted {
                     return finish(.unverified, "Result matches the earlier state; actions ran but the change could not be proven")
                 }
@@ -576,20 +572,6 @@ extension ObjectiveEngine {
         case "type": return !step.target.isEmpty
         default: return true
         }
-    }
-
-    /// True when every non-terminal step of `plan` appears at the tail of `trace` as executed or
-    /// verified, and one of them is a `type` step whose text contains the `value:` proof.
-    static func batchWroteProof(_ plan: Plan, proof: String, trace: [TraceEntry]) -> Bool {
-        guard proof.hasPrefix("value:") else { return false }
-        let want = String(proof.dropFirst(6)).trimmingCharacters(in: .whitespaces)
-        guard want.count >= 2 else { return false }
-        let steps = plan.steps.filter { $0.action != "done" && $0.action != "fail" }
-        guard !steps.isEmpty, trace.count >= steps.count else { return false }
-        let tail = trace.suffix(steps.count)
-        // .unverified here means the platform accepted the step but its own expectation was already true.
-        guard tail.allSatisfy({ [.executed, .verified, .unverified].contains($0.outcome) }) else { return false }
-        return tail.contains { $0.step.action == "type" && ($0.step.text ?? "").lowercased().contains(want) }
     }
 
     /// Same-kind proof that newly holds: "window:untitled …" → a new window whose title shares the

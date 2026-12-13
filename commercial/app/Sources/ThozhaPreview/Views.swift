@@ -298,18 +298,13 @@ struct SkillsView: View {
     @State var skillName = ""
     @State private var skillRun: Skill?
     @State private var skillEdit: Skill?
+    @State private var creatingSkill = false
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Skills").font(T.title)
-            Text("Learned workflows run only after you review and approve them. Recording captures control names and menu choices — never typed characters, passwords, coordinates or screenshots.").foregroundStyle(T.muted).font(T.caption)
+            Text("Workflows are authored explicitly and require review before approval. Thozha does not monitor global input or record other applications.").foregroundStyle(T.muted).font(T.caption)
             HStack {
-                TextField("Skill name (say it later to run it)", text: $skillName).textFieldStyle(.roundedBorder).frame(width: 280)
-                if m.teaching {
-                    Button("Stop & review") { m.stopTeaching(name: skillName); skillName = "" }.buttonStyle(PearlButton(prominent: true))
-                    Circle().fill(T.danger).frame(width: 8, height: 8); Text("Watching…").font(T.caption).foregroundStyle(T.danger)
-                } else {
-                    Button("Watch me") { m.startTeaching() }.buttonStyle(PearlButton(prominent: true)).disabled(!AXEnvironment.trusted)
-                }
+                Button("Create workflow") { creatingSkill = true }.buttonStyle(PearlButton(prominent: true))
             }
             List(m.revision >= 0 ? m.skills.all : []) { s in
                 VStack(alignment: .leading, spacing: 4) {
@@ -327,8 +322,50 @@ struct SkillsView: View {
                 }
             }.scrollContentBackground(.hidden)
         }.padding(20)
+            .sheet(isPresented: $creatingSkill) { ManualSkillSheet { skill in m.refresh(); skillName = skill.name } }
             .sheet(item: $skillRun) { SkillRunSheet(skill: $0) }
             .sheet(item: $skillEdit) { SkillEditSheet(skill: $0) }
+    }
+}
+
+private struct ManualSkillSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var app = ""
+    @State private var rows = "press | Save\ntype | Message | {text1}"
+    @State private var error: String?
+    let onCreated: (Skill) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Create workflow").font(T.title)
+            Text("Enter one action per line as action | target | optional text. Use {text1}, {text2}, etc. for values requested at run time.")
+                .font(T.caption).foregroundStyle(T.muted)
+            TextField("Workflow name", text: $name)
+            TextField("Application name", text: $app)
+            TextEditor(text: $rows).font(.system(size: 12, design: .monospaced)).frame(minHeight: 180)
+            if let error { Text(error).font(T.caption).foregroundStyle(T.danger) }
+            HStack {
+                Button("Cancel") { dismiss() }.buttonStyle(PearlButton())
+                Spacer()
+                Button("Save for review") { save() }.buttonStyle(PearlButton(prominent: true))
+            }
+        }.padding(20).frame(width: 560)
+    }
+
+    private func save() {
+        let lines = rows.split(whereSeparator: \.isNewline)
+        let steps = lines.compactMap { row -> PlanStep? in
+            let pieces = row.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+            guard pieces.count >= 2 else { return nil }
+            return PlanStep(action: pieces[0], target: pieces[1], text: pieces.count == 3 && !pieces[2].isEmpty ? pieces[2] : nil)
+        }
+        guard steps.count == lines.count else { error = "Each non-empty row needs action | target."; return }
+        do {
+            let skill = try model.skills.createDraft(name: name, app: app, steps: steps)
+            onCreated(skill); dismiss()
+        } catch { self.error = error.localizedDescription }
     }
 }
 

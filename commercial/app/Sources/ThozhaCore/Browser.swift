@@ -78,18 +78,7 @@ public enum BrowserReader {
     static func pinnedFetch(_ url: URL) throws -> String {
         guard allowed(url), let host = URLComponents(url: url, resolvingAgainstBaseURL: false)?.host else { throw ProviderError.http(0, "URL not permitted") }
         let port = url.port ?? (url.scheme?.lowercased() == "https" ? 443 : 80)
-        var hints = addrinfo(); hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM; hints.ai_flags = AI_ADDRCONFIG
-        var head: UnsafeMutablePointer<addrinfo>?
-        guard getaddrinfo(host, String(port), &hints, &head) == 0, let first = head else { throw ProviderError.http(0, "DNS resolution failed") }
-        defer { freeaddrinfo(first) }
-        var addresses: [String] = [], p: UnsafeMutablePointer<addrinfo>? = first
-        while let current = p {
-            var buf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-            guard getnameinfo(current.pointee.ai_addr, current.pointee.ai_addrlen, &buf, socklen_t(buf.count), nil, 0, NI_NUMERICHOST) == 0 else { throw ProviderError.http(0, "DNS resolution failed") }
-            let address = String(cString: buf)
-            guard publicAddress(address) == true else { throw ProviderError.http(0, "DNS returned a non-public address") }
-            addresses.append(address); p = current.pointee.ai_next
-        }
+        let addresses = try resolvePublicAddresses(host, timeout: 3)
         guard let address = addresses.first else { throw ProviderError.http(0, "DNS returned no usable addresses") }
         let pinned = address.contains(":") ? "[\(address)]" : address
         let process = Process(); process.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
@@ -107,9 +96,10 @@ public enum BrowserReader {
             if data.count > 3_000_100 { process.terminate(); break }
         }
         process.waitUntilExit()
-        let errorText = String(decoding: errors.fileHandleForReading.readDataToEndOfFile().prefix(500), as: UTF8.self)
         guard process.terminationStatus == 0, data.count <= 3_000_100 else {
-            NSLog("Thozha browser fetch failed: %@", Redactor.redact(errorText))
+            // curl's diagnostics can include the full URL, including query
+            // values. Record only status/exit class; never log its free text.
+            NSLog("Thozha browser fetch failed with curl status %d", process.terminationStatus)
             throw ProviderError.http(0, "Page fetch failed or exceeded size limit")
         }
         let response = String(decoding: data, as: UTF8.self), marker = "\nTHOZHA_HTTP_STATUS:"
@@ -117,6 +107,46 @@ public enum BrowserReader {
             throw ProviderError.http(0, "Page returned an error or a redirect (redirects are disabled)")
         }
         return String(response[..<range.lowerBound])
+    }
+
+    /// Isolated system resolver with a hard process deadline. A blocked system
+    /// resolver must not leave a worker thread stuck in getaddrinfo forever.
+    static func resolvePublicAddresses(_ host: String, timeout: TimeInterval) throws -> [String] {
+        let process = Process(); process.executableURL = URL(fileURLWithPath: "/usr/bin/dscacheutil")
+        process.arguments = ["-q", "host", "-a", "name", host]
+        process.environment = ["PATH": "/usr/bin:/bin", "HOME": "/var/empty", "LANG": "C"]
+        let output = Pipe(), errors = Pipe(); process.standardOutput = output; process.standardError = errors
+        let errDrain = DispatchGroup(); errDrain.enter()
+        DispatchQueue.global(qos: .utility).async {
+            while !errors.fileHandleForReading.readData(ofLength: 4096).isEmpty {}
+            errDrain.leave()
+        }
+        do { try process.run() } catch { throw ProviderError.http(0, "DNS resolver unavailable") }
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .utility).async { process.waitUntilExit(); done.signal() }
+        if done.wait(timeout: .now() + timeout) == .timedOut {
+            process.terminate(); _ = done.wait(timeout: .now() + 1)
+            throw ProviderError.http(0, "DNS resolution timed out")
+        }
+        errDrain.wait()
+        guard process.terminationStatus == 0 else { throw ProviderError.http(0, "DNS resolution failed") }
+        let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        let candidates = parseResolverOutput(text)
+        guard !candidates.isEmpty else { throw ProviderError.http(0, "DNS returned no addresses") }
+        // Reject the whole answer if any result is private, preventing a mixed
+        // public/private record set from being used as an SSRF fallback.
+        guard candidates.allSatisfy({ publicAddress($0) == true }) else {
+            throw ProviderError.http(0, "DNS returned a non-public address")
+        }
+        return candidates
+    }
+
+    static func parseResolverOutput(_ text: String) -> [String] {
+        text.split(whereSeparator: \.isNewline).compactMap { line -> String? in
+            let parts = line.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            guard parts.count == 2, parts[0] == "ip_address" || parts[0] == "ipv6_address" else { return nil }
+            return parts[1]
+        }
     }
 
     /// Minimal HTML → text: drops script/style/nav, tags, collapses whitespace.

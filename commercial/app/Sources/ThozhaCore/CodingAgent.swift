@@ -482,6 +482,11 @@ public final class CodingAgent: @unchecked Sendable {
     public func run(_ id: String, _ r: CodingRequest, handle: CodingProcess) async -> TaskRecord? {
         let started = Date()
         guard !cancelled(id, handle) else { return finish(id, .cancelled, "Cancelled before start; nothing ran.", r.workspace) }
+        // Persist an exclusive claim before any provider or workspace action.
+        // A second run of the same task, a terminal task, or a failed save must
+        // never launch the agent again.
+        guard tasks.claimCodingStart(id) != nil else { return tasks.get(id) }
+        guard !cancelled(id, handle) else { return finish(id, .cancelled, "Cancelled before start; nothing ran.", r.workspace) }
         // Revalidate the approved workspace on every execution and resume.
         let ws: URL
         do { ws = try WorkspacePolicy.revalidate(r.workspace, projectsRoot: projectsRoot) }
@@ -497,7 +502,6 @@ public final class CodingAgent: @unchecked Sendable {
             return tasks.get(id)
         }
         defer { if r.operation.writes { WorkspaceLocks.shared.release(ws, task: id) } }
-        tasks.setState(id, .running)   // only now is it actually executing
         var req = r; req.workspace = ws
         let before = CodingVerifier.snapshot(ws)
         let resumeNote = r.resumeOf.flatMap { tasks.get($0) }.map { prior in

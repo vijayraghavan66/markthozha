@@ -3,6 +3,59 @@ import XCTest
 @testable import ThozhaAX
 
 final class CodingAgentTests: XCTestCase {
+    final class CountingFinishProvider: ReasoningProvider, @unchecked Sendable {
+        let name = "fixture"
+        private let lock = NSLock()
+        private var count = 0
+        var calls: Int { lock.lock(); defer { lock.unlock() }; return count }
+        private func increment() { lock.lock(); count += 1; lock.unlock() }
+        func complete(system: String, user: String, effort: String) async throws -> ModelReply {
+            increment()
+            try await Task.sleep(nanoseconds: 100_000_000)
+            return ModelReply(text: #"{"tool":"finish","summary":"done"}"#, tokensIn: 0, tokensOut: 0)
+        }
+    }
+
+    func testCodingClaimFailureDoesNotStartProvider() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let projects = root.appendingPathComponent("projects")
+        let workspace = projects.appendingPathComponent("fixture")
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        let paths = AppPaths(root: root)
+        let tasks = TaskStore(paths: paths)
+        let provider = CountingFinishProvider()
+        let agent = CodingAgent(tasks: tasks, backend: .api(provider)); agent.projectsRoot = projects
+        let request = CodingRequest(operation: .inspect, objective: "inspect", workspace: workspace, conversation: "c")
+        let task = agent.submit(request)
+        try FileManager.default.removeItem(at: paths.file("tasks.json"))
+        try FileManager.default.createDirectory(at: paths.file("tasks.json"), withIntermediateDirectories: false)
+        _ = await agent.run(task.id, request, handle: CodingProcess())
+        XCTAssertEqual(provider.calls, 0)
+        XCTAssertEqual(tasks.get(task.id)?.state, .queued)
+        XCTAssertNotNil(tasks.persistenceFailure)
+    }
+
+    func testCodingTaskCannotBeDispatchedTwice() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let projects = root.appendingPathComponent("projects")
+        let workspace = projects.appendingPathComponent("fixture")
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        let tasks = TaskStore(paths: AppPaths(root: root))
+        let provider = CountingFinishProvider()
+        let agent = CodingAgent(tasks: tasks, backend: .api(provider)); agent.projectsRoot = projects
+        let request = CodingRequest(operation: .inspect, objective: "inspect", workspace: workspace, conversation: "c")
+        let task = agent.submit(request)
+        async let first = agent.run(task.id, request, handle: CodingProcess())
+        async let second = agent.run(task.id, request, handle: CodingProcess())
+        _ = await (first, second)
+        _ = await agent.run(task.id, request, handle: CodingProcess())
+        XCTAssertEqual(provider.calls, 1)
+        XCTAssertTrue(tasks.get(task.id)?.state.isTerminal == true)
+    }
     func testCodexEventParsing() {
         XCTAssertEqual(CodingEventParser.parse(#"{"type":"item.started","item":{"type":"command_execution","command":"python3 -m unittest"}}"#)?.kind, "command")
         XCTAssertEqual(CodingEventParser.parse(#"{"type":"item.completed","item":{"type":"file_change","changes":[{"path":"/x/calc.py","kind":"update"}]}}"#)?.detail, "update calc.py")

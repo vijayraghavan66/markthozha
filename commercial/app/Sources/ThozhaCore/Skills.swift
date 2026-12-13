@@ -31,6 +31,34 @@ public final class SkillStore: @unchecked Sendable {
     private func mutate<T>(_ b: (inout [Skill]) -> T) -> T { lock.lock(); defer { lock.unlock() }; let r = b(&skills); try? store.save(skills); return r }
     public var all: [Skill] { lock.lock(); defer { lock.unlock() }; return skills }
 
+    /// Creates an explicitly authored draft. Inputs are supplied in the Skills
+    /// UI; this path observes no global mouse, keyboard or application events.
+    @discardableResult
+    public func createDraft(name: String, app: String, steps: [PlanStep]) throws -> Skill {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let app = app.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= 80, !app.isEmpty, app.count <= 120,
+              (1...40).contains(steps.count),
+              steps.allSatisfy({ ["press", "menu", "type"].contains($0.action) }) else {
+            throw SkillError.invalidImport("Provide a name, one application and 1–40 supported steps.")
+        }
+        try PlanValidator.validate(Plan(steps: steps))
+        let pattern = try NSRegularExpression(pattern: #"\{([A-Za-z][A-Za-z0-9_]*)\}"#)
+        var parameters: [String] = []
+        for step in steps {
+            let text = step.text ?? ""
+            for match in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                if let range = Range(match.range(at: 1), in: text) {
+                    let key = String(text[range]); if !parameters.contains(key) { parameters.append(key) }
+                }
+            }
+        }
+        let skill = Skill(id: newID("skill"), name: name, app: app, parameters: parameters, steps: steps,
+                          status: .proposed, version: 1, history: [], runs: 0, verifiedRuns: 0)
+        mutate { $0.append(skill) }
+        return skill
+    }
+
     /// Builds a proposed skill. Secure-field input is dropped; typed text becomes a parameter.
     @discardableResult
     public func propose(name: String, from events: [DemoEvent]) -> Skill {

@@ -75,6 +75,9 @@ final class BrowserTests: XCTestCase {
         XCTAssertEqual(BrowserReader.publicAddress("8.8.8.8"), true)
         XCTAssertEqual(BrowserReader.publicAddress("::1"), false)
         XCTAssertEqual(BrowserReader.publicAddress("2001:4860:4860::8888"), true)
+        XCTAssertEqual(BrowserReader.parseResolverOutput("name: example.test\nip_address: 8.8.8.8\nipv6_address: 2001:4860:4860::8888\n"),
+                       ["8.8.8.8", "2001:4860:4860::8888"])
+        XCTAssertEqual(BrowserReader.parseResolverOutput("name: example.test\nip_address: 127.0.0.1\n"), ["127.0.0.1"])
         let p = BrowserReader.extract("<html><head><title>T &amp; X</title></head><body><script>evil()</script><p>Hello</p><nav>menu</nav></body></html>", url: "u")
         XCTAssertEqual(p.title, "T & X"); XCTAssertEqual(p.text, "Hello")
     }

@@ -231,9 +231,6 @@ final class AppModel: ObservableObject {
     private var voiceConversation = ""
     private var reconnects = 0
 
-    // Teach
-    let recorder = DemoRecorder()
-    @Published var teaching = false
     var guideCancel = false
     var lastAppByConversation: [String: String] = [:]
     /// Last folder actually opened per conversation ("open that folder again").
@@ -944,13 +941,6 @@ final class AppModel: ObservableObject {
     }
 
     // MARK: skills / teach
-
-    func startTeaching() { recorder.start(); teaching = recorder.recording }
-    func stopTeaching(name: String) {
-        let ev = recorder.stop(); teaching = false
-        guard !ev.isEmpty else { return }
-        skills.propose(name: name.isEmpty ? "Learned workflow" : name, from: ev); refresh()
-    }
 
     func runSkill(_ skill: Skill, args: [String: String] = [:], conversation conv: String) {
         guard AXEnvironment.trusted else { needAX(conv); return }

@@ -132,6 +132,27 @@ final class LicenseTests: XCTestCase {
 }
 
 final class SkillTests: XCTestCase {
+    func testExplicitDraftCreatesOnlyParameterizedSemanticSteps() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = SkillStore(paths: AppPaths(root: root))
+        let skill = try store.createDraft(name: "Send note", app: "TextEdit", steps: [
+            PlanStep(action: "type", target: "text area", text: "{message}"),
+            PlanStep(action: "menu", target: "File > Save")
+        ])
+        XCTAssertEqual(skill.status, .proposed)
+        XCTAssertEqual(skill.parameters, ["message"])
+        XCTAssertThrowsError(try store.instantiate(skill, ["message": "hello"]))
+        store.approve(skill.id)
+        let steps = try store.instantiate(try XCTUnwrap(store.all.first), ["message": "hello"])
+        XCTAssertEqual(steps.first?.text, "hello")
+    }
+
+    func testExplicitDraftRejectsUnsupportedOrMixedSemanticSteps() throws {
+        let store = SkillStore(paths: AppPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
+        XCTAssertThrowsError(try store.createDraft(name: "", app: "TextEdit", steps: [PlanStep(action: "press", target: "Save")]))
+        XCTAssertThrowsError(try store.createDraft(name: "Unsafe", app: "TextEdit", steps: [PlanStep(action: "shell", target: "rm")]))
+    }
     func testProposeReviewInstantiateImport() throws {
         let s = SkillStore(paths: tmpPaths())
         let sk = s.propose(name: "weekly note", from: [
