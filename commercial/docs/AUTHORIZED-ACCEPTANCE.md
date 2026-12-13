@@ -68,6 +68,8 @@ Use only disposable local fixtures in the isolated Preview profile. Run the acce
 
 For Pointer, verify Show Me, Your Turn, Explain and Doing It modes; check the mode label, target halo, panel placement and panel omission when no safe placement fits. Confirm the overlay never captures input or focus, and test an offset second display, notch/no-notch layout, reduced motion, size/glow/trail settings and the disabled toggle. Do not capture unrelated content.
 
+For the native application shell, audit that `Contents/Resources/Thozha.icns` is the official 1024×1024 icon, `CFBundleIconFile` selects it, the main process is regular (Dock-visible), Launch Services prohibits duplicate instances, and the Pointer helper remains accessory-only. Run `--ui-lifecycle-smoke` against the exact isolated build to verify close/reopen, minimize/restore, Island persistence and helper shutdown. Do not install over the existing Preview without explicit release authorization.
+
 For voice, use disposable non-sensitive prompts in English, Tamil and Tanglish. Verify interruption, quiet speech, voice changes, reconnects and task completion/failure announcements. Use no real private transcripts or credentials. Text protocol tests do not replace microphone or speech acceptance.
 
 For coding and persistence, authorize a disposable project folder and one configured provider, then test a multi-file change, failed test repair, independent build/test verification, cancellation and restart without duplicate execution. Inject persistence failures only against temporary data roots. Keep provider usage and artifact contents separate from user data.
@@ -76,9 +78,11 @@ For performance comparison, run equivalent objectives on Personal 5.5.1 and Prev
 
 ## Cleanup and rollback
 
-Close the isolated Preview application. Unpair in Settings, then run `commercial/native-messaging/uninstall_chrome_host.sh <extension-id> <absolute-host-path>` to remove only the exact manifest created by the installer; it refuses any manifest whose contents differ. Remove the test extension/profile through Chrome's supported UI. Delete only fixtures and artifacts created by this run after confirming their exact paths. Preserve the signed Preview and user data that existed before the session. Roll back by restoring the exact previous app bundle from the recorded backup; never replace Thozha Personal.
+For Chrome, unpair in Settings, then run `commercial/native-messaging/uninstall_chrome_host.sh <extension-id> <absolute-host-path>`. For Dia, use `uninstall_dia_host.sh <extension-id> <launcher-path> <verified-host-directory>` with the same explicit directory used at install. Both remove only an exact manifest match. Remove only acceptance fixtures/profile artifacts created by the run; preserve the dedicated Dia acceptance data root if the user wants the browser paired for continued testing. Preserve the existing Preview and Personal app/data. Roll back by restoring only the exact previous bundle when explicitly authorized; never replace Thozha Personal.
 
 Chrome and Dia are separate browser acceptance targets. On 13 December 2026, Dia Native Messaging registration, popup pairing, app connection status, host reconnect and a disposable active-tab fixture action were verified on an explicitly authorized isolated profile. The latest build-only Preview used a dedicated acceptance data root and was not installed. App-originated planner tasks, live cancellation, provider-backed performance, voice, and signed-app acceptance remain open; the isolated profile has no reasoning provider configured.
+
+Native macOS lifecycle smoke passed on 13 December 2026: regular activation, workspace close while the Dynamic Island remained visible, Launch Services reopen, minimize/restore, Pointer IPC, and helper shutdown. The official icon is embedded and independently bundle-audited. No reasoning API key is set in the isolated Preview (OpenAI/Anthropic report “Not set”); provider-backed browser, voice, coding and comparative-performance tasks remain blocked on authorized provider authentication.
 
 ## Native macOS lifecycle and Dock branding
 
