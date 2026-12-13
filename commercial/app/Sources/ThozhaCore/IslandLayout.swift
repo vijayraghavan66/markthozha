@@ -20,14 +20,19 @@ public enum IslandLayout {
                       width: fallbackNotch.width, height: fallbackNotch.height)
     }
 
-    public static func panel(screen: CGRect, notch: CGRect, size: CGSize) -> CGRect {
-        CGRect(x: notch.midX - size.width / 2, y: screen.maxY - size.height,
-               width: size.width, height: size.height)
+    /// Window bounds include transparent overscan so SwiftUI shadows around the
+    /// Island are not clipped at the content/window edge. Visible content stays
+    /// aligned to the physical notch.
+    public static func panel(screen: CGRect, notch: CGRect, size: CGSize, overscan: CGFloat = 0) -> CGRect {
+        CGRect(x: notch.midX - size.width / 2 - overscan,
+               y: screen.maxY - size.height - overscan,
+               width: size.width + 2 * overscan,
+               height: size.height + 2 * overscan)
     }
 
-    public static func visibleRect(panel: CGRect, visibleSize: CGSize, padding: CGFloat) -> CGRect {
+    public static func visibleRect(panel: CGRect, visibleSize: CGSize, padding: CGFloat, overscan: CGFloat = 0) -> CGRect {
         CGRect(x: panel.midX - visibleSize.width / 2 - padding,
-               y: panel.maxY - visibleSize.height - padding,
+               y: panel.maxY - overscan - visibleSize.height - padding,
                width: visibleSize.width + 2 * padding,
                height: visibleSize.height + padding)
     }

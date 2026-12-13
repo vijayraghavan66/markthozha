@@ -39,7 +39,7 @@ final class IslandController {
         let n = Self.notchRect(screen)
         geo.notch = n.size; geo.notchRect = n
         let size = geo.size
-        let frame = IslandLayout.panel(screen: screen.frame, notch: n, size: size)
+        let frame = IslandLayout.panel(screen: screen.frame, notch: n, size: size, overscan: geo.glowBleed)
         let p = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = false
         p.level = .statusBar; p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
@@ -47,11 +47,14 @@ final class IslandController {
         geo.panelFrame = frame
         geo.onGeometryChanged = { [weak p, weak geo] in
             guard let p, let geo, let current = NSScreen.screens.first(where: { $0.frame.intersects(p.frame) }) else { return }
-            let next = IslandLayout.panel(screen: current.frame, notch: geo.notchRect, size: geo.size)
+            let next = IslandLayout.panel(screen: current.frame, notch: geo.notchRect, size: geo.size, overscan: geo.glowBleed)
             p.setFrame(next, display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
             geo.panelFrame = next
         }
-        p.contentView = NSHostingView(rootView: IslandView().environmentObject(model).environmentObject(geo))
+        p.contentView = NSHostingView(rootView: IslandView()
+            .frame(width: size.width, height: size.height, alignment: .top)
+            .padding(geo.glowBleed)
+            .environmentObject(model).environmentObject(geo))
         p.orderFrontRegardless()
         panel = p
     }
@@ -83,6 +86,9 @@ final class IslandGeometry: ObservableObject {
     static let expanded = IslandLayout.expanded
     /// Visible width of each side wing outside the notch when an indicator is shown.
     static let wing: CGFloat = IslandLayout.wing
+    /// Maximum configured shadow radius (24 pt), with room for the blurred rim.
+    /// This transparent margin prevents AppKit clipping the glow at panel bounds.
+    let glowBleed: CGFloat = 32
     /// Current wing width (animates with horizontalExtra; indicators stay centred in it).
     var wingWidth: CGFloat { max(0, horizontalExtra / 2) }
     @Published var notch = CGSize(width: 184, height: 32)
@@ -109,7 +115,7 @@ final class IslandGeometry: ObservableObject {
 
     /// Screen-space rect of the currently visible shape (top-centred in the panel).
     func hotRect(in frame: NSRect) -> NSRect {
-        IslandLayout.visibleRect(panel: frame, visibleSize: size, padding: expanded ? 8 : 2)
+        IslandLayout.visibleRect(panel: frame, visibleSize: size, padding: expanded ? 8 : 2, overscan: glowBleed)
     }
 }
 

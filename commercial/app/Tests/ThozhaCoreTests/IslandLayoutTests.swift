@@ -33,6 +33,21 @@ final class IslandLayoutTests: XCTestCase {
         XCTAssertEqual(hit.width, notch.width + 4)
     }
 
+    func testIslandPanelReservesTransparentGlowOverscanWithoutMovingNotchContent() {
+        let screen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let notch = CGRect(x: 650, y: 942, width: 212, height: 40)
+        let content = CGSize(width: 212, height: 40)
+        let bleed: CGFloat = 32
+        let panel = IslandLayout.panel(screen: screen, notch: notch, size: content, overscan: bleed)
+
+        XCTAssertEqual(panel.width, content.width + bleed * 2)
+        XCTAssertEqual(panel.height, content.height + bleed * 2)
+        XCTAssertEqual(panel.midX, notch.midX)
+        XCTAssertEqual(panel.maxY - bleed, screen.maxY)
+        let hit = IslandLayout.visibleRect(panel: panel, visibleSize: content, padding: 2, overscan: bleed)
+        XCTAssertEqual(hit.minY, screen.maxY - content.height - 2)
+    }
+
     func testWingRectsAreSymmetricAndNeverOverlapNotch() {
         let notchWidth: CGFloat = 184
         let wings = IslandLayout.wings(totalWidth: notchWidth + 2 * IslandLayout.wing,
