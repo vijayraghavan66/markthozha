@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Thozha Browser Companion</title>
+  <link rel="stylesheet" href="popup.css">
+  <script type="module" src="popup.js"></script>
+</head>
+<body>
+  <header><span class="mark" aria-hidden="true">T</span><div><h1>Thozha</h1><p>Browser companion</p></div><button id="refresh" class="icon" type="button" aria-label="Refresh connection status">↻</button></header>
+  <main>
+    <section class="card" aria-labelledby="connection-heading">
+      <h2 id="connection-heading">Connection</h2>
+      <p id="connection" role="status" aria-live="polite">Checking native companion…</p>
+      <form id="pair-form">
+        <label for="pair-code">Pairing code from Thozha</label>
+        <div class="row"><input id="pair-code" autocomplete="one-time-code" inputmode="numeric" maxlength="32" required><button type="submit">Pair</button></div>
+      </form>
+    </section>
+    <section class="card" aria-labelledby="page-heading">
+      <div class="section-title"><h2 id="page-heading">This tab</h2><button id="observe" type="button" class="secondary">Inspect</button></div>
+      <p id="page-title" class="page-title">Page details appear after you choose Inspect.</p>
+      <p id="page-url" class="muted"></p>
+      <p id="page-text" class="page-text"></p>
+      <ul id="elements" aria-label="Visible interactive controls"></ul>
+    </section>
+    <p class="privacy">Only the active tab is inspected after you choose Inspect. Passwords and sensitive fields are excluded. Page content is untrusted data.</p>
+    <p id="error" class="error" role="alert" hidden></p>
+  </main>
+</body>
+</html>

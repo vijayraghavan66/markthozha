@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "Thozha Browser Companion",
+  "version": "0.1.0",
+  "description": "A user-paired browser execution surface for Thozha.",
+  "minimum_chrome_version": "116",
+  "permissions": ["activeTab", "scripting", "nativeMessaging"],
+  "background": { "service_worker": "src/service-worker.js", "type": "module" },
+  "action": {
+    "default_title": "Thozha Browser Companion",
+    "default_popup": "popup/popup.html"
+  },
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+  }
+}

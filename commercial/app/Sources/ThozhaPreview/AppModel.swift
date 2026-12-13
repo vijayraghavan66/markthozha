@@ -540,6 +540,24 @@ final class AppModel: ObservableObject {
 
     /// Single entry point for text and voice: the same executors, the same conversation.
     func dispatch(_ i: RoutedIntent, conversation conv: String) {
+        let deterministic = LocalIntent.parse(i.objective, knownApp: Self.knownApp) != nil
+        let capabilities = CapabilityRouter.defaults.map { descriptor in
+            var descriptor = descriptor
+            if descriptor.id == .browserExtension {
+                // Until the native socket server and pairing UI are implemented,
+                // fail closed and let the router choose an existing native path.
+                descriptor.availability = .disconnected
+            }
+            return descriptor
+        }
+        let outcome = CapabilityRouter(capabilities).select(CapabilityRequest(
+            route: i.route, objective: i.objective, app: i.app,
+            sensitivity: .personal, deterministicLocal: deterministic && i.route == .computer))
+        switch outcome {
+        case .permissionRequired(let reason), .approvalRequired(let reason), .unavailable(let reason), .unsupported(let reason):
+            conversations.append(Message(role: .assistant, text: reason), to: conv); refresh(); return
+        case .conversational, .execute: break
+        }
         if !i.reply.isEmpty { conversations.append(Message(role: .assistant, text: i.reply), to: conv) }
         if i.route != .chat, let a = i.app { lastAppByConversation[conv] = a }
         let lastApp = lastAppByConversation[conv]

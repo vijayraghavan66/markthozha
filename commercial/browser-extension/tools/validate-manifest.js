@@ -1,0 +1,16 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
+const required = ['activeTab', 'scripting', 'nativeMessaging'];
+const forbidden = ['<all_urls>', 'cookies', 'history', 'webRequest', 'debugger'];
+if (manifest.manifest_version !== 3) throw new Error('Manifest V3 is required');
+for (const permission of required) if (!manifest.permissions.includes(permission)) throw new Error(`Missing permission: ${permission}`);
+for (const permission of forbidden) if (manifest.permissions.includes(permission) || (manifest.host_permissions || []).includes(permission)) throw new Error(`Overbroad permission: ${permission}`);
+for (const file of [manifest.background.service_worker, manifest.action.default_popup, 'src/content.js']) {
+  if (!fs.existsSync(path.join(root, file))) throw new Error(`Missing extension file: ${file}`);
+}
+if (manifest.host_permissions?.length) throw new Error('Host permissions must remain absent until individually granted');
+console.log('Manifest V3 is structurally valid; permissions are limited to activeTab, scripting and nativeMessaging.');

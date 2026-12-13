@@ -1,0 +1,127 @@
+(() => {
+  if (globalThis.__thozhaContentV1) return;
+  globalThis.__thozhaContentV1 = true;
+
+  const MAX = 80;
+  const MAX_TEXT = 12000;
+  let ids = new WeakMap();
+  let nodes = new Map();
+  let nextId = 0;
+  let documentPath = '';
+  let token = '';
+  const ensureDocumentIdentity = () => {
+    const key = `${location.origin}${location.pathname}${performance.timeOrigin}`;
+    if (key !== documentPath) {
+      documentPath = key; token = crypto.randomUUID(); ids = new WeakMap(); nodes = new Map(); nextId = 0;
+    }
+    return token;
+  };
+
+  const clean = (value, cap = 180) => String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, cap);
+  const visible = el => {
+    if (!(el instanceof Element) || !el.isConnected) return false;
+    const style = getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0 && rect.top < innerHeight && rect.left < innerWidth;
+  };
+  const labelOf = el => {
+    const labels = [];
+    if (el.labels) for (const label of el.labels) labels.push(label.innerText);
+    const labelledBy = el.getAttribute('aria-labelledby');
+    if (labelledBy) for (const id of labelledBy.split(/\s+/)) {
+      const label = document.getElementById(id); if (label) labels.push(label.innerText);
+    }
+    return clean(el.getAttribute('aria-label') || labels.join(' ') || el.innerText || el.getAttribute('title') || el.getAttribute('placeholder') || el.value || '');
+  };
+  const roleOf = el => clean(el.getAttribute('role') || ({ BUTTON: 'button', A: 'link', INPUT: 'textbox', TEXTAREA: 'textbox', SELECT: 'combobox' }[el.tagName]) || el.tagName.toLowerCase(), 40);
+  const sensitive = el => el.matches('input[type=password], input[autocomplete*=password i], input[autocomplete*=cc- i], input[autocomplete*=one-time-code i]') || /password|secret|token|credit.?card|cvv|one.?time/i.test(`${el.name} ${el.id} ${el.autocomplete}`);
+  const elementId = el => {
+    let id = ids.get(el);
+    if (!id) { id = `d${nextId++}`; ids.set(el, id); nodes.set(id, el); }
+    return id;
+  };
+  const candidates = () => [...document.querySelectorAll('a[href],button,input,textarea,select,[role=button],[role=link],[role=checkbox],[role=radio],[role=option],[role=menuitem]')];
+
+  function observe(query = '') {
+    const documentToken = ensureDocumentIdentity();
+    // One observation owns one short-lived target map. This releases detached
+    // SPA nodes and makes every previous target ID stale after re-observation.
+    ids = new WeakMap(); nodes = new Map(); nextId = 0;
+    const q = clean(query, 80).toLocaleLowerCase();
+    const elements = [];
+    for (const el of candidates()) {
+      if (!visible(el) || sensitive(el)) continue;
+      const label = labelOf(el);
+      if (!label || (q && !`${label} ${roleOf(el)}`.toLocaleLowerCase().includes(q))) continue;
+      const rect = el.getBoundingClientRect();
+      elements.push({
+        id: elementId(el), role: roleOf(el), label,
+        disabled: Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true'),
+        checked: 'checked' in el ? Boolean(el.checked) : el.getAttribute('aria-checked'),
+        selected: 'selected' in el ? Boolean(el.selected) : el.getAttribute('aria-selected'),
+        bounds: { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) }
+      });
+      if (elements.length >= MAX) break;
+    }
+    const text = clean(document.body?.innerText || '', MAX_TEXT);
+    const safeURL = new URL(location.href);
+    safeURL.search = ''; safeURL.hash = '';
+    return {
+      documentToken,
+      title: clean(document.title, 240),
+      url: clean(safeURL.href, 1000),
+      readyState: document.readyState,
+      text,
+      elements
+    };
+  }
+
+  function stateFingerprint(el) {
+    return JSON.stringify({ hasValue: 'value' in el ? Boolean(el.value) : null,
+      checked: 'checked' in el ? Boolean(el.checked) : el.getAttribute('aria-checked'),
+      selected: 'selected' in el ? Boolean(el.selected) : el.getAttribute('aria-selected'),
+      disabled: Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true') });
+  }
+
+  function act({ action, targetId, value, documentToken: requestedToken }) {
+    if (requestedToken !== ensureDocumentIdentity()) throw new Error('Page changed; observe it again before acting');
+    const el = nodes.get(targetId);
+    if (!el || !el.isConnected || !visible(el)) throw new Error('Element is stale; observe again before acting');
+    if (sensitive(el)) throw new Error('Sensitive fields are never available to Thozha');
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') throw new Error('Element is disabled');
+    const before = stateFingerprint(el);
+    const beforeValue = 'value' in el ? el.value : undefined;
+    switch (action) {
+      case 'click':
+        if (!el.matches('a[href],button,input[type=button],input[type=submit],input[type=checkbox],input[type=radio],[role=button],[role=link],[role=checkbox],[role=radio],[role=option],[role=menuitem]')) throw new Error('Target is not an interactive control');
+        el.click(); break;
+      case 'fill': {
+        if (!el.matches('textarea,input[type=text],input[type=email],input[type=search],input[type=tel],input[type=url]')) throw new Error('Only non-sensitive text fields can be filled');
+        if (typeof value !== 'string' || value.length > 2000) throw new Error('Invalid field value');
+        const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')?.set;
+        if (!setter) throw new Error('Field cannot be set safely');
+        setter.call(el, value); el.dispatchEvent(new Event('input', { bubbles: true, composed: true })); el.dispatchEvent(new Event('change', { bubbles: true }));
+        break;
+      }
+      case 'select':
+        if (!(el instanceof HTMLSelectElement) || typeof value !== 'string' || value.length > 200) throw new Error('Target is not a selectable list');
+        if (![...el.options].some(option => option.value === value && !option.disabled)) throw new Error('Option is unavailable');
+        el.value = value; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); break;
+      case 'scroll': {
+        const delta = Number(value);
+        if (!Number.isFinite(delta) || Math.abs(delta) > 1200) throw new Error('Scroll amount is out of range');
+        el.scrollBy({ top: delta, behavior: 'instant' }); break;
+      }
+      default: throw new Error('Unsupported browser action');
+    }
+    return { dispatched: true, stateChanged: before !== stateFingerprint(el) || beforeValue !== ('value' in el ? el.value : undefined), documentToken: ensureDocumentIdentity() };
+  }
+
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    try {
+      if (message?.type === 'thozha.observe') sendResponse({ ok: true, result: observe(message.query) });
+      else if (message?.type === 'thozha.act') sendResponse({ ok: true, result: act(message.payload || {}) });
+    } catch (error) { sendResponse({ ok: false, error: clean(error.message, 240) }); }
+  });
+})();
