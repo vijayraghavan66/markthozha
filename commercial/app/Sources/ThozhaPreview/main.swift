@@ -45,7 +45,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if CommandLine.arguments.contains("--browser-integration") {
             Task { @MainActor in await SelfTest.browserIntegration(model: model) }
         } else {
-            model.autoStartVoiceIfEnabled()
+            // Lets local acceptance use the user's existing provider settings
+            // and output-only voice previews without opening the microphone.
+            if !CommandLine.arguments.contains("--no-auto-listen") { model.autoStartVoiceIfEnabled() }
         }
     }
 
