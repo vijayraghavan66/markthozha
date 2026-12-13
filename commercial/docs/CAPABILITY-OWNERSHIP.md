@@ -256,3 +256,8 @@ Each row reports the highest supported evidence level and the remaining release 
 - `5568185` prevents the headless fixture harness from including previous acceptance messages or execution history in the next Gemini plan. Full Swift suite remains 301/301.
 - Its official build-only Preview passed independent bundle audit: local signature valid, no Team ID; main SHA-256 `a0ebbf1fae00272ae4901c4834aae394c26963765a37d18d69027a43be69a382`, Pointer SHA-256 `72fb3076e63547afdc6fffd571f46848f0fd68c9ae71a5ddbb1ca412a1d759de`, icon SHA-256 `dfdb6c518423c2edef30dbc922effd9291eab6ae1d9da1d4fea922d2e0d49333`.
 - The exact `5568185` headless build reconnected to paired Dia and completed task `task_b9db6c80220b47d4`; the fixture API independently reported one toggle and revision 1. The loopback fixture process was stopped after the check. The Preview remains in its temporary build directory and was not installed.
+
+## Gemini Live text-only provider smoke — 14 December 2026
+
+- With the existing owner-only development credential store enabled, `ThozhaAcceptance live` connected to Gemini Live without opening the microphone. Setup reached ready in 328 ms; first generated audio arrived in 884 ms (4.39 seconds of PCM). The assistant returned its correct identity, delegated a TextEdit request as a `computer` tool call, and answered a Tanglish follow-up in Tanglish.
+- This verifies live provider transport, generated audio bytes, tool-call shape and Tanglish text response. The harness did not play the audio or capture human speech, so acoustic playback quality, recognition accuracy and human voice acceptance remain open.
