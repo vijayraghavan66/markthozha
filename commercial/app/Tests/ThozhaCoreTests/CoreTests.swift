@@ -242,6 +242,28 @@ final class ObjectiveTests: XCTestCase {
         let r2 = await e2.run(objective: "delete", app: nil)
         XCTAssertEqual(r2.status, .awaitingApproval); XCTAssertTrue(app2.presses.isEmpty)
     }
+    func testDuplicateStatefulActionInOnePlanRunsOnceAndReplans() async {
+        let app = FakeApp()
+        let duplicated = Plan(steps: [PlanStep(action: "click", target: "Bold"),
+                                      PlanStep(action: "click", target: "Bold")],
+                              completion: "selected:Bold", reason: nil)
+        let done = Plan(steps: [PlanStep(action: "done", target: "")],
+                        completion: "selected:Bold", reason: nil)
+        let r = await ObjectiveEngine(env: app, planner: ScriptPlanner(plans: [duplicated, done]))
+            .run(objective: "click Bold", app: nil)
+        XCTAssertEqual(r.status, .verified)
+        XCTAssertEqual(app.presses, ["Bold"], "a duplicated click must not toggle the control back")
+    }
+    func testExplicitRepeatAllowsRequestedClickCount() async {
+        let app = FakeApp()
+        let plan = Plan(steps: [PlanStep(action: "click", target: "Bold"),
+                                PlanStep(action: "click", target: "Bold")],
+                        completion: "window:Untitled 1", reason: nil)
+        _ = await ObjectiveEngine(env: app, planner: ScriptPlanner(plans: [plan]))
+            .run(objective: "click Bold twice", app: nil)
+        XCTAssertEqual(app.presses, ["Bold", "Bold"])
+        XCTAssertFalse(app.bold, "two explicit toggles return to the initial state")
+    }
     func testMissingTargetReplansAndCancel() async {
         let app = FakeApp()
         let e = ObjectiveEngine(env: app, planner: ScriptPlanner(plans: [

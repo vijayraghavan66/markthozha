@@ -284,10 +284,11 @@ public final class ObjectiveEngine: @unchecked Sendable {
         var arithmeticVerificationRetries = 0
         var trace: [TraceEntry] = []
         var effectEvidence: [String] = []
-        var plannerCalls = 0, observations = 0, consecutiveFailures = 0, repeatRefusals = 0
+        var plannerCalls = 0, observations = 0, consecutiveFailures = 0
         var initialObs: Observation? = nil
         let runStartFile = Date().addingTimeInterval(-1)
         var doneSignatures = Set<String>()
+        var executedCounts: [String: Int] = [:]
         var arithmeticEqualsAttempted = false
         var lastPreAction: Observation? = nil   // state right before our most recent side effect (dialog causality)
         var acted = false
@@ -442,7 +443,6 @@ public final class ObjectiveEngine: @unchecked Sendable {
             }
 
             var replan = false
-            var planSignatures = Set<String>()
             for (idx, rawStep) in plan.steps.enumerated() {
                 // Planners sometimes "press" a menu path; route it to the menu action.
                 var step = rawStep
@@ -498,16 +498,16 @@ public final class ObjectiveEngine: @unchecked Sendable {
                     if let o = try? await observeTraced(app: app) { obs = o; observations += 1; actedObservations.append(o) }
                 }
                 let sig = "\(step.action)|\(step.target)|\(step.text ?? "")"
-                // Repeats inside one plan are intentional (e.g. "5", "5"); plain input keys are idempotent-safe.
-                // The guard only stops re-running a step that an *earlier* plan already performed.
-                if doneSignatures.contains(sig) && !planSignatures.contains(sig) {
+                // Input keystrokes may intentionally repeat (e.g. entering "55"). For stateful
+                // controls, a duplicate click can undo the first click. Permit repeats only when
+                // the user explicitly requested a count, including repeats in one batch.
+                let isRepeatableSideEffect = ["click", "press", "menu", "scroll", "type", "navigate", "open_tab", "activate_tab", "open_app"].contains(step.action)
+                let priorExecutions = executedCounts[sig, default: 0]
+                let requestedExecutions = Self.requestedRepeatCount(objective)
+                if isRepeatableSideEffect && priorExecutions >= requestedExecutions {
                     record(.init(step: step, outcome: .refused, ms: 0, note: "already performed; not repeated"))
-                    repeatRefusals += 1
-                    // The planner insists on an action that already ran: it really happened, but
-                    // we cannot prove the objective. Stop honestly instead of burning the budget.
-                    if repeatRefusals >= 2 {
-                        return finish(.unverified, "Action was performed but completion could not be proven; not repeating it")
-                    }
+                    // Force a fresh observation and plan. Never run the rest of a stale batch
+                    // after discovering that it would toggle the same control again.
                     replan = true; break
                 }
                 var el = Self.resolve(step.target, in: obs)
@@ -564,7 +564,8 @@ public final class ObjectiveEngine: @unchecked Sendable {
                     consecutiveFailures += 1; replan = true; break
                 }
                 onActionAccepted?(step, el, beforeStep)
-                doneSignatures.insert(sig); planSignatures.insert(sig)
+                doneSignatures.insert(sig)
+                executedCounts[sig, default: 0] += 1
                 acted = true
                 if step.action == "open_app" {
                     app = step.target
@@ -606,6 +607,9 @@ public final class ObjectiveEngine: @unchecked Sendable {
                     if isCancelled() { return finish(.cancelled, "Cancelled at the action boundary") }
                 }
                 consecutiveFailures = 0
+                // A failed or unverified interaction invalidates the rest of its batch. Re-observe
+                // and ask the planner what to do next; continuing could repeat a non-idempotent action.
+                if outcome == .unverified { replan = true; break }
                 // An intermediate expectation miss doesn't abort the batch: the next step is revalidated
                 // against a fresh observation and the completion fact decides success. Only the last
                 // step's miss forces a replan.
@@ -681,6 +685,21 @@ public final class ObjectiveEngine: @unchecked Sendable {
 enum DialogResolution { case resolved, stop(ObjectiveResult.Status, String) }
 
 extension ObjectiveEngine {
+    /// Maximum number of identical state-changing actions authorized by the user's wording.
+    /// An unqualified objective means one action; this is a guard against planner duplication,
+    /// not a command parser for normal objectives.
+    static func requestedRepeatCount(_ objective: String) -> Int {
+        let text = objective.lowercased()
+        if text.range(of: #"\b(?:twice|two times|double[- ]click)\b"#, options: .regularExpression) != nil { return 2 }
+        if text.range(of: #"\bthree times\b"#, options: .regularExpression) != nil { return 3 }
+        if text.range(of: #"\bfour times\b"#, options: .regularExpression) != nil { return 4 }
+        if let match = text.range(of: #"\b([2-6])\s+times?\b"#, options: .regularExpression) {
+            let phrase = String(text[match]).split(separator: " ").first ?? "1"
+            return min(6, max(1, Int(phrase) ?? 1))
+        }
+        return 1
+    }
+
     /// Words in a confirmation that make its default button consequential even when the
     /// button itself sounds harmless (e.g. "Replace" on "…already exists").
     static let riskyDialogWords = ["replace", "overwrite", "already exists", "delete", "erase", "discard",
