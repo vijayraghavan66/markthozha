@@ -14,3 +14,9 @@ To register in an authorized development environment:
 4. Verify registration using Chrome's supported diagnostics. To remove it, run `uninstall_chrome_host.sh <extension-id> <absolute-host-path>`; removal proceeds only if the manifest exactly matches those values. Neither script changes enterprise policy or installs an extension.
 
 Current protocol version is 1. Requests use `{version,id,method,payload}` and replies echo `version` and `id`, with typed JSON result values or structured `{code,message}` errors. The app server supports pairing, status, poll/complete and task cancellation. Chrome operations are adapted into the shared `ObjectiveEngine`; real Chrome pairing, task execution, cancellation, installation and uninstall acceptance remain unverified on an authorized profile.
+
+## Dia compatibility (source-only)
+
+The supplied Dia extension ID `pninhcnbaeplbfoojjgdbhhcjbgpafpe` is a valid 32-character Chromium extension ID, and this extension uses the Chromium MV3 extension APIs already exercised by source tests. This establishes source/API-shape compatibility only. Dia's public documentation confirms Chromium and extension support but does not specify support for `chrome.runtime.connectNative()` / Native Messaging or the macOS native-host manifest lookup directory. Native Messaging compatibility is therefore **unverified**, not confirmed.
+
+`install_dia_host.sh` and `uninstall_dia_host.sh` are prepared wrappers around the existing exact-origin Chrome installer. They require a verified, explicit absolute Dia host directory, never infer Chrome's directory, and do not change policy. Do not run them until Dia Native Messaging support and the correct host directory are confirmed in an authorized isolated environment. No host registration, pairing, Dia profile access or runtime test occurred in this source-only check.

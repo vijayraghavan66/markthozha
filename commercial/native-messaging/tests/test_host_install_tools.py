@@ -9,7 +9,10 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 INSTALLER = ROOT / "commercial/native-messaging/install_chrome_host.sh"
 UNINSTALLER = ROOT / "commercial/native-messaging/uninstall_chrome_host.sh"
+DIA_INSTALLER = ROOT / "commercial/native-messaging/install_dia_host.sh"
+DIA_UNINSTALLER = ROOT / "commercial/native-messaging/uninstall_dia_host.sh"
 EXTENSION_ID = "a" * 32
+DIA_EXTENSION_ID = "pninhcnbaeplbfoojjgdbhhcjbgpafpe"
 
 
 class NativeHostInstallToolTests(unittest.TestCase):
@@ -60,6 +63,18 @@ class NativeHostInstallToolTests(unittest.TestCase):
         link.symlink_to(self.host)
         symlink = self.run_tool(INSTALLER, EXTENSION_ID, link, self.destination)
         self.assertNotEqual(symlink.returncode, 0)
+        self.assertFalse(self.manifest.exists())
+
+    def test_dia_wrapper_requires_and_uses_explicit_host_directory(self):
+        missing = self.run_tool(DIA_INSTALLER, DIA_EXTENSION_ID, self.host)
+        self.assertEqual(missing.returncode, 2)
+        self.assertFalse(self.manifest.exists())
+
+        installed = self.run_tool(DIA_INSTALLER, DIA_EXTENSION_ID, self.host, self.destination)
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        self.assertIn(f"chrome-extension://{DIA_EXTENSION_ID}/", self.manifest.read_text(encoding="utf-8"))
+        removed = self.run_tool(DIA_UNINSTALLER, DIA_EXTENSION_ID, self.host, self.destination)
+        self.assertEqual(removed.returncode, 0, removed.stderr)
         self.assertFalse(self.manifest.exists())
 
 
