@@ -82,6 +82,7 @@ test('content observer hides one-time code and fills an HTML-default text input'
   fixture.listener({ type: 'thozha.observe', query: 'Disposable note' }, {}, reply => { observed = reply; });
   assert.equal(observed.ok, true, observed.error);
   assert.equal(observed.result.title, 'Thozha Disposable Browser Fixture');
+  assert.match(observed.result.text, /Disposable note/);
   assert.ok(observed.result.elements.some(e => e.label === 'Disposable note'));
   assert.equal(observed.result.elements.some(e => e.label === 'One-time code'), false);
   const input = observed.result.elements.find(e => e.label === 'Disposable note');
@@ -93,4 +94,17 @@ test('content observer hides one-time code and fills an HTML-default text input'
   assert.equal(fill.result.dispatched, true);
   assert.equal(fixture.note.value, 'Acceptance note');
   assert.deepEqual(fixture.note.dispatched, ['input', 'change']);
+});
+
+test('content observation returns the newly rendered status after a click', () => {
+  const fixture = loadContent();
+  let before;
+  fixture.listener({ type: 'thozha.observe', query: 'Toggle fixture State' }, {}, reply => { before = reply.result; });
+  const toggle = before.elements.find(e => e.label === 'Toggle fixture');
+  fixture.listener({ type: 'thozha.act', payload: {
+    action: 'click', targetId: toggle.id, documentToken: before.documentToken
+  } }, {}, () => {});
+  let after;
+  fixture.listener({ type: 'thozha.observe', query: 'Toggle fixture State' }, {}, reply => { after = reply.result; });
+  assert.match(after.text, /State: advanced/);
 });

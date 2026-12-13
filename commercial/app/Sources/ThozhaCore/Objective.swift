@@ -78,12 +78,22 @@ public struct Observation: Equatable, Sendable {
         if f.hasPrefix("value:") {
             let stripped = "value:" + String(f.dropFirst(6)).filter { $0 != "," }.trimmingCharacters(in: .whitespaces)
             if facts.contains(stripped) { return true }
+            let expected = Self.normalizedVisibleText(String(f.dropFirst(6)))
+            if !expected.isEmpty, elements.contains(where: { element in
+                guard ["statictext", "textfield", "textbox", "textarea", "status"].contains(element.role.lowercased()) else { return false }
+                let visible = (element.value ?? element.label).components(separatedBy: .newlines)
+                return visible.contains { Self.normalizedVisibleText($0).contains(expected) }
+            }) { return true }
         }
         if facts.contains(f) { return true }
         guard f.hasPrefix("value:") else { return false }
         let want = String(f.dropFirst(6)).trimmingCharacters(in: .whitespaces)
         guard want.count >= 2 else { return false }
         return elements.contains { ($0.value ?? "").lowercased().contains(want) }
+    }
+    private static func normalizedVisibleText(_ text: String) -> String {
+        text.lowercased().replacingOccurrences(of: #"[^\p{L}\p{N}]+"#, with: " ", options: .regularExpression)
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
     /// True only if `fact` holds now and did not hold in `before` (stale-content guard).
     public func newlyHas(_ fact: String, since before: Observation?) -> Bool {

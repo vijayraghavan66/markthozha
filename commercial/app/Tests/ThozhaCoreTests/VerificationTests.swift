@@ -17,6 +17,13 @@ final class VerificationTests: XCTestCase {
         XCTAssertTrue(page.has("value:State: advanced"))
         XCTAssertFalse(page.has("value:State: missing"))
     }
+    func testVisibleValueMatchingToleratesPlannerPunctuationAndSpacing() {
+        let page = Observation(app: "Dia", window: "Fixture", elements: [
+            UIElement(id: "status", role: "statictext", label: "State: advanced")
+        ])
+        XCTAssertTrue(page.has("value: State advanced."))
+        XCTAssertFalse(page.has("value: State: ready"))
+    }
     func testStaleContentIsNotNewProof() {
         // Text already present before the objective began must not verify it (history-style false positive).
         let before = doc("408"), after = doc("408")

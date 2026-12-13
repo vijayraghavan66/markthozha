@@ -40,7 +40,13 @@ class FixtureServerTests(unittest.TestCase):
             self.assertIn("Thozha Disposable Browser Fixture", html)
             self.assertIn("Toggle fixture", html)
             self.assertIn("autocomplete=\"one-time-code\"", html)
+            self.assertIn("data-fixture-state>State: ready</p>", html)
         self.assertEqual(self.get_json(), {"state": "State: ready", "note": "", "revision": 0})
+
+    def test_new_page_renders_authoritative_current_state(self):
+        self.assertEqual(self.post_json("/api/toggle")["state"], "State: advanced")
+        with urlopen(self.base + "/", timeout=2) as response:
+            self.assertIn("data-fixture-state>State: advanced</p>", response.read().decode())
 
     def test_actions_are_independently_verifiable_over_loopback_api(self):
         self.assertEqual(self.post_json("/api/toggle")["state"], "State: advanced")

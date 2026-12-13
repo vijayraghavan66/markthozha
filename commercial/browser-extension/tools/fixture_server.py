@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -36,7 +37,13 @@ def make_server(port: int = 18766) -> ThreadingHTTPServer:
             if self.path == "/api/state":
                 self._json()
             elif self.path in ("/", "/index.html"):
-                self._send(200, FIXTURE.read_bytes(), "text/html; charset=utf-8")
+                with state_lock:
+                    current = html.escape(str(state["state"]))
+                page = FIXTURE.read_text(encoding="utf-8").replace(
+                    '<p id="state" role="status" data-fixture-state>State: ready</p>',
+                    f'<p id="state" role="status" data-fixture-state>{current}</p>',
+                )
+                self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
             else:
                 self._send(404, b"not found", "text/plain; charset=utf-8")
 
