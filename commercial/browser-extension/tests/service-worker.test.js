@@ -65,3 +65,38 @@ test('native poll opens, navigates and refuses a non-active tab through the work
   assert.equal(result.completions[2].ok, false);
   assert.equal(result.completions[2].error.code, 'tab_not_authorized');
 });
+
+test('service worker reconnects its native port after disconnect', async () => {
+  const workerURL = pathToFileURL(fileURLToPath(new URL('../src/service-worker.js', import.meta.url))).href;
+  const script = `
+    const { parentPort, workerData } = require('node:worker_threads');
+    const event = () => { const listeners=[]; return { addListener(fn){listeners.push(fn)}, emit(v){for(const fn of listeners) fn(v)} }; };
+    let connections=0, polls=0;
+    const makePort = number => {
+      const port={onMessage:event(),onDisconnect:event(),postMessage(request){
+        if(request.method==='poll') {
+          polls++;
+          if(number===2 && polls>=2) parentPort.postMessage({connections,polls});
+          setTimeout(()=>port.onMessage.emit({version:1,id:request.id,ok:true,result:{idle:true}}),0);
+        }
+      }};
+      if(number===1) setTimeout(()=>port.onDisconnect.emit(),20);
+      return port;
+    };
+    globalThis.chrome={
+      storage:{local:{async get(){return {clientID:'2'.repeat(32)}},async set(){}}},
+      runtime:{connectNative(){return makePort(++connections)},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(){return Promise.resolve()},lastError:null}
+    };
+    import(workerData).catch(error=>parentPort.postMessage({fatal:String(error)}));
+  `;
+  const worker = new Worker(script, { eval: true, workerData: workerURL });
+  const result = await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('reconnect simulation timed out')), 3000);
+    worker.once('message', message => { clearTimeout(timeout); resolve(message); });
+    worker.once('error', reject);
+  });
+  await worker.terminate();
+  assert.equal(result.fatal, undefined);
+  assert.ok(result.connections >= 2, `connections=${result.connections}`);
+  assert.ok(result.polls >= 2, `polls=${result.polls}`);
+});
