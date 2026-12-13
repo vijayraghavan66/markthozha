@@ -8,14 +8,13 @@ Status levels: `todo` · `impl` (implemented) · `unit` (unit tested) · `integ`
 
 This is an active engineering plan. Historical milestone statuses below describe their recorded evidence and are not a current release verdict. Branch: `codex/commercial-integration`; publish only to `markthozha`, never `origin`. Preserve untracked `commercial/.build/`. The MDM rules prohibit installing the extension/app, registering a real host, desktop/browser automation, synthetic input, screenshots and microphone acceptance on this Mac.
 
-Current source work completed in this pass: desktop parity fixture ownership hardened using TextEdit's supported document names; exact-ID Chrome host install/uninstall tooling added; CLI subprocess timeout/output handling tested; restore-token signing errors now propagate; Chrome `open_tab` integrated through the shared objective engine; duplicate optional-host manifest key removed; optional tab metadata is scoped and schema-validated; Pointer mode labels and disabled-state gating are corrected. Current isolated checks pass: Swift 249/249; extension 12/12; native-host protocol/installer 10/10. Pointer helper release build passes. Preview `--build-only` and independent bundle audit remain at `9d0a9da` (valid local signature, no Team ID); rebuild and audit after the current checkpoint is published. No real browser, app, provider or hardware acceptance is claimed.
+Current source work completed in this pass: desktop parity fixture ownership hardened using TextEdit's supported document names; exact-ID Chrome host install/uninstall tooling added; CLI subprocess timeout/output handling tested; restore-token signing errors now propagate; Chrome `open_tab` integrated through the shared objective engine; duplicate optional-host manifest key removed; optional tab metadata is scoped and schema-validated; Pointer mode labels and disabled-state gating are corrected. Current isolated checks pass: Swift 249/249; extension 12/12; native-host protocol/installer 10/10; provenance 118 Swift files/zero third-party packages. The official `--build-only` pipeline and independent bundle audit passed at `a8c83a6`. Portable browser handoff verified at `/tmp/thozha-authorized-browser-bundle-a8c83a6-87l0jckx/`. No real browser, app, provider or hardware acceptance is claimed.
 
 Next tasks, in order:
 
-1. Rebuild and independently audit the next published source checkpoint using `commercial/tools/build_preview.sh --build-only`; do not install or alter rollback bundles.
-2. Continue source-level completion of remaining integration and adversarial verification gaps across browser, router, ObjectiveEngine, memory, coding lifecycle, voice and task recovery; update this plan and ledger with evidence.
-3. Prepare the consolidated authorized acceptance package and conduct no active browser/desktop/mic acceptance until a personally owned or explicitly authorized isolated environment is available.
-4. Keep Gate A technical acceptance and Gate B public-sale authorization separate. Neither is currently passed.
+1. Continue source-level completion of remaining integration and adversarial verification gaps across router, ObjectiveEngine, memory, coding lifecycle, voice, task recovery and Pointer; update this plan and ledger with evidence.
+2. Prepare the consolidated authorized acceptance session from the handoff bundle; do no active browser/desktop/mic acceptance until a personally owned or explicitly authorized isolated environment is available.
+3. Keep Gate A technical acceptance and Gate B public-sale authorization separate. Neither is currently passed.
 
 ## Milestone 1 — Complete working assistant
 | # | Item | Spec § | Status | Evidence / notes |
