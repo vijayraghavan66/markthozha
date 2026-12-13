@@ -627,14 +627,23 @@ final class AppModel: ObservableObject {
         if runLocal(text, conversation: conv) { return }
         busy = true
         let history = (conversations.get(conv)?.messages.suffix(16) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n")
-        let apps = Self.runningAppNames()
+        let namedBrowser = DesktopAwareness.namedBrowser(in: text)
+        let apps = namedBrowser.map { [$0] } ?? Self.runningAppNames()
         let router = IntentRouter(provider: provider)
         let ident = Identity.block(name: assistantName), baseMem = memory.contextBlock(forAgent: false, query: text)
         Task {
             do {
                 // Answer "which site is open / is ChatGPT open" from observed state, never a guess.
                 // P0 privacy: only request-relevant apps/tabs reach the provider; unrelated tabs are withheld.
-                let snap = await DesktopAwareness.snapshot().scoped(to: text, broad: Self.requestsBroadObservation(text))
+                let broad = Self.requestsBroadObservation(text)
+                var snap = await DesktopAwareness.snapshot(includeTabs: broad || namedBrowser != nil,
+                                                           browserFilter: namedBrowser,
+                                                           activeTabOnly: namedBrowser != nil && !broad)
+                    .scoped(to: text, broad: broad)
+                if let namedBrowser {
+                    snap.runningApps = [namedBrowser]; snap.activeApp = namedBrowser
+                    snap.windows = []; snap.focus = nil; snap.selectedText = nil
+                }
                 let mem = baseMem + "\nObserved computer state (\(snap.elapsedMS) ms ago, \(snap.scope); answer questions about open apps, tabs or websites only from this; if a needed tab was withheld, say so and ask the user to name it):\n"
                     + UntrustedContent.fence(snap.promptSummary, source: "computer state")
                 let firstToken = Date(), t0 = Date()

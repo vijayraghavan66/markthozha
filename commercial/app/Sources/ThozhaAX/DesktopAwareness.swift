@@ -165,12 +165,17 @@ public enum ObservationPolicy {
 
 public enum DesktopAwareness {
     /// `includeTabs` costs one Apple Event per running browser (~50–300 ms each).
-    public static func snapshot(includeTabs: Bool = true) async -> DesktopSnapshot {
+    public static func snapshot(includeTabs: Bool = true, browserFilter: String? = nil,
+                                activeTabOnly: Bool = false) async -> DesktopSnapshot {
         let t0 = Date()
         var s = DesktopSnapshot()
         let me = ProcessInfo.processInfo.processIdentifier
-        let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.processIdentifier != me && !$0.isTerminated }
-        s.runningApps = apps.compactMap(\.localizedName)
+        if let browserFilter {
+            s.runningApps = [browserFilter]
+        } else {
+            let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.processIdentifier != me && !$0.isTerminated }
+            s.runningApps = apps.compactMap(\.localizedName)
+        }
         s.accessibility = AXEnvironment.trusted
         // Thozha's own window is never "the active app" from the user's point of view.
         let front = NSWorkspace.shared.frontmostApplication
@@ -204,16 +209,34 @@ public enum DesktopAwareness {
         if includeTabs {
             // Running browsers only; never launch one to look at it. NSAppleScript is not safe to run
             // concurrently (-1751), so browsers are read one after another, off the main thread.
-            let browsers = BrowserController.running()
+            let browsers = BrowserController.running().filter { browser in
+                browserFilter.map { browser.app.caseInsensitiveCompare($0) == .orderedSame } ?? true
+            }
             s.browsers = await Task.detached {
                 browsers.map { b in
-                    do { return DesktopSnapshot.BrowserState(app: b.app, tabs: try b.tabs(), error: nil) }
+                    do {
+                        let tabs = activeTabOnly ? (try b.current()).map { [$0] } ?? [] : try b.tabs()
+                        return DesktopSnapshot.BrowserState(app: b.app, tabs: tabs, error: nil)
+                    }
                     catch { return DesktopSnapshot.BrowserState(app: b.app, tabs: [], error: Self.explain(error, browser: b.app)) }
                 }
             }.value
         }
         s.elapsedMS = Int(Date().timeIntervalSince(t0) * 1000)
         return s
+    }
+
+    /// Only a browser explicitly named by the user is included in a provider-bound
+    /// snapshot. This prevents unrelated active browser profiles from being read.
+    public static func namedBrowser(in request: String) -> String? {
+        let words = Set(request.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
+        if words.contains("dia") { return "Dia" }
+        if words.contains("safari") { return "Safari" }
+        if words.contains("chrome") { return "Google Chrome" }
+        if request.range(of: #"\bArc\b"#, options: .regularExpression) != nil { return "Arc" }
+        if words.contains("edge") { return "Microsoft Edge" }
+        if words.contains("brave") { return "Brave Browser" }
+        return nil
     }
 
     static func explain(_ e: Error, browser: String) -> String {

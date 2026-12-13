@@ -118,6 +118,15 @@ public struct BrowserController: Sendable {
     end tell
     """
 
+    /// Active-tab-only observation deliberately avoids enumerating unrelated Dia tab titles/URLs.
+    static let diaCurrentTab = """
+    tell application "Dia"
+    if (count windows) = 0 then return {}
+    set t to active tab of front window
+    return {1, title of t, URL of t, true}
+    end tell
+    """
+
     static func diaRows(_ r: NSAppleEventDescriptor) throws -> [BrowserTab] {
         guard r.descriptorType == typeAEList else { throw BrowserControllerError.script("Invalid tab list") }
         if r.numberOfItems == 0 { return [] }
@@ -230,7 +239,12 @@ public struct BrowserController: Sendable {
     /// Read only the active tab. Unrelated tab contents, titles, or empty URL
     /// fields must not interfere with navigation verification.
     public func current() throws -> BrowserTab? {
-        if isDia { return try tabs().first { $0.active } }
+        if isDia {
+            let result = try run(Self.diaCurrentTab)
+            if result.descriptorType == typeAEList, result.numberOfItems == 0 { return nil }
+            guard let tab = Self.tab(from: result) else { throw BrowserControllerError.script("Invalid active Dia tab") }
+            return tab
+        }
         let target = isSafari ? "current tab" : "active tab"
         let index = isSafari ? "index of current tab of front window" : "active tab index of front window"
         let title = isSafari ? "name" : "title"

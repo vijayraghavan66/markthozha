@@ -52,6 +52,15 @@ final class ObservationPrivacyTests: XCTestCase {
         XCTAssertTrue(s.browsers.isEmpty)
         XCTAssertEqual(s.windows.map(\.title), ["ChatGPT"])
     }
+
+    func testExplicitDiaRequestSelectsOnlyDiaAndDoesNotBroadenTabs() {
+        XCTAssertEqual(DesktopAwareness.namedBrowser(in: "On the active Dia tab, click Toggle fixture"), "Dia")
+        XCTAssertEqual(DesktopAwareness.namedBrowser(in: "Open the page in Arc"), "Arc")
+        XCTAssertNil(DesktopAwareness.namedBrowser(in: "Research an arc lamp"))
+        XCTAssertTrue(BrowserController.diaCurrentTab.contains("active tab of front window"))
+        XCTAssertFalse(BrowserController.diaCurrentTab.contains("title of tabs"))
+        XCTAssertFalse(BrowserController.diaCurrentTab.contains("URL of tabs"))
+    }
 }
 
 /// Provider boundary: URL parameters, secrets and focused values never leave the machine.

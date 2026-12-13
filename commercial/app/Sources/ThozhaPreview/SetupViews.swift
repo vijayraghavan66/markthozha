@@ -274,9 +274,13 @@ struct ReasoningAuthPanel: View {
                 HStack {
                     Button(testing ? "Testing…" : "Run a real test request") {
                         testing = true; testStatus = ""
-                        Task { testStatus = await m.testReasoning(choice) ?? "Working."; testing = false }
+                        Task {
+                            let failure = await m.testReasoning(choice)
+                            testStatus = failure ?? "Provider connection verified."
+                            testing = false
+                        }
                     }.buttonStyle(PearlButton(prominent: true)).disabled(testing)
-                    if !testStatus.isEmpty { Text(testStatus).font(T.caption).foregroundStyle(testStatus == "Working." ? T.ok : T.danger) }
+                    if !testStatus.isEmpty { Text(testStatus).font(T.caption).foregroundStyle(testStatus == "Provider connection verified." ? T.ok : T.danger) }
                 }
             }
         }
