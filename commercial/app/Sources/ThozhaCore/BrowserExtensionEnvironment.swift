@@ -13,7 +13,12 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
 
     public init(broker: BrowserCommandBroker, taskID: String, objective: String = "") {
         self.broker = broker; self.taskID = taskID; self.objective = String(objective.prefix(512))
-        self.includeTabs = objective.range(of: #"\b(tab|tabs|switch|other tab)\b"#, options: .regularExpression)?.isEmpty == false
+        self.includeTabs = Self.needsTabMetadata(objective)
+    }
+
+    static func needsTabMetadata(_ objective: String) -> Bool {
+        objective.range(of: #"\b(?:switch|select|choose|activate|list|show|find|close|which)\b.{0,60}\b(?:tab|tabs)\b|\b(?:other|another|previous|next|first|last|existing|named|titled)\s+tabs?\b"#,
+                       options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     public func observe(app: String?) async throws -> Observation {
@@ -59,6 +64,14 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
 
     public func perform(_ step: PlanStep, on element: UIElement?, in obs: Observation) async throws -> Bool {
         guard let currentTab = lock.withLock({ tabID }), let token = lock.withLock({ documentToken }) else { return false }
+        if step.action == "open_tab" {
+            guard let url = Self.webURL(step.target) else { return false }
+            let result = try await broker.perform(taskID: taskID, method: "openTab", payload: ["url": .string(url.absoluteString)])
+            guard case .object(let resultObject) = result, case .bool(true)? = resultObject["confirmed"],
+                  let newTab = Self.tabString(resultObject["tabId"]) else { return false }
+            lock.withLock { tabID = newTab; documentToken = nil }
+            return true
+        }
         if step.action == "activate_tab" {
             guard element?.role == "browser-tab", let idText = element?.id.dropFirst(4), let id = Double(idText) else { return false }
             let reply = try await broker.perform(taskID: taskID, method: "activateTab", payload: ["tabId": .number(id)])
@@ -67,11 +80,10 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
             return true
         }
         if step.action == "navigate" {
-            guard let url = URLComponents(string: step.target), let scheme = url.scheme?.lowercased(),
-                  ["http", "https"].contains(scheme), url.host != nil, url.user == nil, url.password == nil,
+            guard let url = Self.webURL(step.target),
                   let tabNumber = Double(currentTab) else { return false }
             let result = try await broker.perform(taskID: taskID, method: "navigate",
-                                                  payload: ["tabId": .number(tabNumber), "url": .string(step.target)])
+                                                  payload: ["tabId": .number(tabNumber), "url": .string(url.absoluteString)])
             guard case .object(let resultObject) = result, case .bool(true)? = resultObject["confirmed"] else { return false }
             return true
         }
@@ -108,6 +120,13 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
         switch value { case .number(let n): return n.isFinite && n >= 0 && n.rounded() == n ? String(Int(n)) : nil
         case .string(let s): return s
         default: return nil }
+    }
+
+    private static func webURL(_ raw: String) -> URL? {
+        guard raw.utf8.count <= 2048, let parts = URLComponents(string: raw),
+              let scheme = parts.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil else { return nil }
+        return parts.url
     }
 }
 

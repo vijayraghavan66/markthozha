@@ -30,7 +30,9 @@ Run the official Preview build-only pipeline before installation. It must remain
 
 ## Browser acceptance
 
-Use only a disposable local fixture page or public non-authenticated test pages. Confirm active-tab inspection, sanitized title/URL, bounded relevant text, disabled controls, sensitive-field omission, active-tab identity, click verification, HTTP(S) navigation, page scroll, stale element rejection, task progress, pause/resume/cancellation, reconnect and malicious page text treated as untrusted. Grant the optional tab-list permission only from its explicit popup button, then grant any per-site host permission individually. Confirm tab switching never reaches a site lacking permission. Include a multi-step task that the shared ObjectiveEngine independently verifies. Record failed first attempts and reruns with the exact build and extension ID.
+Use only a disposable local fixture page or public non-authenticated test pages. Confirm active-tab inspection, sanitized title/URL, bounded relevant text, disabled controls, sensitive-field omission, active-tab identity, click verification, HTTP(S) navigation, opening a new tab, page scroll, stale element rejection, task progress, pause/resume/cancellation, reconnect and malicious page text treated as untrusted. Grant the optional tab-list permission only from its explicit popup button, then grant any per-site host permission individually. Confirm tab switching never reaches a site lacking permission. Include a multi-step task that the shared ObjectiveEngine independently verifies. Record failed first attempts and reruns with the exact build and extension ID.
+
+Opening a new tab works without the optional `tabs` permission. If neither `tabs` nor the opened site's optional host permission is granted, Chrome may omit the tab's URL/title from the returned object; verify creation and keep page-level completion unverified until authorized observation is available.
 
 Do not test password, payment, authentication, account, corporate or client workflows. Do not submit consequential forms. Native operation handlers support a bounded subset; report unsupported browser tasks honestly.
 

@@ -3,7 +3,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
+const manifestSource = fs.readFileSync(path.join(root, 'manifest.json'), 'utf8');
+if ([...manifestSource.matchAll(/"optional_host_permissions"\s*:/g)].length !== 1) {
+  throw new Error('Manifest must declare optional_host_permissions exactly once');
+}
+const manifest = JSON.parse(manifestSource);
 const required = ['activeTab', 'scripting', 'nativeMessaging', 'storage'];
 const forbidden = ['<all_urls>', 'cookies', 'history', 'webRequest', 'debugger'];
 if (manifest.manifest_version !== 3) throw new Error('Manifest V3 is required');

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makeRequest, parseResponse, cleanText, validateBrowserCommand, enrichNativeRequest, contentActionPayload, extensionClientId } from '../src/protocol.js';
+import { makeRequest, parseResponse, cleanText, validateBrowserCommand, enrichNativeRequest, contentActionPayload, extensionClientId, confirmCreatedTab } from '../src/protocol.js';
 
 test('request has versioned ID and object payload', () => {
   const request = makeRequest('observe', { tabId: 3 }, 'req-1');
@@ -26,6 +26,8 @@ test('text sanitizer bounds controls and length', () => {
 
 test('native-origin commands accept only scoped observe, action and cancel shapes', () => {
   assert.equal(validateBrowserCommand({ taskId: 't1', commandId: 'c1', method: 'observe', payload: { tabId: 7, query: 'Save' } }), true);
+  assert.equal(validateBrowserCommand({ taskId: 't1', commandId: 'c1a', method: 'observe', payload: { query: 'Docs', includeTabs: true } }), true);
+  assert.equal(validateBrowserCommand({ taskId: 't1', commandId: 'c1b', method: 'observe', payload: { query: 'Docs', includeTabs: 'yes' } }), false);
   assert.equal(validateBrowserCommand({ taskId: 't1', commandId: 'c2', method: 'act', payload: { tabId: 7, documentToken: 'doc', action: { action: 'click', targetId: 'd2' } } }), true);
   assert.equal(validateBrowserCommand({ taskId: 't1', commandId: 'c3', method: 'cancel', payload: {} }), true);
   assert.equal(validateBrowserCommand({ taskId: 't1', commandId: 'c4', method: 'act', payload: { tabId: 7, documentToken: 'doc', action: { action: 'click', targetId: 'd2', javascript: 'alert(1)' } } }), false);
@@ -49,6 +51,20 @@ test('navigation commands require one active tab and credential-free HTTP(S) URL
   assert.equal(validateBrowserCommand({ taskId: 't', commandId: 'c', method: 'navigate', payload: { tabId: 1, url: 'https://example.com/docs' } }), true);
   assert.equal(validateBrowserCommand({ taskId: 't', commandId: 'c', method: 'navigate', payload: { url: 'file:///etc/passwd' } }), false);
   assert.equal(validateBrowserCommand({ taskId: 't', commandId: 'c', method: 'navigate', payload: { tabId: 1, url: 'javascript:alert(1)' } }), false);
+});
+
+test('open-tab commands accept only a credential-free HTTP(S) URL', () => {
+  assert.equal(validateBrowserCommand({ taskId: 't', commandId: 'c', method: 'openTab', payload: { url: 'https://example.com/new' } }), true);
+  assert.equal(validateBrowserCommand({ taskId: 't', commandId: 'c', method: 'openTab', payload: { url: 'file:///etc/passwd' } }), false);
+  assert.equal(validateBrowserCommand({ taskId: 't', commandId: 'c', method: 'openTab', payload: { url: 'https://user:secret@example.com/' } }), false);
+  assert.equal(validateBrowserCommand({ taskId: 't', commandId: 'c', method: 'openTab', payload: { url: 'https://example.com/', tabId: 3 } }), false);
+});
+
+test('new-tab confirmation works without optional URL access and rejects visible mismatches', () => {
+  assert.equal(confirmCreatedTab({ id: 12, active: true }, 'https://example.com/new'), true);
+  assert.equal(confirmCreatedTab({ id: 12, active: true, url: 'https://example.com/new' }, 'https://example.com/new'), true);
+  assert.equal(confirmCreatedTab({ id: 12, active: true, url: 'https://other.example/' }, 'https://example.com/new'), false);
+  assert.equal(confirmCreatedTab({ id: 12, active: false }, 'https://example.com/new'), false);
 });
 
 test('page scroll can target the document without inventing an element ID', () => {
@@ -77,4 +93,9 @@ test('content labels never fall back to input values and hides sensitive input t
   assert.match(source, /safeURL\.search = ''/);
   assert.match(source, /safeURL\.hash = ''/);
   assert.match(source, /token = crypto\.randomUUID\(\)/);
+});
+
+test('manifest declares optional host access exactly once', () => {
+  const source = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../manifest.json'), 'utf8');
+  assert.equal([...source.matchAll(/"optional_host_permissions"\s*:/g)].length, 1);
 });

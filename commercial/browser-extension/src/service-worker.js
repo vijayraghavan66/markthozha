@@ -1,4 +1,4 @@
-import { makeRequest, parseResponse, cleanText, validateBrowserCommand, enrichNativeRequest, contentActionPayload, extensionClientId } from './protocol.js';
+import { makeRequest, parseResponse, cleanText, validateBrowserCommand, enrichNativeRequest, contentActionPayload, extensionClientId, confirmCreatedTab } from './protocol.js';
 
 const HOST = 'com.vijayraghavan.thozha';
 const ACTIONS = new Set(['click', 'fill', 'select', 'scroll']);
@@ -144,6 +144,14 @@ async function executeBrowserRequest(method, payload, taskId) {
     if (!await chrome.permissions.contains({ permissions: ['tabs'] })) throw Object.assign(new Error('Tab switching permission has not been granted'), { code: 'permission_unavailable' });
     const updated = await chrome.tabs.update(payload.tabId, { active: true });
     return { confirmed: updated.active === true, tabId: updated.id };
+  }
+  if (method === 'openTab') {
+    if (typeof payload.url !== 'string' || payload.url.length > 2048) throw Object.assign(new Error('Invalid tab URL'), { code: 'invalid_request' });
+    let target;
+    try { target = new URL(payload.url); } catch { throw Object.assign(new Error('Invalid tab URL'), { code: 'invalid_request' }); }
+    if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password) throw Object.assign(new Error('Only credential-free HTTP(S) tabs are allowed'), { code: 'invalid_request' });
+    const created = await chrome.tabs.create({ url: target.href, active: true });
+    return { confirmed: confirmCreatedTab(created, target.href), tabId: created.id };
   }
   const tab = await activeTab(payload.tabId);
   if (method === 'navigate') {

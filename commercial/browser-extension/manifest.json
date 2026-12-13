@@ -7,7 +7,6 @@
   "permissions": ["activeTab", "scripting", "nativeMessaging", "storage"],
   "optional_permissions": ["tabs"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
-  "optional_host_permissions": ["http://*/*", "https://*/*"],
   "background": { "service_worker": "src/service-worker.js", "type": "module" },
   "action": {
     "default_title": "Thozha Browser Companion",

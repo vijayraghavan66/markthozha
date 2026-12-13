@@ -30,6 +30,11 @@ final class PlannerRobustnessTests: XCTestCase {
         XCTAssertThrowsError(try PlanValidator.validate(Plan(steps: [PlanStep(action: "navigate", target: "file:///etc/passwd")])) )
         XCTAssertThrowsError(try PlanValidator.validate(Plan(steps: [PlanStep(action: "navigate", target: "https://user:secret@example.com/")])) )
     }
+    func testBrowserOpenTabRequiresCredentialFreeHTTPURL() throws {
+        try PlanValidator.validate(Plan(steps: [PlanStep(action: "open_tab", target: "https://example.com/new")]))
+        XCTAssertThrowsError(try PlanValidator.validate(Plan(steps: [PlanStep(action: "open_tab", target: "file:///etc/passwd")])) )
+        XCTAssertThrowsError(try PlanValidator.validate(Plan(steps: [PlanStep(action: "open_tab", target: "https://user:secret@example.com/")])) )
+    }
     func testNullTargetDecodesForDone() throws {
         // The exact reply shape that crashed the Calculator objective.
         let p = try ModelPlanner.decode(#"{"steps":[{"action":"done","target":null,"text":null,"expect":null}],"completion":"value:408"}"#)

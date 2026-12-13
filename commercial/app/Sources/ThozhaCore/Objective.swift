@@ -142,7 +142,7 @@ public enum PlanProblem: Error, Equatable, CustomStringConvertible {
 
 /// Semantic validation per action. Never executes ambiguous steps.
 public enum PlanValidator {
-    public static let actions: Set<String> = ["press", "click", "scroll", "menu", "type", "open_app", "navigate", "activate_tab", "key", "done", "fail"]
+    public static let actions: Set<String> = ["press", "click", "scroll", "menu", "type", "open_app", "navigate", "open_tab", "activate_tab", "key", "done", "fail"]
     public static func validate(_ p: Plan) throws {
         guard !p.steps.isEmpty else { throw PlanProblem.noSteps }
         for (i, s) in p.steps.enumerated() {
@@ -154,7 +154,7 @@ public enum PlanValidator {
                 }
             case "press", "click", "menu", "open_app":
                 if s.target.isEmpty { throw PlanProblem.missingField(i, s.action, "target") }
-            case "navigate":
+            case "navigate", "open_tab":
                 guard s.target.utf8.count <= 2048, let url = URLComponents(string: s.target),
                       let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
                       let host = url.host, !host.isEmpty, url.user == nil, url.password == nil else {
@@ -733,8 +733,8 @@ public struct ModelPlanner: ObjectivePlanner {
         let done = trace.map { "\($0.step.action) \($0.step.target) → \($0.outcome.rawValue)\($0.note.isEmpty ? "" : " (\($0.note))")" }.joined(separator: "\n")
         let recovery = Self.recoveryGuidance(trace)
         let browserMode = o.app == "Chrome"
-        let actions = browserMode ? "press|click|scroll|menu|type|key|open_app|navigate|activate_tab|done|fail" : "press|click|scroll|menu|type|key|open_app|done|fail"
-        let browserInstruction = browserMode ? " navigate requires an absolute HTTP(S) URL; activate_tab requires a listed tab title or URL and is available only when the user granted tab-list permission. Re-observe after switching tabs." : ""
+        let actions = browserMode ? "press|click|scroll|menu|type|key|open_app|navigate|open_tab|activate_tab|done|fail" : "press|click|scroll|menu|type|key|open_app|done|fail"
+        let browserInstruction = browserMode ? " navigate requires an absolute HTTP(S) URL in the active tab; open_tab requires an absolute HTTP(S) URL and creates a new active tab; activate_tab requires a listed tab title or URL and is available only when the user granted tab-list permission. Re-observe after navigation or switching tabs." : ""
         let system = """
         You plan macOS UI actions. Reply with JSON only: {"steps":[{"action":"\(actions)","target":"exact label, menu path, app name or URL (empty string for key/done/fail; scroll target may be empty)","text":"","expect":"role:label | selected:label | checked:Menu > Item | menu:Menu > Item | window:title | value:text"}],"completion":"ONE fact in that exact format proving the objective is complete","reason":""}
         Every field must be a string (use "" when not applicable, never null). press/menu require target; click is a real click on a listed browser control; scroll uses text "up|down|left|right" on a listed scroll area; type requires text for a non-sensitive field; key requires supported key input; open_app requires an application name. Prefer verified direct operations when available.\(browserInstruction) Typed text appears as "value:<text>" only when safely observable. Displayed values appear as "value:<text>" facts. A saved file is proven with "file:<absolute or ~ path>".

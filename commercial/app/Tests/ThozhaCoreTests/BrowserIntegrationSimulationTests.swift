@@ -3,6 +3,12 @@ import XCTest
 @testable import ThozhaCore
 
 final class BrowserIntegrationSimulationTests: XCTestCase {
+    func testOpeningNewTabDoesNotRequestMetadataPermission() {
+        XCTAssertFalse(BrowserExtensionEnvironment.needsTabMetadata("Open https://example.com in a new tab"))
+        XCTAssertTrue(BrowserExtensionEnvironment.needsTabMetadata("Switch to the other tab"))
+        XCTAssertTrue(BrowserExtensionEnvironment.needsTabMetadata("List tabs and select the Docs tab"))
+    }
+
     private func next(_ broker: BrowserCommandBroker) async throws -> (String, String, String, [String: NativeBridgeJSON]) {
         for _ in 0..<100 {
             if case .object(let c)? = broker.poll()["command"],
@@ -67,5 +73,35 @@ final class BrowserIntegrationSimulationTests: XCTestCase {
         XCTAssertTrue(broker.complete(taskID: navTask, commandID: navCommand, result: .object(["confirmed": .bool(true)])))
         let accepted = try await navigation.value
         XCTAssertTrue(accepted)
+    }
+
+    func testOpenTabCreatesAndScopesNewActiveTab() async throws {
+        let broker = BrowserCommandBroker(), env = BrowserExtensionEnvironment(broker: broker, taskID: "browser-open-tab-1")
+        let observing = Task { try await env.observe(app: nil) }
+        let (task, command, _, _) = try await next(broker)
+        XCTAssertTrue(broker.complete(taskID: task, commandID: command, result: .object([
+            "title": .string("Fixture"), "url": .string("https://example.invalid/"), "documentToken": .string("doc"),
+            "tabId": .number(9), "text": .string("Page"), "elements": .array([])
+        ])))
+        let observation = try await observing.value
+        let opening = Task { try await env.perform(PlanStep(action: "open_tab", target: "https://example.invalid/new"), on: nil, in: observation) }
+        let (openTask, openCommand, method, payload) = try await next(broker)
+        XCTAssertEqual(method, "openTab")
+        XCTAssertEqual(payload["url"], .string("https://example.invalid/new"))
+        XCTAssertTrue(broker.complete(taskID: openTask, commandID: openCommand,
+                                      result: .object(["confirmed": .bool(true), "tabId": .number(10)])))
+        let opened = try await opening.value
+        XCTAssertTrue(opened)
+
+        let nextObservation = Task { try await env.observe(app: nil) }
+        let (observeTask, observeCommand, observeMethod, observedPayload) = try await next(broker)
+        XCTAssertEqual(observeMethod, "observe")
+        XCTAssertEqual(observedPayload["tabId"], .number(10))
+        XCTAssertTrue(broker.complete(taskID: observeTask, commandID: observeCommand, result: .object([
+            "title": .string("New tab"), "url": .string("https://example.invalid/new"), "documentToken": .string("doc-2"),
+            "tabId": .number(10), "text": .string("New page"), "elements": .array([])
+        ])))
+        let newObservation = try await nextObservation.value
+        XCTAssertEqual(newObservation.window, "New tab")
     }
 }

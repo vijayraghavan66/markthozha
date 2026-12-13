@@ -58,15 +58,30 @@ export function cleanText(value, max = MAX_TEXT) {
   return String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
+// Chrome may omit URL fields from a newly created Tab until the user grants
+// matching host access or `tabs`. A successful create response still proves an
+// active tab was created; when URL is readable, require it to match exactly.
+export function confirmCreatedTab(created, requestedURL) {
+  if (!created || !Number.isInteger(created.id) || created.active !== true) return false;
+  const readableURL = created.pendingUrl || created.url;
+  if (typeof readableURL !== 'string' || !readableURL) return true;
+  try {
+    const requested = new URL(requestedURL), opened = new URL(readableURL);
+    return opened.origin === requested.origin && opened.pathname === requested.pathname &&
+      opened.search === requested.search && opened.hash === requested.hash;
+  } catch { return false; }
+}
+
 export function validateBrowserCommand(command) {
   if (!command || typeof command !== 'object' || Array.isArray(command) ||
       typeof command.taskId !== 'string' || !/^[a-zA-Z0-9_-]{1,96}$/.test(command.taskId) ||
       typeof command.commandId !== 'string' || !/^[a-zA-Z0-9_-]{1,96}$/.test(command.commandId) ||
-      !['observe', 'act', 'navigate', 'listTabs', 'activateTab', 'cancel'].includes(command.method) ||
+      !['observe', 'act', 'navigate', 'openTab', 'listTabs', 'activateTab', 'cancel'].includes(command.method) ||
       !command.payload || typeof command.payload !== 'object' || Array.isArray(command.payload)) return false;
-  if (command.method === 'observe') return Object.keys(command.payload).every(k => ['tabId', 'query'].includes(k)) &&
+  if (command.method === 'observe') return Object.keys(command.payload).every(k => ['tabId', 'query', 'includeTabs'].includes(k)) &&
     (command.payload.tabId === undefined || Number.isInteger(command.payload.tabId)) &&
-    (command.payload.query === undefined || typeof command.payload.query === 'string');
+    (command.payload.query === undefined || typeof command.payload.query === 'string') &&
+    (command.payload.includeTabs === undefined || typeof command.payload.includeTabs === 'boolean');
   if (command.method === 'act') return Object.keys(command.payload).every(k => ['tabId', 'documentToken', 'action'].includes(k)) &&
     Number.isInteger(command.payload.tabId) && typeof command.payload.documentToken === 'string' &&
     command.payload.documentToken.length <= 80 && command.payload.action && typeof command.payload.action === 'object' &&
@@ -79,6 +94,11 @@ export function validateBrowserCommand(command) {
     if (!Object.keys(command.payload).every(k => ['tabId', 'url'].includes(k)) ||
         !Number.isInteger(command.payload.tabId) || typeof command.payload.url !== 'string' || command.payload.url.length > 2048) return false;
     try { const url = new URL(command.payload.url); return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password; }
+    catch { return false; }
+  }
+  if (command.method === 'openTab') {
+    if (Object.keys(command.payload).length !== 1 || typeof command.payload.url !== 'string' || command.payload.url.length > 2048) return false;
+    try { const u = new URL(command.payload.url); return ['http:', 'https:'].includes(u.protocol) && !u.username && !u.password; }
     catch { return false; }
   }
   if (command.method === 'listTabs') return Object.keys(command.payload).length === 0;
