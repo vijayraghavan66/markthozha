@@ -9,7 +9,9 @@
   let documentPath = '';
   let token = '';
   const ensureDocumentIdentity = () => {
-    const key = `${location.origin}${location.pathname}${performance.timeOrigin}`;
+    // Keep the raw route only inside this isolated script; the opaque token is
+    // the only document identity ever sent to the native app.
+    const key = `${location.href}${performance.timeOrigin}`;
     if (key !== documentPath) {
       documentPath = key; token = crypto.randomUUID(); ids = new WeakMap(); nodes = new Map(); nextId = 0;
     }

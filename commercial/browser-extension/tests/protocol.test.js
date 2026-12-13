@@ -74,4 +74,7 @@ test('content labels never fall back to input values and hides sensitive input t
   assert.doesNotMatch(labelBody[1], /\bel\.value\b/, 'field values must not become labels');
   assert.match(source, /input\[type=hidden\]/);
   assert.match(source, /one-time-code/);
+  assert.match(source, /safeURL\.search = ''/);
+  assert.match(source, /safeURL\.hash = ''/);
+  assert.match(source, /token = crypto\.randomUUID\(\)/);
 });
