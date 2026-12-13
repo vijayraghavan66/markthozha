@@ -54,6 +54,17 @@ final class CapabilityRouterTests: XCTestCase {
                        .unsupported("Configure and test a coding engine in Settings before starting a coding task."))
     }
 
+    func testOperationSupportFiltersCapabilitiesAndPreservesDeterministicFastPath() {
+        let request = CapabilityRequest(route: .browser, objective: "open URL in a new tab", operation: "open_tab",
+                                       deterministicLocal: true)
+        let ready = CapabilityReadiness(reasoningAvailable: false, accessibilityGranted: false, codingAvailable: false)
+        XCTAssertEqual(CapabilityRouter(ready.descriptors(for: request)).select(request),
+                       .execute(primary: .native, fallback: []))
+        let unsupported = CapabilityRequest(route: .browser, objective: "do arbitrary extension work", operation: "execute_script")
+        XCTAssertEqual(CapabilityRouter(ready.descriptors(for: unsupported)).select(unsupported),
+                       .unsupported("No capability supports the execute_script operation on this route."))
+    }
+
     func testConversationDoesNotSelectAnExecutor() {
         XCTAssertEqual(CapabilityRouter().select(.init(route: .chat, objective: "hello")), .conversational)
     }

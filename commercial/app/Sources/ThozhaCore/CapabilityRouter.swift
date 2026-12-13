@@ -65,13 +65,14 @@ public struct CapabilityRequest: Equatable, Sendable {
     public var route: Route
     public var objective: String
     public var app: String?
+    public var operation: String?
     public var sensitivity: DataSensitivity
     /// A deterministic parser may set this after confidently resolving a local
     /// operation. Unknown objectives must leave it false and retain reasoning.
     public var deterministicLocal: Bool
-    public init(route: Route, objective: String, app: String? = nil,
+    public init(route: Route, objective: String, app: String? = nil, operation: String? = nil,
                 sensitivity: DataSensitivity = .personal, deterministicLocal: Bool = false) {
-        self.route = route; self.objective = objective; self.app = app
+        self.route = route; self.objective = objective; self.app = app; self.operation = operation
         self.sensitivity = sensitivity; self.deterministicLocal = deterministicLocal
     }
 }
@@ -100,7 +101,7 @@ public struct CapabilityDescriptor: Equatable, Sendable {
             .init(supportedOperations: ["chat", "answer"], authorizationRequirements: [], executionRequirements: ["configured reasoning provider"],
                   verification: .providerResponse, failureBehavior: .report, performanceClass: .interactiveReasoning, recoveryOptions: ["retry after provider recovery"])
         case .native:
-            .init(supportedOperations: ["open_app", "open_folder", "open_url", "new_tab", "search", "history", "tab_switch"],
+            .init(supportedOperations: ["open_app", "open_app_then", "open_folder", "open_url", "open_tab", "new_tab", "search", "history", "close_tab", "tab_switch", "focus_tab"],
                   authorizationRequirements: ["explicit user request", "macOS Automation when required"], executionRequirements: ["deterministic local parser match"],
                   verification: .nativePostcondition, failureBehavior: .report, performanceClass: .localFastPath,
                   recoveryOptions: ["use shared desktop planner when eligible"])
@@ -244,12 +245,19 @@ public struct CapabilityRouter: Sendable {
 
     public func select(_ request: CapabilityRequest) -> CapabilityOutcome {
         if request.route == .chat { return .conversational }
-        let candidates = descriptors.filter { $0.routes.contains(request.route) }
+        let candidates = descriptors.filter { descriptor in
+            guard descriptor.routes.contains(request.route) else { return false }
+            guard let operation = request.operation else { return true }
+            return descriptor.information.supportedOperations.contains(operation)
+        }
             .sorted {
                 let left = effectivePriority($0, request: request), right = effectivePriority($1, request: request)
                 return left == right ? $0.id.rawValue < $1.id.rawValue : left < right
             }
-        guard !candidates.isEmpty else { return .unsupported("No capability handles this request.") }
+        guard !candidates.isEmpty else {
+            return .unsupported(request.operation.map { "No capability supports the \($0) operation on this route." }
+                ?? "No capability handles this request.")
+        }
 
         var fallback: [CapabilityID] = []
         var firstBlock: CapabilityAvailability?

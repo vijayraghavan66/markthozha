@@ -622,10 +622,25 @@ final class AppModel: ObservableObject {
 
     /// Single entry point for text and voice: the same executors, the same conversation.
     func dispatch(_ i: RoutedIntent, conversation conv: String) {
-        let deterministic = LocalIntent.parse(i.objective, knownApp: Self.knownApp) != nil
+        let localAction = LocalIntent.parse(i.objective, knownApp: Self.knownApp)
+        let deterministic = localAction != nil
         let reasoningAvailable = config.primary == nil ? hasGeminiKey : reasoningReady
+        let operation = localAction.map { action -> String in
+            switch action {
+            case .openApp: "open_app"
+            case .openAppThen: "open_app_then"
+            case .openFolder, .openNamedFolder: "open_folder"
+            case .openURL(_, _, let newTab): newTab ? "open_tab" : "open_url"
+            case .search: "search"
+            case .newTab: "new_tab"
+            case .back, .forward: "history"
+            case .closeTab: "close_tab"
+            case .switchTab: "tab_switch"
+            case .focusTab: "focus_tab"
+            }
+        }
         let request = CapabilityRequest(
-            route: i.route, objective: i.objective, app: i.app,
+            route: i.route, objective: i.objective, app: i.app, operation: operation,
             sensitivity: .personal, deterministicLocal: deterministic && [.computer, .browser].contains(i.route))
         let usesDesktop = [.computer, .show, .explain, .guide].contains(i.route)
         let readiness = CapabilityReadiness(
