@@ -14,7 +14,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 COMMERCIAL = [ROOT / "commercial/app", ROOT / "commercial/pointer"]
 ALLOWED_IMPORTS = {"Foundation", "SwiftUI", "AppKit", "ApplicationServices", "Security", "CryptoKit", "UserNotifications",
                    "XCTest", "QuartzCore", "CoreGraphics", "Combine", "AVFoundation", "Speech", "ScreenCaptureKit",
-                   "CoreAudio", "AudioToolbox", "SceneKit", "Darwin", "LocalAuthentication",
+                   "CoreAudio", "AudioToolbox", "SceneKit", "Darwin", "LocalAuthentication", "CoreFoundation",
                    "ThozhaCore", "ThozhaAX", "PackageDescription"}
 FORBIDDEN = re.compile(r"\b(jarvis|JarvisLive|JarvisUI|mark[_ ]?lviii|FatihMakes|heyclicky)\b", re.I)
 PERSONAL_DIRS = ["actions", "agents", "core", "gui", "memory", "providers", "main.py", "ui.py"]

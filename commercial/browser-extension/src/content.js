@@ -3,7 +3,6 @@
   globalThis.__thozhaContentV1 = true;
 
   const MAX = 80;
-  const MAX_TEXT = 12000;
   let ids = new WeakMap();
   let nodes = new Map();
   let nextId = 0;
@@ -42,18 +41,26 @@
     return id;
   };
   const candidates = () => [...document.querySelectorAll('a[href],button,input,textarea,select,[role=button],[role=link],[role=checkbox],[role=radio],[role=option],[role=menuitem]')];
+  function relevantText(query) {
+    const lines = String(document.body?.innerText || '').split(/\n+/).map(x => clean(x, 300)).filter(Boolean);
+    const bounded = lines.length > 1000 ? lines.slice(0, 1000) : lines;
+    const terms = clean(query, 80).toLocaleLowerCase().split(/\s+/).filter(x => x.length > 2);
+    if (!terms.length) return clean(bounded.slice(0, 20).join('\n'), 4000);
+    const scored = bounded.map((line, index) => ({ line, index, score: terms.reduce((n, term) => n + (line.toLocaleLowerCase().includes(term) ? 1 : 0), 0) }));
+    const relevant = scored.filter(x => x.score > 0).sort((a, b) => b.score - a.score || a.index - b.index).slice(0, 24);
+    return clean((relevant.length ? relevant : scored.slice(0, 12)).map(x => x.line).join('\n'), 4000);
+  }
 
   function observe(query = '') {
     const documentToken = ensureDocumentIdentity();
     // One observation owns one short-lived target map. This releases detached
     // SPA nodes and makes every previous target ID stale after re-observation.
     ids = new WeakMap(); nodes = new Map(); nextId = 0;
-    const q = clean(query, 80).toLocaleLowerCase();
     const elements = [];
     for (const el of candidates()) {
       if (!visible(el) || sensitive(el)) continue;
       const label = labelOf(el);
-      if (!label || (q && !`${label} ${roleOf(el)}`.toLocaleLowerCase().includes(q))) continue;
+      if (!label) continue;
       const rect = el.getBoundingClientRect();
       elements.push({
         id: elementId(el), role: roleOf(el), label,
@@ -64,7 +71,7 @@
       });
       if (elements.length >= MAX) break;
     }
-    const text = clean(document.body?.innerText || '', MAX_TEXT);
+    const text = relevantText(query);
     const safeURL = new URL(location.href);
     safeURL.search = ''; safeURL.hash = '';
     return {

@@ -1,19 +1,73 @@
-import { makeRequest, parseResponse, cleanText } from './protocol.js';
+import { makeRequest, parseResponse, cleanText, validateBrowserCommand } from './protocol.js';
 
 const HOST = 'com.vijayraghavan.thozha';
 const ACTIONS = new Set(['click', 'fill', 'select', 'scroll']);
+const pending = new Map();
+let port = null;
+let reconnectDelay = 250;
+let reconnectTimer = null;
+let pollTimer = null;
+let pollActive = false;
+const cancelledTasks = new Set();
 
-async function nativeCall(method, payload = {}) {
-  const request = makeRequest(method, payload);
-  let response;
-  try { response = await chrome.runtime.sendNativeMessage(HOST, request); }
-  catch (error) { throw Object.assign(new Error('Thozha native companion is unavailable'), { code: 'disconnected' }); }
-  return parseResponse(response, request.id);
+function connectNative() {
+  if (port) return port;
+  try {
+    const next = chrome.runtime.connectNative(HOST);
+    port = next;
+    reconnectDelay = 250;
+    next.onMessage.addListener(onNativeMessage);
+    next.onDisconnect.addListener(() => {
+      const error = chrome.runtime.lastError?.message || 'Native connection closed';
+      port = null;
+      for (const [id, entry] of pending) { clearTimeout(entry.timer); entry.reject(Object.assign(new Error(error), { code: 'disconnected' })); pending.delete(id); }
+      scheduleReconnect();
+    });
+    void pollLoop();
+    return next;
+  } catch {
+    scheduleReconnect();
+    throw Object.assign(new Error('Thozha native companion is unavailable'), { code: 'disconnected' });
+  }
 }
 
-async function activeTab() {
+function scheduleReconnect() {
+  if (reconnectTimer) return;
+  const delay = reconnectDelay;
+  reconnectDelay = Math.min(10000, reconnectDelay * 2);
+  reconnectTimer = setTimeout(() => { reconnectTimer = null; try { connectNative(); } catch {} }, delay);
+}
+
+function postNative(request) {
+  const current = connectNative();
+  current.postMessage(request);
+}
+
+function nativeCall(method, payload = {}, timeoutMs = 10000) {
+  const request = makeRequest(method, payload);
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { pending.delete(request.id); reject(Object.assign(new Error('Native companion request timed out'), { code: 'timeout' })); }, timeoutMs);
+    pending.set(request.id, { resolve, reject, timer });
+    try { postNative(request); }
+    catch (error) { clearTimeout(timer); pending.delete(request.id); reject(error); }
+  });
+}
+
+function onNativeMessage(message) {
+  if (!message || message.version !== 1 || typeof message.id !== 'string') return;
+  const entry = pending.get(message.id);
+  if (!entry) return;
+  pending.delete(message.id); clearTimeout(entry.timer);
+  try { entry.resolve(parseResponse(message, message.id)); }
+  catch (error) { entry.reject(error); }
+}
+
+async function activeTab(expectedTabId) {
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   if (!tab?.id) throw Object.assign(new Error('No active browser tab'), { code: 'no_active_tab' });
+  if (expectedTabId !== undefined && expectedTabId !== tab.id) {
+    throw Object.assign(new Error('Requested tab is not the active user-authorized tab'), { code: 'tab_not_authorized' });
+  }
   return tab;
 }
 
@@ -24,44 +78,99 @@ async function injectAndObserve(tabId, query) {
   return { ...reply.result, tabId };
 }
 
-async function executeTabMethod(method, payload) {
-  const tab = await activeTab(); // activeTab grant is tied to the user's popup gesture
+async function executeBrowserRequest(method, payload, taskId) {
+  if (cancelledTasks.has(taskId)) throw Object.assign(new Error('Task was cancelled'), { code: 'cancelled' });
+  const tab = await activeTab(payload.tabId);
   if (method === 'observe') {
     if (payload.query !== undefined && typeof payload.query !== 'string') throw new Error('Invalid observation query');
     return injectAndObserve(tab.id, payload.query);
   }
-  if (method === 'act') {
-    if (!Number.isInteger(payload.tabId) || payload.tabId !== tab.id ||
-        typeof payload.documentToken !== 'string' || payload.documentToken.length > 80 ||
-        !payload.action || typeof payload.action !== 'object' || Array.isArray(payload.action) ||
-        !ACTIONS.has(payload.action.action) || typeof payload.action.targetId !== 'string' ||
-        !/^d\d{1,5}$/.test(payload.action.targetId) ||
-        (payload.action.value !== undefined && (typeof payload.action.value !== 'string' || payload.action.value.length > 2000))) {
-      throw Object.assign(new Error('Invalid browser action request'), { code: 'invalid_request' });
-    }
-    const reply = await chrome.tabs.sendMessage(tab.id, { type: 'thozha.act', payload: { ...payload.action, documentToken: payload.documentToken } });
-    if (!reply?.ok) throw Object.assign(new Error(reply?.error || 'Browser action failed'), { code: 'action_failed' });
-    return reply.result;
+  if (method !== 'act' || typeof payload.documentToken !== 'string' || payload.documentToken.length > 80 ||
+      !payload.action || typeof payload.action !== 'object' || Array.isArray(payload.action) ||
+      !ACTIONS.has(payload.action.action) || typeof payload.action.targetId !== 'string' ||
+      !/^d\d{1,5}$/.test(payload.action.targetId) ||
+      (payload.action.value !== undefined && (typeof payload.action.value !== 'string' || payload.action.value.length > 2000))) {
+    throw Object.assign(new Error('Invalid browser command'), { code: 'invalid_request' });
   }
-  throw Object.assign(new Error('Unsupported request'), { code: 'unsupported' });
+  if (cancelledTasks.has(taskId)) throw Object.assign(new Error('Task was cancelled'), { code: 'cancelled' });
+  const reply = await chrome.tabs.sendMessage(tab.id, {
+    type: 'thozha.act', payload: { ...payload.action, documentToken: payload.documentToken }
+  });
+  if (!reply?.ok) throw Object.assign(new Error(reply?.error || 'Browser action failed'), { code: 'action_failed' });
+  return reply.result;
+}
+
+function validCommand(command) {
+  return validateBrowserCommand(command);
+}
+
+async function completeCommand(command, result, error) {
+  const payload = { taskId: command.taskId, commandId: command.commandId,
+    ...(error ? { ok: false, error: { code: error.code || 'failed', message: cleanText(error.message, 240) } } : { ok: true, result }) };
+  await nativeCall('complete', payload);
+}
+
+async function handleCommand(command) {
+  if (!validCommand(command)) {
+    if (typeof command?.taskId === 'string' && /^[a-zA-Z0-9_-]{1,96}$/.test(command.taskId) &&
+        typeof command?.commandId === 'string' && /^[a-zA-Z0-9_-]{1,96}$/.test(command.commandId)) {
+      await completeCommand(command, null, Object.assign(new Error('Invalid native browser command'), { code: 'invalid_request' })).catch(() => {});
+    }
+    return;
+  }
+  if (command.method === 'cancel') {
+    cancelledTasks.add(command.taskId);
+    try { await completeCommand(command, { cancelled: true }); } catch {}
+    chrome.runtime.sendMessage({ type: 'thozha.task', taskId: command.taskId, state: 'cancelled' }).catch(() => {});
+    return;
+  }
+  if (cancelledTasks.has(command.taskId)) return;
+  chrome.runtime.sendMessage({ type: 'thozha.task', taskId: command.taskId, state: 'running', method: command.method }).catch(() => {});
+  try {
+    const result = await executeBrowserRequest(command.method, command.payload, command.taskId);
+    await completeCommand(command, result);
+  } catch (error) {
+    await completeCommand(command, null, error).catch(() => {});
+  }
+}
+
+async function pollLoop() {
+  if (pollActive || !port) return;
+  pollActive = true;
+  try {
+    while (port) {
+      const result = await nativeCall('poll', {}, 15000);
+      if (result?.progress && typeof result.progress.taskId === 'string') {
+        chrome.runtime.sendMessage({ type: 'thozha.task', ...result.progress }).catch(() => {});
+        if (['completed', 'failed', 'cancelled'].includes(result.progress.state)) cancelledTasks.delete(result.progress.taskId);
+      }
+      if (result?.command) await handleCommand(result.command);
+      if (result?.idle) await new Promise(resolve => { pollTimer = setTimeout(resolve, 500); });
+    }
+  } catch {
+    // A disconnect schedules a bounded reconnect. Do not spin on native errors.
+  } finally { pollActive = false; pollTimer = null; }
 }
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  if (message?.type !== 'thozha.rpc') return;
-  (async () => {
-    try {
-      const { method, payload = {} } = message;
-      let result;
-      if (method === 'observe' || method === 'act') result = await executeTabMethod(method, payload);
-      else result = await nativeCall(method, payload);
-      sendResponse({ ok: true, result });
-    } catch (error) {
-      sendResponse({ ok: false, error: cleanText(error.message, 240), code: error.code || 'failed' });
-    }
-  })();
-  return true;
+  if (message?.type === 'thozha.rpc') {
+    const request = message.method === 'inspectActiveTab'
+      ? executeBrowserRequest('observe', message.payload || {}, 'popup-diagnostic')
+      : message.method === 'clickActiveElement'
+        ? executeBrowserRequest('act', message.payload || {}, 'popup-diagnostic')
+        : nativeCall(message.method, message.payload || {});
+    request.then(
+      result => {
+        sendResponse({ ok: true, result });
+        if (message.method === 'pair') { cancelledTasks.clear(); void pollLoop(); }
+        if (message.method === 'unpair') { cancelledTasks.clear(); }
+      },
+      error => sendResponse({ ok: false, error: cleanText(error.message, 240), code: error.code || 'failed' })
+    );
+    return true;
+  }
 });
 
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.storage.local.set({ protocolVersion: 1 });
-});
+chrome.runtime.onStartup.addListener(() => { try { connectNative(); } catch {} });
+chrome.runtime.onInstalled.addListener(() => { try { connectNative(); } catch {} });
+try { connectNative(); } catch {}

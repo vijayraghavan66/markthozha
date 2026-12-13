@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { makeRequest, parseResponse, cleanText } from '../src/protocol.js';
+import { makeRequest, parseResponse, cleanText, validateBrowserCommand } from '../src/protocol.js';
 
 test('request has versioned ID and object payload', () => {
   const request = makeRequest('observe', { tabId: 3 }, 'req-1');
@@ -19,4 +19,12 @@ test('response must match version and request ID', () => {
 test('text sanitizer bounds controls and length', () => {
   assert.equal(cleanText(' a\n\u0000b  ', 3), 'a b');
   assert.equal(cleanText('x'.repeat(300)).length, 160);
+});
+
+test('native-origin commands accept only scoped observe, action and cancel shapes', () => {
+  assert.equal(validateBrowserCommand({ taskId: 't1', commandId: 'c1', method: 'observe', payload: { tabId: 7, query: 'Save' } }), true);
+  assert.equal(validateBrowserCommand({ taskId: 't1', commandId: 'c2', method: 'act', payload: { tabId: 7, documentToken: 'doc', action: { action: 'click', targetId: 'd2' } } }), true);
+  assert.equal(validateBrowserCommand({ taskId: 't1', commandId: 'c3', method: 'cancel', payload: {} }), true);
+  assert.equal(validateBrowserCommand({ taskId: 't1', commandId: 'c4', method: 'act', payload: { tabId: 7, documentToken: 'doc', action: { action: 'click', targetId: 'd2', javascript: 'alert(1)' } } }), false);
+  assert.equal(validateBrowserCommand({ taskId: 't1', commandId: 'c5', method: 'observe', payload: { tabId: 7, allTabs: true } }), false);
 });

@@ -24,13 +24,27 @@ final class NativeMessagingServer: @unchecked Sendable {
                                                 attributes: [.posixPermissions: 0o700])
         var dirInfo = stat()
         guard lstat(parent.path, &dirInfo) == 0, (dirInfo.st_mode & S_IFMT) == S_IFDIR,
-              dirInfo.st_uid == getuid(), (dirInfo.st_mode & 0o022) == 0 else {
+              dirInfo.st_uid == getuid(), (dirInfo.st_mode & 0o077) == 0 else {
             throw NSError(domain: "ThozhaNativeMessaging", code: 1, userInfo: [NSLocalizedDescriptionKey: "Unsafe native messaging directory"])
         }
         var existing = stat()
         if lstat(path.path, &existing) == 0 {
-            guard (existing.st_mode & S_IFMT) == S_IFSOCK, existing.st_uid == getuid(), unlink(path.path) == 0 else {
+            guard (existing.st_mode & S_IFMT) == S_IFSOCK, existing.st_uid == getuid() else {
                 throw NSError(domain: "ThozhaNativeMessaging", code: 2, userInfo: [NSLocalizedDescriptionKey: "Refusing to replace an unexpected socket path"])
+            }
+            // Never unlink a live listener. Only remove a stale socket whose
+            // same-user endpoint actively refuses a connection.
+            let probe = socket(AF_UNIX, SOCK_STREAM, 0)
+            guard probe >= 0 else { throw posixError("socket probe") }
+            var oldAddress = sockaddr_un(); oldAddress.sun_family = sa_family_t(AF_UNIX)
+            withUnsafeMutableBytes(of: &oldAddress.sun_path) { $0.copyBytes(from: Array(path.path.utf8) + [0]) }
+            let oldLength = socklen_t(MemoryLayout<sa_family_t>.size + path.path.utf8.count + 1)
+            let probeResult = withUnsafePointer(to: &oldAddress) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(probe, $0, oldLength) }
+            }
+            let probeError = errno; close(probe)
+            guard probeResult != 0, probeError == ECONNREFUSED, unlink(path.path) == 0 else {
+                throw NSError(domain: "ThozhaNativeMessaging", code: 2, userInfo: [NSLocalizedDescriptionKey: "Native messaging socket is active or cannot be safely replaced"])
             }
         }
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -43,8 +57,12 @@ final class NativeMessagingServer: @unchecked Sendable {
         let bound = withUnsafePointer(to: &address) { ptr in
             ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, length) }
         }
-        guard bound == 0, chmod(path.path, 0o600) == 0, listen(fd, 8) == 0 else {
-            close(fd); unlink(path.path); throw posixError("bind/listen")
+        guard bound == 0 else { close(fd); throw posixError("bind") }
+        guard chmod(path.path, 0o600) == 0, listen(fd, 8) == 0 else {
+            close(fd)
+            var created = stat()
+            if lstat(path.path, &created) == 0, (created.st_mode & S_IFMT) == S_IFSOCK, created.st_uid == getuid() { unlink(path.path) }
+            throw posixError("listen")
         }
         listener = fd; stopped = false
         DispatchQueue.global(qos: .utility).async { [weak self] in self?.acceptLoop(fd) }

@@ -7,7 +7,7 @@ private struct Request: Decodable {
     let method: String
     let payload: [String: JSONValue]
 }
-private enum JSONValue: Decodable {
+private enum JSONValue: Codable {
     case string(String), number(Double), bool(Bool), object([String: JSONValue]), array([JSONValue]), null
     init(from decoder: Decoder) throws {
         let c = try decoder.singleValueContainer()
@@ -19,17 +19,29 @@ private enum JSONValue: Decodable {
         else if let x = try? c.decode([JSONValue].self) { self = .array(x) }
         else { throw DecodingError.dataCorruptedError(in: c, debugDescription: "Unsupported JSON") }
     }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .string(let x): try c.encode(x)
+        case .number(let x): try c.encode(x)
+        case .bool(let x): try c.encode(x)
+        case .object(let x): try c.encode(x)
+        case .array(let x): try c.encode(x)
+        case .null: try c.encodeNil()
+        }
+    }
     var string: String? { if case .string(let s) = self { return s }; return nil }
 }
 
 private struct Response: Encodable {
+    struct Failure: Encodable { let code: String; let message: String }
     let version = 1
     let id: String
     let ok: Bool
     let result: [String: String]?
-    let error: String?
+    let error: Failure?
     init(id: String, result: [String: String]) { self.id = id; ok = true; self.result = result; error = nil }
-    init(id: String, error: String) { self.id = id; ok = false; result = nil; self.error = error }
+    init(id: String, error: String) { self.id = id; ok = false; result = nil; self.error = Failure(code: error, message: error) }
 }
 
 private enum HostError: Error { case invalid, unavailable, io }
@@ -49,6 +61,7 @@ private func writeAll(_ fd: Int32, _ data: Data) throws {
         var offset = 0
         while offset < raw.count {
             let n = Darwin.write(fd, base.advanced(by: offset), raw.count - offset)
+            if n < 0 && errno == EINTR { continue }
             guard n > 0 else { throw HostError.io }
             offset += n
         }
@@ -60,28 +73,50 @@ private func validate(_ request: Request) throws {
     let p = request.payload
     func exact(_ keys: Set<String>) throws { guard Set(p.keys) == keys else { throw HostError.invalid } }
     switch request.method {
-    case "hello", "status", "unpair", "listTabs": try exact([])
+    case "hello", "status", "unpair", "listTabs", "poll": try exact([])
     case "pair":
         try exact(["code"])
         guard let code = p["code"]?.string, (8...128).contains(code.utf8.count) else { throw HostError.invalid }
     case "activateTab":
         try exact(["tabId"])
-        guard let id = p["tabId"]?.string, !id.isEmpty, id.utf8.count <= 128 else { throw HostError.invalid }
+        guard validTabID(p["tabId"]) else { throw HostError.invalid }
     case "observe":
-        try exact(Set(p.keys).subtracting(["query"]).union(["tabId"]))
-        guard let id = p["tabId"]?.string, !id.isEmpty, id.utf8.count <= 128 else { throw HostError.invalid }
+        guard Set(p.keys).isSubset(of: ["tabId", "query"]), p["tabId"] == nil || validTabID(p["tabId"]) else { throw HostError.invalid }
         if let query = p["query"], query.string?.utf8.count ?? 1_000_001 > 512 { throw HostError.invalid }
     case "act":
-        try exact(["tabId", "action", "targetId", "value"])
-        guard let tab = p["tabId"]?.string, !tab.isEmpty, tab.utf8.count <= 128,
-              let action = p["action"]?.string, ["click", "scroll", "fill", "select", "navigate"].contains(action),
-              let target = p["targetId"]?.string, target.utf8.count <= 256,
-              let value = p["value"]?.string, value.utf8.count <= 4096 else { throw HostError.invalid }
+        guard Set(p.keys).isSubset(of: ["tabId", "documentToken", "action"]),
+              validTabID(p["tabId"]),
+              let token = p["documentToken"]?.string, !token.isEmpty, token.utf8.count <= 80,
+              case .object(let action)? = p["action"], Set(action.keys).isSubset(of: ["action", "targetId", "value"]),
+              let verb = action["action"]?.string, ["click", "scroll", "fill", "select"].contains(verb),
+              let target = action["targetId"]?.string, target.range(of: #"^d\d{1,5}$"#, options: .regularExpression) != nil,
+              action["value"] == nil || (action["value"]?.string?.utf8.count ?? 4097) <= 4096 else { throw HostError.invalid }
     case "cancel":
         try exact(["taskId"])
         guard let id = p["taskId"]?.string, !id.isEmpty, id.utf8.count <= 128 else { throw HostError.invalid }
+    case "taskControl":
+        try exact(["taskId", "action"])
+        guard let id = p["taskId"]?.string, !id.isEmpty, id.utf8.count <= 128,
+              let action = p["action"]?.string, action == "cancel" else { throw HostError.invalid }
+    case "complete":
+        guard let success = p["ok"] else { throw HostError.invalid }
+        switch success {
+        case .bool(true): try exact(["taskId", "commandId", "ok", "result"])
+        case .bool(false): try exact(["taskId", "commandId", "ok", "error"])
+        default: throw HostError.invalid
+        }
+        guard let task = p["taskId"]?.string, !task.isEmpty, task.utf8.count <= 128,
+              let command = p["commandId"]?.string, !command.isEmpty, command.utf8.count <= 128 else { throw HostError.invalid }
+        guard let completion = p["result"] ?? p["error"] else { throw HostError.invalid }
+        let encoded = try JSONEncoder().encode(completion)
+        guard encoded.count <= 64_000 else { throw HostError.invalid }
     default: throw HostError.invalid
     }
+}
+
+private func validTabID(_ value: JSONValue?) -> Bool {
+    guard case .number(let n)? = value else { return false }
+    return n.isFinite && n.rounded(.towardZero) == n && n >= 0 && n <= Double(Int32.max)
 }
 
 private func bridgeURL() throws -> String {
@@ -99,6 +134,9 @@ private func relay(_ body: Data, expectedID: String) throws -> Data {
     let fd = socket(AF_UNIX, SOCK_STREAM, 0)
     guard fd >= 0 else { throw HostError.unavailable }
     defer { close(fd) }
+    var timeout = timeval(tv_sec: 5, tv_usec: 0)
+    _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
     var address = sockaddr_un(); address.sun_family = sa_family_t(AF_UNIX)
     let bytes = Array(path.utf8) + [0]
     guard bytes.count <= MemoryLayout.size(ofValue: address.sun_path) else { throw HostError.unavailable }
@@ -119,6 +157,7 @@ private func relay(_ body: Data, expectedID: String) throws -> Data {
     while result.count < count {
         var chunk = [UInt8](repeating: 0, count: count - result.count)
         let n = chunk.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+        if n < 0 && errno == EINTR { continue }
         guard n > 0 else { throw HostError.io }
         result.append(contentsOf: chunk.prefix(n))
     }
@@ -127,7 +166,11 @@ private func relay(_ body: Data, expectedID: String) throws -> Data {
           object["version"] as? Int == 1, object["id"] as? String == expectedID,
           let ok = object["ok"] as? Bool else { throw HostError.io }
     if ok { guard object["result"] is [String: Any] else { throw HostError.io } }
-    else { guard let error = object["error"] as? String, error.utf8.count <= 256 else { throw HostError.io } }
+    else {
+        guard let error = object["error"] as? [String: Any], Set(error.keys) == Set(["code", "message"]),
+              (error["code"] as? String)?.utf8.count ?? 257 <= 64,
+              (error["message"] as? String)?.utf8.count ?? 257 <= 256 else { throw HostError.io }
+    }
     return result
 }
 

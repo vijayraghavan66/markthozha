@@ -19,6 +19,23 @@ async function refreshStatus() {
   }
 }
 
+let activeTaskId = null;
+chrome.runtime.onMessage.addListener(message => {
+  if (message?.type !== 'thozha.task') return;
+  if (typeof message.taskId === 'string') activeTaskId = message.taskId;
+  const detail = typeof message.message === 'string' ? ` · ${message.message.slice(0, 160)}` : '';
+  $('#task-status').textContent = `${message.state || 'Working'}${message.method ? ` · ${message.method}` : ''}${detail}`;
+  $('#cancel-task').disabled = !activeTaskId || ['completed','failed','cancelled'].includes(message.state);
+});
+
+$('#cancel-task').addEventListener('click', async () => {
+  if (!activeTaskId) return;
+  try {
+    await rpc('taskControl', { taskId: activeTaskId, action: 'cancel' });
+    $('#task-status').textContent = 'Cancellation requested';
+  } catch (error) { showError(error); }
+});
+
 $('#refresh').addEventListener('click', refreshStatus);
 $('#pair-form').addEventListener('submit', async event => {
   event.preventDefault(); clearError();
@@ -33,7 +50,7 @@ $('#pair-form').addEventListener('submit', async event => {
 $('#observe').addEventListener('click', async () => {
   clearError(); $('#elements').replaceChildren(); $('#page-text').textContent = '';
   try {
-    const page = await rpc('observe', {});
+    const page = await rpc('inspectActiveTab', {});
     $('#page-title').textContent = page.title || 'Untitled page';
     $('#page-url').textContent = page.url || '';
     $('#page-text').textContent = page.text || '';
@@ -49,7 +66,7 @@ $('#observe').addEventListener('click', async () => {
           try {
             // Explicit user click authorizes this single action. The native app
             // remains the authority for model-driven objectives and approval.
-            const result = await rpc('act', { tabId: page.tabId, documentToken: page.documentToken,
+            const result = await rpc('clickActiveElement', { tabId: page.tabId, documentToken: page.documentToken,
               action: { action: 'click', targetId: element.id } });
             button.textContent = result?.stateChanged ? 'State changed' : 'Dispatched; unverified';
             button.disabled = true;

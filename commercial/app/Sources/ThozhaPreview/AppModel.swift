@@ -15,6 +15,7 @@ final class AppModel: ObservableObject {
     let skills: SkillStore
     let routines: RoutineStore
     let browserPairing = BrowserPairingState()
+    let browserCommands = BrowserCommandBroker()
     private(set) var nativeMessagingServer: NativeMessagingServer?
     @Published var browserPairingCode: String?
     @Published var browserBridgeStatus = "Native browser bridge unavailable"
@@ -43,18 +44,6 @@ final class AppModel: ObservableObject {
     init(paths: AppPaths = .default(), secrets: SecretStore = CachedSecretStore(), offlineFixture: Bool = false) {
         self.paths = paths
         self.secrets = secrets
-        if !offlineFixture {
-            let pairing = browserPairing
-            let protocolHandler = NativeBridgeProtocol(
-                pairingVerifier: { pairing.approve($0) },
-                pairedState: { pairing.isPaired },
-                unpair: { pairing.unpair() },
-                operation: { _ in nil })
-            let socket = paths.file("native-messaging.sock")
-            let server = NativeMessagingServer(path: socket, protocolHandler: protocolHandler)
-            do { try server.start(); nativeMessagingServer = server; browserBridgeStatus = "Bridge listening; pairing required" }
-            catch { browserBridgeStatus = "Bridge unavailable: \(error.localizedDescription)" }
-        }
         conversations = ConversationStore(paths: paths)
         memory = MemoryStore(paths: paths)
         tasks = TaskStore(paths: paths)
@@ -62,6 +51,50 @@ final class AppModel: ObservableObject {
         routines = RoutineStore(paths: paths)
         ledger = UsageLedger(paths: paths)
         setup = SetupStore(paths: paths)
+        if !offlineFixture {
+            let pairing = browserPairing
+            let commands = browserCommands
+            let taskStore = tasks
+            let protocolHandler = NativeBridgeProtocol(
+                pairingVerifier: { pairing.approve($0) }, pairedState: { pairing.isPaired }, unpair: {
+                    pairing.unpair(); commands.cancelAll()
+                    for task in taskStore.running where task.role == "browser" {
+                        taskStore.setState(task.id, .cancelled, result: "Browser companion was unpaired")
+                    }
+                },
+                operation: { request in
+                    switch request.method {
+                    case "poll":
+                        var response = commands.poll()
+                        if let task = taskStore.all.filter({ $0.role == "browser" }).max(by: { $0.updated < $1.updated }) {
+                            response["progress"] = .object([
+                                "taskId": .string(task.id), "state": .string(task.state.rawValue),
+                                "message": .string(String((task.result ?? task.events.last?.detail ?? task.objective).prefix(240)))
+                            ])
+                        }
+                        return response
+                    case "complete":
+                        guard let taskID = request.payload["taskId"] as? String,
+                              let commandID = request.payload["commandId"] as? String,
+                              let ok = request.payload["ok"] as? Bool else { return nil }
+                        if ok, let result = NativeBridgeJSON.parse(request.payload["result"] ?? NSNull()) {
+                            return ["accepted": .bool(commands.complete(taskID: taskID, commandID: commandID, result: result))]
+                        }
+                        let error = request.payload["error"] as? [String: Any]
+                        let code = error?["code"] as? String ?? "browser_failed"
+                        return ["accepted": .bool(commands.complete(taskID: taskID, commandID: commandID, result: nil, errorCode: code))]
+                    case "taskControl", "cancel":
+                        guard let taskID = request.payload["taskId"] as? String,
+                              let task = taskStore.get(taskID), task.role == "browser", !task.state.isTerminal else { return nil }
+                        commands.cancel(taskID: taskID); taskStore.setState(taskID, .cancelled, result: "Cancelled from Chrome companion")
+                        return ["accepted": .bool(true)]
+                    default: return nil
+                    }
+                })
+            let server = NativeMessagingServer(path: paths.file("native-messaging.sock"), protocolHandler: protocolHandler)
+            do { try server.start(); nativeMessagingServer = server; browserBridgeStatus = "Bridge listening; pairing required" }
+            catch { browserBridgeStatus = "Bridge unavailable: \(error.localizedDescription)" }
+        }
         // Earlier previews wrote an "onboarded" marker without a full setup; the
         // new guided setup must still run (existing data is kept).
         onboarded = setup.state.completed
@@ -567,9 +600,9 @@ final class AppModel: ObservableObject {
         let capabilities = CapabilityRouter.defaults.map { descriptor in
             var descriptor = descriptor
             if descriptor.id == .browserExtension {
-                // Until the native socket server and pairing UI are implemented,
-                // fail closed and let the router choose an existing native path.
-                descriptor.availability = .disconnected
+                // Pairing enables only the queued browser bridge; operation
+                // availability is rechecked by the broker for every request.
+                descriptor.availability = browserPairing.isPaired && browserCommands.connected ? .available : .disconnected
             }
             if descriptor.id == .native, i.route == .computer, !deterministic {
                 descriptor.availability = .unsupported("No deterministic native action matched this objective.")
@@ -582,7 +615,7 @@ final class AppModel: ObservableObject {
         }
         let outcome = CapabilityRouter(capabilities).select(CapabilityRequest(
             route: i.route, objective: i.objective, app: i.app,
-            sensitivity: .personal, deterministicLocal: deterministic && i.route == .computer))
+            sensitivity: .personal, deterministicLocal: deterministic && [.computer, .browser].contains(i.route)))
         switch outcome {
         case .permissionRequired(let reason), .approvalRequired(let reason), .unavailable(let reason), .unsupported(let reason):
             conversations.append(Message(role: .assistant, text: reason), to: conv); refresh(); return
@@ -591,7 +624,7 @@ final class AppModel: ObservableObject {
             // This switch is the executor integration boundary: its concrete
             // implementations remain the existing production entry points.
             // The extension ID is never selected until its bridge is live.
-            if primary == .browserExtension { conversations.append(Message(role: .system, text: "Browser extension connection is not active; the request cannot be dispatched through it."), to: conv); refresh(); return }
+            if primary == .browserExtension { startBrowserExtension(i, conversation: conv); refresh(); return }
             _ = fallback
         }
         if !i.reply.isEmpty { conversations.append(Message(role: .assistant, text: i.reply), to: conv) }
@@ -899,6 +932,38 @@ final class AppModel: ObservableObject {
             tasks.setState(t.id, state, result: text)
             conversations.append(Message(role: .task, text: text, taskID: t.id), to: conv)
             await MainActor.run { self.refresh() }
+        }
+    }
+
+    /// Browser Extension uses the existing ObjectiveEngine state machine. The
+    /// extension only provides tab-scoped observations/actions; it never plans.
+    func startBrowserExtension(_ intent: RoutedIntent, conversation conv: String) {
+        guard browserPairing.isPaired, browserCommands.connected else {
+            conversations.append(Message(role: .system, text: "Chrome companion is not connected. The browser request was not dispatched."), to: conv)
+            refresh(); return
+        }
+        let task = tasks.create(objective: intent.objective, role: "browser", conversation: conv)
+        tasks.setState(task.id, .running)
+        let environment = BrowserExtensionEnvironment(broker: browserCommands, taskID: task.id, objective: intent.objective)
+        let engine = ObjectiveEngine(env: environment, planner: ModelPlanner(provider: provider))
+        engine.isCancelled = { [tasks] in tasks.get(task.id)?.state == .cancelled }
+        engine.onStep = { [tasks] entry in
+            tasks.event(task.id, "browser-step", "\(entry.step.action): \(entry.outcome.rawValue)")
+        }
+        let objective = intent.objective
+        Task.detached { [tasks, conversations] in
+            let result = await engine.run(objective: objective, app: "Chrome", context: "")
+            let state: TaskRecord.State = switch result.status {
+            case .verified: .done
+            case .unverified: .unverified
+            case .failed: .failed
+            case .awaitingApproval: .awaitingApproval
+            case .cancelled: .cancelled
+            case .budget: .unverified
+            }
+            tasks.setState(task.id, state, result: result.summary)
+            conversations.append(Message(role: .task, text: "Chrome task \(state.rawValue): \(result.summary)", taskID: task.id), to: conv)
+            await MainActor.run { self.refresh(); self.announceToVoice(conv, "Chrome task \(state.rawValue): \(result.summary)") }
         }
     }
 

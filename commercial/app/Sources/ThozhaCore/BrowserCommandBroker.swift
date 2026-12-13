@@ -1,0 +1,114 @@
+import Foundation
+
+/// Correlates app-owned browser actions with the connected Chrome service worker.
+/// The worker can only execute these explicit commands in its active authorized tab.
+public final class BrowserCommandBroker: @unchecked Sendable {
+    private struct Pending {
+        let taskID: String
+        let commandID: String
+        let method: String
+        let payload: [String: NativeBridgeJSON]
+        let continuation: CheckedContinuation<NativeBridgeJSON, Error>?
+    }
+    private let lock = NSLock()
+    private var queue: [Pending] = []
+    private var inFlight: [String: Pending] = [:]
+    private var cancelledTasks = Set<String>()
+    private var lastPoll = Date.distantPast
+    private let maxCommands = 64
+
+    public init() {}
+
+    public func perform(taskID: String, method: String, payload: [String: NativeBridgeJSON]) async throws -> NativeBridgeJSON {
+        guard !taskID.isEmpty, taskID.utf8.count <= 96, ["observe", "act"].contains(method) else {
+            throw BrokerError.invalid
+        }
+        return try await withThrowingTaskGroup(of: NativeBridgeJSON.self) { group in
+            group.addTask { try await self.enqueue(taskID: taskID, method: method, payload: payload) }
+            group.addTask { try await Task.sleep(for: .seconds(30)); throw BrokerError.timeout }
+            guard let result = try await group.next() else { throw BrokerError.invalid }
+            group.cancelAll()
+            return result
+        }
+    }
+
+    private func enqueue(taskID: String, method: String, payload: [String: NativeBridgeJSON]) async throws -> NativeBridgeJSON {
+        let commandID = newID("cmd")
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                lock.lock()
+                guard !cancelledTasks.contains(taskID) else {
+                    lock.unlock(); continuation.resume(throwing: CancellationError()); return
+                }
+                guard queue.count + inFlight.count < maxCommands else {
+                    lock.unlock(); continuation.resume(throwing: BrokerError.full); return
+                }
+                queue.append(Pending(taskID: taskID, commandID: commandID, method: method,
+                                     payload: payload, continuation: continuation))
+                lock.unlock()
+            }
+        } onCancel: { [weak self] in self?.cancel(commandID: commandID) }
+    }
+
+    /// Called by the native bridge's `poll` request.
+    public func poll() -> [String: NativeBridgeJSON] {
+        lock.lock(); defer { lock.unlock() }
+        lastPoll = Date()
+        guard !queue.isEmpty else { return ["idle": .bool(true)] }
+        let item = queue.removeFirst(); inFlight[item.commandID] = item
+        return ["command": .object([
+            "taskId": .string(item.taskID), "commandId": .string(item.commandID),
+            "method": .string(item.method), "payload": .object(item.payload)
+        ])]
+    }
+
+    public var connected: Bool { lock.lock(); defer { lock.unlock() }; return Date().timeIntervalSince(lastPoll) < 10 }
+
+    /// Completes exactly one app-issued command. Unknown or late IDs are refused.
+    @discardableResult
+    public func complete(taskID: String, commandID: String, result: NativeBridgeJSON?, errorCode: String? = nil) -> Bool {
+        lock.lock()
+        guard let item = inFlight[commandID], item.taskID == taskID else { lock.unlock(); return false }
+        inFlight.removeValue(forKey: commandID)
+        lock.unlock()
+        if item.method == "cancel" { return true }
+        if let errorCode { item.continuation?.resume(throwing: BrokerError.remote(String(errorCode.prefix(64)))) }
+        else if let result { item.continuation?.resume(returning: result) }
+        else { item.continuation?.resume(throwing: BrokerError.invalid) }
+        return true
+    }
+
+    public func cancel(taskID: String) {
+        lock.lock()
+        cancelledTasks.insert(taskID)
+        let queued = queue.filter { $0.taskID == taskID }; queue.removeAll { $0.taskID == taskID }
+        let active = inFlight.values.filter { $0.taskID == taskID }
+        for item in active { inFlight.removeValue(forKey: item.commandID) }
+        lock.unlock()
+        for item in queued + active { item.continuation?.resume(throwing: CancellationError()) }
+        // Relay cancellation to the worker so an in-flight content action can
+        // stop before the next side effect. Terminal task ownership stays app-side.
+        lock.lock()
+        if queue.count + inFlight.count < maxCommands {
+            queue.append(Pending(taskID: taskID, commandID: newID("cmd"), method: "cancel", payload: [:], continuation: nil))
+        }
+        lock.unlock()
+    }
+
+    public func cancelAll() {
+        lock.lock(); let taskIDs = Set(queue.map(\.taskID) + inFlight.values.map(\.taskID)); lock.unlock()
+        for id in taskIDs { cancel(taskID: id) }
+    }
+
+    private func cancel(commandID: String) {
+        lock.lock()
+        let queuedIndex = queue.firstIndex { $0.commandID == commandID }
+        let item: Pending?
+        if let queuedIndex { item = queue.remove(at: queuedIndex) }
+        else { item = inFlight.removeValue(forKey: commandID) }
+        lock.unlock()
+        item?.continuation?.resume(throwing: CancellationError())
+    }
+
+    public enum BrokerError: Error { case invalid, full, timeout, remote(String) }
+}

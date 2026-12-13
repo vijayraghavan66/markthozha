@@ -22,17 +22,33 @@ class NativeHostProtocolTests(unittest.TestCase):
         reply = self.exchange({"version": 1, "id": "req-1", "method": "shell", "payload": {}})
         self.assertEqual(reply["id"], "req-1")
         self.assertFalse(reply["ok"])
-        self.assertEqual(reply["error"], "invalid_request")
+        self.assertEqual(reply["error"]["code"], "invalid_request")
 
     def test_pair_requires_one_time_code(self):
         reply = self.exchange({"version": 1, "id": "req-2", "method": "pair", "payload": {}})
         self.assertEqual(reply["id"], "req-2")
-        self.assertEqual(reply["error"], "invalid_request")
+        self.assertEqual(reply["error"]["code"], "invalid_request")
+
+    def test_tab_id_is_numeric_and_boolean_is_rejected(self):
+        good = self.exchange({"version": 1, "id": "req-4", "method": "observe",
+                              "payload": {"tabId": 9, "query": "Save"}})
+        self.assertEqual(good["error"]["code"], "native_unavailable")
+        bad = self.exchange({"version": 1, "id": "req-5", "method": "observe",
+                             "payload": {"tabId": True}})
+        self.assertEqual(bad["error"]["code"], "invalid_request")
+
+    def test_nested_action_requires_document_identity(self):
+        good = self.exchange({"version": 1, "id": "req-6", "method": "act", "payload": {
+            "tabId": 9, "documentToken": "doc-1", "action": {"action": "click", "targetId": "d12"}}})
+        self.assertEqual(good["error"]["code"], "native_unavailable")
+        bad = self.exchange({"version": 1, "id": "req-7", "method": "act", "payload": {
+            "tabId": 9, "action": {"action": "click", "targetId": "d12"}}})
+        self.assertEqual(bad["error"]["code"], "invalid_request")
 
     def test_valid_method_fails_closed_without_native_app_socket(self):
         reply = self.exchange({"version": 1, "id": "req-3", "method": "status", "payload": {}})
         self.assertEqual(reply["id"], "req-3")
-        self.assertEqual(reply["error"], "native_unavailable")
+        self.assertEqual(reply["error"]["code"], "native_unavailable")
 
 if __name__ == "__main__":
     unittest.main()

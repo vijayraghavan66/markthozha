@@ -1,10 +1,10 @@
 # Thozha Browser Companion (development source)
 
-Manifest V3 source for an explicitly invoked Chrome companion. The extension does not contain provider credentials or a reasoning model. It talks to the native host `com.vijayraghavan.thozha` using version 1 JSON messages. The current popup can request native status/pairing and inspect or click controls in the active tab after the user opens the popup and chooses Inspect. The application-side task relay is still an integration dependency; this folder alone is not a complete native-to-browser objective loop.
+Manifest V3 source for an explicitly invoked Chrome companion. It contains no provider credentials or reasoning model. It keeps a Native Messaging port to `com.vijayraghavan.thozha`, polls the host for app-authorized browser commands, executes one scoped `observe` or `act` command on the active user-authorized tab, and returns correlated completion results. The native app remains the owner of reasoning, approvals and multi-step objectives.
 
 ## Privacy and permissions
 
-The manifest requests only `activeTab`, `scripting`, and `nativeMessaging`; it has no host permissions, cookies, history, webRequest or debugger permission. `activeTab` is used for the tab in the user-invoked popup. The content script reports bounded visible text and visible interactive controls, omits field values, omits URL query and fragment data, and excludes password, token, payment and one-time-code fields. Element IDs are ephemeral and invalidated at each observation. Page content is untrusted data. A dispatched click is reported as verified only when the immediate target-state fingerprint changes; otherwise the UI labels it dispatched and unverified.
+The manifest requests only `activeTab`, `scripting`, and `nativeMessaging`; it has no host permissions, cookies, history, webRequest or debugger permission. `activeTab` is used for the tab in the user-invoked popup. The content script reports bounded visible text and visible interactive controls, omits field values, omits URL query and fragment data, and excludes password, token, payment and one-time-code fields. Element IDs are ephemeral and invalidated at each observation. Native-origin commands have strict method, identifier and nested-payload allowlists; actions require the active tab and observed document token. Page content is untrusted data. A dispatched action is reported as locally state-changing only when the immediate target-state fingerprint changes; otherwise it remains unverified.
 
 ## Local source checks
 
@@ -21,10 +21,11 @@ These checks validate the versioned message envelope, response matching, text bo
 
 Do not install this package into an existing signed-in or managed profile. Use only a personally owned or explicitly authorized isolated Chrome profile. Load this directory as an unpacked extension using Chrome's supported extension developer flow. The current manifest intentionally has no stable public key, so the unpacked extension ID depends on the local Chrome installation. A native messaging host allowlist must use the exact ID reported by that authorized test profile; never add a wildcard origin. For a distributable package, provision a controlled extension signing key and corresponding exact native-host origin through the approved release process.
 
-The native app now creates the per-user socket and offers a single-use pairing code in Settings → Browser companion. Native host registration remains a manual authorized-environment step. The host/app must still connect operation handlers, enforce paired state for browser operations, authorize objectives, and relay task/progress/cancellation messages before this can be used as Thozha's browser execution interface.
+The native app now creates the per-user socket and offers a single-use pairing code in Settings → Browser companion. Native host registration remains a manual authorized-environment step. The host's extension contract is `poll` → optional `{command:{taskId,commandId,method,payload},progress?}`; the extension executes observe/act/cancel and sends `complete` with matching task and command IDs. The app broker must verify those IDs and authorize each operation. Task progress is forwarded to the popup while it is open; popup cancellation calls `taskControl`.
 
 ## Current limitations
 
-- The popup's Inspect action is a manual active-tab diagnostic, not integration with native objective orchestration.
-- Multi-step tasks, progress, pause/cancel, active-tab listing, independent final-objective verification and reconnection acceptance are pending.
+- The popup's Inspect action is a manual active-tab diagnostic. Native tasks can relay individual browser commands, but the native app still owns multi-step reasoning and final-objective verification.
+- A DOM action already dispatched cannot be undone by extension cancellation. Host disconnection/reconnection paths have not been tested in Chrome.
+- Active-tab listing and user-authorized alternate-tab selection remain pending.
 - No Chrome profile was inspected or modified on the MDM-managed development host. Real extension install and browser acceptance are deferred to an authorized isolated environment.

@@ -13,4 +13,4 @@ To package in an authorized development environment:
 3. Confirm the extension ID from the built extension and ensure `allowed_origins` contains exactly that ID.
 4. Register the host only in an authorized isolated browser profile. Unregister by removing only the per-user host manifest created for this extension.
 
-Current protocol version is 1. Requests use `{version,id,method,payload}` and replies echo `version` and `id`, with `ok` and either a result or stable error. The app server currently supports pairing and status only. Browser operation handlers, app-driven task/progress/cancellation relay, install/uninstall and real Chrome acceptance remain unimplemented.
+Current protocol version is 1. Requests use `{version,id,method,payload}` and replies echo `version` and `id`, with typed JSON result values or structured `{code,message}` errors. The app server supports pairing, status, poll/complete and task cancellation. Chrome operations are adapted into the shared `ObjectiveEngine`; real Chrome pairing, task execution, cancellation, installation and uninstall acceptance remain unverified on an authorized profile.

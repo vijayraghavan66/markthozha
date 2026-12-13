@@ -1,0 +1,76 @@
+{
+  "poll_request": {
+    "version": 1,
+    "id": "rpc-1",
+    "method": "poll",
+    "payload": {}
+  },
+  "poll_idle_reply": {
+    "version": 1,
+    "id": "rpc-1",
+    "ok": true,
+    "result": {
+      "idle": true
+    }
+  },
+  "command_reply": {
+    "version": 1,
+    "id": "rpc-2",
+    "ok": true,
+    "result": {
+      "command": {
+        "taskId": "task_1",
+        "commandId": "cmd_1",
+        "method": "observe",
+        "payload": {
+          "tabId": 7,
+          "query": "Save"
+        }
+      },
+      "progress": {
+        "taskId": "task_1",
+        "state": "running",
+        "message": "Inspecting active tab"
+      }
+    }
+  },
+  "complete_request": {
+    "version": 1,
+    "id": "rpc-3",
+    "method": "complete",
+    "payload": {
+      "taskId": "task_1",
+      "commandId": "cmd_1",
+      "result": {
+        "ok": true,
+        "observed": {
+          "role": "button",
+          "label": "Save"
+        }
+      },
+      "ok": true
+    }
+  },
+  "error_reply": {
+    "version": 1,
+    "id": "rpc-4",
+    "ok": false,
+    "error": {
+      "code": "not_paired",
+      "message": "Pair this browser from Thozha first."
+    }
+  },
+  "act_request": {
+    "version": 1,
+    "id": "rpc-5",
+    "method": "act",
+    "payload": {
+      "tabId": 7,
+      "documentToken": "doc_1",
+      "action": {
+        "action": "click",
+        "targetId": "d12"
+      }
+    }
+  }
+}
