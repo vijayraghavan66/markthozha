@@ -56,6 +56,7 @@ final class PointerBridge: @unchecked Sendable {
     }
 
     func send(_ cmd: [String: Any], onlyFor generation: UInt64? = nil) {
+        if PointerMode.requiresEnabledOverlay(for: cmd["cmd"] as? String), !enabled { return }
         guard let d = try? JSONSerialization.data(withJSONObject: cmd) else { return }
         // A delayed hide must not launch a helper that has already exited.
         let startsHelper = cmd["cmd"] as? String != "hide"
@@ -68,12 +69,12 @@ final class PointerBridge: @unchecked Sendable {
     }
 
     /// Frame is AX global top-left coordinates [x, y, w, h].
-    func point(at frame: [Double], mode: String, title: String = "", text: String = "") {
+    func point(at frame: [Double], mode: PointerMode, title: String = "", text: String = "") {
         guard frame.count == 4, frame.allSatisfy(\.isFinite), frame[2] > 0, frame[3] > 0 else { return }
         beginPresentation()
         send(["cmd": "highlight", "x": frame[0], "y": frame[1], "w": frame[2], "h": frame[3], "radius": 7])
-        send(["cmd": "move", "x": frame[0] + frame[2] / 2, "y": frame[1] + frame[3] / 2, "mode": mode])
-        if !text.isEmpty { send(["cmd": "guide", "title": title, "text": text, "kind": mode == "execute" ? "execute" : "guide"]) }
+        send(["cmd": "move", "x": frame[0] + frame[2] / 2, "y": frame[1] + frame[3] / 2, "mode": mode.motionMode])
+        if !text.isEmpty { send(["cmd": "guide", "title": title, "text": text, "kind": mode.helperKind]) }
     }
     /// User preference (Settings › Pointer). Defaults on.
     var enabled: Bool {

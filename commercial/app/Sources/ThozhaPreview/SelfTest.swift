@@ -54,7 +54,7 @@ enum SelfTest {
         let top = NSScreen.screens.first?.frame.maxY ?? 0
         let x = midpoint.midX, y = top - midpoint.midY
         let pointer = PointerBridge.shared
-        pointer.point(at: [x - 20, y - 20, 40, 40], mode: "show", title: "Fixture", text: "Pointer IPC check")
+        pointer.point(at: [x - 20, y - 20, 40, 40], mode: .show, title: "Fixture", text: "Pointer IPC check")
         var arrived = false
         for _ in 0..<40 {
             let event = pointer.lastEvent

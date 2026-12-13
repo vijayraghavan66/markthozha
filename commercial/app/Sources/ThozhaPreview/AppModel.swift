@@ -357,7 +357,7 @@ final class AppModel: ObservableObject {
             if let obs = try? await AXEnvironment().observe(app: "TextEdit"),
                let el = obs.elements.first(where: { $0.role == "textarea" && $0.frame.count == 4 && $0.frame[2] > 0 && $0.frame[3] > 0 })
                 ?? obs.elements.first(where: { $0.role == "button" && $0.frame.count == 4 && $0.frame[2] > 0 && $0.frame[3] > 0 }) {
-                PointerBridge.shared.point(at: el.frame, mode: "guide", title: "SHOW ME", text: "This is where you type.")
+                PointerBridge.shared.point(at: el.frame, mode: .show, text: "This is where you type.")
                 PointerBridge.shared.hideAfter(5)
                 verified.removeValue(forKey: "pointer"); refresh()
                 NSApp.activate(ignoringOtherApps: true)
@@ -1036,7 +1036,7 @@ final class AppModel: ObservableObject {
                 let fresh = try await AXEnvironment().observe(app: obs.app)
                 let matches = fresh.elements.filter { $0.enabled && $0.label.caseInsensitiveCompare(label) == .orderedSame && $0.frame.count == 4 && $0.frame[2] > 0 && $0.frame[3] > 0 }
                 if matches.count == 1, let el = matches.first {
-                    PointerBridge.shared.point(at: el.frame, mode: "guide", title: explain ? "EXPLAIN" : "SHOW ME", text: explain && !explanation.isEmpty ? explanation : el.label)
+                    PointerBridge.shared.point(at: el.frame, mode: explain ? .explain : .show, text: explain && !explanation.isEmpty ? explanation : el.label)
                     let message = PointerBridge.shared.available
                         ? "I found “\(el.label)” in \(fresh.app) and sent it to the Pointer."
                         : "I found “\(el.label)” in \(fresh.app), but the Pointer helper is unavailable."
@@ -1054,7 +1054,7 @@ final class AppModel: ObservableObject {
         let onStep: @Sendable (GuideStep, Int) -> Void
         let onFinish: @Sendable (String) -> Void
         func present(step: GuideStep, element: UIElement?, index: Int) {
-            if let el = element { PointerBridge.shared.point(at: el.frame, mode: "guide", title: "YOUR TURN · STEP \(index)", text: step.instruction) }
+            if let el = element { PointerBridge.shared.point(at: el.frame, mode: .guide, title: "STEP \(index)", text: step.instruction) }
             else {
                 PointerBridge.shared.beginPresentation()
                 PointerBridge.shared.clear()
@@ -1158,7 +1158,7 @@ final class AppModel: ObservableObject {
         // label-matched presses — keyboard/menu execution previously showed nothing.
         engine.onBeforeStep = { step, el, obs in
             guard PointerBridge.shared.enabled, let f = PointerTargeting.frame(for: step, element: el, in: obs) else { return }
-            PointerBridge.shared.point(at: f, mode: "execute", title: "DOING IT", text: PointerTargeting.caption(step))
+            PointerBridge.shared.point(at: f, mode: .execute, text: PointerTargeting.caption(step))
         }
         engine.requestApproval = { step, why in
             await MainActor.run {

@@ -110,7 +110,7 @@ extension AppModel {
                 return finish(.failed, "Several controls match “\(target)”; not guessing. Which one?", ["candidates": c.map { "\($0.role) “\($0.label)”" }])
             case .unique(let el):
                 tasks.event(t.id, "observe", "AX match: \(el.role) “\(el.label)”")
-                PointerBridge.shared.point(at: el.frame, mode: showOnly ? "guide" : "execute", title: showOnly ? "SHOW ME" : "DOING", text: el.label)
+                PointerBridge.shared.point(at: el.frame, mode: showOnly ? .show : .execute, text: el.label)
                 if showOnly { PointerBridge.shared.hideAfter(6); return finish(.done, "Highlighted \(el.role) “\(el.label)” in \(app).") }
                 if cancelled() { PointerBridge.shared.hide(); return finish(.cancelled, "Cancelled before clicking") }
                 if approvedConsequential {
@@ -269,7 +269,7 @@ extension AppModel {
                 }
                 let fb = DesktopClick.frame(box: hit.box, in: cap.bounds)
                 tasks.event(taskID, "grounded", "vision → (\(Int(p.x)), \(Int(p.y))) “\(hit.label.prefix(40))”; under point: \(h!.role) “\(h!.label.prefix(40))”")
-                PointerBridge.shared.point(at: fb, mode: showOnly ? "guide" : "execute", title: showOnly ? "SHOW ME" : "DOING", text: hit.label)
+                PointerBridge.shared.point(at: fb, mode: showOnly ? .show : .execute, text: hit.label)
                 if showOnly { PointerBridge.shared.hideAfter(6); return finish(.done, "Highlighted “\(hit.label)” in \(app) (located visually).", [:]) }
                 if cancelled() { PointerBridge.shared.hide(); return finish(.cancelled, "Cancelled before clicking", [:]) }
                 PointerBridge.shared.click(at: fb)
