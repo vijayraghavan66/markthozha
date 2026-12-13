@@ -555,7 +555,7 @@ final class AppModel: ObservableObject {
         let history = (conversations.get(conv)?.messages.suffix(16) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n")
         let apps = Self.runningAppNames()
         let router = IntentRouter(provider: provider)
-        let ident = Identity.block(name: assistantName), baseMem = memory.contextBlock(forAgent: false)
+        let ident = Identity.block(name: assistantName), baseMem = memory.contextBlock(forAgent: false, query: text)
         Task {
             do {
                 // Answer "which site is open / is ChatGPT open" from observed state, never a guess.
@@ -1191,7 +1191,7 @@ final class AppModel: ObservableObject {
         // A resumed provider session already owns its prior context. Only seed
         // history when creating a new session, avoiding duplicate conversation.
         let history = resume == nil ? (conversations.get(currentID)?.messages.suffix(10) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n") : ""
-        cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. " + VoicePersona.instruction(config) + "\n" + Self.liveContract + "\n" + memory.contextBlock(forAgent: false) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)") + "\n" + executionHistory.contextBlock(currentID)
+        cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. " + VoicePersona.instruction(config) + "\n" + Self.liveContract + "\n" + memory.contextBlock(forAgent: false, query: history) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)") + "\n" + executionHistory.contextBlock(currentID)
         cfg.tools = [LiveSession.observeComputerTool, LiveSession.browserTool, LiveSession.delegateTool, LiveSession.codingAgentTool, LiveSession.taskControlTool, LiveSession.setVoiceTool, LiveSession.screenStatusTool, LiveSession.lookAtScreenTool, LiveSession.clickControlTool, LiveSession.rememberTool]
         let generation = UUID(); voiceGeneration = generation
         let s = LiveSession(key: key, config: cfg, resume: resume)

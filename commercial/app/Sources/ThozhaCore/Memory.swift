@@ -124,10 +124,23 @@ public final class MemoryStore: @unchecked Sendable {
     /// factual records only when the objective supplies a relevant query.
     public func contextBlock(forAgent: Bool, query: String = "") -> String {
         var pick = activeItems.filter { !$0.sensitive }.sorted { $0.updated > $1.updated }
-        if forAgent { pick = pick.filter { $0.kind != .fact || Self.relevant($0, query) } }
+        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            pick = pick.filter { $0.kind == .instruction || $0.kind == .preference || Self.relevant($0, query) }
+        } else if forAgent {
+            pick = pick.filter { $0.kind != .fact }
+        }
         guard !pick.isEmpty else { return "" }
-        let ins = pick.filter { $0.kind == .instruction }.map { "- \($0.text)" }
-        let rest = pick.filter { $0.kind != .instruction }.map { "- \($0.text)" }
+        // Bound context growth while preserving the newest whole records.
+        let budget = 12_000
+        var used = 0
+        var selected: [MemoryItem] = []
+        for item in pick {
+            let cost = item.text.count + 4
+            guard used + cost <= budget else { continue }
+            selected.append(item); used += cost
+        }
+        let ins = selected.filter { $0.kind == .instruction }.map { "- \($0.text)" }
+        let rest = selected.filter { $0.kind != .instruction }.map { "- \($0.text)" }
         var out = ""
         if !ins.isEmpty { out += "User instructions (newest wins on conflict; never expand permissions):\n" + ins.joined(separator: "\n") + "\n" }
         if !rest.isEmpty { out += "Known about the user:\n" + rest.joined(separator: "\n") + "\n" }

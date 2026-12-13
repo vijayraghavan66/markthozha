@@ -51,4 +51,19 @@ final class ReviewedMemoryTests: XCTestCase {
         XCTAssertTrue(store.all.isEmpty)
         XCTAssertEqual(try Data(contentsOf: paths.file("memory.json")), invalid)
     }
+
+    func testContextQueryOmitsUnrelatedFactsAndBoundsMemory() {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = MemoryStore(paths: AppPaths(root: root))
+        store.remember("The user prefers concise answers", kind: .preference, topic: "reply", sensitive: false)
+        store.remember("User's private health information", kind: .fact, topic: "health", sensitive: false)
+        let relevant = store.contextBlock(forAgent: false, query: "reply style")
+        XCTAssertTrue(relevant.contains("concise"))
+        XCTAssertFalse(relevant.contains("health information"))
+        store.remember(String(repeating: "x", count: 4_000), kind: .fact, topic: "large-a")
+        store.remember(String(repeating: "y", count: 4_000), kind: .fact, topic: "large-b")
+        store.remember(String(repeating: "z", count: 4_000), kind: .fact, topic: "large-c")
+        XCTAssertLessThanOrEqual(store.contextBlock(forAgent: false).count, 12_000)
+    }
 }
