@@ -1529,6 +1529,7 @@ final class AppModel: ObservableObject {
     }
 
     func cancel(_ id: String) {
+        if tasks.get(id)?.role == "browser" { browserCommands.cancel(taskID: id) }
         tasks.setState(id, .cancelled)
         // Reach the real executor: kill the coding CLI's process group.
         CodingRegistry.shared.handles[id]?.cancel()
