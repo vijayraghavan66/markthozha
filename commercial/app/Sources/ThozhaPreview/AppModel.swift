@@ -623,6 +623,7 @@ final class AppModel: ObservableObject {
     /// Single entry point for text and voice: the same executors, the same conversation.
     func dispatch(_ i: RoutedIntent, conversation conv: String) {
         let deterministic = LocalIntent.parse(i.objective, knownApp: Self.knownApp) != nil
+        let reasoningAvailable = config.primary == nil ? hasGeminiKey : reasoningReady
         let capabilities = CapabilityRouter.defaults.map { descriptor in
             var descriptor = descriptor
             if descriptor.id == .browserExtension {
@@ -630,15 +631,37 @@ final class AppModel: ObservableObject {
                 // availability is rechecked by the broker for every request.
                 let requestedBrowser = i.app?.lowercased()
                 let chromeRequested = requestedBrowser.map { ["chrome", "google chrome"].contains($0) } ?? true
-                descriptor.availability = !chromeRequested ? .unsupported("Chrome extension cannot operate a different browser.")
+                descriptor.availability = !chromeRequested ? .disconnected
                     : (browserPairing.isPaired && browserCommands.connected ? .available : .disconnected)
             }
-            if descriptor.id == .native, i.route == .computer, !deterministic {
-                descriptor.availability = .unsupported("No deterministic native action matched this objective.")
+            if descriptor.id == .native, [.computer, .browser].contains(i.route), !deterministic {
+                descriptor.availability = .disconnected
             }
-            if descriptor.id == .desktop, !AXEnvironment.trusted,
-               [.computer, .show, .explain, .guide].contains(i.route) {
-                descriptor.availability = .permissionUnavailable("Accessibility permission is required for this desktop objective.")
+            if descriptor.id == .desktop, [.computer, .show, .explain].contains(i.route) {
+                if !AXEnvironment.trusted {
+                    descriptor.availability = .permissionUnavailable("Accessibility permission is required for this desktop objective.")
+                } else if !reasoningAvailable {
+                    descriptor.availability = .unsupported("Choose and test a reasoning engine before running this desktop objective.")
+                }
+            }
+            if descriptor.id == .guidance {
+                if !AXEnvironment.trusted {
+                    descriptor.availability = .permissionUnavailable("Accessibility permission is required for guided desktop help.")
+                } else if !reasoningAvailable {
+                    descriptor.availability = .unsupported("Choose and test a reasoning engine before starting guided help.")
+                }
+            }
+            if descriptor.id == .codingAgent && (!reasoningAvailable || codingBackend == nil) {
+                descriptor.availability = .unsupported("Configure and test a coding engine in Settings before starting a coding task.")
+            }
+            if descriptor.id == .backgroundAgent && !reasoningAvailable {
+                descriptor.availability = .unsupported("Choose and test a reasoning engine before starting background work.")
+            }
+            if descriptor.id == .browserExtension && !reasoningAvailable {
+                descriptor.availability = .unsupported("Choose and test a reasoning engine before starting a browser task.")
+            }
+            if descriptor.id == .browserNative && !deterministic && !reasoningAvailable {
+                descriptor.availability = .unsupported("Choose and test a reasoning engine before asking Thozha to work with a web page.")
             }
             return descriptor
         }

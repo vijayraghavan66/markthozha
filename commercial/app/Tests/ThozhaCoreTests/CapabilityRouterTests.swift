@@ -39,6 +39,16 @@ final class CapabilityRouterTests: XCTestCase {
         XCTAssertEqual(router.select(.init(route: .coding, objective: "edit project")), .approvalRequired("Choose a workspace"))
     }
 
+    func testNoProviderReportsUnavailableReasonInsteadOfStartingAnotherExecutor() {
+        let router = CapabilityRouter([
+            .init(id: .native, routes: [.computer], priority: 0, availability: .disconnected),
+            .init(id: .desktop, routes: [.computer], priority: 10,
+                  availability: .unsupported("Choose and test a reasoning engine."))
+        ])
+        XCTAssertEqual(router.select(.init(route: .computer, objective: "open an unfamiliar control")),
+                       .unsupported("Choose and test a reasoning engine."))
+    }
+
     func testSensitivityAndStrategyPreference() {
         let router = CapabilityRouter([
             .init(id: .native, routes: [.computer], priority: 0, maximumSensitivity: .personal),
