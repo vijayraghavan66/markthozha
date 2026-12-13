@@ -93,7 +93,7 @@
 
   function act({ action, targetId, value, documentToken: requestedToken }) {
     if (requestedToken !== ensureDocumentIdentity()) throw new Error('Page changed; observe it again before acting');
-    const el = nodes.get(targetId);
+    const el = action === 'scroll' && targetId === '__page__' ? (document.scrollingElement || document.documentElement) : nodes.get(targetId);
     if (!el || !el.isConnected || !visible(el)) throw new Error('Element is stale; observe again before acting');
     if (sensitive(el)) throw new Error('Sensitive fields are never available to Thozha');
     if (el.disabled || el.getAttribute('aria-disabled') === 'true') throw new Error('Element is disabled');

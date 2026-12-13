@@ -42,7 +42,8 @@ export function validateBrowserCommand(command) {
     command.payload.documentToken.length <= 80 && command.payload.action && typeof command.payload.action === 'object' &&
     !Array.isArray(command.payload.action) && Object.keys(command.payload.action).every(k => ['action', 'targetId', 'value'].includes(k)) &&
     ['click', 'fill', 'select', 'scroll'].includes(command.payload.action.action) &&
-    typeof command.payload.action.targetId === 'string' && /^d\d{1,5}$/.test(command.payload.action.targetId) &&
+    typeof command.payload.action.targetId === 'string' &&
+    (command.payload.action.action === 'scroll' && command.payload.action.targetId === '__page__' || /^d\d{1,5}$/.test(command.payload.action.targetId)) &&
     (command.payload.action.value === undefined || typeof command.payload.action.value === 'string' && command.payload.action.value.length <= 2000);
   if (command.method === 'navigate') {
     if (!Object.keys(command.payload).every(k => ['tabId', 'url'].includes(k)) ||

@@ -3,6 +3,19 @@ import XCTest
 @testable import ThozhaCore
 
 final class ReviewedMemoryTests: XCTestCase {
+    func testAutomaticSupersedingCannotBroadenLocalOnlyMemory() {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = MemoryStore(paths: AppPaths(root: root))
+        let first = store.remember("Personal health note", kind: .fact, topic: "health-note", conversation: "chat-a", sensitive: true)
+        let replacement = store.remember("Updated health note", kind: .fact, topic: "health-note", conversation: "chat-b", sensitive: false)
+        XCTAssertTrue(replacement.sensitive)
+        XCTAssertEqual(replacement.sourceConversation, "chat-b")
+        XCTAssertTrue(store.contextBlock(forAgent: false).isEmpty)
+        XCTAssertTrue(store.contextBlock(forAgent: true, query: "health note").isEmpty)
+        XCTAssertEqual(replacement.history.first?.text, first.text)
+    }
+
     func testReviewConflictsVisibilityHistoryAndPersistence() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }

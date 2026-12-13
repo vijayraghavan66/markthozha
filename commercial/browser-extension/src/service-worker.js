@@ -98,7 +98,7 @@ async function executeBrowserRequest(method, payload, taskId) {
   if (method !== 'act' || typeof payload.documentToken !== 'string' || payload.documentToken.length > 80 ||
       !payload.action || typeof payload.action !== 'object' || Array.isArray(payload.action) ||
       !ACTIONS.has(payload.action.action) || typeof payload.action.targetId !== 'string' ||
-      !/^d\d{1,5}$/.test(payload.action.targetId) ||
+      !(payload.action.action === 'scroll' && payload.action.targetId === '__page__' || /^d\d{1,5}$/.test(payload.action.targetId)) ||
       (payload.action.value !== undefined && (typeof payload.action.value !== 'string' || payload.action.value.length > 2000))) {
     throw Object.assign(new Error('Invalid browser command'), { code: 'invalid_request' });
   }

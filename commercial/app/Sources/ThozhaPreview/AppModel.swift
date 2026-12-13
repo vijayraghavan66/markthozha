@@ -69,7 +69,9 @@ final class AppModel: ObservableObject {
                         if let task = taskStore.all.filter({ $0.role == "browser" }).max(by: { $0.updated < $1.updated }) {
                             response["progress"] = .object([
                                 "taskId": .string(task.id), "state": .string(task.state.rawValue),
-                                "message": .string(String((task.result ?? task.events.last?.detail ?? task.objective).prefix(240)))
+                                // Do not echo objectives, page text or task results
+                                // to the extension's diagnostic popup.
+                                "message": .string(task.state == .running ? "Working in the authorized tab" : "Task status updated")
                             ])
                         }
                         return response
@@ -602,7 +604,10 @@ final class AppModel: ObservableObject {
             if descriptor.id == .browserExtension {
                 // Pairing enables only the queued browser bridge; operation
                 // availability is rechecked by the broker for every request.
-                descriptor.availability = browserPairing.isPaired && browserCommands.connected ? .available : .disconnected
+                let requestedBrowser = i.app?.lowercased()
+                let chromeRequested = requestedBrowser.map { ["chrome", "google chrome"].contains($0) } ?? true
+                descriptor.availability = !chromeRequested ? .unsupported("Chrome extension cannot operate a different browser.")
+                    : (browserPairing.isPaired && browserCommands.connected ? .available : .disconnected)
             }
             if descriptor.id == .native, i.route == .computer, !deterministic {
                 descriptor.availability = .unsupported("No deterministic native action matched this objective.")

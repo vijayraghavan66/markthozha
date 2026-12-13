@@ -38,9 +38,9 @@ private struct Response: Encodable {
     let version = 1
     let id: String
     let ok: Bool
-    let result: [String: String]?
+    let result: [String: JSONValue]?
     let error: Failure?
-    init(id: String, result: [String: String]) { self.id = id; ok = true; self.result = result; error = nil }
+    init(id: String, result: [String: JSONValue]) { self.id = id; ok = true; self.result = result; error = nil }
     init(id: String, error: String) { self.id = id; ok = false; result = nil; self.error = Failure(code: error, message: error) }
 }
 
@@ -89,7 +89,8 @@ private func validate(_ request: Request) throws {
               let token = p["documentToken"]?.string, !token.isEmpty, token.utf8.count <= 80,
               case .object(let action)? = p["action"], Set(action.keys).isSubset(of: ["action", "targetId", "value"]),
               let verb = action["action"]?.string, ["click", "scroll", "fill", "select"].contains(verb),
-              let target = action["targetId"]?.string, target.range(of: #"^d\d{1,5}$"#, options: .regularExpression) != nil,
+              let target = action["targetId"]?.string,
+              (verb == "scroll" && target == "__page__" || target.range(of: #"^d\d{1,5}$"#, options: .regularExpression) != nil),
               action["value"] == nil || (action["value"]?.string?.utf8.count ?? 4097) <= 4096 else { throw HostError.invalid }
     case "cancel":
         try exact(["taskId"])

@@ -14,7 +14,6 @@ import ThozhaCore
 final class IslandController {
     private var panel: NSPanel?
     private let model: AppModel
-    private var monitors: [Any] = []
     private var screenObserver: NSObjectProtocol?
     private(set) var rebuildCount = 0
     var isVisible: Bool { panel?.isVisible == true }
@@ -23,12 +22,8 @@ final class IslandController {
     init(model: AppModel) { self.model = model }
 
     static func notchRect(_ screen: NSScreen) -> NSRect {
-        let f = screen.frame
-        if let l = screen.auxiliaryTopLeftArea, let r = screen.auxiliaryTopRightArea {
-            let w = r.minX - l.maxX, h = screen.safeAreaInsets.top
-            return NSRect(x: f.minX + l.maxX, y: f.maxY - h, width: w, height: h)
-        }
-        return NSRect(x: f.midX - 92, y: f.maxY - 32, width: 184, height: 32)
+        IslandLayout.notch(screen: screen.frame, leftSafeArea: screen.auxiliaryTopLeftArea,
+                           rightSafeArea: screen.auxiliaryTopRightArea, topInset: screen.safeAreaInsets.top)
     }
 
     func show() {
@@ -42,22 +37,27 @@ final class IslandController {
         }
         guard let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main else { return }
         let n = Self.notchRect(screen)
-        let size = NSSize(width: IslandGeometry.expanded.width + 40, height: IslandGeometry.expanded.height + 30)
-        let frame = NSRect(x: n.midX - size.width / 2, y: screen.frame.maxY - size.height, width: size.width, height: size.height)
+        geo.notch = n.size; geo.notchRect = n
+        let size = geo.size
+        let frame = IslandLayout.panel(screen: screen.frame, notch: n, size: size)
         let p = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = false
         p.level = .statusBar; p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        p.becomesKeyOnlyIfNeeded = true; p.ignoresMouseEvents = true
-        geo.notch = n.size; geo.panelFrame = frame
+        p.becomesKeyOnlyIfNeeded = true; p.ignoresMouseEvents = false
+        geo.panelFrame = frame
+        geo.onGeometryChanged = { [weak p, weak geo] in
+            guard let p, let geo, let current = NSScreen.screens.first(where: { $0.frame.intersects(p.frame) }) else { return }
+            let next = IslandLayout.panel(screen: current.frame, notch: geo.notchRect, size: geo.size)
+            p.setFrame(next, display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            geo.panelFrame = next
+        }
         p.contentView = NSHostingView(rootView: IslandView().environmentObject(model).environmentObject(geo))
         p.orderFrontRegardless()
         panel = p
-        installMonitors()
     }
 
     private func closePanel() {
-        monitors.forEach(NSEvent.removeMonitor)
-        monitors.removeAll()
+        geo.onGeometryChanged = nil
         panel?.close()
         panel = nil
     }
@@ -75,25 +75,14 @@ final class IslandController {
         show()
     }
 
-    /// Hit-testing follows the visible shape: outside it the panel is click-through.
-    private func installMonitors() {
-        let handler: (NSEvent?) -> Void = { [weak self] _ in
-            guard let self, let panel = self.panel else { return }
-            let inside = self.geo.hotRect(in: panel.frame).contains(NSEvent.mouseLocation)
-            if panel.ignoresMouseEvents == inside { panel.ignoresMouseEvents = !inside }
-            if inside != self.geo.hovering { self.geo.setHover(inside) }
-        }
-        if let g = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged], handler: { e in handler(e) }) { monitors.append(g) }
-        if let l = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .mouseExited], handler: { e in handler(e); return e }) { monitors.append(l) }
-    }
 }
 
 /// Shared geometry/hover state (independent horizontal and vertical extents).
 @MainActor
 final class IslandGeometry: ObservableObject {
-    static let expanded = CGSize(width: 520, height: 380)
+    static let expanded = IslandLayout.expanded
     /// Visible width of each side wing outside the notch when an indicator is shown.
-    static let wing: CGFloat = 34
+    static let wing: CGFloat = IslandLayout.wing
     /// Current wing width (animates with horizontalExtra; indicators stay centred in it).
     var wingWidth: CGFloat { max(0, horizontalExtra / 2) }
     @Published var notch = CGSize(width: 184, height: 32)
@@ -101,6 +90,8 @@ final class IslandGeometry: ObservableObject {
     @Published var pinned = false
     @Published var horizontalExtra: CGFloat = 0
     var panelFrame: NSRect = .zero
+    var notchRect: NSRect = .zero
+    var onGeometryChanged: (@MainActor () -> Void)?
     private var retract: DispatchWorkItem?
 
     var expanded: Bool { hovering || pinned }
@@ -118,9 +109,7 @@ final class IslandGeometry: ObservableObject {
 
     /// Screen-space rect of the currently visible shape (top-centred in the panel).
     func hotRect(in frame: NSRect) -> NSRect {
-        let s = size, pad: CGFloat = expanded ? 8 : 2
-        return NSRect(x: frame.midX - s.width / 2 - pad, y: frame.maxY - s.height - pad,
-                      width: s.width + pad * 2, height: s.height + pad)
+        IslandLayout.visibleRect(panel: frame, visibleSize: size, padding: expanded ? 8 : 2)
     }
 }
 
@@ -149,19 +138,22 @@ struct IslandView: View {
                     // sit under the camera housing. (Root cause of the clipping: the extension was
                     // split across BOTH sides — 20 pt per side for thinking alone — while the dots
                     // were drawn 12–29 pt from the left edge, i.e. 9 pt inside the notch.)
+                    let wings = IslandLayout.wings(totalWidth: s.width, notchWidth: geo.notch.width, height: s.height)
                     HStack(spacing: 0) {
-                        ZStack { if thinking { ThinkingDots() } }.frame(width: geo.wingWidth)
+                        ZStack { if thinking { ThinkingDots() } }.frame(width: wings.left.width)
                         Spacer(minLength: 0)
-                        ZStack { if working { AgentGlyph() } }.frame(width: geo.wingWidth)
+                        ZStack { if working { AgentGlyph() } }.frame(width: wings.right.width)
                     }.frame(width: s.width, height: s.height).clipped()
                 }
             }
             .onTapGesture { if !geo.expanded { geo.pinned = true } }
+            .onHover { geo.setHover($0) }
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onChange(of: working) { _, _ in updateExtra() }
         .onChange(of: thinking) { _, _ in updateExtra() }
+        .onChange(of: geo.expanded) { _, _ in geo.onGeometryChanged?() }
         .onAppear { updateExtra() }
 
         .animation(reduceMotion ? nil : T.spring, value: geo.expanded)
@@ -170,7 +162,8 @@ struct IslandView: View {
 
     func updateExtra() {
         // Symmetric wings (the island is centred on the notch): any indicator opens both.
-        geo.horizontalExtra = (working || thinking) ? IslandGeometry.wing * 2 : 0
+        geo.horizontalExtra = IslandLayout.indicatorExtension(thinking: thinking, working: working)
+        geo.onGeometryChanged?()
     }
 }
 

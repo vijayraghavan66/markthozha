@@ -87,6 +87,14 @@ public enum BrowserReader {
         // No --location: redirects are not followed. No --insecure: system TLS validation remains enabled.
         process.arguments = ["--disable", "--silent", "--show-error", "--noproxy", "*", "--max-time", "20", "--max-filesize", "3000000", "--proto", "=http,https", "--resolve", "\(host):\(port):\(pinned)", "--write-out", "\nTHOZHA_HTTP_STATUS:%{http_code}", "--", url.absoluteString]
         let output = Pipe(), errors = Pipe(); process.standardOutput = output; process.standardError = errors
+        let errorDrain = DispatchGroup(); errorDrain.enter()
+        DispatchQueue.global(qos: .utility).async {
+            // Consume curl's diagnostics to avoid a full stderr pipe stalling
+            // stdout reads. The bytes are intentionally discarded: curl may
+            // echo sensitive query values, so they are neither retained nor logged.
+            while !errors.fileHandleForReading.readData(ofLength: 4096).isEmpty {}
+            errorDrain.leave()
+        }
         do { try process.run() } catch { throw ProviderError.http(0, "Network client unavailable") }
         var data = Data()
         while true {
@@ -96,6 +104,7 @@ public enum BrowserReader {
             if data.count > 3_000_100 { process.terminate(); break }
         }
         process.waitUntilExit()
+        errorDrain.wait()
         guard process.terminationStatus == 0, data.count <= 3_000_100 else {
             // curl's diagnostics can include the full URL, including query
             // values. Record only status/exit class; never log its free text.

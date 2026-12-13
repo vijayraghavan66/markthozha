@@ -56,6 +56,16 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
             guard case .object(let resultObject) = result, case .bool(true)? = resultObject["confirmed"] else { return false }
             return true
         }
+        if step.action == "scroll" && element == nil {
+            let delta = step.text == "up" ? "-500" : "500"
+            let payload: [String: NativeBridgeJSON] = [
+                "tabId": .number(Double(currentTab) ?? -1), "documentToken": .string(token),
+                "action": .object(["action": .string("scroll"), "targetId": .string("__page__"), "value": .string(delta)])
+            ]
+            let reply = try await broker.perform(taskID: taskID, method: "act", payload: payload)
+            guard case .object(let result) = reply, case .bool(true)? = result["dispatched"] else { return false }
+            return true
+        }
         guard let element else { return false }
         let action: String
         var value: String?

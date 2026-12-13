@@ -163,6 +163,14 @@ final class BrowserExtensionEnvironmentTests: XCTestCase {
                                       result: .object(["dispatched": .bool(true), "stateChanged": .bool(false)])))
         let accepted = try await acting.value
         XCTAssertTrue(accepted)
+        let scrolling = Task { try await env.perform(PlanStep(action: "scroll", target: "", text: "down"), on: nil, in: observation) }
+        let scroll = try await nextCommand(broker)
+        guard case .object(let scrollAction)? = scroll.payload["action"],
+              case .string("__page__")? = scrollAction["targetId"] else { return XCTFail("Expected page-scoped scroll target") }
+        XCTAssertTrue(broker.complete(taskID: scroll.taskID, commandID: scroll.commandID,
+                                      result: .object(["dispatched": .bool(true), "stateChanged": .bool(true)])))
+        let scrolled = try await scrolling.value
+        XCTAssertTrue(scrolled)
     }
 
     func testNavigateUsesTheObservedTabWithoutAControlTarget() async throws {

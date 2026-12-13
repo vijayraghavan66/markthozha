@@ -154,7 +154,8 @@ public final class NativeBridgeProtocol: @unchecked Sendable {
                   let action = payload["action"] as? [String: Any],
                   Set(action.keys).isSubset(of: ["action", "targetId", "value"]),
                   let verb = action["action"] as? String, ["click", "scroll", "fill", "select"].contains(verb),
-                  let target = action["targetId"] as? String, target.range(of: #"^d\d{1,5}$"#, options: .regularExpression) != nil,
+                  let target = action["targetId"] as? String,
+                  (verb == "scroll" && target == "__page__" || target.range(of: #"^d\d{1,5}$"#, options: .regularExpression) != nil),
                   action["value"] == nil || ((action["value"] as? String)?.utf8.count ?? 4097) <= 4096 else { throw bad() }
         case "cancel": guard let t = str("taskId", 128), !t.isEmpty else { throw bad() }
         case "complete":

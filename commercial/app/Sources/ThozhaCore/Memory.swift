@@ -93,6 +93,9 @@ public final class MemoryStore: @unchecked Sendable {
             if let i = items.firstIndex(where: { !$0.revoked && $0.kind == kind && $0.topic == topicKey }) {
                 items[i].history.append(.init(text: items[i].text, at: items[i].updated, note: "superseded"))
                 items[i].text = text; items[i].updated = at
+                // Automatic superseding must never broaden sharing. Only an
+                // explicit reviewed edit may change a record from local-only.
+                items[i].sensitive = items[i].sensitive || sensitive
                 items[i].sourceConversation = conversation ?? items[i].sourceConversation
                 return items[i]
             }

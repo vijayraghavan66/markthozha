@@ -34,3 +34,12 @@ test('navigation commands require one active tab and credential-free HTTP(S) URL
   assert.equal(validateBrowserCommand({ taskId: 't', commandId: 'c', method: 'navigate', payload: { url: 'file:///etc/passwd' } }), false);
   assert.equal(validateBrowserCommand({ taskId: 't', commandId: 'c', method: 'navigate', payload: { tabId: 1, url: 'javascript:alert(1)' } }), false);
 });
+
+test('page scroll can target the document without inventing an element ID', () => {
+  assert.equal(validateBrowserCommand({ taskId: 't', commandId: 'c', method: 'act', payload: {
+    tabId: 1, documentToken: 'doc', action: { action: 'scroll', targetId: '__page__', value: '500' }
+  } }), true);
+  assert.equal(validateBrowserCommand({ taskId: 't', commandId: 'c', method: 'act', payload: {
+    tabId: 1, documentToken: 'doc', action: { action: 'click', targetId: '__page__' }
+  } }), false);
+});
