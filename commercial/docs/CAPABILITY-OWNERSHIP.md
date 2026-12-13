@@ -1,0 +1,73 @@
+# Commercial capability ownership ledger
+
+Updated 13 December 2026 from source, Git history, documentation and committed evidence only. This is an ownership and release-gate ledger, not a claim that the product is stable.
+
+## Current environment and repository
+
+- Checkout: `codex/commercial-integration` at `ff2aa0b4e5caf7caedf68b5b9689920bf6e09d81`. The same commit is recorded by `markthozha/codex/commercial-integration` and `markthozha/commercial/foundation`; `origin` is the upstream `FatihMakes/Mark-LVIII` remote and is not a publication target.
+- The current tree contains an untracked `commercial/.build/`; preserve it unless its owner authorizes cleanup. Personal source, branches and app are outside this ledger's changes.
+- This Mac is enrolled in DEP and user-approved MDM; the profile inventory identifies managed endpoint security. Per the master directive, active computer-control, keyboard, screenshot, voice and flagged-executable acceptance must not run here. Continue source review and permitted non-invasive work; defer such acceptance to a personal or explicitly authorized isolated environment. No authorization to bypass controls is implied.
+- `ff2aa0b` adds evidence documents only. Its signed-app results refer to build `533d10f`; it is not a new binary build. Evidence: `evidence/signed-app-clicks-533d10f.json`, `evidence/signed-app-folders-533d10f.json`.
+- The latest implementation evidence before that is `98cf39f` (adaptive recovery, cross-app opening and key events). This ledger does not independently reproduce those runs.
+
+## Status vocabulary
+
+- **NOT STARTED** — no implementation identified in inspected sources.
+- **IMPLEMENTED** — implementation exists; required behavior lacks sufficient verification.
+- **UNIT VERIFIED** — automated unit tests cover the behavior; this alone is not integration evidence.
+- **INTEGRATION VERIFIED** — a committed harness exercised the shared production path with an independent check.
+- **SIGNED APP VERIFIED** — evidence identifies and tests the exact signed app build.
+- **HUMAN ACCEPTED** — explicit user acceptance evidence exists.
+- **FAILED** — evidence records an unsuccessful required case.
+- **BLOCKED** — cannot safely complete in the current environment or an external prerequisite is absent.
+
+Each row reports the highest supported evidence level and the remaining release gap. Status applies only to the named behavior and evidence, not the entire subsystem.
+
+## Capability ledger
+
+| Capability | State | Current implementation / evidence | Owner | Release gap / next safe action |
+|---|---|---|---|---|
+| Native Swift app, official build-only pipeline | IMPLEMENTED | `commercial/tools/build_preview.sh`; evidence identifies locally signed `533d10f` and earlier builds | Release engineering | Rebuild from clean reviewed commit; bundle audit and exact-binary acceptance in authorized environment. No Developer ID/notarization. |
+| Natural-language routing and ordinary chat | INTEGRATION VERIFIED | C3 evidence reports 10/10 routes incl. Tanglish (`evidence/c3-live-acceptance.json`); 13/13 parity plus held-out desktop cases are documented at ff2 | Intelligence | Evidence is historical and mixed across builds. Need comparable, held-out conversational and task scenarios against Personal. |
+| Deterministic local fast paths | SIGNED APP VERIFIED | `LocalIntent`, `FolderResolver`; 13/13 parity/unseen and signed Finder/click evidence refer to `533d10f` | Computer intelligence | First polluted run failed 3 Finder cases due stale windows. Harness isolation/repeatability not complete; active checks blocked on this managed Mac. |
+| General objective planning and adaptive recovery | IMPLEMENTED | `ObjectiveEngine`, `ModelPlanner`, `ExecutionHistory`, `ExecutionLearning`; `98cf39f` committed tests and recovery evidence | Reasoning/execution | No current signed-app evidence at ff2; parity evidence includes unverified tasks. Compare median/p95 and held-out objectives in authorized environment. |
+| Independent desktop outcome verification | INTEGRATION VERIFIED | Signed click evidence independently checks page title; folder evidence checks Finder target. `ff2` docs point to build `533d10f` | Verification | Narrow scenarios only; formatting, cross-app, repeats and unfamiliar objectives need independent postconditions. |
+| Native Accessibility and browser control | SIGNED APP VERIFIED | `signed-app-clicks-533d10f.json`; `signed-app-folders-533d10f.json`; earlier Safari fixture in `cb425ad-failure-regression.json` | Computer/browser | Dia, current Safari automation settings, visual fallback and more app classes remain untested. MDM prohibits active testing here. |
+| Browser page fetch / SSRF defenses | IMPLEMENTED | `Browser.swift` pinned-address implementation and example.com fixture documented in prior integration ledger | Security/browser | Redirects rejected; DNS resolution unbounded; curl dependency and address classification need independent audit. Do not use for active browsing acceptance here. |
+| Gemini Live transport | UNIT VERIFIED | `LiveSession.swift` fake-socket tests cover setup gating, ordering, failures, resumption and cancellation | Voice | No real provider or microphone acceptance at ff2; native audio quality, barge-in, reconnect and multilingual speech remain unverified. Hardware acceptance blocked here. |
+| Voice preferences / language routing | IMPLEMENTED | Voice catalog, `set_voice`, persona config and Live route declarations | Voice | Actual English/Tamil/Tanglish speech, voice selection and persistence need authorized human acceptance. Synthetic tests are not microphone acceptance. |
+| Voice during background tasks and spoken outcomes | IMPLEMENTED | Task result ownership and queued announcement logic in AppModel; historical synthetic overlap evidence | Voice/task lifecycle | No exact signed-app human acceptance of simultaneous conversation and spoken result; cancellation must report truthfully. |
+| Dynamic Island and Mini Thozha | IMPLEMENTED | Native Island and workspace code; earlier `c23` geometry evidence | UI | Current signed-app visual states, clipping, hover, multi-display, reduced motion and real task states not comprehensively verified. Human visual check needed in authorized environment. |
+| Pointer modes: show, guide, explain, execute | IMPLEMENTED | Native helper, bridge and setup demo; protocol smoke test in prior ledger | Pointer | No complete signed-app visual/real-user acceptance for all four modes, target accuracy, multi-display or Guide completion. Active input blocked here. |
+| Conversations and task ownership | UNIT VERIFIED | Conversation/task stores, ownership tests and historical concurrent supervisor evidence | Product/task lifecycle | Current signed UI, concurrent voice, conversation switching and restart ownership need revalidation. |
+| Memory and global instructions | UNIT VERIFIED | Memory store, review/revoke/versioning and agent context paths; extensive implementation ledger references | Memory/privacy | Cross-conversation isolation and exact current signed-app behavior need current integration evidence. Ensure active sessions refresh context only at safe boundaries. |
+| Teach Mode and reusable skills | UNIT VERIFIED | `DemoRecorder`, `Skills`; prior focused test evidence; current recorder drops secure input | Learning | Real human demonstration and replay are unverified; UI is not a substitute for an authorized demo. |
+| Background supervisor and artifacts | INTEGRATION VERIFIED | Concurrent supervisor evidence in the implementation ledger; bounded artifact inspection and honest unverified status | Agents | Objective-specific verification is still not generic; parallel workers, cancellation and restart recovery require more signed-path acceptance. |
+| Genuine coding agent | IMPLEMENTED | `CodingAgent.swift`, isolated verifier, workspace locks, repair loop; `3e80aa1-coding-agent.md` and `coding-selfheal-863682e.json` | Coding intelligence | Evidence is historical; rerun build/test repair, cancellation and resume against disposable repos on authorized environment. Claude/API paths incomplete. |
+| Persistence and task recovery | UNIT VERIFIED | Corrupt-read protection, surfaced save failure, checkpoint safety tests | Persistence | Real crash/disk-failure recovery and current app restart behavior not verified. |
+| Backup and restore | UNIT VERIFIED | `BackupArchive`, CLI and `BACKUP.md`; disposable roundtrip recorded | Distribution/data | Plaintext, unauthenticated, development-only, not bundled/UI-integrated; clean-machine migration and version compatibility absent. |
+| Sandbox licensing | UNIT VERIFIED | Ed25519 sandbox issuer, bounds and key overwrite tests | Commercial infrastructure | Production public key, device enforcement, revocation and payment are absent. Build script blocks commercial edition. |
+| Payments and purchase lifecycle | NOT STARTED | No provider adapter/webhook/durable idempotent event consumer recorded | Commercial infrastructure | Requires provider choice and external authorization; no live services or accounts. |
+| Update, rollback and clean install | IMPLEMENTED | Runbook and local bundle pipeline | Release engineering | No supported production updater, notarized installer or clean-machine migration evidence. |
+| SBOM / provenance | UNIT VERIFIED | `provenance_check.py`, SBOM and `PROVENANCE.md` | Security/provenance | Textual similarity gate is not clean-room or legal clearance; independent provenance/legal review remains open. |
+| Security / privacy boundary | IMPLEMENTED | Central authorization, provider boundary, sensitive-app exclusion and workspace safeguards described in source and prior ledger | Security | Independent review outstanding; MDM bars active testing here. Do not inspect company/client data or weaken endpoint controls. |
+| Performance vs Personal 5.5.1 | FAILED | Personal reference 14 s median is recorded; historical parity timing is not a comparable broad benchmark. Recent desktop cases include 10–15 s planner latency and a 25.8 s repeated objective | Performance | Controlled equivalent objectives, median/p95, success rate and resource profiles required on authorized environment. No superiority claim. |
+| Extended stability / resource soak | BLOCKED | Historical short observations only; no completed soak evidence identified at ff2 | Stability/QA | Run measured duration only in authorized isolated environment; test restart, network loss, task recovery and resource growth. |
+| Commercial/legal release gate | BLOCKED | `RELEASE-BLOCKERS.md`, `LICENSING-MATRIX.md` | Product owner/counsel | Clean-room/IP, employment, provider terms, Apple Developer ID/notarization, production licensing/payment and explicit launch approval unresolved. |
+
+## Immediate safe sequence
+
+1. Continue source-only review and repair test-harness design without invoking computer-control, keyboard, screenshot, voice, provider or flagged executables on this MDM-enrolled Mac.
+2. Update this ledger whenever implementation or evidence changes; point each claim to a commit/build and independent artifact.
+3. Move active acceptance to a personally owned or explicitly authorized isolated environment. Start with reproducible disposable fixtures and record failed first runs.
+4. Complete matched Personal/Commercial benchmarks, signed-app voice/UI acceptance, coding-agent scenarios, stability soak and independent security review before changing the release verdict.
+5. Keep the project classified as an intermediate checkpoint until every mandatory release gate is evidenced; legal and commercial authorization remains separate from technical readiness.
+
+## 13 December source audit addendum
+
+- `profiles status -type enrollment` reports DEP enrollment and user-approved MDM; the device profile inventory includes managed endpoint security. Active acceptance stays blocked on this host. No MDM or endpoint setting was changed.
+- Repository filename/content searches found no `calcobs`, `keyprobe`, or standalone executable `kc`, and no documentation in the inspected Commercial paths explaining those reported tools. The name `kc` does appear as ordinary Keychain local-variable/service text. Their prior activity remains unresolved; no broad system-log search or execution was performed. Preserve external evidence.
+- `DemoRecorder` previously registered a global key-down monitor during Teach Mode. It did not read key characters, but the new directive prohibits global keyboard monitoring. The monitor and key callback were removed. Teach Mode continues capturing click/menu semantics; typing steps cannot be learned from demonstrations until a scoped alternative is designed.
+- Personal tag `v5.5.1` resolves to `b6069c5`; historical source commits `4750063` and `102c1d4` exist. `ff2aa0b` is docs-only evidence for `533d10f`, not a rebuilt binary. Active app/voice status was not probed on the managed endpoint.
+- Source-only parity review found substantial native objective recovery and a real isolated coding-agent path. There is still no single capability registry/router: deterministic intents, planner, browser, coding and agents enter through separate AppModel paths. TieredPlanner exists but defaults off and has zero budget. Do not enable paid fast planning silently.
+- Automated tests were not run in this addendum: test targets include subprocess and CLI integration fixtures. A source audit of each test before selecting a safe subset is required; active endpoint-control tests remain prohibited on this host.

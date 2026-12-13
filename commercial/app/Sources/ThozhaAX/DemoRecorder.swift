@@ -10,11 +10,9 @@ import ThozhaCore
 public final class DemoRecorder {
     public private(set) var events: [DemoEvent] = []
     public private(set) var recording = false
-    private var mouse: Any?, keys: Any?
+    private var mouse: Any?
     private var observer: AXObserver?
     private var observedPID: pid_t = 0
-    private var typingTarget: String?
-    private var typingApp: String?
     private let ownPID = ProcessInfo.processInfo.processIdentifier
 
     public init() {}
@@ -27,26 +25,15 @@ public final class DemoRecorder {
             Task { @MainActor in self?.click(at: p) }
             _ = e
         }
-        keys = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] _ in
-            Task { @MainActor in self?.keystroke() }
-        }
     }
 
     @discardableResult
     public func stop() -> [DemoEvent] {
-        if let m = mouse { NSEvent.removeMonitor(m) }; if let k = keys { NSEvent.removeMonitor(k) }
-        mouse = nil; keys = nil; recording = false
+        if let m = mouse { NSEvent.removeMonitor(m) }
+        mouse = nil; recording = false
         if let o = observer { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(o), .defaultMode) }
         observer = nil; observedPID = 0
-        flushTyping()
         return events
-    }
-
-    private func flushTyping() {
-        if let t = typingTarget, let app = typingApp {
-            events.append(DemoEvent(app: app, action: "type", target: t, typed: nil, secure: false))
-        }
-        typingTarget = nil; typingApp = nil
     }
 
     private func click(at cocoa: NSPoint) {
@@ -61,27 +48,9 @@ public final class DemoRecorder {
         if role == "AXMenuItem" || role == "AXMenuBarItem" { return }   // captured via notification
         let label = [AXEnvironment.attr(e, kAXTitleAttribute) as String?, AXEnvironment.attr(e, kAXDescriptionAttribute)]
             .compactMap { $0 }.first { !$0.isEmpty } ?? ""
-        let subrole: String = AXEnvironment.attr(e, kAXSubroleAttribute) ?? ""
-        flushTyping()
-        if role == "AXTextField" || role == "AXTextArea" {
-            // A click alone does not prove the user typed. Observe the focused
-            // field only when a subsequent key event actually arrives.
-            _ = subrole
-            return
-        }
+        if role == "AXTextField" || role == "AXTextArea" { return }
         guard !label.isEmpty else { return }
         events.append(DemoEvent(app: front.localizedName ?? "", action: "press", target: label))
-    }
-
-    private func keystroke() {
-        guard recording, let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != ownPID else { return }
-        let root = AXUIElementCreateApplication(front.processIdentifier)
-        guard let f: AXUIElement = AXEnvironment.attr(root, kAXFocusedUIElementAttribute) else { flushTyping(); return }
-        let role: String = AXEnvironment.attr(f, kAXRoleAttribute) ?? ""
-        let sub: String = AXEnvironment.attr(f, kAXSubroleAttribute) ?? ""
-        guard role == "AXTextField" || role == "AXTextArea", sub != "AXSecureTextField", let app = front.localizedName else { flushTyping(); return }
-        let target = (AXEnvironment.attr(f, kAXTitleAttribute) as String?).flatMap { $0.isEmpty ? nil : $0 } ?? "text area"
-        if typingTarget != target || typingApp != app { flushTyping(); typingTarget = target; typingApp = app }
     }
 
     private func watchMenus(_ pid: pid_t) {
@@ -115,7 +84,6 @@ public final class DemoRecorder {
 
     private func menuChosen(_ path: [String]) {
         guard recording, path.count >= 2, let app = NSWorkspace.shared.frontmostApplication?.localizedName else { return }
-        flushTyping()
         events.append(DemoEvent(app: app, action: "menu", target: path.joined(separator: " > ")))
     }
 }

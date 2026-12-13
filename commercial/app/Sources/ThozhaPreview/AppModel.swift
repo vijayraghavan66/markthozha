@@ -750,7 +750,7 @@ final class AppModel: ObservableObject {
             if let f = front ?? nil, URL(fileURLWithPath: f).resolvingSymlinksInPath().standardizedFileURL.path == want {
                 return (.done, "Opened “\(name)” in Finder (confirmed: Finder's front window shows it).")
             }
-            if front == nil || front! == nil, let title = Self.finderFrontWindowTitleAX(), title == name {
+            if front == nil, let title = Self.finderFrontWindowTitleAX(), title == name {
                 return (.done, "Opened “\(name)” in Finder (confirmed: front Finder window is “\(title)”).")
             }
             try await Task.sleep(for: .milliseconds(120))
