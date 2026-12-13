@@ -38,8 +38,7 @@ final class IslandController {
         guard let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main else { return }
         let n = Self.notchRect(screen)
         geo.notch = n.size; geo.notchRect = n
-        let size = geo.size
-        let frame = IslandLayout.panel(screen: screen.frame, notch: n, size: size, overscan: geo.glowBleed)
+        let frame = IslandLayout.panel(screen: screen.frame, notch: n, size: geo.size, overscan: geo.glowBleed)
         let p = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = false
         p.level = .statusBar; p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
@@ -51,8 +50,10 @@ final class IslandController {
             p.setFrame(next, display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
             geo.panelFrame = next
         }
+        // Let the hosting view follow the panel's changing content proposal.
+        // Capturing geo.size here freezes the root at its initial collapsed size;
+        // the panel can expand while SwiftUI clips the island to that old frame.
         p.contentView = NSHostingView(rootView: IslandView()
-            .frame(width: size.width, height: size.height, alignment: .top)
             .padding(geo.glowBleed)
             .environmentObject(model).environmentObject(geo))
         p.orderFrontRegardless()

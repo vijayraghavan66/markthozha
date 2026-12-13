@@ -43,6 +43,22 @@ enum SelfTest {
         let closeKeepsAppRunning = delegate?.applicationShouldTerminateAfterLastWindowClosed(NSApp) == false
         var healthy = window.isVisible && island?.isVisible == true && second != original
             && regularActivation && closeKeepsAppRunning
+        var islandExpandCollapse = false
+        if let island {
+            let bleed = island.geo.glowBleed
+            island.geo.pinned = true
+            try? await Task.sleep(for: .milliseconds(300))
+            let expanded = island.geo.panelFrame
+            let expandedCorrectly = abs(expanded.width - (IslandGeometry.expanded.width + 2 * bleed)) < 1
+                && abs(expanded.height - (IslandGeometry.expanded.height + 2 * bleed)) < 1
+            island.geo.pinned = false
+            try? await Task.sleep(for: .milliseconds(300))
+            let collapsed = island.geo.panelFrame
+            let collapsedCorrectly = abs(collapsed.width - (island.geo.notch.width + 2 * bleed)) < 1
+                && abs(collapsed.height - (island.geo.notch.height + 2 * bleed)) < 1
+            islandExpandCollapse = expandedCorrectly && collapsedCorrectly
+            healthy = healthy && islandExpandCollapse
+        }
         for i in 0..<cycles {
             model.select(i.isMultiple(of: 2) ? original : second)
             NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -90,7 +106,7 @@ enum SelfTest {
         try? await Task.sleep(for: .milliseconds(50))
         let rebuilt = island?.rebuildCount ?? 0
         healthy = healthy && rebuilt == cycles && island?.isVisible == false && model.currentID == second
-        print("UI lifecycle fixture: passed=\(healthy) activation_regular=\(regularActivation) close_kept_island=\(islandSurvivesClose) reopen=\(closeReopened) minimize_restore=\(didMinimize && minimizeRestored) helper_stopped=\(helperStopped) rebuilds=\(rebuilt) level_updates=\(cycles * 4) pointer_arrived=\(arrived) synthetic=true")
+        print("UI lifecycle fixture: passed=\(healthy) island_expand_collapse=\(islandExpandCollapse) activation_regular=\(regularActivation) close_kept_island=\(islandSurvivesClose) reopen=\(closeReopened) minimize_restore=\(didMinimize && minimizeRestored) helper_stopped=\(helperStopped) rebuilds=\(rebuilt) level_updates=\(cycles * 4) pointer_arrived=\(arrived) synthetic=true")
         try? FileManager.default.removeItem(at: model.paths.root)
         fflush(stdout)
         if !healthy { exit(1) }
