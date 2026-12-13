@@ -113,7 +113,9 @@
         if (!el.matches('a[href],button,input[type=button],input[type=submit],input[type=checkbox],input[type=radio],[role=button],[role=link],[role=checkbox],[role=radio],[role=option],[role=menuitem]')) throw new Error('Target is not an interactive control');
         el.click(); break;
       case 'fill': {
-        if (!el.matches('textarea,input[type=text],input[type=email],input[type=search],input[type=tel],input[type=url]')) throw new Error('Only non-sensitive text fields can be filled');
+        const fillable = el instanceof HTMLTextAreaElement ||
+          el instanceof HTMLInputElement && ['text', 'email', 'search', 'tel', 'url'].includes(String(el.type || '').toLowerCase());
+        if (!fillable) throw new Error('Only non-sensitive text fields can be filled');
         if (typeof value !== 'string' || value.length > 2000) throw new Error('Invalid field value');
         const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')?.set;
         if (!setter) throw new Error('Field cannot be set safely');

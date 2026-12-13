@@ -20,3 +20,11 @@ test('extension package and manifest release versions agree', () => {
   const packageInfo = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   assert.equal(manifest.version, packageInfo.version);
 });
+
+test('form filling recognizes HTML default text inputs without broadening sensitive types', () => {
+  const source = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/content.js'), 'utf8');
+  assert.match(source, /el instanceof HTMLInputElement && \['text', 'email', 'search', 'tel', 'url'\]\.includes\(String\(el\.type/);
+  assert.match(source, /const sensitive = el =>/);
+  assert.match(source, /input\[type=password\]/);
+  assert.match(source, /one.?time/);
+});

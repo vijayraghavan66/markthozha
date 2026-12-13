@@ -208,6 +208,13 @@ struct ScriptPlanner: ObjectivePlanner {
 }
 
 final class ObjectiveTests: XCTestCase {
+    func testActionFailureCategoriesSeparateBrowserPermissionTargetAndTimeout() {
+        XCTAssertEqual(ObjectiveEngine.actionFailureCategory(BrowserCommandBroker.BrokerError.remote("permission_unavailable")), "browser_permission_denied")
+        XCTAssertEqual(ObjectiveEngine.actionFailureCategory(BrowserCommandBroker.BrokerError.remote("stale_target")), "browser_target_stale")
+        XCTAssertEqual(ObjectiveEngine.actionFailureCategory(BrowserCommandBroker.BrokerError.timeout), "browser_command_timeout")
+        XCTAssertEqual(ObjectiveEngine.actionFailureCategory(CancellationError()), "cancelled")
+    }
+
     func testBatchedPlanVerifiedWithOnePlannerCall() async {
         let app = FakeApp()
         let e = ObjectiveEngine(env: app, planner: ScriptPlanner(plans: [

@@ -542,15 +542,20 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 let t0 = Date()
                 if firstActionMs == nil { firstActionMs = Int(t0.timeIntervalSince(runStart) * 1000) }
                 if let l = lastActionEnd { interActionMs.append(Int(t0.timeIntervalSince(l) * 1000)) }
-                let ok = (try? await env.perform(step, on: el, in: obs)) ?? false
+                var dispatchError: Error?
+                let ok: Bool
+                do { ok = try await env.perform(step, on: el, in: obs) }
+                catch { dispatchError = error; ok = false }
                 lastActionEnd = Date()
                 let ms = Int(Date().timeIntervalSince(t0) * 1000)
+                let dispatchFailure = dispatchError.map(Self.actionFailureCategory)
                 onDiagnostic?(.init(stage: "dispatch", durationMs: ms, outcome: ok ? "accepted" : "rejected",
-                                    failureCategory: ok ? nil : "action_dispatch_failed", action: step.action,
+                                    failureCategory: ok ? nil : (dispatchFailure ?? "action_rejected_by_target"), action: step.action,
                                     targetRole: el?.role, expectedPostconditionKind: Self.postconditionKind(step.expect),
-                                    targetWindow: beforeStep.window))
+                                    targetWindow: beforeStep.window, detail: dispatchError.map { String(describing: $0) }))
                 guard ok else {
-                    record(.init(step: step, outcome: .failed, ms: ms, note: "action failed", targetRole: el?.role))
+                    let note = dispatchFailure.map { "action failed [\($0)]" } ?? "action failed"
+                    record(.init(step: step, outcome: .failed, ms: ms, note: note, targetRole: el?.role))
                     consecutiveFailures += 1; replan = true; break
                 }
                 onActionAccepted?(step, el, beforeStep)
@@ -792,6 +797,41 @@ extension ObjectiveEngine {
         guard let fact, !fact.isEmpty else { return nil }
         if let colon = fact.firstIndex(of: ":") { return String(fact[..<colon]).lowercased() }
         return "semantic"
+    }
+
+    static func actionFailureCategory(_ error: Error) -> String {
+        if let broker = error as? BrowserCommandBroker.BrokerError {
+            switch broker {
+            case .invalid: return "invalid_browser_command"
+            case .full: return "browser_command_queue_full"
+            case .timeout: return "browser_command_timeout"
+            case .remote(let code):
+                switch code {
+                case "permission_unavailable": return "browser_permission_denied"
+                case "stale_target", "tab_not_authorized", "no_active_tab": return "browser_target_stale"
+                case "disconnected", "native_unavailable": return "browser_disconnected"
+                case "cancelled": return "cancelled"
+                case "action_failed": return "browser_action_rejected"
+                default: return "browser_remote_error"
+                }
+            }
+        }
+        if let browser = error as? BrowserEnvironmentError {
+            switch browser {
+            case .malformed: return "browser_observation_malformed"
+            case .outsideAcceptanceOrigin: return "acceptance_origin_refused"
+            }
+        }
+        if error is CancellationError { return "cancelled" }
+        if let observation = error as? ObservationError {
+            switch observation {
+            case .accessibilityDenied: return "accessibility_permission_denied"
+            case .appNotFound: return "application_not_found"
+            case .launchFailed: return "application_launch_failed"
+            case .notReady: return "application_not_ready"
+            }
+        }
+        return "action_execution_error"
     }
 
     static func observedPostcondition(_ outcome: StepOutcome) -> String {
