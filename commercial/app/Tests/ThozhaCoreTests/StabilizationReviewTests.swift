@@ -25,6 +25,7 @@ final class StabilizationReviewTests: XCTestCase {
         let p = AuthorizationPolicy()
         XCTAssertEqual(p.decide(.init(verb: "press", targetLabel: "Next", app: "Safari", origin: .user)), .allow)
         if case .needsApproval = p.decide(.init(verb: "press", targetLabel: "Send", app: "Mail", origin: .user)) {} else { XCTFail() }
+        if case .needsApproval = p.decide(.init(verb: "press", targetLabel: "Sign in", app: "Chrome", origin: .plan)) {} else { XCTFail() }
         if case .deny = p.decide(.init(verb: "press", targetLabel: "OK", app: "Terminal", origin: .user)) {} else { XCTFail() }
     }
 

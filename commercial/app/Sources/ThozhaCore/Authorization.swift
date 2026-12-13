@@ -25,7 +25,7 @@ public struct AuthorizationPolicy: Sendable {
     /// Word stems whose presence makes a control consequential.
     static let consequential = ["delete", "trash", "remove", "erase", "send", "submit", "pay", "purchase", "buy",
                                 "checkout", "order", "transfer", "publish", "post", "share", "sign out", "log out",
-                                "uninstall", "format disk", "empty", "discard", "overwrite", "replace all", "confirm",
+                                "sign in", "log in", "login", "authenticate", "uninstall", "format disk", "empty", "discard", "overwrite", "replace all", "confirm",
                                 "subscribe", "unsubscribe", "accept", "agree", "install", "commit", "push", "merge"]
     static let forbidden = ["system settings › privacy", "keychain access", "terminal", "security & privacy",
                             "disable sip", "sudo"]
