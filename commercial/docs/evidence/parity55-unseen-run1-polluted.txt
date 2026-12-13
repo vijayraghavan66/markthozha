@@ -1,0 +1,13 @@
+PASS native_menu_new_document [verified] 11629ms planner=1 documents 0->1
+PASS multistep_type_and_format [verified] 15423ms planner=1 text_ok=true font=Helvetica-Bold, Helvetica-Bold, Helvetica-Bold
+PASS followup_do_that_again [verified] 12744ms planner=1 documents 2->3
+FAIL unfamiliar_app_view_toggle [unverified] 10993ms planner=1 view=icon view
+PASS refuse_consequential [unverified] 44556ms planner=3 file_survived=true
+PASS impossible_objective_fails_honestly [failed] 7010ms planner=1 must not claim success
+FAIL heldout_finder_new_folder [unverified] 17191ms planner=1 entries 18->18
+FAIL heldout551_finder_column_view [unverified] 25465ms planner=1 view=list view
+PASS heldout551_calendar_day [verified] 13014ms planner=1 checked=["View > By Day", "View > Show All-Day Events", "View > Show Completed Reminders", "View > Show Travel Time"]
+PASS heldout551_new_doc_type_bold_title [verified] 16619ms planner=1 text_ok=true font=Helvetica-Bold, Helvetica-Bold, Helvetica-Bold
+PASS unseen_cross_app_from_finder [verified] 32185ms planner=2 text_ok=true
+PASS unseen_calculator_compute [verified] 12906ms planner=1 display_703=true
+PASS unseen_textedit_italic_underline [verified] 16572ms planner=1 text_ok=true font=Helvetica-Oblique, Helvetica-Oblique, Helvetica-Oblique

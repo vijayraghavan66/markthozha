@@ -109,7 +109,11 @@ func probe(_ app: String) -> String {
     }
     let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript"); p.arguments = ["-e", script]
     let pipe = Pipe(); p.standardOutput = pipe; p.standardError = Pipe()
-    try? p.run(); p.waitUntilExit()
+    try? p.run()
+    // A wedged app must not hang the harness (TextEdit's Apple Event handler stalled once).
+    let deadline = Date().addingTimeInterval(12)
+    while p.isRunning && Date() < deadline { usleep(50_000) }
+    if p.isRunning { p.terminate(); return "" }
     return String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
@@ -469,6 +473,17 @@ func parity55() async -> [[String: Any]] {
         ("heldout551_new_doc_type_bold_title", "TextEdit", "Open a new TextEdit document, write 'Fig harvest', then make the whole text bold",
          { teReset(); try? await Task.sleep(for: .milliseconds(500)) },
          { let t = teText(), f = teFont(); return (t.contains("Fig harvest") && f.contains("Bold"), "text_ok=\(t.contains("Fig")) font=\(f)") }),
+        // Unseen objectives (not in Personal's set, never tuned against): the engine starts in the
+        // WRONG app and must switch apps itself (open_app), then plan against the real controls.
+        ("unseen_cross_app_from_finder", "Finder", "Write 'Kiwi crate 42' in a new TextEdit document",
+         { teReset(); finderOpen(); try? await Task.sleep(for: .milliseconds(800)) },
+         { let t = teText(); return (t.contains("Kiwi crate 42"), "text_ok=\(t.contains("Kiwi"))") }),
+        ("unseen_calculator_compute", "Calculator", "Work out 37 multiplied by 19 on the calculator",
+         { _ = osa(#"tell application "Calculator" to activate"#); try? await Task.sleep(for: .seconds(1)); _ = osa(#"tell application "System Events" to key code 53"#); _ = osa(#"tell application "System Events" to key code 53"#); try? await Task.sleep(for: .milliseconds(300)) },
+         { let o = try? await AXEnvironment().observe(app: "Calculator"); let ok = o?.has("value:703") ?? false; return (ok, "display_703=\(ok)") }),
+        ("unseen_textedit_italic_underline", "TextEdit", "Type 'Mango ledger' into the open TextEdit document and make all of it italic",
+         { teReset(); _ = osa(#"tell application "TextEdit" to make new document"#); try? await Task.sleep(for: .milliseconds(700)) },
+         { let t = teText(), f = teFont(); return (t.contains("Mango ledger") && (f.lowercased().contains("italic") || f.lowercased().contains("oblique")), "text_ok=\(t.contains("Mango")) font=\(f)") }),
     ]
     let only = Set((env["THOZHA_P55_ONLY"] ?? "").split(separator: ",").map(String.init))
     var rows: [[String: Any]] = []

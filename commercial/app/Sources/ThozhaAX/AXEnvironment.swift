@@ -51,6 +51,20 @@ public struct AXEnvironment: DesktopEnvironment {
     /// `pid == nil` posts to the HID session tap (the frontmost app, including its panels).
     static func typeKeystrokes(_ text: String, pid: pid_t?, chunk size: Int = 16) async -> Bool {
         let src = CGEventSource(stateID: .hidSystemState)
+        // Some apps (Calculator, games, custom views) read key codes and ignore Unicode-only
+        // events. Short single-character input made only of mapped ASCII keys is sent as real
+        // key codes; everything else (Unicode, long text) keeps the Unicode path.
+        if size == 1, text.count <= 64, let mapped = KeyNames.asciiCodes(text) {
+            for (code, shift) in mapped {
+                guard let d = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: true),
+                      let up = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: false) else { return false }
+                d.flags = shift ? .maskShift : []; up.flags = shift ? .maskShift : []   // explicit: never inherit stale modifiers
+                if let pid { d.postToPid(pid); up.postToPid(pid) } else { d.post(tap: .cghidEventTap); up.post(tap: .cghidEventTap) }
+                try? await Task.sleep(nanoseconds: 12_000_000)
+            }
+            try? await Task.sleep(nanoseconds: 60_000_000)
+            return true
+        }
         let units = Array(text.utf16)
         var i = 0
         while i < units.count {
@@ -498,6 +512,18 @@ enum KeyNames {
         "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13,
         "e": 14, "r": 15, "y": 16, "t": 17, "o": 31, "u": 32, "i": 34, "p": 35, "l": 37, "j": 38, "k": 40, "n": 45, "m": 46,
     ]
+    /// US-layout key codes for digits, operators and space (shift flag where needed).
+    static let ascii: [Character: (CGKeyCode, Bool)] = [
+        "0": (29, false), "1": (18, false), "2": (19, false), "3": (20, false), "4": (21, false),
+        "5": (23, false), "6": (22, false), "7": (26, false), "8": (28, false), "9": (25, false),
+        ".": (47, false), "=": (24, false), "-": (27, false), "/": (44, false), " ": (49, false),
+        "+": (24, true), "*": (28, true), "(": (25, true), ")": (29, true), "%": (23, true),
+    ]
+    static func asciiCodes(_ s: String) -> [(CGKeyCode, Bool)]? {
+        var out: [(CGKeyCode, Bool)] = []
+        for ch in s { guard let k = ascii[ch] else { return nil }; out.append(k) }
+        return out.isEmpty ? nil : out
+    }
     static func parse(_ raw: String) -> (CGKeyCode, CGEventFlags)? {
         let t = raw.lowercased().trimmingCharacters(in: .whitespaces)
         let parts = t.split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
