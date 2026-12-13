@@ -94,6 +94,16 @@ public enum LocalIntent {
 
         // Compound: "open X and go to Y" / "open Y in X" / "go to Y".
         let opener = #"(?:open|launch|start|go to|goto|visit|navigate to|take me to|show me|bring up)"#
+        if let r = cap(t, "^" + opener + #" (.+?) (?:in|on) (?:a )?new tab"# + browserSuffix + #"$"#), r.count == 1,
+           let u = url(from: r[0]) {
+            return .openURL(u, browser: browser, newTab: true)
+        }
+        let browserNames = browsers.keys.sorted { $0.count > $1.count }
+            .map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
+        if let r = cap(t, "^" + opener + #" (.+?) in ("# + browserNames + #") (?:in|on) (?:a )?new tab$"#), r.count == 2,
+           let u = url(from: r[0]), let selectedBrowser = browsers[r[1].lowercased()] {
+            return .openURL(u, browser: selectedBrowser, newTab: true)
+        }
         if let r = cap(t, "^" + opener + #" (.+?) (?:and|then|,) (?:go to|goto|open|visit|navigate to|load) (.+)$"#), r.count == 2 {
             if let b = browsers[r[0].lowercased()], let u = url(from: r[1]) { return .openURL(u, browser: b, newTab: false) }
         }

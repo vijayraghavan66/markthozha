@@ -51,6 +51,13 @@ final class LocalIntentTests: XCTestCase {
         XCTAssertEqual(p("open google in chrome"), .openURL(URL(string: "https://www.google.com")!, browser: "Google Chrome", newTab: false))
         XCTAssertEqual(p("go to github.com"), .openURL(URL(string: "https://github.com")!, browser: nil, newTab: false))
     }
+    func testNewTabURLUsesTheVerifiedLocalBrowserFastPath() {
+        XCTAssertEqual(p("open https://example.com/docs in a new tab"),
+                       .openURL(URL(string: "https://example.com/docs")!, browser: nil, newTab: true))
+        XCTAssertEqual(p("open ChatGPT in Google Chrome in a new tab"),
+                       .openURL(URL(string: "https://chatgpt.com")!, browser: "Google Chrome", newTab: true))
+        XCTAssertNil(p("open unsafe file:///etc/passwd in a new tab"))
+    }
     func testSearchAndTabs() {
         XCTAssertEqual(p("search for lofi music on youtube"), .search(query: "lofi music", site: "youtube", browser: nil))
         XCTAssertEqual(p("search youtube for tamil songs"), .search(query: "tamil songs", site: "youtube", browser: nil))
