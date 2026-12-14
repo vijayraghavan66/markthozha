@@ -1,17 +1,19 @@
 # Thozha Commercial — Development Session Handoff
 
-Updated: 2026-12-14T18:43+05:30
+Updated: 2026-12-14T19:12+05:30
 Branch: `codex/commercial-integration` (remote `markthozha`)
 Base Checkpoint Before This Handoff: `6d0acf7` (preceded by `8b45114`, `6d7d4e2`)
 
 ## 1. Installed Application, Build & Rollback Locations
 
-- **Installed Preview App**: `~/Applications/Thozha Preview.app` (`0.1.0/6d0acf7`, clean build — no `-dirty`).
-- **Bundle Audit (`6d0acf7`)**: `failures: []`, `signature_valid: true`, `Thozha 3.0 Local Code Signing`, `team_identifier: "not set"`, Main SHA-256 `3c911744b5e1b554274311f1783de9575193ebddcd912f80e40f930f76170e9a`, Pointer SHA-256 `9e800360005642889816cf2ab956b18710eb68761fb2fd5d763e48352c278ea9`.
+- **Installed Preview App**: `~/Applications/Thozha Preview.app` (`0.1.0/1e12e98`, clean build — no `-dirty`), running PID 85958 with `--no-auto-listen`.
+- **Bundle Audit (`1e12e98`)**: `failures: []`, `signature_valid: true`, `Thozha 3.0 Local Code Signing`, `team_identifier: "not set"`, Main SHA-256 `5005c9e10609279ecf65b0a9038a832717cd617e94f19527e2351b1199943647`, Pointer SHA-256 `2f8a1bb3803e686184b677ef5bec007476393c90cde8c52c9ebc96f2aceca519`.
 - **DMG**: `/Users/vijay-25589/Projects/Thozha-3.0/commercial/build/Thozha-Preview-0.1.0.dmg` (SHA-256 `005e8287680bac3ca1980c8b241a6d12e76305bc38646244c006d7f9a1d62c73`).
+- **Current DMG**: `commercial/build/Thozha-Preview-0.1.0-1e12e98.dmg` (SHA-256 `b5eff9f41c0439af91c9b9d5103eaa0a97135583d291909d6bec877b03b2c9c6`; image verification and mounted bundle audit pass).
 - **Preserved Rollbacks**:
   - `~/Applications/Thozha Preview.rollback-7e21cc2.app`
   - `~/Applications/Thozha Preview.rollback-540bfd1.app` (also referenced in prior ledger)
+  - `~/Applications/Thozha Preview.rollback-6d0acf7-before-1e12e98.app` (exact pre-install bundle; audit passes)
 - **User Profile Isolation**: Real user profile in `~/Library/Application Support/Thozha Preview/` (`userName: "Vijay"`) is preserved; `--selftest` runs in isolated temporary `AppPaths`.
 - **Untracked Directory**: `commercial/.build/` remains untracked (do not delete without owner authorization).
 
@@ -124,5 +126,13 @@ The published handoff was verified against source. The installed Preview remains
 
 ### Still pending
 
-- No `sim` or `sim-unfamiliar` run was performed: those modes call Gemini and may consume the limited live quota. Human spoken-language/ambient acceptance and Dia extension v0.1.6 acceptance remain separate gates. Current source changes have not been built into or installed over the 6d0 Preview yet.
-- Keep `commercial/.build/` untouched. The source commit is on `codex/commercial-integration`; the docs and final build/audit artifact should be recorded in a subsequent ledger update. Local signing, no Team ID/notarization, legal/IP and production licensing/payment blockers remain unchanged.
+- No `sim` or `sim-unfamiliar` run was performed: those modes call Gemini and may consume the limited live quota. Human spoken-language/ambient acceptance and Dia extension v0.1.6 acceptance remain separate gates. Current source is built and installed as `1e12e98` after preserving the 6d0 rollback.
+- Keep `commercial/.build/` untouched. The source and verification commits are published on `codex/commercial-integration`; the final build/audit is recorded below. Local signing, no Team ID/notarization, legal/IP and production licensing/payment blockers remain unchanged.
+
+## Final Preview install and DMG verification — 14 December 2026 (`1e12e98`)
+
+- Official `build_preview.sh --build-only --dmg` passed provenance and built `/var/folders/qg/999j8n7s6rg9w4xmdzv1ywx00000gp/T/thozha-preview-build.SWD2cw/Thozha Preview.app`. Audit checkpoint `1e12e98`: arm64 Preview, expected bundle ID/icon/entitlements, valid local signature, no failures; no Team ID. Main SHA-256 `454131832bc08ad0edc8c5cb49224d250285a6a091730924ea9f92e0989cf463`; Pointer SHA-256 `f540c1e1f7f177f34553f3efa134fb74b3a1f8e058f3830fbf13370c16777aa1`.
+- The generated DMG passed `hdiutil verify`. It was mounted read-only and the app inside independently audited with the same source checkpoint and hashes. The persistent package is `commercial/build/Thozha-Preview-0.1.0-1e12e98.dmg`, SHA-256 `b5eff9f41c0439af91c9b9d5103eaa0a97135583d291909d6bec877b03b2c9c6`. The packaging tool emitted a deprecation warning, but the image checksum and mounted bundle audit are valid.
+- The previous installed `6d0acf7` bundle was copied to `~/Applications/Thozha Preview.rollback-6d0acf7-before-1e12e98.app` and independently audited before replacement. The official installer replaced only Preview; it launched from the installed path as PID 85958 with auto-listening disabled. The installed bundle audit passes. No microphone, Gemini/paid request, company app/data, or Dia tab was accessed.
+- Regression gates on source `9dea4db`: Swift 348/348; extension 34/34 Node + 4/4 local fixture; release native host 13/13; manifest/provenance and release-tool tests pass. The local `sim-reliability` run passed all four cases with zero provider requests and zero desktop actions.
+- Dia v0.1.6 runtime acceptance, live Gemini quota tests, `sim-unfamiliar`, human spoken English/Tamil/Tanglish and physical visual acceptance remain open. Local signing only; no Team ID/notarization, legal/IP clearance, production licensing/payment or public launch authorization.
