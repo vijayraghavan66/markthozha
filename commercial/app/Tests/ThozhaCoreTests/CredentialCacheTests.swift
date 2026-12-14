@@ -2,6 +2,17 @@ import XCTest
 @testable import ThozhaCore
 
 final class CredentialCacheTests: XCTestCase {
+    func testKeychainInsertIfAbsentDoesNotOverwriteExistingItem() throws {
+        let kc = KeychainStore(service: "com.vijayraghavan.thozha.preview.insert-test.\(UUID().uuidString)")
+        defer { kc.delete("gemini") }
+        try kc.set("existing-disposable-key", for: "gemini")
+        XCTAssertFalse(try kc.insertIfAbsent("candidate-disposable-key", for: "gemini"))
+        XCTAssertEqual(kc.get("gemini"), "existing-disposable-key")
+        XCTAssertTrue(try kc.insertIfAbsent("new-disposable-key", for: "new-account"))
+        XCTAssertEqual(kc.get("new-account"), "new-disposable-key")
+        kc.delete("new-account")
+    }
+
     func testReadsKeychainOncePerAccountAndInvalidatesOnChange() throws {
         let svc = "com.vijayraghavan.thozha.preview.tests.\(UUID().uuidString)"
         let kc = KeychainStore(service: svc)

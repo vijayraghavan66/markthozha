@@ -7,7 +7,9 @@ import Darwin
 /// development builds. It must be explicitly enabled and is refused by commercial builds.
 /// Production storage remains `KeychainStore` / `CachedSecretStore`.
 ///
-/// - File: `<AppPaths.root>/credentials.dev.json`, dir 0700, file 0600.
+/// - File: `<credential directory>/credentials.dev.json`, dir 0700, file 0600.
+///   The directory defaults to `AppPaths.root`; a separate private directory is
+///   accepted only by explicit Preview opt-in for isolated acceptance fixtures.
 /// - Atomic writes (temp file + rename in the same directory), no symlinks followed.
 /// - In-memory cache; all access serialised by a lock.
 /// - Values are never logged or included in errors/descriptions.
@@ -158,6 +160,10 @@ public final class DevelopmentSecretStore: SecretStore, @unchecked Sendable {
 public enum CredentialBackend {
     public static let enableDefaultsKey = "\(AppPaths.bundleID).devCredentialStore"
     public static let enableEnvKey = "THOZHA_DEV_CREDENTIALS"
+    /// Allows a disposable Preview data root to use the user's existing private
+    /// development credential store without copying the file into the fixture.
+    /// It is honored only after explicit development-backend opt-in and Preview edition.
+    public static let developmentDirectoryEnvKey = "THOZHA_DEV_CREDENTIALS_HOME"
 
     public enum Mode: Equatable, Sendable { case keychain, development, rejected(String) }
 
@@ -179,10 +185,18 @@ public enum CredentialBackend {
     }
 
     /// Returns the store to use. A rejected request uses the secure Keychain store — never plaintext.
-    public static func make(paths: AppPaths, edition: String = edition(), requested: Bool = requested()) -> (SecretStore, Mode) {
+    public static func make(paths: AppPaths, edition: String = edition(), requested: Bool = requested(),
+                            env: [String: String] = ProcessInfo.processInfo.environment) -> (SecretStore, Mode) {
         let m = mode(edition: edition, requested: requested)
-        if m == .development, let dev = try? DevelopmentSecretStore(directory: paths.root, fallback: CachedSecretStore()) { return (dev, m) }
-        if m == .development { return (CachedSecretStore(), .rejected("Development credential path is not allowed; using the Keychain.")) }
-        return (CachedSecretStore(), m)
+        guard m == .development else { return (CachedSecretStore(), m) }
+        let credentialDirectory: URL
+        if let configured = env[developmentDirectoryEnvKey] {
+            guard configured.hasPrefix("/"), !configured.contains("\0") else {
+                return (CachedSecretStore(), .rejected("Development credential path must be absolute; using the Keychain."))
+            }
+            credentialDirectory = URL(fileURLWithPath: configured, isDirectory: true).standardizedFileURL
+        } else { credentialDirectory = paths.root }
+        if let dev = try? DevelopmentSecretStore(directory: credentialDirectory, fallback: CachedSecretStore()) { return (dev, m) }
+        return (CachedSecretStore(), .rejected("Development credential path is not allowed; using the Keychain."))
     }
 }

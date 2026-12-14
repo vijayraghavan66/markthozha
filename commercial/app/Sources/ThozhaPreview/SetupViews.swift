@@ -53,6 +53,16 @@ struct CredentialField: View {
             HStack(spacing: 10) {
                 Button(checking ? "Checking…" : (configured ? "Replace" : "Connect"), action: save)
                     .buttonStyle(PearlButton(prominent: true)).disabled(checking || value.isEmpty)
+                if configured {
+                    Button(checking ? "Checking…" : "Verify saved key") {
+                        checking = true
+                        status = ""
+                        Task {
+                            status = await m.validateStoredKey(account) ?? "Provider key validated; no model generation was sent."
+                            checking = false
+                        }
+                    }.buttonStyle(PearlButton()).disabled(checking)
+                }
                 if configured { Button("Remove") { m.deleteKey(account); status = "Removed from \(m.credentialStoreName)." }.buttonStyle(PearlButton()) }
                 if m.keyAccessDenied(account) {
                     Button(m.authorizingKey == account ? "Waiting for macOS…" : "Allow Keychain access") {
@@ -716,7 +726,10 @@ struct SettingsView: View {
             Heading(kicker: "PERMISSIONS", title: "macOS permissions", sub: "Detected live from macOS.")
             PermissionsPanel(p: m.permissions)
         case .privacy:
-            Heading(kicker: "PRIVACY & MEMORY", title: "Your data", sub: "Stored only in \(m.paths.root.path). Keys live in the Keychain under \(AppPaths.bundleID).credentials.")
+            let keyStorage = m.usingDevelopmentCredentials
+                ? "Development API keys are unencrypted in \((m.secrets as? DevelopmentSecretStore)?.fileURL.path ?? m.paths.file(DevelopmentSecretStore.fileName).path)."
+                : "Keys live in the Keychain under \(AppPaths.bundleID).credentials."
+            Heading(kicker: "PRIVACY & MEMORY", title: "Your data", sub: "Stored only in \(m.paths.root.path). \(keyStorage)")
             Text("Memory items: \(m.memory.all.count). Edit them in Memory. Instructions never grant permissions.").font(T.body)
             AppPermissionsPanel()
             DevelopmentCredentialsPanel()
@@ -761,19 +774,30 @@ struct DevelopmentCredentialsPanel: View {
         case .keychain: EmptyView()
         case .rejected(let why): Text(why).font(T.caption).foregroundStyle(T.danger)
         case .development:
+            let credentialPath = (m.secrets as? DevelopmentSecretStore)?.fileURL.path
+                ?? m.paths.file(DevelopmentSecretStore.fileName).path
             GlassCard {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("⚠︎ Development credential storage is ON").font(.system(size: 13, weight: .semibold)).foregroundStyle(T.danger)
-                    Text("API keys are stored UNENCRYPTED in \(m.paths.root.appendingPathComponent(DevelopmentSecretStore.fileName).path) (0600). Use personal development keys only. Release builds refuse this mode. Codex/Claude CLI logins are unaffected.")
+                    Text("API keys are stored UNENCRYPTED in \(credentialPath) (0600). Use personal development keys only. Release builds refuse this mode. Codex/Claude CLI logins are unaffected.")
                         .font(T.caption).foregroundStyle(T.muted)
                     HStack {
                         Button(busy ? "Working…" : "Copy keys from Keychain (one time)") {
                             busy = true
                             Task { let c = await m.migrateKeychainToDevelopmentStore(); status = c.isEmpty ? "Nothing copied (keys already present, absent, or access declined)." : "Copied: \(c.joined(separator: ", ")). Keychain entries kept."; busy = false }
                         }.buttonStyle(PearlButton()).disabled(busy)
-                        Button("Move keys back to Keychain") {
+                        Button("Copy keys to Keychain (keep development file)") {
                             busy = true
-                            Task { let r = await m.migrateDevelopmentStoreToKeychain(eraseFile: true); status = "Copied to Keychain: \(r.copied.joined(separator: ", "))\(r.erased ? "; development file erased. Disable the development flag and relaunch." : ".")"; busy = false }
+                            Task {
+                                let r = await m.migrateDevelopmentStoreToKeychain()
+                                var parts: [String] = []
+                                if !r.copied.isEmpty { parts.append("Copied: \(r.copied.joined(separator: ", "))") }
+                                if !r.existing.isEmpty { parts.append("Existing Keychain entries left unchanged: \(r.existing.joined(separator: ", "))") }
+                                if !r.failed.isEmpty { parts.append("Keychain write failed for: \(r.failed.joined(separator: ", "))") }
+                                if parts.isEmpty { parts.append("No development keys found.") }
+                                status = parts.joined(separator: ". ") + ". The development file was retained; disable development storage and relaunch to use Keychain."
+                                busy = false
+                            }
                         }.buttonStyle(PearlButton()).disabled(busy)
                     }
                     if !status.isEmpty { Text(status).font(T.caption).foregroundStyle(T.muted) }

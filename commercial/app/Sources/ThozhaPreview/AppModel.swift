@@ -384,16 +384,20 @@ final class AppModel: ObservableObject {
         refresh(); return copied
     }
 
-    /// Copies development keys back into the Keychain (production path). The plaintext file is
-    /// only removed if the caller explicitly asks and every copy succeeded.
-    func migrateDevelopmentStoreToKeychain(eraseFile: Bool) async -> (copied: [String], erased: Bool) {
-        guard let dev = secrets as? DevelopmentSecretStore else { return ([], false) }
+    /// Copies development keys into Keychain only when the account is absent.
+    /// Existing Keychain values and the development source file are always preserved.
+    func migrateDevelopmentStoreToKeychain() async -> (copied: [String], existing: [String], failed: [String]) {
+        guard let dev = secrets as? DevelopmentSecretStore else { return ([], [], []) }
         return await Task.detached {
-            let kc = KeychainStore(); var copied: [String] = []; var allOK = true
-            for a in dev.accounts() { if let v = dev.get(a) { if (try? kc.set(v, for: a)) != nil { copied.append(a) } else { allOK = false } } }
-            var erased = false
-            if eraseFile && allOK { erased = (try? dev.eraseFile()) != nil }
-            return (copied, erased)
+            let kc = KeychainStore(); var copied: [String] = []; var existing: [String] = []; var failed: [String] = []
+            for account in dev.accounts() {
+                guard let value = dev.get(account), !value.isEmpty else { continue }
+                do {
+                    if try kc.insertIfAbsent(value, for: account) { copied.append(account) }
+                    else { existing.append(account) }
+                } catch { failed.append(account) }
+            }
+            return (copied, existing, failed)
         }.value
     }
 
@@ -704,6 +708,21 @@ final class AppModel: ObservableObject {
         if let err { return err }
         do { try secrets.set(k, for: account) } catch { return "Couldn't save to the \(credentialStoreName)." }
         verified["key.\(account)"] = "ok"; refresh(); return nil
+    }
+    /// Checks an already-saved key using the provider's non-generation credential
+    /// validation endpoint. It never writes, replaces, logs, or displays the value.
+    func validateStoredKey(_ account: String) async -> String? {
+        guard let key = secrets.get(account), !key.isEmpty else {
+            return keyAccessDenied(account) ? "Keychain access needs approval." : "No saved key is available."
+        }
+        let error: String? = switch account {
+        case "gemini": await validateGeminiKey(key)
+        case "openai": await validateOpenAIKey(key)
+        case "anthropic": await validateAnthropicKey(key)
+        default: "Unknown provider"
+        }
+        if error == nil { verified["key.\(account)"] = "ok"; refresh() }
+        return error
     }
     func deleteKey(_ account: String) { secrets.delete(account); verified["key.\(account)"] = nil; verified["infer.\(account)"] = nil; refresh() }
 

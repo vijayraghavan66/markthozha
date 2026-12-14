@@ -20,12 +20,39 @@ public struct KeychainStore: SecretStore {
     }
 
     public func set(_ value: String, for account: String) throws {
-        delete(account)
+        let attributes = [kSecValueData as String: Data(value.utf8)] as CFDictionary
+        let updated = SecItemUpdate(base(account) as CFDictionary, attributes)
+        if updated == errSecSuccess { return }
+        guard updated == errSecItemNotFound else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(updated))
+        }
         var q = base(account)
         q[kSecValueData as String] = Data(value.utf8)
         q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        let st = SecItemAdd(q as CFDictionary, nil)
-        guard st == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(st)) }
+        let added = SecItemAdd(q as CFDictionary, nil)
+        if added == errSecSuccess { return }
+        // Another writer may have inserted the same account between Update and Add.
+        // This `set` call represents an explicit user replacement, so update that item;
+        // otherwise keep the old value intact and report the Keychain error.
+        if added == errSecDuplicateItem {
+            let racedUpdate = SecItemUpdate(base(account) as CFDictionary, attributes)
+            if racedUpdate == errSecSuccess { return }
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(racedUpdate))
+        }
+        throw NSError(domain: NSOSStatusErrorDomain, code: Int(added))
+    }
+
+    /// Inserts a credential only when the service/account pair is absent.
+    /// Used by migrations so an existing Keychain credential is never replaced.
+    @discardableResult
+    public func insertIfAbsent(_ value: String, for account: String) throws -> Bool {
+        var q = base(account)
+        q[kSecValueData as String] = Data(value.utf8)
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        let status = SecItemAdd(q as CFDictionary, nil)
+        if status == errSecSuccess { return true }
+        if status == errSecDuplicateItem { return false }
+        throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
     }
 
     public func get(_ account: String) -> String? {

@@ -81,6 +81,46 @@ final class DevelopmentSecretStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent(DevelopmentSecretStore.fileName).path))
     }
 
+    func testIsolatedPreviewCanReadAnExplicitPrivateCredentialDirectoryWithoutCopyingIt() throws {
+        let credentialDir = dir.appendingPathComponent("authorized-credentials", isDirectory: true)
+        let source = try DevelopmentSecretStore(directory: credentialDir)
+        try source.set("disposable-runtime-key", for: "gemini")
+        let isolatedData = dir.appendingPathComponent("acceptance-data", isDirectory: true)
+        let (store, mode) = CredentialBackend.make(
+            paths: AppPaths(root: isolatedData), edition: "preview", requested: true,
+            env: [CredentialBackend.developmentDirectoryEnvKey: credentialDir.path]
+        )
+        XCTAssertEqual(mode, .development)
+        XCTAssertTrue(store is DevelopmentSecretStore)
+        XCTAssertEqual(store.get("gemini"), "disposable-runtime-key")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: isolatedData.appendingPathComponent(DevelopmentSecretStore.fileName).path),
+                       "the authorized credential file is read in place, never copied into fixture data")
+    }
+
+    func testCommercialEditionIgnoresDevelopmentCredentialDirectoryOverride() throws {
+        let credentialDir = dir.appendingPathComponent("authorized-credentials", isDirectory: true)
+        let source = try DevelopmentSecretStore(directory: credentialDir)
+        try source.set("disposable-runtime-key", for: "gemini")
+        let (store, mode) = CredentialBackend.make(
+            paths: AppPaths(root: dir.appendingPathComponent("commercial-data")), edition: "commercial", requested: true,
+            env: [CredentialBackend.developmentDirectoryEnvKey: credentialDir.path]
+        )
+        if case .rejected = mode {} else { XCTFail("commercial edition must refuse development credentials") }
+        XCTAssertTrue(store is CachedSecretStore)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("commercial-data/credentials.dev.json").path))
+    }
+
+    func testPreviewCredentialDirectoryOverrideStillRequiresExplicitDevelopmentOptIn() throws {
+        let credentialDir = dir.appendingPathComponent("authorized-credentials", isDirectory: true)
+        _ = try DevelopmentSecretStore(directory: credentialDir)
+        let (store, mode) = CredentialBackend.make(
+            paths: AppPaths(root: dir.appendingPathComponent("acceptance-data")), edition: "preview", requested: false,
+            env: [CredentialBackend.developmentDirectoryEnvKey: credentialDir.path]
+        )
+        XCTAssertEqual(mode, .keychain)
+        XCTAssertTrue(store is CachedSecretStore)
+    }
+
     func testNotInBackupAllowlist() {
         XCTAssertFalse(BackupArchive.allowedFiles.contains(DevelopmentSecretStore.fileName))
     }
