@@ -104,7 +104,9 @@ fi
 
 if [ "$MAKE_DMG" = 1 ]; then
   rm -f "$OUT/Thozha-Preview-$VERSION.dmg"
-  hdiutil create -volname "Thozha Preview" -srcfolder "$APP" -ov -format UDZO "$OUT/Thozha-Preview-$VERSION.dmg" >/dev/null
+  # Use a unique volume name per checkpoint; repeated DMG create/verify cycles
+  # with a reused name previously failed with Resource busy on this host.
+  hdiutil create -volname "Thozha Preview $BUILD" -srcfolder "$APP" -ov -format UDZO "$OUT/Thozha-Preview-$VERSION.dmg" >/dev/null
   shasum -a 256 "$OUT/Thozha-Preview-$VERSION.dmg" > "$OUT/Thozha-Preview-$VERSION.dmg.sha256"
   echo "DMG: $OUT/Thozha-Preview-$VERSION.dmg"
 fi
