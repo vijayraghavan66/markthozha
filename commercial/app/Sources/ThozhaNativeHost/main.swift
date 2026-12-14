@@ -70,7 +70,11 @@ private func writeAll(_ fd: Int32, _ data: Data) throws {
 
 private func validate(_ request: Request) throws {
     guard request.version == 1, !request.id.isEmpty, request.id.utf8.count <= 128 else { throw HostError.invalid }
-    let p = request.payload
+    var p = request.payload
+    if let rawVersion = p.removeValue(forKey: "extensionVersion") {
+        guard let extensionVersion = rawVersion.string, extensionVersion.utf8.count <= 16,
+              extensionVersion.range(of: #"^\d+\.\d+\.\d+$"#, options: .regularExpression) != nil else { throw HostError.invalid }
+    }
     func exact(_ keys: Set<String>) throws { guard Set(p.keys) == keys else { throw HostError.invalid } }
     switch request.method {
     case "hello": try exact(["clientID"])

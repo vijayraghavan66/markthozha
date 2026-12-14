@@ -34,6 +34,11 @@ class NativeHostProtocolTests(unittest.TestCase):
         self.assertEqual(reply["id"], "req-2")
         self.assertEqual(reply["error"]["code"], "invalid_request")
 
+    def test_invalid_extension_version_is_rejected_before_bridge(self):
+        reply = self.exchange({"version": 1, "id": "req-version", "method": "status",
+                               "payload": {"clientID": CLIENT, "extensionVersion": "unknown"}})
+        self.assertEqual(reply["error"]["code"], "invalid_request")
+
     def test_tab_id_is_numeric_and_boolean_is_rejected(self):
         good = self.exchange({"version": 1, "id": "req-4", "method": "observe",
                               "payload": {"clientID": CLIENT, "tabId": 9, "query": "Save"}})
@@ -72,11 +77,11 @@ class NativeHostProtocolTests(unittest.TestCase):
                         body += conn.recv(size - len(body))
                     request = json.loads(body)
                     response = json.dumps({"version": 1, "id": request["id"], "ok": True,
-                                           "result": {"native": "ready"}}, separators=(",", ":")).encode()
+                                           "result": {"native": "ready", "extensionVersion": request["payload"].get("extensionVersion")}}, separators=(",", ":")).encode()
                     conn.sendall(struct.pack("<I", len(response)) + response)
 
             server = threading.Thread(target=respond, daemon=True); server.start()
-            request = {"version": 1, "id": "override-1", "method": "status", "payload": {"clientID": CLIENT}}
+            request = {"version": 1, "id": "override-1", "method": "status", "payload": {"clientID": CLIENT, "extensionVersion": "0.1.5"}}
             body = json.dumps(request, separators=(",", ":")).encode()
             env = dict(os.environ, THOZHA_PREVIEW_HOME=root)
             proc = subprocess.run([HOST], input=struct.pack("<I", len(body)) + body, env=env,
@@ -87,6 +92,7 @@ class NativeHostProtocolTests(unittest.TestCase):
             self.assertEqual(response["id"], "override-1")
             self.assertTrue(response["ok"])
             self.assertEqual(response["result"]["native"], "ready")
+            self.assertEqual(response["result"]["extensionVersion"], "0.1.5")
 
     def test_one_persistent_native_host_handles_sequential_frames(self):
         proc = subprocess.Popen([HOST], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
