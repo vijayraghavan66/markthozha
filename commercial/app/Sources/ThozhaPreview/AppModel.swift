@@ -122,6 +122,7 @@ final class AppModel: ObservableObject {
         routines = RoutineStore(paths: paths)
         ledger = UsageLedger(paths: paths)
         setup = SetupStore(paths: paths)
+        if !offlineFixture { ProviderHealth.shared.configurePersistence(url: paths.file("provider-health.json")) }
         let acceptsLocalBrowserTests = !offlineFixture && CommandLine.arguments.contains("--browser-acceptance")
             && CredentialBackend.edition().lowercased() == "preview"
         if acceptsLocalBrowserTests, let authorization = try? LocalAcceptanceAuthorization(paths: paths) {

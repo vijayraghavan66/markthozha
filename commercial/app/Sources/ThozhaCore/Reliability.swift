@@ -17,11 +17,24 @@ public final class ProviderHealth: @unchecked Sendable {
     }
     private var snaps: [String: Snapshot] = [:]
     private let lock = NSLock()
+    private var persistence: JSONStore<[String: Snapshot]>?
     public var failureThreshold = 4          // consecutive 429/5xx before opening the circuit
     public var cooldown: TimeInterval = 30
     private var consecutive: [String: Int] = [:]
     public static let shared = ProviderHealth()
     public init() {}
+
+    /// Restores quota/circuit cooldowns for the normal Preview process. Only
+    /// redacted per-provider/model health snapshots are persisted, never keys or
+    /// request payloads. Offline fixtures can use an unconfigured instance.
+    public func configurePersistence(url: URL) {
+        lock.lock(); defer { lock.unlock() }
+        let store = JSONStore<[String: Snapshot]>(url: url)
+        snaps = store.load(default: [:])
+        persistence = store
+    }
+
+    private func persistLocked() { try? persistence?.save(snaps) }
 
     public func snapshot(_ p: String) -> Snapshot { lock.lock(); defer { lock.unlock() }; return snaps[p] ?? Snapshot() }
     public var all: [String: Snapshot] { lock.lock(); defer { lock.unlock() }; return snaps }
@@ -36,6 +49,7 @@ public final class ProviderHealth: @unchecked Sendable {
     public func record(_ p: String, status: Int, latencyMs: Int, retry: Bool, now: Date = Date()) {
         lock.lock(); defer { lock.unlock() }
         var s = snaps[p] ?? Snapshot()
+        let hadCooldown = s.openUntil != nil
         s.calls += 1; s.lastStatus = status; s.lastLatencyMs = latencyMs
         if retry { s.retries += 1 }
         switch status {
@@ -46,6 +60,7 @@ public final class ProviderHealth: @unchecked Sendable {
         }
         if consecutive[p, default: 0] >= failureThreshold { s.openUntil = now.addingTimeInterval(cooldown); consecutive[p] = 0 }
         snaps[p] = s
+        if status == 429 || status >= 500 || (200..<300).contains(status) && hadCooldown { persistLocked() }
     }
 
     public static func healthKey(provider: String, model: String?) -> String {
@@ -94,6 +109,7 @@ public final class ProviderHealth: @unchecked Sendable {
             consecutive[p] = 0
         }
         snaps[p] = s
+        persistLocked()
     }
 
     public static func classify429(headers: [AnyHashable: Any], body: Data, now: Date = Date()) -> (kind: RateLimitKind, retryAfter: TimeInterval?, detail: String) {

@@ -93,6 +93,18 @@ enum UserSimulationHarness {
             noFallback == ["fixture-primary"] && candidates.allSatisfy { $0.lowercased().contains("gemini") || $0 == "fixture-primary" }
         add("gemini-only-opt-in-fallback", fallbackSafe, candidates.joined(separator: ","))
 
+        let healthRoot = FileManager.default.temporaryDirectory.appendingPathComponent("thozha-health-sim-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: healthRoot) }
+        let healthURL = AppPaths(root: healthRoot).file("provider-health.json")
+        let exhaustedModel = ProviderHealth.healthKey(provider: "Gemini", model: "fixture-primary")
+        let now = Date(timeIntervalSince1970: 1_900_000_000)
+        let beforeRestart = ProviderHealth(); beforeRestart.configurePersistence(url: healthURL)
+        beforeRestart.recordRateLimit(exhaustedModel, kind: .daily, retryAfter: 3600,
+                                      detail: "simulated daily quota", latencyMs: 1, retry: false, now: now)
+        let afterRestart = ProviderHealth(); afterRestart.configurePersistence(url: healthURL)
+        let cooldownSurvives = afterRestart.blockedUntil(exhaustedModel, now: now) == now.addingTimeInterval(3600)
+        add("daily-cooldown-survives-restart", cooldownSurvives, "persisted=\(cooldownSurvives)")
+
         var gate = AddressedSpeechGate(attentionWindowSeconds: 20)
         let tools = ["delegate", "computer", "browser", "click_control", "files", "coding_agent", "remember"]
         let ambientBlocked = tools.allSatisfy { name in

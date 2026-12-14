@@ -135,6 +135,7 @@
         "commercial/app/Tests/ThozhaCoreTests/PlannerRobustnessTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/PointerModeTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/ProductWorkflowTests.swift",
+        "commercial/app/Tests/ThozhaCoreTests/ProviderHealthPersistenceTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/ReadOnlyObjectiveTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/ReviewedMemoryTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/SelfHealingSecurityTests.swift",
