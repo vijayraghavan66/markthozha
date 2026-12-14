@@ -173,15 +173,24 @@ public struct ComputerToolService: Sendable {
                 return AgentToolResult(status: .notFound, summary: "No \(name) window matches “\(title ?? "")”.", app: name)
             }
             let targetTitle: String = AXEnvironment.attr(win, kAXTitleAttribute) ?? ""
+            if let url = app.bundleURL {
+                let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
+                _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: cfg)
+            }
             app.activate()
             AXUIElementSetAttributeValue(win, kAXMainAttribute as CFString, kCFBooleanTrue)
             AXUIElementSetAttributeValue(win, kAXFocusedAttribute as CFString, kCFBooleanTrue)
             _ = AXUIElementPerformAction(win, kAXRaiseAction as CFString)
-            try? await Task.sleep(nanoseconds: 180_000_000)
-            let freshRoot = AXUIElementCreateApplication(pid)
-            let focused: AXUIElement? = AXEnvironment.attr(freshRoot, kAXFocusedWindowAttribute)
-            let focusedTitle: String = focused.flatMap { AXEnvironment.attr($0, kAXTitleAttribute) } ?? ""
-            let front = AXEnvironment.isFrontmost(app)
+            var focusedTitle = ""
+            var front = false
+            for _ in 0..<6 {
+                try? await Task.sleep(nanoseconds: 180_000_000)
+                let freshRoot = AXUIElementCreateApplication(pid)
+                let focused: AXUIElement? = AXEnvironment.attr(freshRoot, kAXFocusedWindowAttribute) ?? AXEnvironment.attr(freshRoot, kAXMainWindowAttribute)
+                focusedTitle = focused.flatMap { AXEnvironment.attr($0, kAXTitleAttribute) } ?? ""
+                front = AXEnvironment.isFrontmost(app)
+                if front && (wanted.isEmpty || focusedTitle.lowercased().contains(wanted) || focusedTitle == targetTitle) { break }
+            }
             let ok = front && (wanted.isEmpty || focusedTitle.lowercased().contains(wanted) || focusedTitle == targetTitle)
             let share = ObservationPolicy.shareDenial(name) == nil
             return AgentToolResult(status: ok ? .ok : .unverified,

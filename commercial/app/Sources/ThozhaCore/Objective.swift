@@ -314,7 +314,8 @@ public final class ObjectiveEngine: @unchecked Sendable {
         var effectEvidence: [String] = []
         var plannerCalls = 0, observations = 0, consecutiveFailures = 0
         var initialObs: Observation? = nil
-        let runStartFile = Date().addingTimeInterval(-1)
+        let runStartFile = Date()
+        var preRunFileMtimes: [String: Date] = [:]
         var doneSignatures = Set<String>()
         var executedCounts: [String: Int] = [:]
         var arithmeticEqualsAttempted = false
@@ -324,8 +325,25 @@ public final class ObjectiveEngine: @unchecked Sendable {
         // calculation again) is genuinely completed if the proof went away at some point
         // during our own actions and came back — that is not stale pre-existing content.
         var actedObservations: [Observation] = []
+        func fileWrittenForRun(_ proof: String) -> Bool {
+            let raw = String(proof.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+            let path = NSString(string: raw).expandingTildeInPath
+            let prior = preRunFileMtimes[path.lowercased()]
+            guard Self.fileWritten(proof, since: runStartFile, strictlyAfter: prior) else { return false }
+            // If the run typed specific text for a save objective, verify the saved text file contains it when readable.
+            let typedTexts = trace.filter { $0.step.action == "type" && [.executed, .verified, .unverified].contains($0.outcome) }
+                .compactMap { $0.step.text?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { $0.count >= 4 }
+            if let lastTyped = typedTexts.last,
+               let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+               !data.contains(0),
+               let content = String(data: data, encoding: .utf8) {
+                return content.contains(lastTyped)
+            }
+            return true
+        }
         func proven(_ proof: String, _ now: Observation, _ base: Observation?) -> Bool {
-            if proof.hasPrefix("file:") { return acted && Self.fileWritten(proof, since: runStartFile) }
+            if proof.hasPrefix("file:") { return acted && fileWrittenForRun(proof) }
             // (file proofs are polled briefly in `settleFile` before this is called)
             guard acted, now.has(proof) else { return false }
             if let arithmetic {
@@ -425,7 +443,13 @@ public final class ObjectiveEngine: @unchecked Sendable {
             catch { return finish(.failed, "Could not observe the target application: \(error)") }
             observations += 1
             if obs.ownedByAssistant { return finish(.failed, "Thozha's own window is in front of the target; refusing to act") }
-            if initialObs == nil { initialObs = obs }
+            if initialObs == nil {
+                initialObs = obs
+                if let p = obs.documentPath,
+                   let m = (try? FileManager.default.attributesOfItem(atPath: p)[.modificationDate]) as? Date {
+                    preRunFileMtimes[p.lowercased()] = m
+                }
+            }
             let baseline = initialObs   // anchored at objective start, not per replan
             var plan: Plan
             // Bounded repair: invalid/malformed replies are fed back to the planner (max 2 repairs);
@@ -734,7 +758,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
             // Final objective check: completion fact must be newly present.
             if !replan, let proof = plan.completion?.lowercased(), proof.hasPrefix("file:"), acted {
                 // Saves complete asynchronously; poll the filesystem briefly instead of replanning.
-                for _ in 0..<15 where !Self.fileWritten(proof, since: runStartFile) { try? await Task.sleep(nanoseconds: 100_000_000) }
+                for _ in 0..<15 where !fileWrittenForRun(proof) { try? await Task.sleep(nanoseconds: 100_000_000) }
             }
             if !replan, let proof = plan.completion?.lowercased(), let o = try? await observeTraced(app: app) {
                 observations += 1
@@ -920,7 +944,7 @@ extension ObjectiveEngine {
 
     /// `file:<path>` — a file at that path (~ expanded) was created or modified at/after `since`.
     /// Independent of the app's UI, so a save is proven by the filesystem, not by window text.
-    public static func fileWritten(_ proof: String, since: Date) -> Bool {
+    public static func fileWritten(_ proof: String, since: Date, strictlyAfter: Date? = nil) -> Bool {
         let raw = String(proof.dropFirst(5)).trimmingCharacters(in: .whitespaces)
         guard !raw.isEmpty else { return false }
         let path = NSString(string: raw).expandingTildeInPath
@@ -928,6 +952,7 @@ extension ObjectiveEngine {
         let dir = (path as NSString).deletingLastPathComponent, name = (path as NSString).lastPathComponent
         guard let hit = (try? FileManager.default.contentsOfDirectory(atPath: dir))?.first(where: { $0.lowercased() == name.lowercased() }),
               let m = (try? FileManager.default.attributesOfItem(atPath: dir + "/" + hit))?[.modificationDate] as? Date else { return false }
+        if let strictlyAfter { return m > strictlyAfter }
         return m >= since
     }
 

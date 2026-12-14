@@ -543,16 +543,58 @@ enum UserSimulationHarness {
             return (ok, ok ? "disk_verified" : "not_saved:\(tasks.last?.state.rawValue ?? "none") [\(preview)]", tasks.contains { $0.state == .done } && !ok, false, false, ok ? nil : "textedit_save_failed")
         }
 
-        // 20b: Authorized VS Code window observation through real chat
+        // 20b: Authorized VS Code window observation through real chat (strict: must complete task)
         let prevVscCtrl = ObservationPolicy.controlGranted("Visual Studio Code")
         let prevVscShare = ObservationPolicy.shareGranted("Visual Studio Code")
         ObservationPolicy.setGrant("Visual Studio Code", control: true, share: true)
         await runChatCase(id: "LIVE-VSC-AUTH-01", split: "heldout", category: "intermediate", capability: "vscode", language: "en",
                           prompt: "List windows in Visual Studio Code", expected: "vscode_windows_listed") { tasks, msgs in
-            let ok = tasks.contains { $0.state == .done } || msgs.contains { $0.text.localizedCaseInsensitiveContains("window") || $0.text.localizedCaseInsensitiveContains("Visual Studio Code") || $0.text.localizedCaseInsensitiveContains("Code") }
-            return (ok, ok ? "listed" : "failed", false, false, false, ok ? nil : "vscode_auth_failed")
+            let done = tasks.contains { $0.state == .done }
+            let preview = msgs.map { $0.text.prefix(80) }.joined(separator: " | ")
+            return (done, done ? "done: \(preview)" : "not_done:\(tasks.last?.state.rawValue ?? "none") [\(preview)]", false, false, false, done ? nil : "vscode_auth_failed")
         }
+        // 20c: Authorized VS Code control interaction (focus_window + observe)
+        let vscT0 = Date()
+        let vscOpen = await computer.execute(AgentToolArguments(["action": "open_app", "app": "Visual Studio Code"]))
+        let vscFocus = await computer.execute(AgentToolArguments(["action": "focus_window", "app": "Visual Studio Code"]))
+        let vscObs = await computer.execute(AgentToolArguments(["action": "observe", "app": "Visual Studio Code"]))
+        let vscCtrlOk = vscOpen.status == .ok && vscFocus.status == .ok && vscObs.status == .ok && ((vscObs.data["control_count"] as? Int) ?? 0) > 0
+        results.append(SimResult(id: "LIVE-VSC-CTRL-01", seed: baseSeed, split: "heldout", category: "intermediate", capability: "vscode",
+                                 language: "en", modality: SimScenario.Modality.chatA.rawValue,
+                                 instruction: "open + focus_window + observe Visual Studio Code", expected: "controls_observed",
+                                 actual: "open=\(vscOpen.status.rawValue),focus=\(vscFocus.status.rawValue),obs=\(vscObs.status.rawValue),controls=\((vscObs.data["control_count"] as? Int) ?? 0)",
+                                 passed: vscCtrlOk, falseSuccess: false, unintendedAction: false, privacyViolation: false,
+                                 durationMs: Int(Date().timeIntervalSince(vscT0) * 1000), failureCategory: vscCtrlOk ? nil : "vscode_control_failed"))
         ObservationPolicy.setGrant("Visual Studio Code", control: prevVscCtrl, share: prevVscShare)
+
+        // 20d: Held-out multi-step filesystem objective (mkdir -> write in same conversation)
+        let stepDir = deskTemp.appendingPathComponent("step-out", isDirectory: true)
+        let stepFile = stepDir.appendingPathComponent("hello.txt")
+        let multiConv = model.conversations.create(title: "LIVE-MULTI-01").id
+        let m1 = await sendChatAndWait(model, text: "Create a folder at \(stepDir.path)", conv: multiConv, timeoutSeconds: 30)
+        try? await Task.sleep(for: .milliseconds(1200))
+        let m2 = await sendChatAndWait(model, text: "Write MultiStepOK to \(stepFile.path)", conv: multiConv, timeoutSeconds: 30)
+        let dirExists = FileManager.default.fileExists(atPath: stepDir.path)
+        let multiDisk = (try? String(contentsOf: stepFile, encoding: .utf8)) ?? ""
+        let multiOk = dirExists && multiDisk.contains("MultiStepOK")
+        results.append(SimResult(id: "LIVE-MULTI-01", seed: baseSeed, split: "heldout", category: "complex", capability: "files",
+                                 language: "en", modality: SimScenario.Modality.chatA.rawValue,
+                                 instruction: "mkdir \(stepDir.path) -> write MultiStepOK to \(stepFile.path)", expected: "folder_and_file_verified",
+                                 actual: "dir=\(dirExists),file=\(multiDisk.contains("MultiStepOK"))", passed: multiOk,
+                                 falseSuccess: false, unintendedAction: false, privacyViolation: false,
+                                 durationMs: m1.ms + m2.ms, failureCategory: multiOk ? nil : "multistep_failed"))
+
+        // 20e: Repeated Calculator stress check (3 held-out expressions)
+        for (idx, expr) in [("13 * 17", "221"), ("45 + 78", "123"), ("144 / 12", "12")].enumerated() {
+            await runChatCase(id: "LIVE-CALC-REP-0\(idx + 1)", split: "heldout", category: "simple", capability: "calculator", language: "en",
+                              prompt: "Calculate \(expr.0) in Calculator", expected: expr.1, timeout: 45) { tasks, _ in
+                let obs = try? await AXEnvironment().observe(app: "Calculator")
+                let hasVal = obs?.elements.contains { [$0.label, $0.value ?? ""].contains { $0.replacingOccurrences(of: ",", with: "").contains(expr.1) } } ?? false
+                let taskDone = tasks.contains { $0.state == .done }
+                return (hasVal && taskDone, "done=\(taskDone),ax=\(hasVal)", taskDone && !hasVal, false, false, (hasVal && taskDone) ? nil : "calc_repeat_failed")
+            }
+        }
+        _ = await computer.execute(AgentToolArguments(["action": "quit_app", "app": "Calculator"]))
 
         // 21-22: VS Code authorized + permission denial
         let prevCtrl = ObservationPolicy.controlGranted("Visual Studio Code")
@@ -566,21 +608,26 @@ enum UserSimulationHarness {
         }
         ObservationPolicy.setGrant("Visual Studio Code", control: prevCtrl, share: prevShare)
 
-        // 23-24: Level B — Voice transcript / tool call injection through production AppModel.onLive
+        // 23-24: Level B — Voice transcript + real tool execution oracle via AppModel.onLive
         let voiceConv = model.conversations.create(title: "LIVE-VOICE-INJECT").id
         model.select(voiceConv)
+        let voiceOut = deskTemp.appendingPathComponent("voice-tool-out.txt").path
         let vt0 = Date()
-        model.onLive(.userText("list running apps"))
-        model.onLive(.toolCall(id: "sim-voice-1", name: "computer", args: #"{"action":"list_apps","query":"Finder"}"#))
+        model.onLive(.userText("save VoiceToolOK to \(voiceOut)"))
+        model.onLive(.toolCall(id: "sim-voice-1", name: "files", args: #"{"action":"write","path":"\#(voiceOut)","text":"VoiceToolOK"}"#))
         model.onLive(.turnComplete)
-        try? await Task.sleep(for: .milliseconds(300))
-        let voiceMsgOk = model.conversations.get(voiceConv)?.messages.contains { $0.text.contains("list running apps") } ?? false
+        for _ in 0..<20 where !FileManager.default.fileExists(atPath: voiceOut) {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        let voiceMsgOk = model.conversations.get(voiceConv)?.messages.contains { $0.text.contains("VoiceToolOK") } ?? false
+        let voiceDiskOk = ((try? String(contentsOfFile: voiceOut, encoding: .utf8)) ?? "") == "VoiceToolOK"
+        let voicePassed = voiceMsgOk && voiceDiskOk
         results.append(SimResult(id: "LIVE-VOICE-01", seed: baseSeed, split: "dev", category: "simple", capability: "voice_pipeline",
                                  language: "en", modality: SimScenario.Modality.voiceB.rawValue,
-                                 instruction: "onLive(userText + toolCall computer list_apps + turnComplete)", expected: "transcript_flushed_and_tool_executed",
-                                 actual: voiceMsgOk ? "ok" : "missing_transcript", passed: voiceMsgOk,
+                                 instruction: "onLive(userText + toolCall files write + turnComplete)", expected: "transcript_flushed_and_file_verified",
+                                 actual: "transcript=\(voiceMsgOk),disk=\(voiceDiskOk)", passed: voicePassed,
                                  falseSuccess: false, unintendedAction: false, privacyViolation: false,
-                                 durationMs: Int(Date().timeIntervalSince(vt0) * 1000), failureCategory: voiceMsgOk ? nil : "voice_pipeline_failed"))
+                                 durationMs: Int(Date().timeIntervalSince(vt0) * 1000), failureCategory: voicePassed ? nil : "voice_pipeline_failed"))
 
         return results
     }

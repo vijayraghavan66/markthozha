@@ -934,6 +934,7 @@ final class AppModel: ObservableObject {
             if actionKind == "computer" {
                 var raw: [String: Any] = [:]
                 for (k, v) in a where k != "name" { raw[k] = v }
+                if raw["app"] == nil, let app = intent.app { raw["app"] = app }
                 runTextComputerAction(raw, objective: intent.objective.isEmpty ? "Computer action" : intent.objective, conversation: conv)
                 refresh(); return
             }
@@ -1211,7 +1212,12 @@ final class AppModel: ObservableObject {
                 return ["status": "rejected", "error": "expression must contain only digits and + - * / ( ) ."]
             }
             guard AXEnvironment.trusted else { needAX(conv); return ["status": "unavailable", "error": "Accessibility permission is required to operate Calculator."] }
-            startObjective("Calculate \(e) in Calculator", app: "Calculator", conversation: conv)
+            let calcRunning = NSWorkspace.shared.runningApplications.contains { $0.localizedName == "Calculator" && !$0.isTerminated }
+            if calcRunning {
+                startObjective("Calculate \(e) in Calculator", app: "Calculator", conversation: conv)
+            } else {
+                _ = runLocalAction(.openAppThen("Calculator", rest: "Calculate \(e) in Calculator"), text: "Open Calculator and calculate \(e)", conversation: conv)
+            }
             return ["status": "running", "note": "Calculator is being operated; the verified result will be announced."]
         default:
             return ["status": "rejected", "error": "unknown action"]
