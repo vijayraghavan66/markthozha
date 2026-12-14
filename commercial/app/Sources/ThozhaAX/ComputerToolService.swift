@@ -23,6 +23,7 @@ public struct ComputerToolService: Sendable {
     }
 
     public func execute(_ a: AgentToolArguments) async -> AgentToolResult {
+        if isCancelled() { return AgentToolResult(status: .cancelled, summary: "Cancelled.") }
         guard let action = a.string("action")?.lowercased() else {
             return AgentToolResult(status: .failed, summary: "computer needs an action.")
         }
@@ -196,6 +197,9 @@ public struct ComputerToolService: Sendable {
 
     private func observe(app raw: String?) async -> AgentToolResult {
         guard AXEnvironment.trusted else { return Self.noAccessibility }
+        if let raw, !raw.isEmpty, let denial = ObservationPolicy.shareDenial(raw) {
+            return AgentToolResult(status: .permissionRequired, summary: denial, app: raw)
+        }
         do {
             let obs = try await freshObservation(app: raw)
             let name = obs.app
@@ -233,6 +237,9 @@ public struct ComputerToolService: Sendable {
     private func click(app raw: String?, target rawTarget: String?, showOnly: Bool) async -> AgentToolResult {
         guard AXEnvironment.trusted else { return Self.noAccessibility }
         guard let target = rawTarget, !target.isEmpty else { return AgentToolResult(status: .failed, summary: "click needs a target label.") }
+        if let raw, !raw.isEmpty, let denial = ObservationPolicy.controlDenial(raw) {
+            return AgentToolResult(status: .permissionRequired, summary: denial, app: raw)
+        }
         do {
             let obs = try await freshObservation(app: raw)
             let name = obs.app
@@ -357,9 +364,19 @@ public struct ComputerToolService: Sendable {
                 return AgentToolResult(status: .permissionRequired, summary: denial, app: name)
             }
             let before = DesktopClick.state(obs, pid: DesktopClick.pid(of: name))
+            let beforeSaveMtime = obs.documentPath.flatMap { (try? FileManager.default.attributesOfItem(atPath: $0)[.modificationDate]) as? Date }
             if isCancelled() { return AgentToolResult(status: .cancelled, summary: "Cancelled before sending key.") }
             let ok = try await AXEnvironment().perform(PlanStep(action: "key", target: keys), on: nil, in: obs)
             guard ok else { return AgentToolResult(status: .failed, summary: "The key event could not be dispatched to \(name).", app: name) }
+            if keys.lowercased() == "cmd+s", let docPath = obs.documentPath {
+                for _ in 0..<12 {
+                    try? await Task.sleep(nanoseconds: 120_000_000)
+                    if let mtime = (try? FileManager.default.attributesOfItem(atPath: docPath)[.modificationDate]) as? Date,
+                       beforeSaveMtime.map({ mtime > $0 }) ?? true {
+                        return AgentToolResult(status: .ok, summary: "Sent \(keys); saved file update verified on disk.", verified: true, app: name, data: ["document_path": docPath])
+                    }
+                }
+            }
             if keys.lowercased().contains("cmd+q"), let pid = DesktopClick.pid(of: name) {
                 for _ in 0..<20 {
                     try? await Task.sleep(nanoseconds: 120_000_000)

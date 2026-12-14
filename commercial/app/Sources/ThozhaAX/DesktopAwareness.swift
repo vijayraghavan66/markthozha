@@ -131,7 +131,12 @@ public enum ObservationPolicy {
     public static var controlGrantedApps: [String] { UserDefaults.standard.stringArray(forKey: controlGrantKey) ?? [] }
     public static var shareGrantedApps: [String] { UserDefaults.standard.stringArray(forKey: shareGrantKey) ?? [] }
 
-    static func same(_ a: String, _ b: String) -> Bool { a.caseInsensitiveCompare(b) == .orderedSame }
+    static func canonical(_ s: String) -> String {
+        let l = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if ["code", "visual studio code", "com.microsoft.vscode"].contains(l) { return "visual studio code" }
+        return l
+    }
+    static func same(_ a: String, _ b: String) -> Bool { canonical(a) == canonical(b) }
     public static func isAlwaysBlocked(_ name: String) -> Bool {
         (alwaysBlockedApps + userExcludedApps).contains { same($0, name) }
     }

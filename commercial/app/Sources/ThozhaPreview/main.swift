@@ -9,6 +9,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if CommandLine.arguments.contains("--offline-smoke") || CommandLine.arguments.contains("--ui-lifecycle-smoke") || CommandLine.arguments.contains("--browser-integration") {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("thozha-app-smoke-\(UUID().uuidString)")
             model = AppModel(paths: AppPaths(root: root), secrets: MemorySecretStore(), offlineFixture: true)
+        } else if CommandLine.arguments.contains("--selftest") {
+            let realPaths = AppPaths.default()
+            let (store, mode) = CredentialBackend.make(paths: realPaths)
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("thozha-selftest-profile-\(UUID().uuidString)")
+            model = AppModel(paths: AppPaths(root: root), secrets: store, offlineFixture: true)
+            model.credentialMode = mode
         } else {
             let paths = AppPaths.default()
             let (store, mode) = CredentialBackend.make(paths: paths)

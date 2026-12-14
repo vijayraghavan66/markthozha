@@ -24,6 +24,7 @@ public struct AXEnvironment: DesktopEnvironment {
             }
             if let r = apps.first(where: { $0.localizedName?.caseInsensitiveCompare(n) == .orderedSame }) { return r }
             if let r = apps.first(where: { $0.bundleIdentifier?.caseInsensitiveCompare(n) == .orderedSame }) { return r }
+            if let r = apps.first(where: { $0.bundleURL?.deletingPathExtension().lastPathComponent.caseInsensitiveCompare(n) == .orderedSame }) { return r }
             return nil
         }
         return NSWorkspace.shared.frontmostApplication

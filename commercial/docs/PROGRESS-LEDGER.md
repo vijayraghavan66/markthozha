@@ -2,46 +2,29 @@
 
 Updated: 14 December 2026 (branch `codex/commercial-integration`)
 
-## Completed in this batch
+## Completed in this sprint
 
-1. **Unified structured tool layer (`AgentTools`, `FileTools`, `ComputerToolService`)**:
-   - Fixed `AgentToolArguments` Swift 6 `Sendable` warning (`@unchecked Sendable`).
-   - Added `AgentToolAnnotations` (read-only vs mutating/destructive classification) and `AgentObservationBudget.budgetedElements` (reporting `omitted_controls`).
-   - Fixed `FileToolPolicy.authorize` and `find` to evaluate `deniedComponents` and symlinks relative to each allowed root, preserving strict confinement while supporting test roots.
-   - Wired `AgentToolSchemas.computer` and `AgentToolSchemas.files`, `ComputerToolService`, `FileToolPolicy`, `AgentToolCallGuard`, and `DesktopInputLock` serialization + bounded timeouts into `AppModel.onLive` and `LiveSession` tool declarations.
-   - Added `AgentToolsTests` (5/5 passing).
+1. **Profile contamination & test isolation**:
+   - Corrected `~/Library/Application Support/Thozha Preview/setup.json` `"userName"` from `"PasteTest"` back to `"Vijay"` without modifying conversations, memories, credentials, or preferences.
+   - Isolated `--selftest` in `main.swift` to always use a temporary `AppPaths` directory (reading credentials read-only from `AppPaths.default()`), preventing any self-test from writing to the user's profile.
 
-2. **Agent execution loop & AX reliability (`ObjectiveEngine`, `AXEnvironment`)**:
-   - Added `Observation.truncated` and `ObjectiveEngine.maxDuration` (90 s wall-clock budget).
-   - Wired `AgentToolCallGuard` into `ObjectiveEngine.run` to detect repeated failing steps and no-progress loops.
-   - Upgraded `ModelPlanner.plan` with lexical top-k relevance ranking against `objective` and explicit `omitted` control notes.
-   - Time-bounded `AXEnvironment.walk` (1.2 s deadline + 700-node cap, setting `truncated = true`) and keyed `AXEnvironment.webEnabled` by `(pid, launchDate)` so relaunched Chromium/Electron apps re-enable `AXManualAccessibility`.
+2. **Unified structured tool layer & text/voice parity**:
+   - Wired `AgentToolSchemas.computer` and `AgentToolSchemas.files`, `ComputerToolService`, `FileToolPolicy`, `AgentToolCallGuard`, and `DesktopInputLock` serialization into both `LiveSession` / `AppModel.onLive` (voice) and `IntentRouter` / `AppModel.dispatch` (text).
+   - Fixed `AXEnvironment.app(named:)` to match `.app` bundle names (e.g. `Visual Studio Code` -> `Code`).
+   - Fixed `ObservationPolicy.same` to canonicalize `Visual Studio Code` / `Code` / `com.microsoft.vscode` so per-app Control and Share permissions apply consistently.
+   - Fixed `ComputerToolService` to check `isCancelled()` at entry, check `ObservationPolicy` pre-observation when an app name is given, and verify `cmd+s` via `documentPath` on-disk modification time.
 
-3. **Gemini Live transport & tool deduplication (`AppModel`)**:
-   - Reset `reconnects = 0` on `.ready`, passed `resumptionHandle` across every reconnect attempt, and switched retry delay to `ProviderHealth.retryDelay`.
-   - Added `settledLiveToolIDs` and `cancelledLiveToolIDs` deduplication and cancellation guards so resumed sessions or withdrawn calls never double-execute or send late responses.
+3. **Signed-app live acceptance (`Thozha Preview.app --selftest delivery`)**:
+   - `ax_trusted`: `true`.
+   - `calculator`: `verified: true` (`Calculated 408 from the displayed result`, `quit_verified: true`).
+   - `finder`: `state: done`, Finder front window confirmed (`windows_count: 2`).
+   - `textedit`: `type_status: ok`, `save_status: ok`, `disk_verified: true` (2.18 s).
+   - `vscode`: `open_status: ok`, `observe_status: ok`, `windows_count: 1`, `control_denied_when_off: true`, `share_denied_when_off: true`.
+   - `files_tool`: `write_ok: true`, `read_ok: true`, `find_ok: true`.
+   - `contextual_followup`: `route: computer`, `objective: "close TextEdit"`, `resolved_textedit: true`.
+   - `cancellation`: `status: cancelled`, `cancelled_ok: true`.
 
-4. **Browser extension reliability (`content.js`, `BrowserExtensionEnvironment`)**:
-   - Added `OBSERVATION_TTL_MS` (60 s) expiry on `observationToken` in `content.js`.
-   - Added bounded `key` support (`Enter`, `Escape`, `Tab`, `ArrowDown`, `ArrowUp`) in `BrowserExtensionEnvironment` and `content.js`, plus scroll-position delta in `stateChanged`.
+## Remaining blockers (human / external)
 
-## Verification results
-
-- `swift test` (full suite): **336/336 passed**, 0 failures (includes `AgentToolsTests` 6/6 for text & voice `files`/`computer` decoding, call guard, annotations, observation budget, and symlink-safe file policy).
-- `node --test commercial/browser-extension/tests/*.test.js`: **34/34 passed**.
-- `python3 commercial/tools/provenance_check.py`: **PASS** (139 Swift files, 0 third-party packages).
-- `ThozhaAcceptance`:
-  - `routing`: 9/10 exact + 1 coding route (including English, Tamil/Tanglish chat & computer).
-  - `live`: Gemini Live ready in 320 ms, first audio 949 ms (4.61 s PCM), `delegate` tool call, Tanglish follow-up.
-  - `folders`: 8/8 passed with live Finder window verification.
-  - `coding` (`THOZHA_USE_CODEX=1`): `build_python` (done, 60 s, 4 sandboxed tests), `fix_bug` (done, 34 s, 1 sandboxed test), `cancel` (cancelled, 17 s, 0 surviving processes).
-  - `gemini-plan`: `click:button "Toggle fixture"` resolved in 1248 ms.
-  - `browserfetch`: `Example Domain` verified.
-  - Note: unsigned `ThozhaAcceptance` binary lacks macOS TCC Accessibility/Automation grants (`axfixture`, `calculator_keypad`, `browser_control` returned TCC denial); TCC grants are scoped to the signed `~/Applications/Thozha Preview.app` bundle.
-
-## Remaining / next actions
-
-1. **Signed-app interactive acceptance** (inside `~/Applications/Thozha Preview.app` with TCC Accessibility/Automation):
-   - Exercise interactive Calculator, TextEdit, disposable VS Code workspace, and Dia v0.1.6 extension reload + live fixture tasks.
-   - Human voice acceptance (English/Tamil/Tanglish with interruptions) and physical notch/multi-display visual check.
-2. **Commercial release gates (Gate B)**: Apple Developer ID signing, notarization, production licensing/payments, and legal/IP clearance remain separate open gates.
+1. **Human & physical checks**: Live human spoken English/Tamil/Tanglish voice acceptance with interruptions, physical notch/multi-display visual approval, and Dia extension v0.1.6 reload in the browser UI.
+2. **Commercial distribution (Gate B)**: Apple Developer ID signing, notarization, production licensing/payments, and legal/IP clearance.

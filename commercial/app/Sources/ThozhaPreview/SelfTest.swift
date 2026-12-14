@@ -409,6 +409,7 @@ enum SelfTest {
     }
 
     static func run(model: AppModel) async {
+        if CommandLine.arguments.contains("delivery") { await delivery(model: model); return }
         if CommandLine.arguments.contains("folders") { await folders(model: model); return }
         if CommandLine.arguments.contains("stream") { await stream(model: model); return }
         if CommandLine.arguments.contains("mic") { await mic(model: model); return }
@@ -496,6 +497,128 @@ enum SelfTest {
         r["agents"] = ag
         try? FileManager.default.removeItem(at: ws)
         write(r, model)
+        NSApp.terminate(nil)
+    }
+
+    /// Signed-app delivery acceptance: runs inside the real signed Thozha Preview.app
+    /// with an isolated temporary profile and real TCC permissions.
+    static func delivery(model: AppModel) async {
+        var r: [String: Any] = [
+            "kind": "signed-app functional delivery acceptance",
+            "ax_trusted": AXEnvironment.trusted,
+            "started": ISO8601DateFormatter().string(from: Date()),
+        ]
+        let conv = model.conversations.create(title: "Delivery Acceptance (isolated)").id
+        model.select(conv)
+        let computer = ComputerToolService(isCancelled: { false })
+
+        // 1. General-purpose filesystem tools (write, read, find, mkdir) in isolated Desktop/temp
+        let homeTemp = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop/thozha-delivery-acc-\(UUID().uuidString.prefix(6))", isDirectory: true)
+        let filePolicy = FileToolPolicy(roots: [homeTemp])
+        try? FileManager.default.createDirectory(at: homeTemp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: homeTemp) }
+        let notePath = homeTemp.appendingPathComponent("delivery-note.txt").path
+        let fw = filePolicy.execute(AgentToolArguments(["action": "write", "path": notePath, "text": "Thozha delivery ok"]))
+        let fr = filePolicy.execute(AgentToolArguments(["action": "read", "path": notePath]))
+        let ff = filePolicy.execute(AgentToolArguments(["action": "find", "query": "delivery-note"]))
+        r["files_tool"] = [
+            "write_ok": fw.status == .ok && fw.verified,
+            "read_ok": fr.status == .ok && (fr.data["text"] as? String) == "Thozha delivery ok",
+            "find_ok": ff.status == .ok && ((ff.data["results"] as? [[String: Any]])?.count ?? 0) == 1,
+        ]
+
+        // 2. Calculator via ObjectiveEngine + Gemini + independent AX verification, then quit
+        let calcT0 = Date()
+        let calcEngine = ObjectiveEngine(env: AXEnvironment(), planner: ModelPlanner(provider: model.provider))
+        let calcRes = await calcEngine.run(objective: "Calculate 24 * 17 in Calculator", app: "Calculator", context: "")
+        let calcQuit = await computer.execute(AgentToolArguments(["action": "quit_app", "app": "Calculator"]))
+        r["calculator"] = [
+            "verified": calcRes.status == .verified,
+            "summary": calcRes.summary,
+            "ms": Int(Date().timeIntervalSince(calcT0) * 1000),
+            "quit_verified": calcQuit.status == .ok && calcQuit.verified,
+        ]
+
+        // 3. Finder folder discovery
+        let finderRes = (try? await model.openFolderVerified(homeTemp.path)) ?? (.failed, "openFolderVerified threw")
+        let finderWin = await computer.execute(AgentToolArguments(["action": "list_windows", "app": "Finder"]))
+        r["finder"] = [
+            "state": finderRes.0.rawValue,
+            "summary": finderRes.1,
+            "windows_count": (finderWin.data["count"] as? Int) ?? -1,
+        ]
+        _ = await computer.execute(AgentToolArguments(["action": "key", "app": "Finder", "keys": "cmd+w"]))
+
+        // 4. TextEdit type + save + independent on-disk verification + close
+        let teT0 = Date()
+        let teFile = homeTemp.appendingPathComponent("te-acc.txt")
+        try? "Start\n".write(to: teFile, atomically: true, encoding: .utf8)
+        _ = try? await NSWorkspace.shared.open([teFile], withApplicationAt: URL(fileURLWithPath: "/System/Applications/TextEdit.app"), configuration: NSWorkspace.OpenConfiguration())
+        try? await Task.sleep(for: .milliseconds(900))
+        let teType = await computer.execute(AgentToolArguments(["action": "type", "app": "TextEdit", "text": "DeliveryVerified"]))
+        let teSave = await computer.execute(AgentToolArguments(["action": "key", "app": "TextEdit", "keys": "cmd+s"]))
+        try? await Task.sleep(for: .milliseconds(400))
+        let diskText = (try? String(contentsOf: teFile, encoding: .utf8)) ?? ""
+        _ = await computer.execute(AgentToolArguments(["action": "key", "app": "TextEdit", "keys": "cmd+w"]))
+        r["textedit"] = [
+            "type_status": teType.status.rawValue,
+            "save_status": teSave.status.rawValue,
+            "disk_verified": diskText.contains("DeliveryVerified"),
+            "ms": Int(Date().timeIntervalSince(teT0) * 1000),
+        ]
+
+        // 5. Authorized VS Code disposable workspace controls + permission enforcement
+        let vsDir = homeTemp.appendingPathComponent("vscode-ws", isDirectory: true)
+        try? FileManager.default.createDirectory(at: vsDir, withIntermediateDirectories: true)
+        let vsFile = vsDir.appendingPathComponent("hello.py")
+        try? "print('hello')\n".write(to: vsFile, atomically: true, encoding: .utf8)
+        let prevControl = ObservationPolicy.controlGranted("Visual Studio Code")
+        let prevShare = ObservationPolicy.shareGranted("Visual Studio Code")
+        ObservationPolicy.setGrant("Visual Studio Code", control: true, share: true)
+        let vsOpen = await computer.execute(AgentToolArguments(["action": "open_app", "app": "Visual Studio Code"]))
+        try? await Task.sleep(for: .milliseconds(900))
+        let vsObs = await computer.execute(AgentToolArguments(["action": "observe", "app": "Visual Studio Code"]))
+        let vsWins = await computer.execute(AgentToolArguments(["action": "list_windows", "app": "Visual Studio Code"]))
+        // Verify permission enforcement: disabling Control blocks click/type; disabling Share blocks observe
+        ObservationPolicy.setGrant("Visual Studio Code", control: false, share: false)
+        let blockedCtrl = await computer.execute(AgentToolArguments(["action": "click", "app": "Visual Studio Code", "target": "Explorer"]))
+        let blockedShare = await computer.execute(AgentToolArguments(["action": "observe", "app": "Visual Studio Code"]))
+        ObservationPolicy.setGrant("Visual Studio Code", control: prevControl, share: prevShare)
+        r["vscode"] = [
+            "open_status": vsOpen.status.rawValue,
+            "observe_status": vsObs.status.rawValue,
+            "windows_count": (vsWins.data["count"] as? Int) ?? -1,
+            "control_denied_when_off": blockedCtrl.status == .permissionRequired,
+            "share_denied_when_off": blockedShare.status == .permissionRequired,
+        ]
+
+        // 6. Contextual follow-up via IntentRouter + Gemini
+        let (followIntent, _) = (try? await IntentRouter(provider: model.provider).route(
+            history: "user: open TextEdit\nassistant: Opened TextEdit.\nuser: now close it",
+            identity: Identity.block(name: model.assistantName),
+            runningApps: ["TextEdit", "Finder", "Calculator"],
+            memory: ""
+        )) ?? (RoutedIntent(route: .chat), ModelReply(text: "", tokensIn: 0, tokensOut: 0))
+        r["contextual_followup"] = [
+            "route": followIntent.route.rawValue,
+            "objective": followIntent.objective,
+            "resolved_textedit": followIntent.objective.localizedCaseInsensitiveContains("TextEdit") || (followIntent.app?.localizedCaseInsensitiveContains("TextEdit") == true) || (followIntent.action?["app"]?.localizedCaseInsensitiveContains("TextEdit") == true),
+        ]
+
+        // 7. Cancellation check on ComputerToolService
+        let cancelledTool = ComputerToolService(isCancelled: { true })
+        let cancelRes = await cancelledTool.execute(AgentToolArguments(["action": "scroll", "app": "Finder", "direction": "down", "amount": 2]))
+        r["cancellation"] = [
+            "status": cancelRes.status.rawValue,
+            "cancelled_ok": cancelRes.status == .cancelled,
+        ]
+
+        write(r, model, "selftest-delivery.json")
+        if let outPath = ProcessInfo.processInfo.environment["THOZHA_SELFTEST_OUT"],
+           let d = try? JSONSerialization.data(withJSONObject: r, options: [.prettyPrinted, .sortedKeys]) {
+            try? d.write(to: URL(fileURLWithPath: outPath))
+        }
+        try? FileManager.default.removeItem(at: model.paths.root)
         NSApp.terminate(nil)
     }
 
