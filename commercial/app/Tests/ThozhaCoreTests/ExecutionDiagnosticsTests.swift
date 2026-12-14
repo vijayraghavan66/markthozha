@@ -43,6 +43,32 @@ final class ExecutionDiagnosticsTests: XCTestCase {
         XCTAssertTrue(export.contains("observe"))
     }
 
+    func testSanitizedExportOmitsArbitraryDetailedTaskAndWindowText() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ExecutionTraceStore(paths: AppPaths(root: root))
+        let privateText = "violet-orbit personal phrase 74/19"
+        let trace = ExecutionTraceRecord(id: "opaque-task", conversationID: "private-conversation",
+                                         capability: "computer", targetApplication: privateText,
+                                         targetBundleID: "org.example.private", instruction: privateText,
+                                         level: .detailed, captureInstruction: true)
+        store.begin(trace)
+        store.updateContext(trace.id, targetWindow: privateText)
+        store.append(.init(stage: "observation", outcome: "success", targetWindow: privateText,
+                           detail: privateText), to: trace.id)
+
+        let local = try XCTUnwrap(store.all.first)
+        XCTAssertEqual(local.capturedInstruction, privateText, "detailed capture is an explicit local-only opt-in")
+        XCTAssertEqual(local.events.first?.detail, privateText)
+        let exported = String(decoding: store.sanitizedExport(), as: UTF8.self)
+        XCTAssertFalse(exported.contains(privateText))
+        XCTAssertFalse(exported.contains("private-conversation"))
+        XCTAssertFalse(exported.contains("org.example.private"))
+        XCTAssertTrue(exported.contains("opaque-task"))
+        XCTAssertTrue(exported.contains("observation"))
+    }
+
     func testTraceMutationsPersistInOrderAsynchronously() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

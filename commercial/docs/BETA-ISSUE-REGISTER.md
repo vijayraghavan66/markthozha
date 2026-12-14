@@ -57,7 +57,7 @@ Focused verification on 15 December: native privacy tests **8/8**, `AgentToolsTe
 
 ### BROW-001 — Dia browser acceptance task currently rejects the no-key local fixture fast path
 
-- **Severity / status:** P1 · Deterministic fixture open/cancel verified live; DOM click/form remains blocked on paid-tier verification
+- **Severity / status:** P1 · Deterministic fixture open/cancel verified live; provider-driven DOM actions remain externally blocked
 - **Affected capability:** Paired Dia tasks on the disposable localhost fixture
 - **Reproduction:** `ThozhaAcceptance acceptance-run 'Open http://127.0.0.1:18766/ in a new tab'` returned the generic acceptance-request error while diagnostics showed no Gemini key.
 - **Expected / actual:** An explicitly authorized, exact-origin local fixture tab open should use the deterministic `tabs.create` path without model generation. The acceptance fixture disabled the direct-URL path, then required Gemini before queuing a task.
@@ -65,7 +65,7 @@ Focused verification on 15 December: native privacy tests **8/8**, `AgentToolsTe
 - **Files:** `commercial/app/Sources/ThozhaPreview/AppModel.swift`, `BrowserExtensionEnvironment.swift`, `ThozhaAcceptance/BrowserAcceptanceClient.swift`.
 - **Correction:** Only allow deterministic new-tab creation for credential-free HTTP on `127.0.0.1:18766`; allow acceptance tasks deliberately paused before their first action without a provider.
 - **Dependencies:** Dia Native Messaging host must point to the same isolated socket as Preview; localhost fixture server must be running.
-- **Acceptance:** Dia v0.1.6 reported paired/connected and polls advanced. An app-originated exact-origin `openTab` task reached `done`; the independent fixture API remained `State: ready`, revision 0. A paused acceptance task reached terminal `cancelled` before any page action. The temporary host wrapper currently points to `/tmp/thozha-live-acceptance-a91c1a1`; restore the original host manifest after fixture checks. Click/form/multi-step actions still require inference and remain unrun under the no-paid-usage constraint.
+- **Acceptance:** Dia v0.1.6 reported paired/connected and polls advanced. An app-originated exact-origin `openTab` task reached `done`; independent fixture state remained unchanged. A paused task reached terminal `cancelled` before any page action. After fixture testing the original host manifest was restored byte-for-byte and the server/wrapper were stopped. Gemini-driven click/form/multi-step outcomes remain unrun because no-charge inference eligibility is unknown and paid requests are prohibited.
 
 ### AX-001 — Cold Calculator launch exceeded the old readiness gate
 
@@ -123,15 +123,15 @@ Focused verification on 15 December: native privacy tests **8/8**, `AgentToolsTe
 
 ### DIAG-001 — Regex redaction cannot guarantee removal of arbitrary personal text
 
-- **Severity / status:** P2 · Confirmed limitation, no leak reproduced
+- **Severity / status:** P2 · Export boundary verified; opt-in local trace text remains redacted and bounded
 - **Affected capability:** Opt-in detailed execution traces and support export
 - **Reproduction:** Diagnostic redaction applies patterns and bounds; arbitrary personal data formats can fall outside known patterns.
 - **Expected / actual:** Exports should contain only fields explicitly approved for support. Regex redaction is not a proof that arbitrary PII is absent.
 - **Root cause:** Detailed trace capture stores text then sanitizes by known patterns.
 - **Files:** `ExecutionDiagnostics.swift`, diagnostics UI and tests.
-- **Correction:** Prefer allowlisted event fields or a preview/review step; keep capture off by default and avoid raw instructions/page text.
+- **Correction:** Sanitized support export is an explicit field allowlist that excludes instruction, target, application/window names and event detail regardless of redaction. Detailed local capture remains off by default, bounded, and described as local storage in Settings.
 - **Dependencies:** Support-data requirements.
-- **Acceptance:** Synthetic secrets, unusual identifiers, long numbers and arbitrary personal strings never appear in exported artifacts.
+- **Acceptance:** `ExecutionDiagnosticsTests` proves an arbitrary non-pattern personal phrase present in a detailed local trace does not appear in the exported artifact; 7/7 focused tests and 377/377 full Swift tests pass. This verifies the export boundary, not that regex redaction removes all personal text from the explicitly enabled local trace store.
 
 ### BROW-002 — Firefox and Safari are not packaged/registered by this companion
 
@@ -143,7 +143,7 @@ Focused verification on 15 December: native privacy tests **8/8**, `AgentToolsTe
 - **Files:** `commercial/browser-extension/manifest.json`, `commercial/native-messaging/*`, package/build configuration.
 - **Correction:** Keep unsupported browser claims out of acceptance until dedicated packages/registrations exist; continue testing native AX separately.
 - **Dependencies:** Browser platform packaging and vendor API compatibility.
-- **Acceptance:** If added later, use isolated profiles, local fixture, exact host origins and live observation/action/cancellation.
+- **Acceptance:** The native Firefox AX fixture now uses a disposable profile and only a local `file://` page, refuses to run if another Firefox instance exists, and isolates external HTTP through a non-listening loopback proxy. Firefox 161 displayed its first-run Terms of Use dialog; the test safely reports `skipped` without accepting terms or clicking UI. Native Firefox AX acceptance therefore remains unverified pending the user's consent. Safari has no established isolated profile path and was not opened.
 
 ## External and human acceptance gates
 
@@ -224,3 +224,12 @@ Focused verification on 15 December: native privacy tests **8/8**, `AgentToolsTe
 - Latest application source and running Preview: `a3bab27`, PID 38105, `--no-auto-listen`. Main SHA-256 `8c555315eff05c13e0e33d337b065532664f329a509106e6747211773c9b69bb`; Pointer SHA-256 `c841cbcb10e3b4dc72013eb0f6894d90591a17f8cff3c2986899d207c0de598d`. Bundle audit passes; rollback `~/Applications/Thozha Preview.rollback-255e972-before-a3bab27.app` independently audits as 255e972. The repo commit is a3bab27 (f0d7c86 is its preceding documentation checkpoint).
 - Full Swift suite passes **376/376**; browser companion **35/35 Node + 4/4 fixture** and Manifest V3 validation pass. Installed offline smoke, stream failure, 6/6 quota-free reliability, and non-default playback-only setup pass.
 - Installed permission probe reports Screen Recording granted, Accessibility trusted, microphone not authorized, with no capture, provider request or prompt. No screenshot was captured; visual Gemini recovery is only unit-tested and no-charge vision eligibility remains unknown. No DMG.
+
+
+## Overnight continuation — working tree after `187a1ad`
+
+- Latest published source at start of this continuation was `187a1ad`; installed Preview is a separate local build `38d07e0` at `~/Applications/Thozha Preview.app` (bundle audit passes; main SHA-256 `1df6ef3c97d0fae6eca697fc45b088e342c7552078456215a9942a04fbf4c3f2`, Pointer SHA-256 `5d9c745e0311f75207d9e07e3df3d6de51f297d313f8b8a4a9df69228f0c5298`). No Thozha or Firefox process was running at inspection. Existing `commercial/.build/` is untracked and preserved.
+- Added a no-consent Firefox first-run detector to the disposable native AX fixture. Firefox 161 opened only the temporary profile, confirmed the profile argument and singleton process, and exposed the local fixture window behind its first-run Terms of Use dialog. The test reports `skipped`; it does not accept terms or click controls. Provider requests: 0.
+- Reconciled DIAG-001: support exports omit detailed instructions, targets, window names and event details through an explicit sanitized schema. A new arbitrary-text regression verifies the export; focused diagnostics tests pass **7/7**, full Swift suite **377/377**. Detailed local capture remains explicit opt-in and regex-redacted; this test does not claim local strings are fully scrubbed.
+- Browser extension source was unchanged: latest verified **35/35 Node + 4/4 local fixture**, Manifest V3 validation pass. Dia fixture acceptance from the previous cycle remains openTab/cancel/reconnect only for provider-driven page actions; original host manifest and server are restored/stopped.
+- Remaining: T-01…T-04 test-quality follow-up for complete `ComputerToolService` surface/singleton isolation; no-charge Gemini inference eligibility; human microphone/voice acceptance; Firefox Terms consent and Safari isolated profile; Developer ID/notarization. Do not build a DMG or replace the installed bundle until functional gates are complete. Focus remaining work on actionable local verification, then publish an exact checkpoint.

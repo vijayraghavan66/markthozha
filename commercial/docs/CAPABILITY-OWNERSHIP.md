@@ -456,3 +456,11 @@ Each row reports the highest supported evidence level and the remaining release 
 - Multi-step native objectives now have a bounded visual fallback after AX target resolution fails. It is gated by explicit user intent, Screen Recording preflight, Gemini availability, sensitive-app/page exclusion, consequential approval, fresh window/content hit testing and independent result proof. No screenshot or Gemini request was used in this test cycle.
 - Installed a3bab27 passes bundle audit and offline smoke; 376/376 Swift, 35/35 Node + 4/4 fixture, manifest validation. Rollback 255e972 is preserved.
 - Screen Recording is granted; Accessibility is trusted; microphone is not authorized. Live visual inference needs confirmed no-charge eligibility. Full-duplex voice still requires Vijay.
+
+
+## Overnight continuation evidence — 15 December 2026
+
+- Diagnostics export uses an explicit sanitized schema; arbitrary non-pattern personal text in a detailed local trace is excluded from the exported artifact (focused **7/7**, integrated Swift **377/377**). Local detailed capture remains off by default, opt-in and bounded.
+- Native Firefox Accessibility remains **unverified**. An isolated Firefox 161 profile reached the local fixture window but first-run Terms of Use blocked page controls; no consent/action was automated. The harness cleaned the profile and reported a human-required skip. No existing Firefox profile was read.
+- Dia pairing/openTab/cancel/reconnect evidence applies to its disposable local fixture; browser DOM clicks/forms with live Gemini remain unverified. The original native-host registration was restored and the temporary wrapper/server are stopped.
+- Installed Preview is source checkpoint `38d07e0` (local signature, no Team ID), not running when checked. The current candidate source is newer; build/audit must be performed before describing that candidate as verified.

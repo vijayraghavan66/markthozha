@@ -487,7 +487,7 @@ struct DiagnosticsView: View {
                 get: { m.config.captureDiagnosticContent ?? false },
                 set: { value in m.configure { $0.captureDiagnosticContent = value } }
             ))
-            Text("Off by default. When enabled, new traces may retain redacted task text and action details. Credentials, cookies, emails and long numeric identifiers are redacted. No audio, screenshots, unrelated windows or keys are stored.")
+            Text("Off by default. When enabled, redacted task text and action details may be stored in the local trace log. Sanitized exports omit instructions, targets, window names and event text. No audio, screenshots or keys are stored.")
                 .font(T.caption).foregroundStyle(T.muted)
             if let failure = m.executionTraces.persistenceFailure {
                 Text("Execution trace storage: \(failure)").font(T.caption).foregroundStyle(T.danger)

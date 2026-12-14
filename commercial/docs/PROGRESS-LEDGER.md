@@ -137,3 +137,11 @@ Updated: 14 December 2026 (branch `codex/commercial-integration`)
 - Synthetic tests verify recovery success with proof, no-replay without proof, approval denial, cancellation after dispatch and per-objective cap. No screenshot or provider request was sent.
 - Installed a3bab27; audit passes, main/Pointer hashes 8c555315eff05c13e0e33d337b065532664f329a509106e6747211773c9b69bb / c841cbcb10e3b4dc72013eb0f6894d90591a17f8cff3c2986899d207c0de598d. Rollback 255e972 preserved. Full Swift 376/376, extension 35/35 Node + 4/4 fixture.
 - Permission probe reports Screen Recording granted, Accessibility trusted, microphone not authorized; it made no capture, prompt or provider request. Real visual and Gemini browser acceptance remain pending no-charge eligibility.
+
+
+## Diagnostics export and Firefox boundary — working tree after `187a1ad`
+
+- A detailed local-trace privacy regression now places arbitrary personal text in an explicitly captured objective, target window and event detail, then verifies the sanitized support export excludes it. Settings distinguishes local opt-in capture from export behavior. Focused diagnostics **7/7**; full Swift **377/377**.
+- The isolated native Firefox fixture on Firefox 161 verified its temporary profile and sole-process boundary but encountered first-run Terms of Use. The harness now safely reports `skipped`, records no user consent, sends no provider request, and cleans the disposable profile.
+- No browser-extension source changed; latest browser evidence remains **35/35 Node + 4/4 local fixture** and Manifest V3 validation.
+- Candidate build/audit after these changes is pending. Installed Preview is `38d07e0` and was not running; no install/DMG was made. Do not distribute the locally signed build.

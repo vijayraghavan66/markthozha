@@ -13,6 +13,8 @@ private struct FirefoxIsolationError: Error, CustomStringConvertible {
     var description: String { "Firefox did not remain in the isolated disposable profile; no browser window was observed" }
 }
 
+private struct FirefoxTermsAcceptanceRequired: Error {}
+
 /// Installed-app acceptance (`ThozhaPreview --selftest voice`). Runs inside the
 /// real Preview bundle so it uses Preview's own Keychain credential — the key is
 /// never read by another process, printed or written to the report.
@@ -649,6 +651,12 @@ enum SelfTest {
             user_pref("extensions.update.enabled", false);
             user_pref("browser.shell.checkDefaultBrowser", false);
             user_pref("browser.aboutwelcome.enabled", false);
+            user_pref("browser.aboutwelcome.didSeeAboutWelcome", true);
+            user_pref("trailhead.firstrun.didSeeAboutWelcome", true);
+            user_pref("browser.startup.homepage_override.mstone", "ignore");
+            user_pref("browser.startup.page", 0);
+            user_pref("browser.startup.homepage", "about:blank");
+            user_pref("browser.shell.didSkipDefaultBrowserCheck", true);
             user_pref("accessibility.force_disabled", 0);
             user_pref("accessibility.enabled", true);
             user_pref("network.proxy.type", 1);
@@ -724,6 +732,14 @@ enum SelfTest {
                 report["button_labels"] = buttonLabels
                 report["status_labels"] = statusLabels
                 report["last_ax_error"] = lastObservationError
+                if statusLabels.contains(where: {
+                    $0.localizedCaseInsensitiveContains("By continuing, you agree") &&
+                    $0.localizedCaseInsensitiveContains("Terms of Use")
+                }) {
+                    report["status"] = "skipped"
+                    report["reason"] = "Firefox first-run Terms of Use acceptance requires the user; no acceptance was automated"
+                    throw FirefoxTermsAcceptanceRequired()
+                }
                 throw ObservationError.notReady("isolated Firefox fixture window")
             }
             let step = PlanStep(action: "press", target: "Toggle fixture", expect: "value:State: advanced")
@@ -745,8 +761,13 @@ enum SelfTest {
             report["planner_calls"] = result.plannerCalls
             if !passed { report["reason"] = result.summary }
         } catch {
-            report["status"] = error is FirefoxIsolationError ? "skipped" : "failed"
-            report["reason"] = String(describing: error).prefix(180)
+            if error is FirefoxIsolationError {
+                report["status"] = "skipped"
+                report["reason"] = String(describing: error).prefix(180)
+            } else if !(error is FirefoxTermsAcceptanceRequired) {
+                report["status"] = "failed"
+                report["reason"] = String(describing: error).prefix(180)
+            }
         }
         if let firefox, !firefox.isTerminated {
             firefox.terminate()

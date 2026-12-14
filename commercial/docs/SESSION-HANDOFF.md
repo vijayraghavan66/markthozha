@@ -260,3 +260,13 @@ The published handoff was verified against source. The installed Preview remains
 - Permission probe: Screen Recording granted, Accessibility trusted, microphone not authorized. No screenshot, provider request or microphone capture occurred.
 - Multi-step visual recovery is wired to the existing one-control vision path with explicit target authorization, sensitive-app/page checks, consequential approval, freshness/hit-testing, three-attempt task cap, cancellation, and independent proof. Synthetic tests pass; real visual fallback remains blocked by unknown no-charge Gemini vision eligibility.
 - No live Gemini browser/page action, human full-duplex voice, notarized DMG, or dynamic visual acceptance has been claimed.
+
+
+## Overnight continuation — pending build after `187a1ad`
+
+- The installed Preview is currently `38d07e0` (0.1.0, local signature/no Team ID); read-only audit passes. It is not running. Do not replace it while the external live-acceptance gates remain open. Keep `commercial/.build/` untouched.
+- The working tree adds a Firefox safe-skip path for first-run Terms of Use, a clear local-versus-export diagnostics UI message, and a detailed-trace export regression. Focused diagnostics **7/7**, planner/recovery **19/19**, full Swift **377/377** pass. Firefox native AX is skipped because acceptance of Mozilla's first-run Terms requires a human; no button was clicked, no profile data was reused, and provider requests were zero.
+- BETA-ISSUE-REGISTER now records Dia's restored original manifest, Firefox's exact consent blocker and DIAG-001's explicit export allowlist. Browser extension remains **35/35 Node + 4/4 fixture**, Manifest V3 valid.
+- Next: diff check; commit/push the coherent source/test and checkpoint updates; official `build_preview.sh --build-only`; audit and run offline/permission/visual-fixture/Firefox checks on that exact candidate. No DMG or install until functional acceptance closes.
+- No-charge Gemini eligibility, human microphone acceptance, Firefox consent/Safari isolation, and Apple Developer ID/notarization remain external/human gates. No model generation, paid request, mic capture, or Gatekeeper bypass was made.
+- Resume from `commercial/docs/OVERNIGHT-CHECKPOINT.md`; no task-tracking automation is configured or permitted by the overnight directive.
