@@ -142,6 +142,10 @@ public struct AXEnvironment: DesktopEnvironment {
             catch { throw ObservationError.launchFailed(name) }
         }
         guard let r = ra else { throw ObservationError.launchFailed(name) }
+        let deadline = Date().addingTimeInterval(4)
+        while Date() < deadline && !r.isTerminated && !r.isFinishedLaunching {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
         r.activate()
         return r
     }
@@ -185,7 +189,14 @@ public struct AXEnvironment: DesktopEnvironment {
         // Chromium/Electron apps (Dia, Chrome, Arc, ...) build their web-content AX tree only
         // when an assistive client asks for it. This is the documented opt-in, not a bypass.
         if Self.enableWebAccessibility(root, pid: ra.processIdentifier) { try? await Task.sleep(nanoseconds: 350_000_000) }
-        let win: AXUIElement? = Self.attr(root, kAXFocusedWindowAttribute) ?? Self.attr(root, kAXMainWindowAttribute)
+        var win: AXUIElement? = Self.attr(root, kAXFocusedWindowAttribute) ?? Self.attr(root, kAXMainWindowAttribute)
+        if win == nil {
+            for _ in 0..<8 {
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                win = Self.attr(root, kAXFocusedWindowAttribute) ?? Self.attr(root, kAXMainWindowAttribute)
+                if win != nil { break }
+            }
+        }
         var documentPath: String?
         for element in [win, Optional(root)].compactMap({ $0 }) {
             if let raw: String = Self.attr(element, kAXDocumentAttribute) {

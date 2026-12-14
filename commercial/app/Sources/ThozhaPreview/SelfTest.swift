@@ -409,6 +409,7 @@ enum SelfTest {
     }
 
     static func run(model: AppModel) async {
+        if CommandLine.arguments.contains("sim") { await UserSimulationHarness.run(model: model); return }
         if CommandLine.arguments.contains("delivery") { await delivery(model: model); return }
         if CommandLine.arguments.contains("folders") { await folders(model: model); return }
         if CommandLine.arguments.contains("stream") { await stream(model: model); return }

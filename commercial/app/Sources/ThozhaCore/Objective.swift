@@ -558,9 +558,12 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 // (one full Accessibility scan per step was the dominant inter-action cost).
                 // A menu command or button press can open a sheet/dialog, so the step after it is
                 // always rebound against a fresh observation.
-                let prevOpensUI = idx > 0 && ["menu", "press"].contains(plan.steps[idx - 1].action)
+                let prevWasClear = idx > 0 && ["all clear", "clear", "ac"].contains(plan.steps[idx - 1].target.lowercased().replacingOccurrences(of: "button ", with: "").trimmingCharacters(in: CharacterSet(charactersIn: " \"“”")))
+                let prevOpensUI = idx > 0 && (plan.steps[idx - 1].action == "menu" || (plan.steps[idx - 1].action == "press" && (!keypadEntry || prevWasClear)))
                 if idx > 0 && (Self.needsFreshObservation(step) || prevOpensUI) {
                     if let o = try? await observeTraced(app: app) { obs = o; observations += 1; if acted { actedObservations.append(o) } } else { replan = true; break }
+                } else if idx > 0 && keypadEntry {
+                    try? await Task.sleep(nanoseconds: 75_000_000)
                 }
                 // Predictable continuation: a confirmation our own step just raised is resolved
                 // locally (no planner call), under the same authorization policy.
@@ -835,7 +838,8 @@ extension ObjectiveEngine {
         if l.hasPrefix("button ") { l = String(l.dropFirst(7)).trimmingCharacters(in: CharacterSet(charactersIn: " \"“”")) }
         let words: Set<String> = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
                                   "point", "decimal", ".", "add", "plus", "+", "subtract", "minus", "−", "-",
-                                  "multiply", "×", "x", "divide", "÷", "/", "equals", "=", "change sign", "negate", "±"]
+                                  "multiply", "×", "x", "divide", "÷", "/", "equals", "=", "change sign", "negate", "±",
+                                  "all clear", "clear", "ac"]
         return words.contains(l) || (l.count == 1 && l.first!.isNumber)
     }
 

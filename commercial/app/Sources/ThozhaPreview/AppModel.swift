@@ -937,6 +937,10 @@ final class AppModel: ObservableObject {
                 runTextComputerAction(raw, objective: intent.objective.isEmpty ? "Computer action" : intent.objective, conversation: conv)
                 refresh(); return
             }
+            if (actionKind == "open_app" || actionKind == "computer"), ArithmeticObjective.parse(intent.objective) != nil {
+                startObjective(intent.objective, app: a["app"] ?? "Calculator", conversation: conv)
+                refresh(); return
+            }
             let args: [String: Any] = [
                 "action": actionKind, "app": a["app"] ?? "", "name": a["folder"] ?? "",
                 "parent": a["parent"] ?? "", "expression": a["expression"] ?? ""]
@@ -1345,12 +1349,12 @@ final class AppModel: ObservableObject {
         _ = try await NSWorkspace.shared.open([url], withApplicationAt: finder, configuration: cfg)
         let deadline = ContinuousClock.now + .seconds(3)
         repeat {
+            if let title = Self.finderFrontWindowTitleAX(), title == name {
+                return (.done, "Opened “\(name)” in Finder (confirmed: front Finder window is “\(title)”).")
+            }
             let front = try? await off { Self.finderFrontTarget() }
             if let f = front ?? nil, URL(fileURLWithPath: f).resolvingSymlinksInPath().standardizedFileURL.path == want {
                 return (.done, "Opened “\(name)” in Finder (confirmed: Finder's front window shows it).")
-            }
-            if front == nil, let title = Self.finderFrontWindowTitleAX(), title == name {
-                return (.done, "Opened “\(name)” in Finder (confirmed: front Finder window is “\(title)”).")
             }
             try await Task.sleep(for: .milliseconds(120))
         } while ContinuousClock.now < deadline
@@ -1360,10 +1364,19 @@ final class AppModel: ObservableObject {
     /// POSIX path of Finder's front window target, or nil if none / not authorized.
     nonisolated static func finderFrontTarget() -> String? {
         let src = "tell application id \"com.apple.finder\" to if (count of Finder windows) > 0 then return POSIX path of (target of front Finder window as alias)"
-        var err: NSDictionary?
-        let r = NSAppleScript(source: src)?.executeAndReturnError(&err)
-        guard err == nil, let s = r?.stringValue, !s.isEmpty else { return nil }
-        return s
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        p.arguments = ["-e", src]
+        let out = Pipe()
+        p.standardOutput = out; p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return nil }
+        let deadline = Date().addingTimeInterval(2.0)
+        while p.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+        if p.isRunning { p.terminate(); return nil }
+        guard p.terminationStatus == 0 else { return nil }
+        let s = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return s.isEmpty ? nil : s
     }
 
     static func finderFrontWindowTitleAX() -> String? {
@@ -1863,8 +1876,8 @@ final class AppModel: ObservableObject {
         stopMeters(); voiceStatus = "Off"
     }
 
-    private func onLive(_ e: LiveSession.Event) {
-        let conv = voiceConversation
+    func onLive(_ e: LiveSession.Event) {
+        let conv = voiceConversation.isEmpty ? currentID : voiceConversation
         if case .toolCall(let id, _, _) = e, !id.isEmpty {
             if settledLiveToolIDs.contains(id) || cancelledLiveToolIDs.contains(id) { return }
             if settledLiveToolIDs.count > 256 { settledLiveToolIDs.removeAll() }

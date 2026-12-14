@@ -255,8 +255,8 @@ public struct FileToolPolicy: Sendable {
         if let e = error as? FileToolError {
             let status: AgentToolStatus
             switch e {
-            case .outsideScope, .hiddenOrSensitive, .symlink: status = .refused
-            case .exists: status = .refused
+            case .outsideScope, .hiddenOrSensitive, .symlink, .exists: status = .refused
+            case .missing: status = .notFound
             default: status = .failed
             }
             return AgentToolResult(status: status, summary: e.description)
