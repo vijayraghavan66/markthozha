@@ -105,7 +105,7 @@ python3 commercial/tools/audit_preview_bundle.py "$HOME/Applications/Thozha Prev
 - **Security**: Never log credentials or request bodies; `AllowFallback` to external paid APIs remains opt-in (`false` by default); Codex CLI stays Preview-only and sandboxed (`thozha_agent`, network disabled, credential paths denied); `commercial/.build/` preserved untouched.
 - **Remaining Human / External Blockers (Gate B)**:
   1. Live human spoken English/Tamil/Tanglish voice acceptance with real ambient speech, interruptions, and physical notch/multi-display visual approval.
-  2. Dia extension v0.1.6 reload in the browser UI.
+  2. Dia v0.1.6 live page-task acceptance; its paired bridge and reconnect are verified, but no Gemini-planned page action has been run.
   3. Apple Developer ID Team signing, notarization, production licensing/payments, and external legal/IP clearance.
 
 ## Verified continuation — 14 December 2026 (`9dea4db`)
