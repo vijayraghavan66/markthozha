@@ -7,6 +7,12 @@ final class IntentTests: XCTestCase {
         XCTAssertEqual(i.route, .computer); XCTAssertEqual(i.app, "TextEdit"); XCTAssertNil(i.url)
         XCTAssertEqual(try IntentRouter.decode(#"{"route":"explain","objective":"What does Save do?"}"#).route, .explain)
     }
+    func testStructuredActionDecodes() throws {
+        let i = try IntentRouter.decode(#"{"route":"chat","reply":"Opening","objective":"","action":{"name":"calculate","expression":"24*24*24"}}"#)
+        XCTAssertEqual(i.route, .computer); XCTAssertEqual(i.action?["expression"], "24*24*24")
+        let bad = try IntentRouter.decode(#"{"route":"chat","objective":"x","action":{"name":"rm -rf"}}"#)
+        XCTAssertNil(bad.action); XCTAssertEqual(bad.route, .chat)
+    }
     func testMalformedNeverActs() throws {
         XCTAssertEqual(try IntentRouter.decode("Hello Vijay!").route, .chat)
         XCTAssertEqual(try IntentRouter.decode(#"{"route":"agents","reply":"x","objective":""}"#).route, .chat, "action without objective downgraded")

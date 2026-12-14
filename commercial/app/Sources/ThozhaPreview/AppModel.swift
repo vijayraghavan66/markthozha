@@ -908,6 +908,18 @@ final class AppModel: ObservableObject {
     /// Single entry point for text and voice: the same executors, the same conversation.
     func dispatch(_ original: RoutedIntent, conversation conv: String) {
         var intent = original
+        // Gemini selected a structured action: execute its arguments as given (same path as voice).
+        if let a = intent.action, intent.route == .computer {
+            if !intent.reply.isEmpty { conversations.append(Message(role: .assistant, text: intent.reply), to: conv) }
+            let args: [String: Any] = [
+                "action": a["name"] ?? "", "app": a["app"] ?? "", "name": a["folder"] ?? "",
+                "parent": a["parent"] ?? "", "expression": a["expression"] ?? ""]
+            let r = macAction(args, conversation: conv)
+            if let err = r["error"] as? String {
+                conversations.append(Message(role: .assistant, text: err), to: conv)
+            }
+            refresh(); return
+        }
         let sourceRequest = lastUserUtterance(conv)
         let namedBrowser = DesktopAwareness.namedBrowser(in: sourceRequest)
         let browserPageTask = namedBrowser != nil && DesktopAwareness.explicitlyRequestsBrowserPage(sourceRequest)

@@ -13,8 +13,13 @@ public struct RoutedIntent: Codable, Equatable, Sendable {
     public var objective: String
     public var app: String?
     public var url: String?
-    public init(route: Route, reply: String = "", objective: String = "", app: String? = nil, url: String? = nil) {
+    /// Structured Mac action chosen by the model (`open_app`, `open_folder`, `calculate`) with its
+    /// exact arguments. When present the runtime executes these arguments and never re-parses the sentence.
+    public var action: [String: String]?
+    public init(route: Route, reply: String = "", objective: String = "", app: String? = nil, url: String? = nil,
+                action: [String: String]? = nil) {
         self.route = route; self.reply = reply; self.objective = objective; self.app = app; self.url = url
+        self.action = action
     }
 }
 
@@ -26,7 +31,8 @@ public struct IntentRouter: Sendable {
         """
         \(identity)
         You route the user's latest message. Reply with JSON only:
-        {"route":"chat|computer|browser|coding|agents|task|guide|show|explain","reply":"text for the user","objective":"self-contained task","app":"exact running app name or null","url":"https://… or null"}
+        {"route":"chat|computer|browser|coding|agents|task|guide|show|explain","reply":"text for the user","objective":"self-contained task","app":"exact running app name or null","url":"https://… or null","action":null or {"name":"open_app|open_folder|calculate","app":"exact app name","folder":"exact folder name only","parent":"Desktop|Documents|Downloads or null","expression":"digits and + - * / ( ) . only"}}
+        "action" is set ONLY for a direct, simple Mac action the user wants now: open_app (opens that app), open_folder (opens that folder), calculate (computes the expression in the Calculator app). Put the arguments exactly as the user meant them, in any language, with no descriptive words. For everything else leave action null.
         Routes:
         - chat: conversation, questions, explanations you can answer directly. Put the full answer in reply.
         - computer: the user wants you to operate a Mac app (click, type, menus, change settings in an app). Thozha does it.
@@ -76,6 +82,13 @@ public struct IntentRouter: Sendable {
             var i = RoutedIntent(route: route, reply: str("reply") ?? "", objective: str("objective") ?? "", app: str("app"), url: str("url"))
             if i.route != .chat && i.objective.isEmpty { i.route = .chat }
             if let u = i.url, !(u.hasPrefix("https://") || u.hasPrefix("http://")) { i.url = nil }
+            if let a = obj["action"] as? [String: Any] {
+                var fields: [String: String] = [:]
+                for (k, v) in a { if let s = v as? String, !s.isEmpty, s != "null" { fields[k] = s } }
+                let name = fields["name"] ?? ""
+                let allowed = ["open_app", "open_folder", "calculate"]
+                if allowed.contains(name) { i.action = fields; if i.route == .chat { i.route = .computer } }
+            }
             return i
         }
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
