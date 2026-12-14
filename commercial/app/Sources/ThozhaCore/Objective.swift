@@ -596,6 +596,13 @@ public final class ObjectiveEngine: @unchecked Sendable {
                                          note: "The target is focused or drafted, but the message/form has not been sent or submitted yet."))
                             replan = true; break
                         }
+                        let asksPlay = objective.range(of: #"\b(play|watch)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+                        let hasPlayingStatus = obs.elements.contains { $0.role.lowercased() == "status" && $0.label.lowercased().contains("playing") }
+                        if asksPlay, proof.hasPrefix("value:"), !hasPlayingStatus, plannerCalls < maxPlannerCalls {
+                            record(.init(step: PlanStep(action: "done", target: ""), outcome: .unverified, ms: 0,
+                                         note: "The search query was entered, but the matching media item has not been selected/played yet."))
+                            replan = true; break
+                        }
                         // A pre-existing result cannot prove this objective ran.
                         if proven(proof, obs, baseline) {
                             if let ans = plan.answer?.trimmingCharacters(in: .whitespacesAndNewlines), !ans.isEmpty {
@@ -605,8 +612,13 @@ public final class ObjectiveEngine: @unchecked Sendable {
                         }
                     }
                     if let proof = (plan.completion ?? step.expect)?.lowercased(), let last = trace.last,
-                       last.outcome == .verified, !last.note.isEmpty, let ev = Self.equivalentProof(proof, now: obs, before: baseline) {
-                        return finish(.verified, "Completed: \(ev) (\(last.note))")
+                       last.outcome == .verified, !last.note.isEmpty {
+                        if let ev = Self.equivalentProof(proof, now: obs, before: baseline) {
+                            return finish(.verified, "Completed: \(ev) (\(last.note))")
+                        }
+                        if last.note.contains("removed"), obs.has(proof) || proof == "app-state:closed" {
+                            return finish(.verified, "Completed: \(last.note)")
+                        }
                     }
                     return finish(.unverified, "Planner reported completion without observable proof (claimed: \(Redactor.redact(String((plan.completion ?? step.expect ?? "none").prefix(80)))))")
                 }
