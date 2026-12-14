@@ -3,6 +3,95 @@ import XCTest
 @testable import ThozhaCore
 
 final class BrowserIntegrationSimulationTests: XCTestCase {
+    func testInterleavedBrowserObservationsRejectReusedElementIDAndCarryFreshIdentity() async throws {
+        let broker = BrowserCommandBroker()
+        let environment = BrowserExtensionEnvironment(broker: broker, taskID: "generation-scope", browserName: "Dia")
+        let firstTask = Task { try await environment.observe(app: "Dia") }
+        let (firstID, firstCommand, firstMethod, _) = try await next(broker)
+        XCTAssertEqual(firstMethod, "observe")
+        XCTAssertTrue(broker.complete(taskID: firstID, commandID: firstCommand, result: .object([
+            "title": .string("Fixture"), "url": .string("https://example.invalid/"),
+            "documentToken": .string("doc"), "observationToken": .string("generation-1"),
+            "tabId": .number(17), "text": .string("State: ready"),
+            "elements": .array([.object(["id": .string("d0"), "role": .string("button"), "label": .string("Continue")])])
+        ])))
+        let first = try await firstTask.value
+        let staleElement = try XCTUnwrap(first.elements.first { $0.id == "d0" })
+
+        let secondTask = Task { try await environment.observe(app: "Dia") }
+        let (secondID, secondCommand, secondMethod, _) = try await next(broker)
+        XCTAssertEqual(secondMethod, "observe")
+        XCTAssertTrue(broker.complete(taskID: secondID, commandID: secondCommand, result: .object([
+            "title": .string("Fixture"), "url": .string("https://example.invalid/"),
+            "documentToken": .string("doc"), "observationToken": .string("generation-2"),
+            "tabId": .number(17), "text": .string("State: ready"),
+            "elements": .array([.object(["id": .string("d0"), "role": .string("button"), "label": .string("Continue")])])
+        ])))
+        let second = try await secondTask.value
+        XCTAssertEqual(first.elements.first?.id, second.elements.first?.id, "the fixture models a reused DOM id")
+        XCTAssertNotEqual(first.browserObservationToken, second.browserObservationToken)
+        do {
+            _ = try await environment.perform(PlanStep(action: "click", target: "Continue"), on: staleElement, in: first)
+            XCTFail("an element from the earlier observation generation must be rejected")
+        } catch BrowserEnvironmentError.staleTarget {
+            // expected: no command can act through an interleaved observation
+        }
+        XCTAssertNil(broker.poll()["command"])
+
+        let freshElement = try XCTUnwrap(second.elements.first { $0.id == "d0" })
+        let acting = Task { try await environment.perform(PlanStep(action: "click", target: "Continue"), on: freshElement, in: second) }
+        let (actionTask, actionCommand, actionMethod, actionPayload) = try await next(broker)
+        XCTAssertEqual(actionMethod, "act")
+        XCTAssertEqual(actionPayload["observationToken"], .string("generation-2"))
+        guard case .object(let action)? = actionPayload["action"] else { return XCTFail("missing action") }
+        XCTAssertEqual(action["targetRole"], .string("button"))
+        XCTAssertEqual(action["targetLabel"], .string("Continue"))
+        XCTAssertTrue(broker.complete(taskID: actionTask, commandID: actionCommand, result: .object(["dispatched": .bool(true)])))
+        let acted = try await acting.value
+        XCTAssertTrue(acted)
+    }
+
+    func testChangedElementRoleOrLabelIsRefusedBeforeBrowserDispatch() async throws {
+        let broker = BrowserCommandBroker()
+        let environment = BrowserExtensionEnvironment(broker: broker, taskID: "changed-target", browserName: "Dia")
+        let observing = Task { try await environment.observe(app: "Dia") }
+        let (task, command, _, _) = try await next(broker)
+        XCTAssertTrue(broker.complete(taskID: task, commandID: command, result: .object([
+            "title": .string("Fixture"), "url": .string("https://example.invalid/"),
+            "documentToken": .string("doc"), "observationToken": .string("generation"),
+            "tabId": .number(17), "text": .string("State: ready"),
+            "elements": .array([.object(["id": .string("d0"), "role": .string("button"), "label": .string("Continue")])])
+        ])))
+        let observation = try await observing.value
+        let original = try XCTUnwrap(observation.elements.first)
+        let changed = UIElement(id: original.id, role: "link", label: "Continue elsewhere")
+        do {
+            _ = try await environment.perform(PlanStep(action: "click", target: "Continue"), on: changed, in: observation)
+            XCTFail("changed target role and label must be refused")
+        } catch BrowserEnvironmentError.staleTarget {
+            // expected
+        }
+        XCTAssertNil(broker.poll()["command"])
+    }
+
+    func testSensitiveBrowserObservationIsRefusedBeforePlannerContext() async throws {
+        let broker = BrowserCommandBroker()
+        let environment = BrowserExtensionEnvironment(broker: broker, taskID: "sensitive-page", browserName: "Dia")
+        let observing = Task { try await environment.observe(app: "Dia") }
+        let (task, command, _, _) = try await next(broker)
+        XCTAssertTrue(broker.complete(taskID: task, commandID: command, result: .object([
+            "title": .string("Zoho Cliq Chats"), "url": .string("https://cliq.zoho.com/client/"),
+            "documentToken": .string("doc"), "observationToken": .string("generation"),
+            "tabId": .number(17), "text": .string("private conversation data"), "elements": .array([])
+        ])))
+        do {
+            _ = try await observing.value
+            XCTFail("sensitive page content must not escape into planner context")
+        } catch BrowserEnvironmentError.sensitivePage {
+            // expected: the ObjectiveEngine never receives the text
+        }
+    }
+
     func testTabMetadataScopeKeepsOnlyActiveAndObjectiveRelevantTabs() {
         let objective = "Switch to the Gmail tab"
         XCTAssertTrue(BrowserExtensionEnvironment.needsTabMetadata(objective))
@@ -31,6 +120,7 @@ final class BrowserIntegrationSimulationTests: XCTestCase {
         ]
         XCTAssertTrue(broker.complete(taskID: task, commandID: command, result: .object([
             "title": .string("Current page"), "url": .string("https://current.example/"), "documentToken": .string("doc"),
+            "observationToken": .string("obs-current"),
             "tabId": .number(1), "text": .string("Current page"), "elements": .array([]), "tabs": .array(rawTabs)
         ])))
         let observation = try await observing.value
@@ -56,6 +146,7 @@ final class BrowserIntegrationSimulationTests: XCTestCase {
         ]
         XCTAssertTrue(broker.complete(taskID: task, commandID: command, result: .object([
             "title": .string("Current fixture"), "url": .string("http://127.0.0.1:18766/"), "documentToken": .string("doc"),
+            "observationToken": .string("obs-current"),
             "tabId": .number(11), "text": .string("Fixture"), "elements": .array([]), "tabs": .array(tabs)
         ])))
         let observation = try await observing.value
@@ -120,7 +211,7 @@ final class BrowserIntegrationSimulationTests: XCTestCase {
                 if method == "observe" {
                     let page = NativeBridgeJSON.object([
                         "title": .string("Fixture"), "url": .string("https://example.invalid/"),
-                        "documentToken": .string("doc-1"), "tabId": .number(42),
+                        "documentToken": .string("doc-1"), "observationToken": .string("obs-step-\(changed)"), "tabId": .number(42),
                         "text": .string(changed ? "Done" : "Ready"),
                         "elements": .array([.object(["id": .string("d0"), "role": .string("button"),
                                                        "label": .string("Continue"), "disabled": .bool(false)])])
@@ -145,6 +236,7 @@ final class BrowserIntegrationSimulationTests: XCTestCase {
         XCTAssertEqual(method, "observe")
         XCTAssertTrue(broker.complete(taskID: task, commandID: command, result: .object([
             "title": .string("Fixture"), "url": .string("https://example.invalid/"), "documentToken": .string("doc"),
+            "observationToken": .string("obs-navigation"),
             "tabId": .number(9), "text": .string("Page"), "elements": .array([])
         ])))
         let observation = try await observing.value
@@ -162,6 +254,7 @@ final class BrowserIntegrationSimulationTests: XCTestCase {
         let (task, command, _, _) = try await next(broker)
         XCTAssertTrue(broker.complete(taskID: task, commandID: command, result: .object([
             "title": .string("Fixture"), "url": .string("https://example.invalid/"), "documentToken": .string("doc"),
+            "observationToken": .string("obs-new-tab"),
             "tabId": .number(9), "text": .string("Page"), "elements": .array([])
         ])))
         let observation = try await observing.value
@@ -180,6 +273,7 @@ final class BrowserIntegrationSimulationTests: XCTestCase {
         XCTAssertEqual(observedPayload["tabId"], .number(10))
         XCTAssertTrue(broker.complete(taskID: observeTask, commandID: observeCommand, result: .object([
             "title": .string("New tab"), "url": .string("https://example.invalid/new"), "documentToken": .string("doc-2"),
+            "observationToken": .string("obs-new-tab-2"),
             "tabId": .number(10), "text": .string("New page"), "elements": .array([])
         ])))
         let newObservation = try await nextObservation.value

@@ -75,12 +75,12 @@ public final class TaskStore: @unchecked Sendable {
 
     @discardableResult
     public func create(objective: String, role: String, conversation: String, parent: String? = nil,
-                       dependsOn: [String] = [], resumable: Bool = false) -> TaskRecord {
+                       dependsOn: [String] = [], resumable: Bool = false, checkpoint: String? = nil) -> TaskRecord {
         let now = Date()
         let t = TaskRecord(id: newID("task"), parentID: parent, conversationID: conversation, role: role,
                            objective: objective, state: .queued, dependsOn: dependsOn, created: now, updated: now,
                            events: [.init(at: now, kind: "created", detail: role)], result: nil, artifacts: [],
-                           checkpoint: nil, resumable: resumable, tokensIn: 0, tokensOut: 0)
+                           checkpoint: checkpoint, resumable: resumable, tokensIn: 0, tokensOut: 0)
         mutate { $0.append(t) }
         return t
     }
@@ -89,12 +89,12 @@ public final class TaskStore: @unchecked Sendable {
     /// can cause side effects must use this before acquiring resources or dispatching.
     @discardableResult
     public func createDurable(objective: String, role: String, conversation: String, parent: String? = nil,
-                              dependsOn: [String] = [], resumable: Bool = false) -> TaskRecord? {
+                              dependsOn: [String] = [], resumable: Bool = false, checkpoint: String? = nil) -> TaskRecord? {
         let now = Date()
         let task = TaskRecord(id: newID("task"), parentID: parent, conversationID: conversation, role: role,
                               objective: objective, state: .queued, dependsOn: dependsOn, created: now, updated: now,
                               events: [.init(at: now, kind: "created", detail: role)], result: nil, artifacts: [],
-                              checkpoint: nil, resumable: resumable, tokensIn: 0, tokensOut: 0)
+                              checkpoint: checkpoint, resumable: resumable, tokensIn: 0, tokensOut: 0)
         lock.lock()
         guard persistenceProblem == nil else { lock.unlock(); return nil }
         var next = tasks
@@ -174,13 +174,51 @@ public final class TaskStore: @unchecked Sendable {
         return claimed
     }
 
+    /// Atomically claims a terminal coding record as the sole source for a resume.
+    /// The transition is intentionally limited to explicit recovery states; this
+    /// closes the window where two UI/voice resume requests could fork two agents.
+    public func claimCodingResume(_ id: String) -> TaskRecord? {
+        lock.lock()
+        guard persistenceProblem == nil, let i = tasks.firstIndex(where: {
+            $0.id == id && $0.role == "coding" &&
+                [.interrupted, .failed, .cancelled, .unverified].contains($0.state) && $0.checkpoint != nil &&
+                !tasks.contains(where: { $0.parentID == id && $0.role == "coding" })
+        }) else { lock.unlock(); return nil }
+        var next = tasks
+        next[i].state = .running
+        next[i].updated = Date()
+        next[i].events.append(.init(at: next[i].updated, kind: "resume-claimed", detail: "single resume owner"))
+        do { try store.save(next) }
+        catch {
+            persistenceProblem = store.lastFailure ?? "Task changes could not be saved."
+            lock.unlock(); onChange?(); return nil
+        }
+        let claimed = next[i]; tasks = next
+        lock.unlock(); onChange?()
+        return claimed
+    }
+
     /// Called at launch. Anything that was mid-flight is not silently resumed:
     /// resumable tasks go back to queued; others become `interrupted` for review.
     @discardableResult
     public func recoverAfterRestart() -> (requeued: [String], interrupted: [String]) {
         var rq: [String] = [], ir: [String] = []
         mutate { ts in
-            for i in ts.indices where !ts[i].state.isTerminal && ts[i].state != .queued && ts[i].state != .paused {
+            // If a resume child finished just before a crash, reconcile its terminal
+            // result onto the claimed source so recovery does not leave it running.
+            let completedResumes = Dictionary(ts.compactMap { task -> (String, TaskRecord)? in
+                guard task.role == "coding", let parent = task.parentID, task.state.isTerminal else { return nil }
+                return (parent, task)
+            }, uniquingKeysWith: { first, _ in first })
+            for i in ts.indices where ts[i].role == "coding" && !ts[i].state.isTerminal {
+                if let child = completedResumes[ts[i].id] {
+                    ts[i].state = child.state
+                    ts[i].result = "Resumed task \(child.id) ended \(child.state.rawValue): \(child.result ?? "")"
+                    ts[i].events.append(.init(at: Date(), kind: "resume-reconciled", detail: child.state.rawValue))
+                }
+            }
+            for i in ts.indices where !ts[i].state.isTerminal && ts[i].state != .paused &&
+                (ts[i].state != .queued || ts[i].role == "coding") {
                 if ts[i].resumable { ts[i].state = .queued; rq.append(ts[i].id) }
                 else { ts[i].state = .interrupted; ir.append(ts[i].id) }
                 ts[i].events.append(.init(at: Date(), kind: "restart", detail: ts[i].state.rawValue))

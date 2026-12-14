@@ -44,11 +44,12 @@ final class AgentCredentialIsolationTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: ws.appendingPathComponent("w.txt")).trimmingCharacters(in: .whitespacesAndNewlines), "ok")
     }
 
-    func testClaudeRefusedWhileDevCredentialFileExists() throws {
+    func testClaudeCliIsRefusedWhenNoOSFilesystemAndNetworkBoundaryExists() throws {
         let (root, _, cred) = try dummyLayout(); defer { try? FileManager.default.removeItem(at: root) }
         XCTAssertNotNil(CodingAgent.credentialIsolationBlock(.claude, credentialFiles: [cred.path]))
+        XCTAssertNotNil(CodingAgent.credentialIsolationBlock(.claude, credentialFiles: []), "CLI access is not made safe by the absence of one development key file")
         XCTAssertNil(CodingAgent.credentialIsolationBlock(.codex, credentialFiles: [cred.path]))
         try FileManager.default.removeItem(at: cred)
-        XCTAssertNil(CodingAgent.credentialIsolationBlock(.claude, credentialFiles: [cred.path]))
+        XCTAssertNotNil(CodingAgent.credentialIsolationBlock(.claude, credentialFiles: [cred.path]))
     }
 }

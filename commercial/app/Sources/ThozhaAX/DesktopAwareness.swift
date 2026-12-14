@@ -117,13 +117,10 @@ public struct DesktopSnapshot: Sendable {
 /// Provider-bound context filtering rules. Defaults are conservative; user-configurable
 /// exclusions are read from `ObservationPolicy.userExcludedDomains/Apps` (UserDefaults).
 public enum ObservationPolicy {
-    static let defaultSensitiveDomains = ["bank", "paypal", "stripe.com/dashboard", "1password", "bitwarden", "lastpass",
-        "okta", "onelogin", "accounts.google", "login.", "signin", "auth.", "sso.", "vault", "mail.google", "outlook.office",
-        "zoho", "slack.com", "atlassian", "jira", "confluence", "github.com/orgs", "gitlab", "sharepoint", "workday",
-        "health", "patient", "localhost", "127.0.0.1", ".internal", ".corp", ".local", "intranet"]
+    static let defaultSensitiveDomains = BrowserPrivacyPolicy.defaultSensitiveDomains
     static let defaultSensitiveApps = ["1Password", "Keychain Access", "Bitwarden", "LastPass", "Passwords", "Zoho", "Cliq",
         "Slack", "Microsoft Outlook", "Microsoft Teams", "Terminal", "iTerm2", "Xcode", "Visual Studio Code", "Code", "Zoho Code"]
-    public static var userExcludedDomains: [String] { UserDefaults.standard.stringArray(forKey: "privacy.excludedDomains") ?? [] }
+    public static var userExcludedDomains: [String] { BrowserPrivacyPolicy.userExcludedDomains }
     public static var userExcludedApps: [String] { UserDefaults.standard.stringArray(forKey: "privacy.excludedApps") ?? [] }
 
     static let stop: Set<String> = ["the", "a", "an", "is", "are", "in", "on", "to", "of", "my", "me", "and", "or", "for", "it",
@@ -146,9 +143,7 @@ public enum ObservationPolicy {
         }
     }
     public static func isSensitive(url: String, title: String) -> Bool {
-        let u = url.lowercased()
-        return (defaultSensitiveDomains + userExcludedDomains.map { $0.lowercased() }).contains { u.contains($0) }
-            || ["password", "sign in", "log in", "bank"].contains { title.lowercased().contains($0) }
+        BrowserPrivacyPolicy.isSensitive(url: url, title: title)
     }
     public static func isSensitiveApp(_ name: String) -> Bool {
         (defaultSensitiveApps + userExcludedApps).contains { $0.caseInsensitiveCompare(name) == .orderedSame }

@@ -49,8 +49,10 @@ class FixtureButton extends Element {
   click() { this.onClick?.(); }
 }
 
-function loadContent() {
+function loadContent(url = 'http://127.0.0.1:18766/') {
   let listener;
+  let uuid = 0;
+  const reads = { selectorQueries: 0, bodyText: 0 };
   const state = { text: 'State: ready' };
   const status = new Element('p', state.text, { id: 'state', role: 'status' });
   const note = new HTMLInputElement('Disposable note', { id: 'note', autocomplete: 'off' });
@@ -61,35 +63,38 @@ function loadContent() {
   const elements = [toggle, note, save, secret, status];
   const doc = {
     title: 'Thozha Disposable Browser Fixture', readyState: 'complete',
-    body: { get innerText() { return `Thozha Disposable Browser Fixture\n${state.text}\nToggle fixture\nDisposable note\nSave note\nOne-time code`; } },
+    body: { get innerText() { reads.bodyText++; return `Thozha Disposable Browser Fixture\n${state.text}\nToggle fixture\nDisposable note\nSave note\nOne-time code`; } },
     scrollingElement: new Element('html'), documentElement: new Element('html'),
-    querySelectorAll() { return elements; }, getElementById(id) { return id === label.id ? label : null; }
+    querySelectorAll() { reads.selectorQueries++; return elements; }, getElementById(id) { return id === label.id ? label : null; }
   };
   const context = {
-    document: doc, location: { href: 'http://127.0.0.1:18766/' }, performance: { timeOrigin: 1 },
-    crypto: { randomUUID: () => 'fixture-document-token' }, URL, innerHeight: 800, innerWidth: 1200,
+    document: doc, location: { href: url }, performance: { timeOrigin: 1 },
+    crypto: { randomUUID: () => `fixture-document-token-${++uuid}` }, URL, innerHeight: 800, innerWidth: 1200,
     Element, HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement,
     Event: class { constructor(type) { this.type = type; } }, getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
     chrome: { runtime: { onMessage: { addListener(fn) { listener = fn; } } } }
   };
   const file = path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/content.js');
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), context, { filename: 'content.js' });
-  return { state, note, secret, listener };
+  return { state, note, secret, toggle, status, reads, listener };
 }
 
 test('content observer hides one-time code and fills an HTML-default text input', () => {
   const fixture = loadContent();
   let observed;
-  fixture.listener({ type: 'thozha.observe', query: 'Disposable note' }, {}, reply => { observed = reply; });
+  fixture.listener({ type: 'thozha.observe.v2', query: 'Disposable note', allowSensitiveFixture: true }, {}, reply => { observed = reply; });
   assert.equal(observed.ok, true, observed.error);
   assert.equal(observed.result.title, 'Thozha Disposable Browser Fixture');
+  assert.equal(typeof observed.result.observationToken, 'string');
   assert.match(observed.result.text, /Disposable note/);
   assert.ok(observed.result.elements.some(e => e.label === 'Disposable note'));
   assert.equal(observed.result.elements.some(e => e.label === 'One-time code'), false);
   const input = observed.result.elements.find(e => e.label === 'Disposable note');
   let fill;
-  fixture.listener({ type: 'thozha.act', payload: {
-    action: 'fill', targetId: input.id, value: 'Acceptance note', documentToken: observed.result.documentToken
+  fixture.listener({ type: 'thozha.act.v2', payload: {
+    action: 'fill', targetId: input.id, targetRole: input.role, targetLabel: input.label,
+    value: 'Acceptance note', documentToken: observed.result.documentToken,
+    observationToken: observed.result.observationToken, allowSensitiveFixture: true
   } }, {}, reply => { fill = reply; });
   assert.equal(fill.ok, true, fill.error);
   assert.equal(fill.result.dispatched, true);
@@ -100,13 +105,58 @@ test('content observer hides one-time code and fills an HTML-default text input'
 test('content observation returns the newly rendered status after a click', () => {
   const fixture = loadContent();
   let before;
-  fixture.listener({ type: 'thozha.observe', query: 'Toggle fixture State' }, {}, reply => { before = reply.result; });
+  fixture.listener({ type: 'thozha.observe.v2', query: 'Toggle fixture State', allowSensitiveFixture: true }, {}, reply => { before = reply.result; });
   const toggle = before.elements.find(e => e.label === 'Toggle fixture');
-  fixture.listener({ type: 'thozha.act', payload: {
-    action: 'click', targetId: toggle.id, documentToken: before.documentToken
+  fixture.listener({ type: 'thozha.act.v2', payload: {
+    action: 'click', targetId: toggle.id, targetRole: toggle.role, targetLabel: toggle.label,
+    documentToken: before.documentToken, observationToken: before.observationToken, allowSensitiveFixture: true
   } }, {}, () => {});
   let after;
-  fixture.listener({ type: 'thozha.observe', query: 'Toggle fixture State' }, {}, reply => { after = reply.result; });
+  fixture.listener({ type: 'thozha.observe.v2', query: 'Toggle fixture State', allowSensitiveFixture: true }, {}, reply => { after = reply.result; });
   assert.match(after.text, /State: advanced/);
   assert.ok(after.elements.some(e => e.role === 'status' && e.label === 'State: advanced'));
+});
+
+test('reused DOM IDs and changed role or label cannot reuse a stale observation generation', () => {
+  const fixture = loadContent();
+  let first, second;
+  fixture.listener({ type: 'thozha.observe.v2', query: 'Toggle fixture', allowSensitiveFixture: true }, {}, reply => { first = reply.result; });
+  fixture.listener({ type: 'thozha.observe.v2', query: 'Toggle fixture', allowSensitiveFixture: true }, {}, reply => { second = reply.result; });
+  const oldTarget = first.elements.find(e => e.label === 'Toggle fixture');
+  const currentTarget = second.elements.find(e => e.label === 'Toggle fixture');
+  assert.equal(oldTarget.id, currentTarget.id, 'the fixture deliberately reuses d0');
+  assert.notEqual(first.observationToken, second.observationToken);
+  let stale;
+  fixture.listener({ type: 'thozha.act.v2', payload: {
+    action: 'click', targetId: oldTarget.id, targetRole: oldTarget.role, targetLabel: oldTarget.label,
+    documentToken: first.documentToken, observationToken: first.observationToken, allowSensitiveFixture: true
+  } }, {}, reply => { stale = reply; });
+  assert.equal(stale.ok, false);
+  assert.match(stale.error, /Observation expired/);
+  assert.equal(fixture.state.text, 'State: ready');
+
+  let fresh;
+  fixture.listener({ type: 'thozha.observe.v2', query: 'Toggle fixture', allowSensitiveFixture: true }, {}, reply => { fresh = reply.result; });
+  const target = fresh.elements.find(e => e.label === 'Toggle fixture');
+  fixture.toggle.innerText = 'Different control';
+  let changedLabel;
+  fixture.listener({ type: 'thozha.act.v2', payload: {
+    action: 'click', targetId: target.id, targetRole: target.role, targetLabel: target.label,
+    documentToken: fresh.documentToken, observationToken: fresh.observationToken, allowSensitiveFixture: true
+  } }, {}, reply => { changedLabel = reply; });
+  assert.equal(changedLabel.ok, false);
+  assert.match(changedLabel.error, /Element identity changed/);
+  assert.equal(fixture.state.text, 'State: ready');
+});
+
+test('sensitive-site observation exits before reading body text or querying elements', () => {
+  const fixture = loadContent('https://cliq.zoho.com/client/');
+  let reply;
+  fixture.listener({ type: 'thozha.observe.v2', query: 'send message' }, {}, value => { reply = value; });
+  assert.equal(reply.ok, true);
+  assert.equal(reply.result.sensitive, true);
+  assert.equal(Object.hasOwn(reply.result, 'text'), false);
+  assert.equal(Object.hasOwn(reply.result, 'title'), false);
+  assert.equal(fixture.reads.bodyText, 0);
+  assert.equal(fixture.reads.selectorQueries, 0);
 });

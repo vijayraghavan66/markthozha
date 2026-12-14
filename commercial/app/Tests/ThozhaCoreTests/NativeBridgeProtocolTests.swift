@@ -73,7 +73,8 @@ final class NativeBridgeProtocolTests: XCTestCase {
         })
         let poll = try response(handler.handle(request("poll", ["clientID": clientA])))
         XCTAssertEqual(((poll["result"] as? [String: Any])?["command"] as? [String: Any])?["commandId"] as? String, "c")
-        let act: [String: Any] = ["clientID": clientA, "tabId": 5, "documentToken": "doc-1", "action": ["action": "click", "targetId": "d12"]]
+        let act: [String: Any] = ["clientID": clientA, "tabId": 5, "documentToken": "doc-1", "observationToken": "obs-1",
+                                 "action": ["action": "click", "targetId": "d12", "targetRole": "button", "targetLabel": "Continue"]]
         XCTAssertEqual(((try response(handler.handle(request("act", act)))["result"] as? [String: Any])?["completed"] as? Bool), true)
         var missingToken = act; missingToken.removeValue(forKey: "documentToken")
         XCTAssertEqual(errorCode(try response(handler.handle(request("act", missingToken)))), "invalid_request")

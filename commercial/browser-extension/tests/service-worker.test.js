@@ -29,7 +29,7 @@ test('native poll opens, navigates and refuses a non-active tab through the work
     globalThis.chrome = {
       storage: { local: { async get(){ return {clientID:'1'.repeat(32)} }, async set(){} } },
       runtime: {
-        getManifest(){ return { version:'0.1.5' } },
+        getManifest(){ return { version:'0.1.6' } },
         connectNative(){ return port },
         onStartup:event(), onInstalled:event(), onMessage:event(),
         sendMessage(){ return Promise.resolve() }, lastError:null
@@ -55,11 +55,11 @@ test('native poll opens, navigates and refuses a non-active tab through the work
   assert.deepEqual(result.updates, [{id:17,properties:{url:'https://example.test/next?secret=hidden'}}]);
   assert.deepEqual(result.completions[0], {
     taskId: 'task-1', commandId: 'cmd-1', ok: true,
-    result: { confirmed: true, tabId: 17 }, clientID: '1'.repeat(32), extensionVersion:'0.1.5'
+    result: { confirmed: true, tabId: 17 }, clientID: '1'.repeat(32), extensionVersion:'0.1.6'
   });
   assert.deepEqual(result.completions[1], {
     taskId: 'task-1', commandId: 'cmd-2', ok: true,
-    result: { dispatched:true, confirmed:true, url:'https://example.test/next', tabId:17 }, clientID:'1'.repeat(32), extensionVersion:'0.1.5'
+    result: { dispatched:true, confirmed:true, url:'https://example.test/next', tabId:17 }, clientID:'1'.repeat(32), extensionVersion:'0.1.6'
   });
   assert.equal(result.completions[2].taskId, 'task-1');
   assert.equal(result.completions[2].commandId, 'cmd-3');
@@ -86,7 +86,7 @@ test('service worker reconnects its native port after disconnect', async () => {
     };
     globalThis.chrome={
       storage:{local:{async get(){return {clientID:'2'.repeat(32)}},async set(){}}},
-      runtime:{getManifest(){return{version:'0.1.5'}},connectNative(){return makePort(++connections)},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(){return Promise.resolve()},lastError:null}
+      runtime:{getManifest(){return{version:'0.1.6'}},connectNative(){return makePort(++connections)},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(){return Promise.resolve()},lastError:null}
     };
     import(workerData).catch(error=>parentPort.postMessage({fatal:String(error)}));
   `;
@@ -106,8 +106,8 @@ test('mocked browser APIs gate page observation and correlate a scoped action', 
   const workerURL = pathToFileURL(fileURLToPath(new URL('../src/service-worker.js', import.meta.url))).href;
   async function run(allowSite) {
     const commands = [
-      { taskId:'fixture-task', commandId:'observe-1', method:'observe', payload:{query:'Toggle fixture'} },
-      ...(allowSite ? [{ taskId:'fixture-task', commandId:'act-1', method:'act', payload:{tabId:17,documentToken:'doc-fixture',action:{action:'click',targetId:'d0'}} }] : [])
+      { taskId:'fixture-task', commandId:'observe-1', method:'observe', payload:{query:'Toggle fixture',sensitiveFixtureOrigin:'http://127.0.0.1:18766'} },
+      ...(allowSite ? [{ taskId:'fixture-task', commandId:'act-1', method:'act', payload:{tabId:17,documentToken:'doc-fixture',observationToken:'obs-fixture',sensitiveFixtureOrigin:'http://127.0.0.1:18766',action:{action:'click',targetId:'d0',targetRole:'button',targetLabel:'Toggle fixture'}} }] : [])
     ];
     const script = `
       const { parentPort, workerData } = require('node:worker_threads');
@@ -124,12 +124,12 @@ test('mocked browser APIs gate page observation and correlate a scoped action', 
       }};
       globalThis.chrome={
         storage:{local:{async get(){return{clientID:'3'.repeat(32)}},async set(){}}},
-        runtime:{getManifest(){return{version:'0.1.5'}},connectNative(){return port},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(){return Promise.resolve()},lastError:null},
+        runtime:{getManifest(){return{version:'0.1.6'}},connectNative(){return port},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(){return Promise.resolve()},lastError:null},
         permissions:{async contains(){return true}},
         tabs:{async query(){return[{id:17,active:true,url:'http://127.0.0.1:18766/'}]},async sendMessage(id,message){
           messages.push({id,message});
-          return message.type==='thozha.observe'
-            ? {ok:true,result:{documentToken:'doc-fixture',title:'Thozha Disposable Browser Fixture',url:'http://127.0.0.1:18766/',text:'State: ready\\nToggle fixture',elements:[{id:'d0',label:'Toggle fixture'}]}}
+          return message.type==='thozha.observe.v2'
+            ? {ok:true,result:{documentToken:'doc-fixture',observationToken:'obs-fixture',title:'Thozha Disposable Browser Fixture',url:'http://127.0.0.1:18766/',text:'State: ready\\nToggle fixture',elements:[{id:'d0',role:'button',label:'Toggle fixture'}]}}
             : {ok:true,result:{stateChanged:true}};
         }},
         scripting:{async executeScript(details){
@@ -161,7 +161,51 @@ test('mocked browser APIs gate page observation and correlate a scoped action', 
   assert.equal(allowed.completions[1].ok,true);
   assert.deepEqual(allowed.completions[1].result,{stateChanged:true});
   assert.deepEqual(allowed.injected,[{target:{tabId:17},files:['src/content.js']}]);
-  assert.deepEqual(allowed.messages.map(row=>row.message.type),['thozha.observe','thozha.act']);
+  assert.deepEqual(allowed.messages.map(row=>row.message.type),['thozha.observe.v2','thozha.act.v2']);
+});
+
+test('sensitive and user-excluded sites are blocked before page injection or DOM collection', async () => {
+  const workerURL = pathToFileURL(fileURLToPath(new URL('../src/service-worker.js', import.meta.url))).href;
+  async function run(url, title, excludedDomains = []) {
+    const command = { taskId:'privacy-task', commandId:'observe-private', method:'observe', payload:{query:'summarize page', ...(excludedDomains.length ? {excludedDomains} : {})} };
+    const script = `
+      const { parentPort, workerData } = require('node:worker_threads');
+      const event=()=>{const listeners=[];return{addListener(fn){listeners.push(fn)},emit(v){for(const fn of listeners)fn(v)}}};
+      let commands=[workerData.command], injections=0, messages=0, completion;
+      const port={onMessage:event(),onDisconnect:event(),postMessage(request){
+        let result={}; if(request.method==='poll') result=commands.length?{command:commands.shift()}:{idle:true};
+        if(request.method==='complete'){completion=request.payload; parentPort.postMessage({completion,injections,messages}); result={accepted:true};}
+        setTimeout(()=>port.onMessage.emit({version:1,id:request.id,ok:true,result}),0);
+      }};
+      globalThis.chrome={
+        storage:{local:{async get(){return{clientID:'7'.repeat(32)}},async set(){}}},
+        runtime:{getManifest(){return{version:'0.1.6'}},connectNative(){return port},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(){return Promise.resolve()},lastError:null},
+        permissions:{async contains(){return true}},
+        tabs:{async query(){return[{id:41,active:true,url:workerData.url,title:workerData.title}]},async sendMessage(){messages++;return{ok:true,result:{text:'PRIVATE DATA'}}}},
+        scripting:{async executeScript(){injections++;return[{}]}}
+      };
+      import(workerData.workerURL).catch(error=>parentPort.postMessage({fatal:String(error)}));
+    `;
+    const worker = new Worker(script,{eval:true,workerData:{workerURL,command,url,title}});
+    const result = await new Promise((resolve,reject)=>{
+      const timeout=setTimeout(()=>reject(new Error('privacy simulation timed out')),3000);
+      worker.once('message',message=>{clearTimeout(timeout);resolve(message)}); worker.once('error',reject);
+    });
+    await worker.terminate();
+    return result;
+  }
+
+  for (const sample of [
+    await run('https://cliq.zoho.com/client/', 'Chats'),
+    await run('https://example.test/account/', 'Workspace', ['example.test'])
+  ]) {
+    assert.equal(sample.fatal, undefined);
+    assert.equal(sample.completion.ok, false);
+    assert.equal(sample.completion.error.code, 'sensitive_site');
+    assert.doesNotMatch(sample.completion.error.message, /zoho|example\.test|client|account/);
+    assert.equal(sample.injections, 0);
+    assert.equal(sample.messages, 0);
+  }
 });
 
 test('multi-tab objectives query only the named tab and current active tab', async () => {
@@ -179,9 +223,9 @@ test('multi-tab objectives query only the named tab and current active tab', asy
     }};
     globalThis.chrome={
       storage:{local:{async get(){return{clientID:'6'.repeat(32)}},async set(){}}},
-      runtime:{getManifest(){return{version:'0.1.5'}},connectNative(){return port},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(){return Promise.resolve()},lastError:null},
+      runtime:{getManifest(){return{version:'0.1.6'}},connectNative(){return port},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(){return Promise.resolve()},lastError:null},
       permissions:{async contains(){return true}},
-      tabs:{async query(options){queries.push(options); if(options.active)return[active]; if(options.title==='*invoice*')return[target]; if(options.currentWindow&&!options.title)return[{...active,title:'Current browser page'},{...target,title:'Invoice dashboard'}, {id:9,title:'Unrelated work tab',url:'https://private.example/'}]; return[];},async sendMessage(_id,message){return message.type==='thozha.observe'?{ok:true,result:{documentToken:'doc',title:'Current browser page',url:active.url,text:'Visible page',elements:[]}}:{ok:true,result:{}}}},
+      tabs:{async query(options){queries.push(options); if(options.active)return[active]; if(options.title==='*invoice*')return[target]; if(options.currentWindow&&!options.title)return[{...active,title:'Current browser page'},{...target,title:'Invoice dashboard'}, {id:9,title:'Unrelated work tab',url:'https://private.example/'}]; return[];},async sendMessage(_id,message){return message.type==='thozha.observe.v2'?{ok:true,result:{documentToken:'doc',observationToken:'obs',title:'Current browser page',url:active.url,text:'Visible page',elements:[]}}:{ok:true,result:{}}}},
       scripting:{async executeScript(){return[{}]}}
     };
     import(workerData).catch(error=>parentPort.postMessage({fatal:String(error)}));
@@ -198,6 +242,40 @@ test('multi-tab objectives query only the named tab and current active tab', asy
   assert.deepEqual(tabs.map(tab => tab.title), ['Current browser page','Invoice dashboard']);
   assert.equal(JSON.stringify(tabs).includes('private.example'), false);
   assert.equal(JSON.stringify(tabs).includes('customer=private'), false);
+});
+
+test('sensitive tab metadata is filtered before the native boundary', async () => {
+  const workerURL = pathToFileURL(fileURLToPath(new URL('../src/service-worker.js', import.meta.url))).href;
+  const script = `
+    const { parentPort, workerData } = require('node:worker_threads');
+    const event=()=>{const listeners=[];return{addListener(fn){listeners.push(fn)},emit(v){for(const fn of listeners)fn(v)}}};
+    const commands=[{taskId:'tabs-private',commandId:'observe-private',method:'observe',payload:{query:'Show all tabs',includeTabs:true}}], completions=[];
+    const active={id:1,active:true,index:0,title:'Current page',url:'https://example.test/'};
+    const port={onMessage:event(),onDisconnect:event(),postMessage(request){
+      let result={}; if(request.method==='poll') result=commands.length?{command:commands.shift()}:{idle:true};
+      if(request.method==='complete'){completions.push(request.payload);parentPort.postMessage({completions});result={accepted:true};}
+      setTimeout(()=>port.onMessage.emit({version:1,id:request.id,ok:true,result}),0);
+    }};
+    globalThis.chrome={storage:{local:{async get(){return{clientID:'7'.repeat(32)}},async set(){}}},
+      runtime:{getManifest(){return{version:'0.1.6'}},connectNative(){return port},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(){return Promise.resolve()},lastError:null},
+      permissions:{async contains(){return true}},
+      tabs:{async query(options){if(options.active)return[active];if(options.currentWindow)return[active,{id:2,index:1,title:'Zoho Cliq conversations',url:'https://cliq.zoho.com/client/'},{id:3,index:2,title:'Personal mail',url:'https://mail.google.com/mail/u/0/'}];return[];},
+        async sendMessage(_id,message){return message.type==='thozha.observe.v2'?{ok:true,result:{documentToken:'doc',observationToken:'obs',title:active.title,url:active.url,text:'Visible',elements:[]}}:{ok:true,result:{}}}},
+      scripting:{async executeScript(){return[{}]}}
+    };
+    import(workerData).catch(error=>parentPort.postMessage({fatal:String(error)}));
+  `;
+  const worker = new Worker(script, { eval: true, workerData: workerURL });
+  const result = await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('sensitive tab filtering timed out')), 3000);
+    worker.once('message', message => { clearTimeout(timeout); resolve(message); }); worker.once('error', reject);
+  });
+  await worker.terminate();
+  assert.equal(result.fatal, undefined);
+  const tabs = result.completions[0].result.tabs;
+  assert.deepEqual(tabs.map(tab => tab.title), ['Current page']);
+  assert.equal(JSON.stringify(tabs).includes('Zoho'), false);
+  assert.equal(JSON.stringify(tabs).includes('mail.google'), false);
 });
 
 test('cancellation blocks queued work and separate task IDs keep independent results', async () => {
@@ -222,7 +300,7 @@ test('cancellation blocks queued work and separate task IDs keep independent res
     }};
     globalThis.chrome={
       storage:{local:{async get(){return{clientID:'4'.repeat(32)}},async set(){}}},
-      runtime:{getManifest(){return{version:'0.1.5'}},connectNative(){return port},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(){return Promise.resolve()},lastError:null},
+      runtime:{getManifest(){return{version:'0.1.6'}},connectNative(){return port},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(){return Promise.resolve()},lastError:null},
       tabs:{async create(options){created.push(options);return{id:30+created.length,active:true}}}
     };
     import(workerData).catch(error=>parentPort.postMessage({fatal:String(error)}));
@@ -252,7 +330,7 @@ test('native task progress is forwarded without exposing objective or page text'
     }};
     globalThis.chrome={
       storage:{local:{async get(){return{clientID:'5'.repeat(32)}},async set(){}}},
-      runtime:{getManifest(){return{version:'0.1.5'}},connectNative(){return port},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(message){
+      runtime:{getManifest(){return{version:'0.1.6'}},connectNative(){return port},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(message){
         if(message?.type==='thozha.task') parentPort.postMessage(message);
         return Promise.resolve();
       },lastError:null}

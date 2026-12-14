@@ -1,7 +1,7 @@
 {
   "name": "thozha-browser-companion",
   "private": true,
-  "version": "0.1.5",
+  "version": "0.1.6",
   "type": "module",
   "scripts": { "test": "node --test tests/*.test.js && python3 -m unittest discover -s tests -p 'test_*.py'", "validate": "node tools/validate-manifest.js" }
 }

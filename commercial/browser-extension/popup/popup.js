@@ -157,8 +157,10 @@ $('#observe').addEventListener('click', async () => {
           try {
             // Explicit user click authorizes this single action. The native app
             // remains the authority for model-driven objectives and approval.
-            const result = await rpc('clickActiveElement', { tabId: page.tabId, documentToken: page.documentToken,
-              action: { action: 'click', targetId: element.id } });
+            const result = await rpc('clickActiveElement', {
+              tabId: page.tabId, documentToken: page.documentToken, observationToken: page.observationToken,
+              action: { action: 'click', targetId: element.id, targetRole: element.role, targetLabel: element.label }
+            });
             button.textContent = result?.stateChanged ? 'State changed' : 'Dispatched; unverified';
             button.disabled = true;
           } catch (error) { showError(error); }

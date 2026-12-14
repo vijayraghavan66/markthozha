@@ -42,12 +42,16 @@ public struct Observation: Equatable, Sendable {
     public var appTerminated: Bool?
     /// Local file URL reported by AX for the focused native document, when available.
     public var documentPath: String?
+    /// Browser extension generation that produced this exact target map.
+    /// Native Accessibility observations leave it nil.
+    public var browserObservationToken: String?
     public init(app: String, window: String, elements: [UIElement], menus: [String: Bool] = [:],
                 checkedMenus: Set<String> = [], ownedByAssistant: Bool = false, dialog: ModalDialog? = nil,
-                appTerminated: Bool? = nil, documentPath: String? = nil) {
+                appTerminated: Bool? = nil, documentPath: String? = nil, browserObservationToken: String? = nil) {
         self.app = app; self.window = window; self.elements = elements; self.menus = menus
         self.checkedMenus = checkedMenus; self.ownedByAssistant = ownedByAssistant; self.dialog = dialog
         self.appTerminated = appTerminated; self.documentPath = documentPath
+        self.browserObservationToken = browserObservationToken
     }
     /// Facts visible for postcondition checks.
     public var facts: Set<String> {
@@ -933,6 +937,8 @@ extension ObjectiveEngine {
             switch browser {
             case .malformed: return "browser_observation_malformed"
             case .outsideAcceptanceOrigin: return "acceptance_origin_refused"
+            case .staleTarget: return "browser_target_stale"
+            case .sensitivePage: return "sensitive_page_refused"
             }
         }
         if error is CancellationError { return "cancelled" }

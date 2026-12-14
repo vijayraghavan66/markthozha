@@ -1,4 +1,4 @@
-import { makeRequest, parseResponse, cleanText, validateBrowserCommand, enrichNativeRequest, contentActionPayload, extensionClientId, confirmCreatedTab, classifyInjectionError, sanitizeTaskProgress, tabQueryScope } from './protocol.js';
+import { makeRequest, parseResponse, cleanText, validateBrowserCommand, enrichNativeRequest, contentActionPayload, extensionClientId, confirmCreatedTab, classifyInjectionError, sanitizeTaskProgress, tabQueryScope, isSensitivePageWithUserExclusions, AUTHORIZED_FIXTURE_ORIGIN } from './protocol.js';
 
 const HOST = 'com.vijayraghavan.thozha';
 const ACTIONS = new Set(['click', 'fill', 'select', 'scroll']);
@@ -109,19 +109,38 @@ async function activeTab(expectedTabId) {
   return tab;
 }
 
-function sendContentAction(tabId, action, documentToken) {
-  return chrome.tabs.sendMessage(tabId, { type: 'thozha.act', payload: contentActionPayload(action, documentToken) });
+function sendContentAction(tabId, action, documentToken, observationToken, allowSensitiveFixture, excludedDomains = []) {
+  return chrome.tabs.sendMessage(tabId, {
+    type: 'thozha.act.v2',
+    payload: contentActionPayload(action, documentToken, observationToken, allowSensitiveFixture, excludedDomains)
+  });
 }
 
-async function injectAndObserve(tabId, query) {
+async function injectAndObserve(tabId, query, allowSensitiveFixture, excludedDomains = []) {
   try { await chrome.scripting.executeScript({ target: { tabId }, files: ['src/content.js'] }); }
   catch (error) {
     const safe = classifyInjectionError(error);
     throw Object.assign(new Error(safe.message), { code: safe.code });
   }
-  const reply = await chrome.tabs.sendMessage(tabId, { type: 'thozha.observe', query: cleanText(query, 80) });
+  const reply = await chrome.tabs.sendMessage(tabId, {
+    type: 'thozha.observe.v2', query: cleanText(query, 80), allowSensitiveFixture, excludedDomains
+  });
   if (!reply?.ok) throw Object.assign(new Error(reply?.error || 'Page observation failed'), { code: 'observe_failed' });
+  if (reply.result?.sensitive === true) {
+    throw Object.assign(new Error('This website is excluded from browser observation for privacy.'), { code: 'sensitive_site' });
+  }
   return { ...reply.result, tabId };
+}
+
+function allowSensitiveFixture(payload, tab) {
+  return payload?.sensitiveFixtureOrigin === AUTHORIZED_FIXTURE_ORIGIN &&
+    (() => { try { return new URL(tab?.url || '').origin === AUTHORIZED_FIXTURE_ORIGIN; } catch { return false; } })();
+}
+
+function ensurePageNotSensitive(tab, fixtureAuthorized, excludedDomains = []) {
+  if (isSensitivePageWithUserExclusions(tab?.url, tab?.title, excludedDomains, fixtureAuthorized)) {
+    throw Object.assign(new Error('This website is excluded from browser observation for privacy.'), { code: 'sensitive_site' });
+  }
 }
 
 async function listCurrentWindowTabs(query = '', currentTab = null) {
@@ -150,7 +169,8 @@ async function listCurrentWindowTabs(query = '', currentTab = null) {
   const selected = new Map();
   if (active?.id) selected.set(active.id, active);
   for (const tab of tabs) if (tab?.id) selected.set(tab.id, tab);
-  return [...selected.values()].slice(0, scope.kind === 'all' ? 100 : 4).map(tab => {
+  return [...selected.values()].filter(tab => !isSensitivePageWithUserExclusions(tab?.url, tab?.title, []))
+    .slice(0, scope.kind === 'all' ? 100 : 4).map(tab => {
     let url = '';
     try { const parsed = new URL(tab.url || ''); parsed.search = ''; parsed.hash = ''; url = parsed.href; } catch {}
     return { tabId: tab.id, title: cleanText(tab.title || 'Untitled tab', 160), url, active: Boolean(tab.active) };
@@ -187,19 +207,27 @@ async function executeBrowserRequest(method, payload, taskId) {
   }
   if (method === 'observe') {
     if (payload.query !== undefined && typeof payload.query !== 'string') throw new Error('Invalid observation query');
-    const observation = await injectAndObserve(tab.id, payload.query);
+    const fixtureAuthorized = allowSensitiveFixture(payload, tab);
+    ensurePageNotSensitive(tab, fixtureAuthorized, payload.excludedDomains);
+    const observation = await injectAndObserve(tab.id, payload.query, fixtureAuthorized, payload.excludedDomains);
     if (payload.includeTabs === true) observation.tabs = await listCurrentWindowTabs(payload.query || '', tab);
     return observation;
   }
   if (method !== 'act' || typeof payload.documentToken !== 'string' || payload.documentToken.length > 80 ||
+      typeof payload.observationToken !== 'string' || payload.observationToken.length > 80 || !payload.observationToken ||
       !payload.action || typeof payload.action !== 'object' || Array.isArray(payload.action) ||
       !ACTIONS.has(payload.action.action) || typeof payload.action.targetId !== 'string' ||
       !(payload.action.action === 'scroll' && payload.action.targetId === '__page__' || /^d\d{1,5}$/.test(payload.action.targetId)) ||
+      typeof payload.action.targetRole !== 'string' || payload.action.targetRole.length > 40 ||
+      typeof payload.action.targetLabel !== 'string' || payload.action.targetLabel.length > 180 ||
       (payload.action.value !== undefined && (typeof payload.action.value !== 'string' || payload.action.value.length > 2000))) {
     throw Object.assign(new Error('Invalid browser command'), { code: 'invalid_request' });
   }
   if (isCancelled(taskId)) throw Object.assign(new Error('Task was cancelled'), { code: 'cancelled' });
-  const reply = await sendContentAction(tab.id, payload.action, payload.documentToken);
+  const fixtureAuthorized = allowSensitiveFixture(payload, tab);
+  ensurePageNotSensitive(tab, fixtureAuthorized, payload.excludedDomains);
+  const reply = await sendContentAction(tab.id, payload.action, payload.documentToken,
+                                        payload.observationToken, fixtureAuthorized, payload.excludedDomains);
   if (!reply?.ok) throw Object.assign(new Error(reply?.error || 'Browser action failed'), { code: 'action_failed' });
   return reply.result;
 }

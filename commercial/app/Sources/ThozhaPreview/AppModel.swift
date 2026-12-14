@@ -1377,7 +1377,9 @@ final class AppModel: ObservableObject {
         if acceptanceFixture {
             engine.onAfterAction = { _ in try? await Task.sleep(for: .milliseconds(300)) }
         }
-        engine.isCancelled = { [tasks] in tasks.get(task.id)?.state == .cancelled }
+        engine.isCancelled = { [tasks] in
+            tasks.get(task.id)?.state == .cancelled || !DesktopInputLock.shared.heartbeat(task.id)
+        }
         engine.onStep = { [tasks] entry in
             tasks.event(task.id, "browser-step", "\(entry.step.action): \(entry.outcome.rawValue)")
         }

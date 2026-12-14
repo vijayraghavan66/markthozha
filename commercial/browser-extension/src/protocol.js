@@ -2,6 +2,33 @@ export const PROTOCOL_VERSION = 1;
 export const MAX_TEXT = 160;
 export const MAX_RESULTS = 80;
 export const MAX_VISIBLE_TEXT = 12000;
+export const AUTHORIZED_FIXTURE_ORIGIN = 'http://127.0.0.1:18766';
+const SENSITIVE_PAGE_PARTS = [
+  'bank', 'paypal', 'stripe.com/dashboard', '1password', 'bitwarden', 'lastpass', 'okta', 'onelogin',
+  'accounts.google', 'login.', 'signin', 'auth.', 'sso.', 'vault', 'mail.google', 'outlook.office',
+  'zoho', 'slack.com', 'atlassian', 'jira', 'confluence', 'github.com/orgs', 'gitlab', 'sharepoint',
+  'workday', 'health', 'patient', 'localhost', '127.0.0.1', '.internal', '.corp', '.local', 'intranet'
+];
+const SENSITIVE_TITLE_PARTS = ['password', 'sign in', 'log in', 'bank'];
+
+export function isSensitiveBrowserPage(url, title = '', allowAuthorizedFixture = false) {
+  let normalized = '';
+  try { normalized = new URL(url).href.toLowerCase(); } catch { return true; }
+  if (allowAuthorizedFixture && new URL(normalized).origin === AUTHORIZED_FIXTURE_ORIGIN) return false;
+  const pageTitle = String(title || '').toLowerCase();
+  return SENSITIVE_PAGE_PARTS.some(part => normalized.includes(part)) ||
+    SENSITIVE_TITLE_PARTS.some(part => pageTitle.includes(part));
+}
+
+export function isSensitivePageWithUserExclusions(url, title = '', excludedDomains = [], allowAuthorizedFixture = false) {
+  if (allowAuthorizedFixture) {
+    try { if (new URL(url).origin === AUTHORIZED_FIXTURE_ORIGIN) return false; } catch { return true; }
+  }
+  if (isSensitiveBrowserPage(url, title, allowAuthorizedFixture)) return true;
+  const normalized = String(url || '').toLowerCase();
+  return Array.isArray(excludedDomains) && excludedDomains.slice(0, 64).some(domain =>
+    typeof domain === 'string' && domain.trim().length > 1 && domain.length <= 120 && normalized.includes(domain.toLowerCase().trim()));
+}
 
 export function makeRequest(method, payload = {}, id = crypto.randomUUID()) {
   if (typeof method !== 'string' || !/^[a-zA-Z][a-zA-Z0-9]{0,31}$/.test(method)) {
@@ -66,13 +93,17 @@ export async function readOrCreateClientID(read, write, generate = extensionClie
   return typeof persisted === 'string' && /^[0-9a-f]{32}$/.test(persisted) ? persisted : created;
 }
 
-export function contentActionPayload(action, documentToken) {
-  if (!action || typeof action !== 'object' || Array.isArray(action) || typeof documentToken !== 'string') {
+export function contentActionPayload(action, documentToken, observationToken, allowSensitiveFixture = false, excludedDomains = []) {
+  if (!action || typeof action !== 'object' || Array.isArray(action) || typeof documentToken !== 'string' ||
+      typeof observationToken !== 'string' || !observationToken) {
     throw new TypeError('Invalid content action');
   }
   // Explicit field copy is the privacy boundary: native client identity and
   // other broker metadata never enter the webpage content-script channel.
-  return { action: action.action, targetId: action.targetId, value: action.value, documentToken };
+  return { action: action.action, targetId: action.targetId, targetRole: action.targetRole,
+    targetLabel: action.targetLabel, value: action.value, documentToken, observationToken,
+    allowSensitiveFixture: Boolean(allowSensitiveFixture),
+    excludedDomains: Array.isArray(excludedDomains) ? excludedDomains.slice(0, 64).map(value => cleanText(value, 120)) : [] };
 }
 
 export function parseResponse(message, expectedId) {
@@ -148,17 +179,27 @@ export function validateBrowserCommand(command) {
       typeof command.commandId !== 'string' || !/^[a-zA-Z0-9_-]{1,96}$/.test(command.commandId) ||
       !['observe', 'act', 'navigate', 'openTab', 'listTabs', 'activateTab', 'cancel'].includes(command.method) ||
       !command.payload || typeof command.payload !== 'object' || Array.isArray(command.payload)) return false;
-  if (command.method === 'observe') return Object.keys(command.payload).every(k => ['tabId', 'query', 'includeTabs'].includes(k)) &&
+  const fixturePermissionValid = command.payload.sensitiveFixtureOrigin === undefined ||
+    command.payload.sensitiveFixtureOrigin === AUTHORIZED_FIXTURE_ORIGIN;
+  const exclusionsValid = command.payload.excludedDomains === undefined ||
+    Array.isArray(command.payload.excludedDomains) && command.payload.excludedDomains.length <= 64 &&
+    command.payload.excludedDomains.every(value => typeof value === 'string' && value.length <= 120);
+  if (command.method === 'observe') return fixturePermissionValid && exclusionsValid && Object.keys(command.payload).every(k => ['tabId', 'query', 'includeTabs', 'sensitiveFixtureOrigin', 'excludedDomains'].includes(k)) &&
     (command.payload.tabId === undefined || Number.isInteger(command.payload.tabId)) &&
     (command.payload.query === undefined || typeof command.payload.query === 'string') &&
     (command.payload.includeTabs === undefined || typeof command.payload.includeTabs === 'boolean');
-  if (command.method === 'act') return Object.keys(command.payload).every(k => ['tabId', 'documentToken', 'action'].includes(k)) &&
+  if (command.method === 'act') return fixturePermissionValid && exclusionsValid && Object.keys(command.payload).every(k => ['tabId', 'documentToken', 'observationToken', 'action', 'sensitiveFixtureOrigin', 'excludedDomains'].includes(k)) &&
     Number.isInteger(command.payload.tabId) && typeof command.payload.documentToken === 'string' &&
-    command.payload.documentToken.length <= 80 && command.payload.action && typeof command.payload.action === 'object' &&
-    !Array.isArray(command.payload.action) && Object.keys(command.payload.action).every(k => ['action', 'targetId', 'value'].includes(k)) &&
+    command.payload.documentToken.length > 0 && command.payload.documentToken.length <= 80 &&
+    typeof command.payload.observationToken === 'string' && command.payload.observationToken.length > 0 && command.payload.observationToken.length <= 80 &&
+    command.payload.action && typeof command.payload.action === 'object' &&
+    !Array.isArray(command.payload.action) && Object.keys(command.payload.action).every(k => ['action', 'targetId', 'targetRole', 'targetLabel', 'value'].includes(k)) &&
     ['click', 'fill', 'select', 'scroll'].includes(command.payload.action.action) &&
     typeof command.payload.action.targetId === 'string' &&
     (command.payload.action.action === 'scroll' && command.payload.action.targetId === '__page__' || /^d\d{1,5}$/.test(command.payload.action.targetId)) &&
+    typeof command.payload.action.targetRole === 'string' && command.payload.action.targetRole.length > 0 && command.payload.action.targetRole.length <= 40 &&
+    typeof command.payload.action.targetLabel === 'string' && command.payload.action.targetLabel.length <= 180 &&
+    (command.payload.action.targetId === '__page__' ? command.payload.action.targetRole === 'document' && command.payload.action.targetLabel === '' : command.payload.action.targetLabel.length > 0) &&
     (command.payload.action.value === undefined || typeof command.payload.action.value === 'string' && command.payload.action.value.length <= 2000);
   if (command.method === 'navigate') {
     if (!Object.keys(command.payload).every(k => ['tabId', 'url'].includes(k)) ||

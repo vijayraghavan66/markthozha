@@ -378,10 +378,11 @@ public final class CodingAgent: @unchecked Sendable {
 
     /// Creates the task record (queued). Run separately so the caller can register cancellation first.
     public func submit(_ r: CodingRequest) -> TaskRecord {
-        let t = tasks.create(objective: r.objective, role: "coding", conversation: r.conversation, resumable: false)
         var cp = Checkpoint(operation: r.operation.rawValue, workspace: r.workspace.path, objective: r.objective, provider: providerName)
         cp.workspaceIdentity = WorkspacePolicy.identity(r.workspace.resolvingSymlinksInPath())
-        tasks.update(t.id) { $0.checkpoint = (try? JSONEncoder().encode(cp)).map { String(decoding: $0, as: UTF8.self) } }
+        let encodedCheckpoint = (try? JSONEncoder().encode(cp)).map { String(decoding: $0, as: UTF8.self) }
+        let t = tasks.create(objective: r.objective, role: "coding", conversation: r.conversation, parent: r.resumeOf,
+                             resumable: false, checkpoint: encodedCheckpoint)
         tasks.event(t.id, "workspace", "\(r.operation.rawValue) in \(r.workspace.path) via \(providerName)")
         if let prior = r.resumeOf { tasks.event(t.id, "resume", "continues \(prior)") }
         return t
@@ -440,13 +441,15 @@ public final class CodingAgent: @unchecked Sendable {
         return "permissions.thozha_agent.filesystem={" + entries.joined(separator: ",") + "}"
     }
 
-    /// Codex enforces the deny-profile in its OS sandbox. Claude Code's tool allowlist is not an
-    /// OS boundary (`Bash(python3:*)` can read any user file), so it is refused while a plaintext
-    /// development credential file exists, rather than claiming isolation it cannot enforce.
+    /// Codex enforces a deny-profile in its OS sandbox. Claude Code's tool allowlist
+    /// is not a filesystem/network boundary, so its CLI stays disabled until the app
+    /// can provide equivalent enforced isolation. This check intentionally does not
+    /// depend on whether a particular credential file currently exists.
+    public static let claudeCLIIsolationMessage = "Claude Code CLI is disabled because this integration cannot enforce workspace-only filesystem access and network isolation. Use Codex CLI or an API coding provider."
+
     static func credentialIsolationBlock(_ tool: CLITool, credentialFiles: [String] = deniedCredentialFiles) -> String? {
         guard tool == .claude else { return nil }
-        guard credentialFiles.contains(where: { FileManager.default.fileExists(atPath: $0) }) else { return nil }
-        return "Claude Code is disabled while development credential storage is active: it cannot be OS-sandboxed away from the plaintext key file. Use Codex, or move keys back to Keychain."
+        return claudeCLIIsolationMessage
     }
 
     static func args(_ tool: CLITool, operation: CodingOperation, workspace: URL) -> [String] {

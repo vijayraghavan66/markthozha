@@ -15,7 +15,10 @@ final class CodingRegistry {
 
 extension AppModel {
     var codingBackend: CodingAgent.Backend? {
-        if let p = config.primary, p.method == .cli, Self.cliAllowed { return .cli(p.vendor == .openai ? .codex : .claude) }
+        if let p = config.primary, p.method == .cli {
+            guard Self.cliAllowed, p.vendor == .openai else { return nil }
+            return .cli(.codex)
+        }
         let prov = selectedProvider
         if (prov as? MeteredProvider)?.inner is UnconfiguredProvider { return nil }
         return .api(prov)
@@ -50,6 +53,9 @@ extension AppModel {
     /// Starts real coding work. Returns a structured status for the tool response.
     @discardableResult
     func startCoding(_ objective: String, operation op: String?, useSelectedProject: Bool?, conversation conv: String) -> [String: Any] {
+        if config.primary == ReasoningChoice(vendor: .claude, method: .cli) {
+            return ["status": "unavailable", "error": CodingAgent.claudeCLIIsolationMessage]
+        }
         guard let backend = codingBackend else {
             return ["status": "unavailable", "error": "No coding engine is configured (Settings › Reasoning)."] }
         guard tasks.persistenceFailure == nil else {
@@ -99,6 +105,9 @@ extension AppModel {
         let conv = req.conversation
         Task.detached { [tasks, conversations] in
             let r = await agent.run(id, req, handle: h)
+            if let parent = req.resumeOf, let result = r {
+                tasks.setState(parent, result.state, result: "Resumed task \(id) ended \(result.state.rawValue): \((result.result ?? "").prefix(600))")
+            }
             let files = (r?.artifacts ?? []).prefix(8).map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: ", ")
             conversations.append(Message(role: .task, text: "Coding \(r?.state.rawValue ?? "?"): \(r?.result ?? "")\nFiles: \(files)", taskID: id), to: conv)
             await MainActor.run {
@@ -157,7 +166,13 @@ extension AppModel {
                 CodingRegistry.shared.projectByConversation[conv] = ws
                 guard let backend = codingBackend else { return ["status": "unavailable"] }
                 let agent = makeCodingAgent(backend)
-                let req = CodingRequest(operation: CodingOperation(rawValue: cp.operation) == .build ? .improve : CodingOperation(rawValue: cp.operation) ?? .improve,
+                if let child = tasks.children(of: t.id).first(where: { $0.role == "coding" }) {
+                    return ["status": "refused", "note": "A resume task already exists (\(child.id)); resume that task to avoid starting a duplicate process."]
+                }
+                guard tasks.claimCodingResume(t.id) != nil else {
+                    return ["status": "refused", "note": "Another resume request already claimed that coding task; no second process was launched."]
+                }
+                let req = CodingRequest(operation: CodingOperation(rawValue: cp.operation) ?? .improve,
                                         objective: cp.objective, workspace: URL(fileURLWithPath: cp.workspace), conversation: conv, resumeOf: t.id)
                 let n = agent.submit(req)
                 if tasks.persistenceFailure != nil {

@@ -63,6 +63,28 @@ final class CodingAgentTests: XCTestCase {
         XCTAssertEqual(provider.calls, 1)
         XCTAssertTrue(tasks.get(task.id)?.state.isTerminal == true)
     }
+
+    func testQueuedCodingRecordContainsResumeCheckpointBeforeProcessClaim() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workspace = root.appendingPathComponent("projects/fixture")
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        let paths = AppPaths(root: root)
+        let tasks = TaskStore(paths: paths)
+        let agent = CodingAgent(tasks: tasks, backend: .api(CountingFinishProvider()))
+        agent.projectsRoot = root.appendingPathComponent("projects")
+        let request = CodingRequest(operation: .build, objective: "recover after restart", workspace: workspace, conversation: "c")
+        let task = agent.submit(request)
+        let reopened = TaskStore(paths: paths)
+        let saved = try XCTUnwrap(reopened.get(task.id))
+        XCTAssertEqual(saved.state, .queued)
+        let checkpoint = try XCTUnwrap(saved.checkpoint).data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(CodingAgent.Checkpoint.self, from: checkpoint)
+        XCTAssertEqual(decoded.operation, CodingOperation.build.rawValue)
+        XCTAssertEqual(decoded.objective, request.objective)
+        XCTAssertEqual(decoded.workspace, workspace.path)
+    }
     func testCodexEventParsing() {
         XCTAssertEqual(CodingEventParser.parse(#"{"type":"item.started","item":{"type":"command_execution","command":"python3 -m unittest"}}"#)?.kind, "command")
         XCTAssertEqual(CodingEventParser.parse(#"{"type":"item.completed","item":{"type":"file_change","changes":[{"path":"/x/calc.py","kind":"update"}]}}"#)?.detail, "update calc.py")

@@ -8,10 +8,12 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
     private let objective: String
     private let browserName: String
     private let allowedOrigin: String?
+    private let sensitiveFixtureOrigin = "http://127.0.0.1:18766"
     private let includeTabs: Bool
     private let lock = NSLock()
     private var tabID: String?
     private var documentToken: String?
+    private var observationToken: String?
     private var authorizedFixtureTabIDs = Set<String>()
 
     public init(broker: BrowserCommandBroker, taskID: String, objective: String = "", browserName: String = "Browser",
@@ -56,6 +58,9 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
         // Keep the full bounded objective for tab-target narrowing; the service
         // worker separately truncates the page-text relevance query to 80 chars.
         var payload: [String: NativeBridgeJSON] = ["query": .string(String(objective.prefix(512)))]
+        if allowedOrigin == sensitiveFixtureOrigin { payload["sensitiveFixtureOrigin"] = .string(sensitiveFixtureOrigin) }
+        let excludedDomains = Self.excludedDomainTokens
+        if !excludedDomains.isEmpty { payload["excludedDomains"] = .array(excludedDomains.map(NativeBridgeJSON.string)) }
         if let tabID = lock.withLock({ self.tabID }), let number = Double(tabID) { payload["tabId"] = .number(number) }
         if includeTabs { payload["includeTabs"] = .bool(true) }
         let result = try await broker.perform(taskID: taskID, method: "observe", payload: payload)
@@ -63,10 +68,16 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
               case .string(let title)? = object["title"],
               case .string(let url)? = object["url"],
               case .string(let token)? = object["documentToken"],
+              case .string(let generation)? = object["observationToken"],
               let rawTab = Self.tabString(object["tabId"]),
               case .array(let rawElements)? = object["elements"] else { throw BrowserEnvironmentError.malformed }
         if let allowedOrigin, URL(string: url)?.origin != allowedOrigin { throw BrowserEnvironmentError.outsideAcceptanceOrigin }
-        lock.withLock { tabID = rawTab; documentToken = token; authorizedFixtureTabIDs.removeAll() }
+        guard generation.count <= 80, !generation.isEmpty else { throw BrowserEnvironmentError.malformed }
+        guard (allowedOrigin == sensitiveFixtureOrigin && URL(string: url)?.origin == sensitiveFixtureOrigin)
+            || !BrowserPrivacyPolicy.isSensitive(url: url, title: title) else {
+            throw BrowserEnvironmentError.sensitivePage
+        }
+        lock.withLock { tabID = rawTab; documentToken = token; observationToken = generation; authorizedFixtureTabIDs.removeAll() }
         var elements: [UIElement] = []
         for item in rawElements {
             guard case .object(let e) = item,
@@ -99,7 +110,8 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
                 elements.append(UIElement(id: "tab-\(Int(id))", role: "browser-tab", label: tabURL.isEmpty ? tabTitle : "\(tabTitle) · \(tabURL)", selected: active))
             }
         }
-        return Observation(app: browserName, window: String(title.prefix(240)), elements: elements)
+        return Observation(app: browserName, window: String(title.prefix(240)), elements: elements,
+                            browserObservationToken: generation)
     }
 
     /// Creates an explicitly requested active tab without observing the page
@@ -111,19 +123,21 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
         let reply = try await broker.perform(taskID: taskID, method: "openTab", payload: ["url": .string(safe.absoluteString)])
         guard case .object(let result) = reply, case .bool(true)? = result["confirmed"],
               let newTab = Self.tabString(result["tabId"]) else { return false }
-        lock.withLock { tabID = newTab; documentToken = nil }
+        lock.withLock { tabID = newTab; documentToken = nil; observationToken = nil }
         return true
     }
 
     public func perform(_ step: PlanStep, on element: UIElement?, in obs: Observation) async throws -> Bool {
-        guard let currentTab = lock.withLock({ tabID }), let token = lock.withLock({ documentToken }) else { return false }
+        guard let currentTab = lock.withLock({ tabID }), let token = lock.withLock({ documentToken }),
+              let currentGeneration = lock.withLock({ observationToken }),
+              obs.browserObservationToken == currentGeneration else { throw BrowserEnvironmentError.staleTarget }
         if step.action == "open_tab" {
             guard let url = Self.webURL(step.target) else { return false }
             if let allowedOrigin, url.origin != allowedOrigin { return false }
             let result = try await broker.perform(taskID: taskID, method: "openTab", payload: ["url": .string(url.absoluteString)])
             guard case .object(let resultObject) = result, case .bool(true)? = resultObject["confirmed"],
                   let newTab = Self.tabString(resultObject["tabId"]) else { return false }
-            lock.withLock { tabID = newTab; documentToken = nil }
+            lock.withLock { tabID = newTab; documentToken = nil; observationToken = nil }
             return true
         }
         if step.action == "activate_tab" {
@@ -131,7 +145,7 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
             if allowedOrigin != nil, !lock.withLock({ authorizedFixtureTabIDs.contains(element?.id ?? "") }) { return false }
             let reply = try await broker.perform(taskID: taskID, method: "activateTab", payload: ["tabId": .number(id)])
             guard case .object(let result) = reply, case .bool(true)? = result["confirmed"] else { return false }
-            lock.withLock { tabID = String(Int(id)); documentToken = nil }
+            lock.withLock { tabID = String(Int(id)); documentToken = nil; observationToken = nil }
             return true
         }
         if step.action == "navigate" {
@@ -145,15 +159,23 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
         }
         if step.action == "scroll" && element == nil {
             let delta = step.text == "up" ? "-500" : "500"
-            let payload: [String: NativeBridgeJSON] = [
+            var payload: [String: NativeBridgeJSON] = [
                 "tabId": .number(Double(currentTab) ?? -1), "documentToken": .string(token),
-                "action": .object(["action": .string("scroll"), "targetId": .string("__page__"), "value": .string(delta)])
+                "observationToken": .string(currentGeneration),
+                "action": .object(["action": .string("scroll"), "targetId": .string("__page__"),
+                                   "targetRole": .string("document"), "targetLabel": .string(""),
+                                   "value": .string(delta)])
             ]
+            if allowedOrigin == sensitiveFixtureOrigin { payload["sensitiveFixtureOrigin"] = .string(sensitiveFixtureOrigin) }
+            let excludedDomains = Self.excludedDomainTokens
+            if !excludedDomains.isEmpty { payload["excludedDomains"] = .array(excludedDomains.map(NativeBridgeJSON.string)) }
             let reply = try await broker.perform(taskID: taskID, method: "act", payload: payload)
             guard case .object(let result) = reply, case .bool(true)? = result["dispatched"] else { return false }
             return true
         }
-        guard let element else { return false }
+        guard let element,
+              let observed = obs.elements.first(where: { $0.id == element.id }),
+              observed.role == element.role, observed.label == element.label else { throw BrowserEnvironmentError.staleTarget }
         let action: String
         var value: String?
         switch step.action {
@@ -164,9 +186,17 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
         }
         var command: [String: NativeBridgeJSON] = [
             "tabId": .number(Double(currentTab) ?? -1), "documentToken": .string(token),
-            "action": .object(["action": .string(action), "targetId": .string(element.id)])
+            "observationToken": .string(currentGeneration),
+            "action": .object(["action": .string(action), "targetId": .string(element.id),
+                               "targetRole": .string(element.role), "targetLabel": .string(element.label)])
         ]
-        if let value { command["action"] = .object(["action": .string(action), "targetId": .string(element.id), "value": .string(value)]) }
+        if allowedOrigin == sensitiveFixtureOrigin { command["sensitiveFixtureOrigin"] = .string(sensitiveFixtureOrigin) }
+        if let value { command["action"] = .object(["action": .string(action), "targetId": .string(element.id),
+                                                     "targetRole": .string(element.role), "targetLabel": .string(element.label),
+                                                     "value": .string(value)]) }
+        if allowedOrigin == sensitiveFixtureOrigin { command["sensitiveFixtureOrigin"] = .string(sensitiveFixtureOrigin) }
+        let excludedDomains = Self.excludedDomainTokens
+        if !excludedDomains.isEmpty { command["excludedDomains"] = .array(excludedDomains.map(NativeBridgeJSON.string)) }
         let reply = try await broker.perform(taskID: taskID, method: "act", payload: command)
         guard case .object(let result) = reply, case .bool(true)? = result["dispatched"] else { return false }
         return true
@@ -178,6 +208,11 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
         default: return nil }
     }
 
+    private static var excludedDomainTokens: [String] {
+        Array(BrowserPrivacyPolicy.userExcludedDomains.map { String($0.lowercased().trimmingCharacters(in: .whitespacesAndNewlines).prefix(120)) }
+            .filter { $0.count > 1 }.prefix(64))
+    }
+
     private static func webURL(_ raw: String) -> URL? {
         guard raw.utf8.count <= 2048, let parts = URLComponents(string: raw),
               let scheme = parts.scheme?.lowercased(), ["http", "https"].contains(scheme),
@@ -186,7 +221,7 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
     }
 }
 
-public enum BrowserEnvironmentError: Error { case malformed, outsideAcceptanceOrigin }
+public enum BrowserEnvironmentError: Error { case malformed, outsideAcceptanceOrigin, staleTarget, sensitivePage }
 
 private extension NSLock {
     func withLock<T>(_ body: () -> T) -> T { lock(); defer { unlock() }; return body() }

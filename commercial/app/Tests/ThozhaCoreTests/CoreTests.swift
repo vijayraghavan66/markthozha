@@ -109,6 +109,25 @@ final class TaskTests: XCTestCase {
         XCTAssertEqual(s2.get(a.id)?.state, .interrupted, "terminal state cannot be resurrected")
         XCTAssertEqual(s2.get(a.id)?.conversationID, "c1")
     }
+
+    func testQueuedCodingTaskRecoversAsExplicitlyInterruptedWithCheckpoint() {
+        let p = tmpPaths(); let s = TaskStore(paths: p)
+        let checkpoint = #"{"operation":"build","workspace":"/tmp/project","objective":"resume me","provider":"Codex CLI"}"#
+        let queued = s.create(objective: "resume me", role: "coding", conversation: "c1", checkpoint: checkpoint)
+        let reopened = TaskStore(paths: p)
+        XCTAssertEqual(reopened.get(queued.id)?.checkpoint, checkpoint, "checkpoint and queued state must persist atomically")
+        let recovery = reopened.recoverAfterRestart()
+        XCTAssertEqual(recovery.interrupted, [queued.id])
+        XCTAssertTrue(recovery.requeued.isEmpty)
+        let recovered = TaskStore(paths: p).get(queued.id)
+        XCTAssertEqual(recovered?.state, .interrupted)
+        XCTAssertEqual(recovered?.checkpoint, checkpoint, "interrupted coding task retains an explicit resume path")
+        XCTAssertNotNil(TaskStore(paths: p).claimCodingResume(queued.id))
+        XCTAssertNil(TaskStore(paths: p).claimCodingResume(queued.id), "concurrent recovery requests must not start duplicate coding processes")
+        _ = TaskStore(paths: p).create(objective: "resume me", role: "coding", conversation: "c1", parent: queued.id, checkpoint: checkpoint)
+        _ = TaskStore(paths: p).recoverAfterRestart()
+        XCTAssertNil(TaskStore(paths: p).claimCodingResume(queued.id), "a crashed resume with its own recoverable child must be resumed from that child, not forked from the original")
+    }
 }
 
 final class LicenseTests: XCTestCase {

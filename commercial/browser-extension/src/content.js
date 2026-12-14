@@ -3,11 +3,18 @@
   globalThis.__thozhaContentV1 = true;
 
   const MAX = 80;
+  const SENSITIVE_URL_PARTS = ['bank', 'paypal', 'stripe.com/dashboard', '1password', 'bitwarden', 'lastpass',
+    'okta', 'onelogin', 'accounts.google', 'login.', 'signin', 'auth.', 'sso.', 'vault', 'mail.google',
+    'outlook.office', 'zoho', 'slack.com', 'atlassian', 'jira', 'confluence', 'github.com/orgs', 'gitlab',
+    'sharepoint', 'workday', 'health', 'patient', 'localhost', '127.0.0.1', '.internal', '.corp', '.local', 'intranet'];
+  const SENSITIVE_TITLE_PARTS = ['password', 'sign in', 'log in', 'bank'];
+  const FIXTURE_ORIGIN = 'http://127.0.0.1:18766';
   let ids = new WeakMap();
   let nodes = new Map();
   let nextId = 0;
   let documentPath = '';
   let token = '';
+  let observationToken = '';
   const ensureDocumentIdentity = () => {
     // Keep the raw route only inside this isolated script; the opaque token is
     // the only document identity ever sent to the native app.
@@ -60,11 +67,29 @@
     return clean((relevant.length ? relevant : scored.slice(0, 12)).map(x => x.line).join('\n'), 4000);
   }
 
-  function observe(query = '') {
+  function isSensitivePage(allowSensitiveFixture = false, excludedDomains = []) {
+    if (fixtureOriginAllowed(allowSensitiveFixture)) return false;
+    const url = String(location.href || '').toLowerCase();
+    const title = String(document.title || '').toLowerCase();
+    return SENSITIVE_URL_PARTS.some(part => url.includes(part)) || SENSITIVE_TITLE_PARTS.some(part => title.includes(part)) ||
+      (Array.isArray(excludedDomains) && excludedDomains.slice(0, 64).some(domain =>
+        typeof domain === 'string' && domain.trim().length > 1 && domain.length <= 120 && url.includes(domain.toLowerCase().trim())));
+  }
+
+  function fixtureOriginAllowed(allowSensitiveFixture) {
+    if (allowSensitiveFixture !== true) return false;
+    try { return new URL(location.href).origin === FIXTURE_ORIGIN; } catch { return false; }
+  }
+
+  function observe(query = '', allowSensitiveFixture = false, excludedDomains = []) {
     const documentToken = ensureDocumentIdentity();
     // One observation owns one short-lived target map. This releases detached
     // SPA nodes and makes every previous target ID stale after re-observation.
     ids = new WeakMap(); nodes = new Map(); nextId = 0;
+    observationToken = crypto.randomUUID();
+    if (isSensitivePage(allowSensitiveFixture, excludedDomains)) {
+      return { sensitive: true };
+    }
     const elements = [];
     for (const el of candidates()) {
       if (!visible(el) || sensitive(el)) continue;
@@ -85,6 +110,7 @@
     safeURL.search = ''; safeURL.hash = '';
     return {
       documentToken,
+      observationToken,
       title: clean(document.title, 240),
       url: clean(safeURL.href, 1000),
       readyState: document.readyState,
@@ -100,10 +126,17 @@
       disabled: Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true') });
   }
 
-  function act({ action, targetId, value, documentToken: requestedToken }) {
+  function act({ action, targetId, value, documentToken: requestedToken,
+                 observationToken: requestedObservationToken, targetRole, targetLabel,
+                 allowSensitiveFixture = false, excludedDomains = [] }) {
     if (requestedToken !== ensureDocumentIdentity()) throw new Error('Page changed; observe it again before acting');
+    if (!requestedObservationToken || requestedObservationToken !== observationToken) throw new Error('Observation expired; observe the page again before acting');
+    if (isSensitivePage(allowSensitiveFixture, excludedDomains)) throw new Error('Sensitive website content is not available to Thozha');
     const el = action === 'scroll' && targetId === '__page__' ? (document.scrollingElement || document.documentElement) : nodes.get(targetId);
     if (!el || !el.isConnected || !visible(el)) throw new Error('Element is stale; observe again before acting');
+    if (targetId !== '__page__' && (roleOf(el) !== clean(targetRole, 40) || labelOf(el) !== clean(targetLabel, 180))) {
+      throw new Error('Element identity changed; observe the page again before acting');
+    }
     if (sensitive(el)) throw new Error('Sensitive fields are never available to Thozha');
     if (el.disabled || el.getAttribute('aria-disabled') === 'true') throw new Error('Element is disabled');
     const before = stateFingerprint(el);
@@ -138,8 +171,8 @@
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     try {
-      if (message?.type === 'thozha.observe') sendResponse({ ok: true, result: observe(message.query) });
-      else if (message?.type === 'thozha.act') sendResponse({ ok: true, result: act(message.payload || {}) });
+      if (message?.type === 'thozha.observe.v2') sendResponse({ ok: true, result: observe(message.query, message.allowSensitiveFixture, message.excludedDomains) });
+      else if (message?.type === 'thozha.act.v2') sendResponse({ ok: true, result: act(message.payload || {}) });
     } catch (error) { sendResponse({ ok: false, error: clean(error.message, 240) }); }
   });
 })();

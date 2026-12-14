@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makeRequest, parseResponse, cleanText, validateBrowserCommand, enrichNativeRequest, contentActionPayload, extensionClientId, confirmCreatedTab, sitePermissionPattern, classifyInjectionError, sanitizeTaskProgress, tabQueryScope } from '../src/protocol.js';
+import { makeRequest, parseResponse, cleanText, validateBrowserCommand, enrichNativeRequest, contentActionPayload, extensionClientId, confirmCreatedTab, sitePermissionPattern, classifyInjectionError, sanitizeTaskProgress, tabQueryScope, isSensitivePageWithUserExclusions, AUTHORIZED_FIXTURE_ORIGIN } from '../src/protocol.js';
 
 test('request has versioned ID and object payload', () => {
   const request = makeRequest('observe', { tabId: 3 }, 'req-1');
@@ -28,7 +28,10 @@ test('native-origin commands accept only scoped observe, action and cancel shape
   assert.equal(validateBrowserCommand({ taskId: 't1', commandId: 'c1', method: 'observe', payload: { tabId: 7, query: 'Save' } }), true);
   assert.equal(validateBrowserCommand({ taskId: 't1', commandId: 'c1a', method: 'observe', payload: { query: 'Docs', includeTabs: true } }), true);
   assert.equal(validateBrowserCommand({ taskId: 't1', commandId: 'c1b', method: 'observe', payload: { query: 'Docs', includeTabs: 'yes' } }), false);
-  assert.equal(validateBrowserCommand({ taskId: 't1', commandId: 'c2', method: 'act', payload: { tabId: 7, documentToken: 'doc', action: { action: 'click', targetId: 'd2' } } }), true);
+  const safeAct = { tabId: 7, documentToken: 'doc', observationToken: 'obs-1', action: { action: 'click', targetId: 'd2', targetRole: 'button', targetLabel: 'Save' } };
+  assert.equal(validateBrowserCommand({ taskId: 't1', commandId: 'c2', method: 'act', payload: safeAct }), true);
+  assert.equal(validateBrowserCommand({ taskId: 't1', commandId: 'c2-stale', method: 'act', payload: { ...safeAct, observationToken: '' } }), false);
+  assert.equal(validateBrowserCommand({ taskId: 't1', commandId: 'c2-role', method: 'act', payload: { ...safeAct, action: { ...safeAct.action, targetRole: 99 } } }), false);
   assert.equal(validateBrowserCommand({ taskId: 't1', commandId: 'c3', method: 'cancel', payload: {} }), true);
   assert.equal(validateBrowserCommand({ taskId: 't1', commandId: 'c4', method: 'act', payload: { tabId: 7, documentToken: 'doc', action: { action: 'click', targetId: 'd2', javascript: 'alert(1)' } } }), false);
   assert.equal(validateBrowserCommand({ taskId: 't1', commandId: 'c5', method: 'observe', payload: { tabId: 7, allTabs: true } }), false);
@@ -39,13 +42,21 @@ test('per-install client identity enriches every RPC without mutating request or
   assert.equal(clientID, '0'.repeat(32));
   assert.match(clientID, /^[0-9a-f]{32}$/);
   const request = makeRequest('pair', { code: '123456' }, 'pair-1');
-  const nativeRequest = enrichNativeRequest(request, clientID, '0.1.5');
-  assert.deepEqual(nativeRequest.payload, { code: '123456', clientID, extensionVersion: '0.1.5' });
+  const nativeRequest = enrichNativeRequest(request, clientID, '0.1.6');
+  assert.deepEqual(nativeRequest.payload, { code: '123456', clientID, extensionVersion: '0.1.6' });
   assert.deepEqual(request.payload, { code: '123456' });
-  const pagePayload = contentActionPayload({ action: 'fill', targetId: 'd1', value: 'hello', clientID: 'leak' }, 'doc');
-  assert.deepEqual(pagePayload, { action: 'fill', targetId: 'd1', value: 'hello', documentToken: 'doc' });
+  const pagePayload = contentActionPayload({ action: 'fill', targetId: 'd1', targetRole: 'textbox', targetLabel: 'Disposable note', value: 'hello', clientID: 'leak' }, 'doc', 'obs-1', false, ['private.example']);
+  assert.deepEqual(pagePayload, { action: 'fill', targetId: 'd1', targetRole: 'textbox', targetLabel: 'Disposable note', value: 'hello',
+    documentToken: 'doc', observationToken: 'obs-1', allowSensitiveFixture: false, excludedDomains: ['private.example'] });
   assert.equal(Object.hasOwn(pagePayload, 'clientID'), false);
   assert.throws(() => enrichNativeRequest(request, clientID, 'unknown'));
+});
+
+test('sensitive pages are denied before observer collection with exact disposable-fixture exception', () => {
+  assert.equal(isSensitivePageWithUserExclusions('https://cliq.zoho.com/client/', 'Chats'), true);
+  assert.equal(isSensitivePageWithUserExclusions('https://example.com/', 'Work dashboard', ['example.com']), true);
+  assert.equal(isSensitivePageWithUserExclusions('http://127.0.0.1:18766/', 'Fixture', [], true), false);
+  assert.equal(isSensitivePageWithUserExclusions('http://127.0.0.1:9999/', 'Fixture', [], true), true);
 });
 
 test('tab request scopes distinguish explicit all-tabs from named and adjacent tabs', () => {
@@ -100,10 +111,11 @@ test('task progress allowlists display fields and rejects invalid state or ident
 
 test('page scroll can target the document without inventing an element ID', () => {
   assert.equal(validateBrowserCommand({ taskId: 't', commandId: 'c', method: 'act', payload: {
-    tabId: 1, documentToken: 'doc', action: { action: 'scroll', targetId: '__page__', value: '500' }
+    tabId: 1, documentToken: 'doc', observationToken: 'obs-1',
+    action: { action: 'scroll', targetId: '__page__', targetRole: 'document', targetLabel: '', value: '500' }
   } }), true);
   assert.equal(validateBrowserCommand({ taskId: 't', commandId: 'c', method: 'act', payload: {
-    tabId: 1, documentToken: 'doc', action: { action: 'click', targetId: '__page__' }
+    tabId: 1, documentToken: 'doc', observationToken: 'obs-1', action: { action: 'click', targetId: '__page__' }
   } }), false);
 });
 
