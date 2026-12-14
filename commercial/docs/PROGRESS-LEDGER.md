@@ -70,3 +70,12 @@ Updated: 14 December 2026 (branch `codex/commercial-integration`)
 - Added a customer setup guide with an explicit non-distribution warning until Gatekeeper accepts the notarized candidate. Fresh-profile and denied-permission UI acceptance remain blocked by the current Gatekeeper rejection.
 - Setup field persistence (names, voice/style/language, model/fallback, listen mode, auto-listen, trace settings) and mocked Gemini validation (valid/403/429) are covered. Sanitized diagnostic export tests verify private context is omitted.
 - Developer ID timestamp mode and `notarize_preview_dmg.sh` are prepared, fail closed without the exact identity/profile, compare the signed app against the mounted DMG, and require notarization acceptance before stapling. Tool tests pass 12/12; no Apple credentials or notarization call.
+
+
+## Latest clean beta candidate — 08482b2
+
+- Build-time SwiftPM path leak is fixed with `strip -S` before signing; the bundle auditor fails closed on embedded home-directory paths. Current DMG scan and mounted audit pass with zero credential/private-data paths or patterns.
+- Current DMG: `commercial/build/Thozha-Preview-0.1.0-08482b2.dmg`, SHA-256 `4415829c95744886906bd80b8561d632bcaa132e557c09f2186161381683f02b`.
+- `spctl` rejects this local-signed/no-Team-ID package. Notary preparation now requires a Developer ID identity and a preconfigured notary Keychain profile; the workflow has not been executed without credentials. No Gatekeeper bypass or friend distribution is authorized.
+
+- Latest documentation/package checkpoint `08482b2` was built clean with the path-stripping/audit pipeline; DMG is hashed and mounted content scan passed. `spctl` still rejects it, so friends must not install it until Developer ID/notarization and clean-machine acceptance are complete.

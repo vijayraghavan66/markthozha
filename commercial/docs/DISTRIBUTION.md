@@ -36,3 +36,10 @@ A valid local signature or a matching bundle identifier does not establish Devel
 - `commercial/tools/notarize_preview_dmg.sh` is prepared and covered by fail-closed release-tool tests. It requires an exact Developer ID Application identity and a preconfigured Keychain notary profile, audits the app and DMG as matching artifacts, requires Apple's `Accepted` result, staples/validates a separate DMG, and runs Gatekeeper assessment. It has not been run against Apple because those credentials are not available.
 - Installed Preview is f39c7aa, local-signed, running with auto-listening disabled. Rollbacks `6d0acf7`, `1e12e98`, and `e1db342` are preserved. The user's existing Preview data path remains unchanged. This is a verified development candidate, not a distributable closed-beta package.
 - Still unverified on a fresh profile: onboarding, Gemini key validation/expiry UX, denied Accessibility/Screen Recording/Microphone flows, all Settings persistence, actual customer diagnostic export, and full first-launch setup. Live human voice/visual testing and provider-dependent Dia page actions are also outstanding. Current source check/test suites pass; see `SESSION-HANDOFF.md` for exact counts and live Dia bridge evidence.
+
+
+## Latest candidate 08482b2
+
+- The clean candidate DMG is `commercial/build/Thozha-Preview-0.1.0-08482b2.dmg`, SHA-256 `4415829c95744886906bd80b8561d632bcaa132e557c09f2186161381683f02b`. Its mounted app audit and privacy/path scan pass. `spctl --assess --type execute` rejects it because it is local-signed without a Developer ID Team ID.
+- The installed app remains f39c7aa, which contains the same app code and the path-stripping fix. The 08482b2 commit changes only docs and packaging/signing-preparation tools; the candidate is not distributed.
+- Closed beta remains blocked: the installer, first-launch UX, API-key UI, permission denials and customer diagnostic export have not passed a fresh-profile UI acceptance. Do not bypass Gatekeeper.

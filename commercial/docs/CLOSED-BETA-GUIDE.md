@@ -1,6 +1,6 @@
 # Thozha Closed Beta Guide
 
-**Distribution is currently blocked.** The f39c7aa Preview DMG is locally signed without an Apple Developer ID Team ID, and macOS Gatekeeper rejects it. Do not install or distribute this artifact to friends, and do not ask anyone to weaken Gatekeeper. Use this guide only after a Developer ID signed and notarized candidate passes clean-machine acceptance.
+**Distribution is currently blocked.** The current 08482b2 Preview DMG is locally signed without an Apple Developer ID Team ID, and macOS Gatekeeper rejects it. Do not install or distribute this artifact to friends, and do not ask anyone to weaken Gatekeeper. Use this guide only after a Developer ID signed and notarized candidate passes clean-machine acceptance.
 
 ## Requirements
 
@@ -34,6 +34,6 @@ Quit Preview and move only **Thozha Preview.app** to Trash. This does not remove
 
 ## Current limitations
 
-- The f39c7aa DMG has not passed Gatekeeper and must not be distributed.
+- The current 08482b2 DMG has not passed Gatekeeper and must not be distributed.
 - Fresh-profile onboarding, permission-denied flows, all Settings runtime effects, live Gemini page actions, human multilingual voice, physical Dynamic Island appearance, and multi-day stability are not fully accepted.
 - The current verified signing identity is local, without Apple Team ID or notarization. Production licensing, legal/IP clearance, payment and public-launch authorization are separate gates.

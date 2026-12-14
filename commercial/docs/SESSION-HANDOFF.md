@@ -3,14 +3,15 @@
 Updated: 2026-12-14T19:35+05:30
 Branch: `codex/commercial-integration` (remote `markthozha`)
 Base Checkpoint Before This Handoff: `6d0acf7` (preceded by `8b45114`, `6d7d4e2`)
-Current Code Checkpoint: `f39c7aa`
+Current Verified Candidate Checkpoint: `08482b2`
 
 ## 1. Installed Application, Build & Rollback Locations
 
 - **Installed Preview App**: `~/Applications/Thozha Preview.app` (`0.1.0/f39c7aa`, clean build — no `-dirty`), running PID 38051 with `--no-auto-listen`.
 - **Bundle Audit (`f39c7aa`)**: `failures: []`, `signature_valid: true`, `Thozha 3.0 Local Code Signing`, `team_identifier: "not set"`, Main SHA-256 `c7ade5fbf22d5c30bf68904f67858e312a2e1debcb420dd531d51734b0517158`, Pointer SHA-256 `2a6dd876574426e4deb3ffbd6ecabecba525d4005489eedc8ef508f8f73bfd94`.
 - **DMG**: `/Users/vijay-25589/Projects/Thozha-3.0/commercial/build/Thozha-Preview-0.1.0.dmg` (SHA-256 `005e8287680bac3ca1980c8b241a6d12e76305bc38646244c006d7f9a1d62c73`).
-- **Current DMG**: `commercial/build/Thozha-Preview-0.1.0-f39c7aa.dmg` (SHA-256 `93a0da2c5a5fb1fe5092a1eda02f39aaaae542fda1c02c643e4e44abfe090aa4`; image verification and mounted bundle audit pass).
+- **Current Candidate DMG**: `commercial/build/Thozha-Preview-0.1.0-08482b2.dmg` (SHA-256 `4415829c95744886906bd80b8561d632bcaa132e557c09f2186161381683f02b`; image verification and mounted bundle audit pass).
+- **Installed Preview**: f39c7aa, PID 38051, auto-listening disabled; its bundle audit passes.
 - **Preserved Rollbacks**:
   - `~/Applications/Thozha Preview.rollback-7e21cc2.app`
   - `~/Applications/Thozha Preview.rollback-540bfd1.app` (also referenced in prior ledger)
@@ -162,7 +163,7 @@ The published handoff was verified against source. The installed Preview remains
 - The temporary owner-only acceptance token was removed when headless acceptance stopped. The normal installed Preview relaunched as PID 13642 with auto-listening disabled.
 - The Dia accessibility snapshot incidentally surfaced unrelated tab labels; no such tab was selected, opened or read. CUA interaction stopped. This leaves live fixture observation/click/form completion unverified; avoid tab enumeration and await a safely scoped fixture-only interaction route.
 
-## Closed-beta artifact safety audit — f39c7aa (14 December 2026)
+## Closed-beta artifact safety audit — f39c7aa (historical, 14 December 2026)
 
 - SwiftPM release binaries originally embedded absolute developer workspace source/object paths. This was a confirmed customer-package leak, not app runtime content. `build_preview.sh` now strips debug sections from the copied main executable and Pointer helper before codesigning, and `audit_preview_bundle.py` fails if either executable contains an absolute user-home development path. The new audit check has a regression test.
 - f39c7aa DMG scan found zero user-home paths, credential/private-data filenames or common API/private-key patterns in its six packaged files. Main and Pointer executables pass the stricter bundle audit. The DMG at `commercial/build/Thozha-Preview-0.1.0-f39c7aa.dmg` has SHA-256 `93a0da2c5a5fb1fe5092a1eda02f39aaaae542fda1c02c643e4e44abfe090aa4`; `hdiutil verify` passes. Its exact mounted bundle audit passes.
@@ -179,3 +180,17 @@ The published handoff was verified against source. The installed Preview remains
 - Developer ID build timestamping and a guarded `notarize_preview_dmg.sh` are prepared. The script requires the exact Developer ID identity and a preconfigured notary Keychain profile, verifies that the audited app exactly matches the DMG, requires `Accepted`, staples, validates and assesses with Gatekeeper. Fail-closed tool tests pass; Apple credentials are absent, so real notarization is not tested.
 - Final source test count: Swift 351/351; extension 34/34 Node + 4/4 fixture; native host 13/13; release-tool 12/12; provenance 143 Swift files/zero external packages. The f39c7aa package scan found no user-home path, credential/private-data filename, or common credential-pattern match.
 - Remaining distribution blockers: Gatekeeper rejection/local signer, absent Developer ID/notarization identity, no signed extension package, no fresh-profile onboarding and permission-denial acceptance, no human voice/physical Island review, and no Gemini-dependent browser page action while quota is constrained. Dia v0.1.6 pairing/version/reconnect and paused cancellation work; they are not full page-action acceptance.
+
+
+## Latest clean beta candidate — 08482b2 (14 December 2026)
+
+- The current clean committed candidate is `/var/folders/qg/999j8n7s6rg9w4xmdzv1ywx00000gp/T/thozha-preview-build.JtdbWI/Thozha Preview.app`; `audit_preview_bundle.py` passes. Main SHA-256 `ce985995eb8ebbb8986b4ae3fc572dd22bc08a3dacc0da0bc202a0009d285bfd`; Pointer SHA-256 `5e859d0df01e78b2f862421760383ebeb0d9261a2404994e102d6fca020ce007`. Both binaries are stripped and the auditor confirms no absolute user-home path.
+- Persistent DMG: `commercial/build/Thozha-Preview-0.1.0-08482b2.dmg`, SHA-256 `4415829c95744886906bd80b8561d632bcaa132e557c09f2186161381683f02b`. The mounted bundle audit and file scan pass: six files, zero embedded home paths, credential/private-data filenames, or common credential-pattern matches.
+- `spctl --assess --type execute --verbose=4` rejects the candidate because it is locally signed without a Team ID. It remains blocked from closed-beta distribution; no Gatekeeper bypass is permitted. The installed f39c7aa Preview remains in place.
+- The Developer ID build/notarization script and customer guide are published. No Apple signing identity/profile is configured, so the notarization path remains fail-closed and unexecuted.
+
+
+## Latest candidate 08482b2 — 14 December 2026
+
+- A clean official `--build-only --dmg` build from 08482b2 passed the stricter bundle audit. Build-only bundle hashes: main `ce985995eb8ebbb8986b4ae3fc572dd22bc08a3dacc0da0bc202a0009d285bfd`, Pointer `5e859d0df01e78b2f862421760383ebeb0d9261a2404994e102d6fca020ce007`. DMG path: `commercial/build/Thozha-Preview-0.1.0-08482b2.dmg`, SHA-256 `4415829c95744886906bd80b8561d632bcaa132e557c09f2186161381683f02b`. Mounted scan: six files, no home paths, credential/private-data filenames or common credential patterns.
+- Gatekeeper assessment still rejects the local-signed/no-Team-ID 08482b2 candidate. Do not distribute this candidate or bypass Gatekeeper. The notarization workflow is ready but has not been executed; no Apple Developer ID identity or notary profile is available. Installed Preview remains f39c7aa and its rollback is preserved.
