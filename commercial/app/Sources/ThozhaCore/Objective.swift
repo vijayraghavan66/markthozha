@@ -85,7 +85,8 @@ public struct Observation: Equatable, Sendable {
     public func has(_ fact: String) -> Bool {
         var f = fact.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         // Accept planner-formatted "role “label”" or "role \"label\"" as "role:label".
-        if !f.contains(":"), let qRange = f.range(of: #"^([a-z][a-z0-9_-]*)\s+[\"“](.+)[\"”]$"#, options: .regularExpression) {
+        let hasPrefixColon = f.firstIndex(where: \.isWhitespace).map { f[..<$0].contains(":") } ?? f.contains(":")
+        if !hasPrefixColon, let qRange = f.range(of: #"^([a-z][a-z0-9_-]*)\s+[\"“](.+)[\"”]$"#, options: .regularExpression) {
             let raw = String(f[qRange])
             if let sp = raw.firstIndex(where: \.isWhitespace) {
                 let role = raw[..<sp]
@@ -569,40 +570,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
                         replan = true; break
                     }
                     if let proof = (plan.completion ?? step.expect)?.lowercased(), obs.has(proof) || proof.hasPrefix("file:") {
-                        let needsActionAfterType = objective.range(of: #"\b(play|watch|submit|send|read|answer)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
-                        let hasNonTypeAction = trace.contains { ["press", "click", "menu", "key"].contains($0.step.action) && $0.outcome != .failed && $0.outcome != .refused }
-                        if proof.hasPrefix("value:"), needsActionAfterType, !hasNonTypeAction {
-                            let note = "Text was entered in the input field, but the objective also requires submitting, selecting, playing, or reading the result."
-                            record(.init(step: PlanStep(action: "done", target: ""), outcome: .unverified, ms: 0, note: note))
-                            if plannerCalls >= maxPlannerCalls { return finish(.unverified, note) }
-                            replan = true; break
-                        }
-                        let asksClose = objective.range(of: #"\bclose\b"#, options: [.regularExpression, .caseInsensitive]) != nil
-                        let didClose = trace.contains {
-                            $0.outcome != .failed && $0.outcome != .refused &&
-                            ($0.note.contains("removed") || $0.step.target.lowercased().contains("close"))
-                        }
-                        if asksClose, (proof.hasPrefix("selected:") || proof.hasPrefix("window:")), !didClose {
-                            let note = "An item was selected, but nothing has been closed yet. Click the Close control for the requested item."
-                            record(.init(step: PlanStep(action: "done", target: ""), outcome: .unverified, ms: 0, note: note))
-                            if plannerCalls >= maxPlannerCalls { return finish(.unverified, note) }
-                            replan = true; break
-                        }
-                        let asksSend = objective.range(of: #"\b(send|submit)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
-                        let didSend = trace.contains { entry in
-                            entry.outcome != .failed && entry.outcome != .refused &&
-                            (["send", "submit"].contains { entry.step.target.lowercased().contains($0) } || (entry.step.action == "key" && (entry.step.text ?? entry.step.target).lowercased() == "return"))
-                        }
-                        if asksSend, (proof.hasPrefix("selected:") || proof.hasPrefix("window:") || proof.hasPrefix("value:")), !didSend {
-                            let note = "The target is focused or drafted, but the message/form has not been sent or submitted yet."
-                            record(.init(step: PlanStep(action: "done", target: ""), outcome: .unverified, ms: 0, note: note))
-                            if plannerCalls >= maxPlannerCalls { return finish(.unverified, note) }
-                            replan = true; break
-                        }
-                        let asksPlay = objective.range(of: #"\b(play|watch)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
-                        let hasPlayingStatus = obs.elements.contains { $0.role.lowercased() == "status" && $0.label.lowercased().contains("playing") }
-                        if asksPlay, proof.hasPrefix("value:"), !hasPlayingStatus {
-                            let note = "The search query was entered, but the matching media item has not been selected/played yet."
+                        if let note = Self.incompleteObjectiveReason(objective: objective, proof: proof, obs: obs, trace: trace) {
                             record(.init(step: PlanStep(action: "done", target: ""), outcome: .unverified, ms: 0, note: note))
                             if plannerCalls >= maxPlannerCalls { return finish(.unverified, note) }
                             replan = true; break
@@ -832,22 +800,18 @@ public final class ObjectiveEngine: @unchecked Sendable {
             }
             if !replan, let proof = plan.completion?.lowercased(), let o = try? await observeTraced(app: app) {
                 observations += 1
-                if proven(proof, o, baseline) { return finish(.verified, "Completed: \(proof)") }
-                // The planner guessed the proof's exact wording (e.g. "window:untitled 3" vs the real
-                // "Untitled 28"). Accept the same KIND of fact when it newly holds and this batch's own
-                // last step produced a verified effect — never on pre-existing state.
-                if let last = trace.last, last.outcome == .verified, !last.note.isEmpty,
+                if let note = Self.incompleteObjectiveReason(objective: objective, proof: proof, obs: o, trace: trace) {
+                    record(.init(step: PlanStep(action: "done", target: ""), outcome: .unverified, ms: 0, note: note))
+                    replan = true
+                } else if proven(proof, o, baseline) {
+                    return finish(.verified, "Completed: \(proof)")
+                } else if let last = trace.last, last.outcome == .verified, !last.note.isEmpty,
                    let ev = Self.equivalentProof(proof, now: o, before: baseline) {
                     return finish(.verified, "Completed: \(ev) (\(last.note))")
-                }
-                if let last = trace.last, last.outcome == .verified, !last.note.isEmpty,
+                } else if let last = trace.last, last.outcome == .verified, !last.note.isEmpty,
                    last.note.contains("removed"), o.has(proof) || proof == "app-state:closed" {
                     return finish(.verified, "Completed: \(last.note)")
-                }
-                // Dispatch acceptance does not prove typing changed the target: focus may
-                // have moved, or the application may have ignored input. A matching value
-                // already present before this run therefore remains unverified.
-                if o.has(proof), acted {
+                } else if o.has(proof), acted {
                     return finish(.unverified, "Result matches the earlier state; actions ran but the change could not be proven")
                 }
             }
@@ -1042,6 +1006,36 @@ extension ObjectiveEngine {
 
     /// Same-kind proof that newly holds: "window:untitled …" → a new window whose title shares the
     /// first word; "checked:a > b" → a newly checked menu with the same last component.
+    private static func incompleteObjectiveReason(objective: String, proof: String, obs: Observation, trace: [TraceEntry]) -> String? {
+        let needsActionAfterType = objective.range(of: #"\b(play|watch|submit|send|read|answer)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+        let hasNonTypeAction = trace.contains { ["press", "click", "menu", "key"].contains($0.step.action) && $0.outcome != .failed && $0.outcome != .refused }
+        if proof.hasPrefix("value:"), needsActionAfterType, !hasNonTypeAction {
+            return "Text was entered in the input field, but the objective also requires submitting, selecting, playing, or reading the result."
+        }
+        let asksClose = objective.range(of: #"\bclose\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+        let didClose = trace.contains {
+            $0.outcome != .failed && $0.outcome != .refused &&
+            ($0.note.contains("removed") || $0.step.target.lowercased().contains("close"))
+        }
+        if asksClose, (proof.hasPrefix("selected:") || proof.hasPrefix("window:")), !didClose {
+            return "An item was selected, but nothing has been closed yet. Click the Close control for the requested item."
+        }
+        let asksSend = objective.range(of: #"\b(send|submit)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+        let didSend = trace.contains { entry in
+            entry.outcome != .failed && entry.outcome != .refused &&
+            (["send", "submit"].contains { entry.step.target.lowercased().contains($0) } || (entry.step.action == "key" && (entry.step.text ?? entry.step.target).lowercased() == "return"))
+        }
+        if asksSend, (proof.hasPrefix("selected:") || proof.hasPrefix("window:") || proof.hasPrefix("value:")), !didSend {
+            return "The target is focused or drafted, but the message/form has not been sent or submitted yet."
+        }
+        let asksPlay = objective.range(of: #"\b(play|watch)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+        let hasPlayingStatus = obs.elements.contains { $0.role.lowercased() == "status" && $0.label.lowercased().contains("playing") }
+        if asksPlay, proof.hasPrefix("value:"), !hasPlayingStatus {
+            return "The search query was entered, but the matching media item has not been selected/played yet."
+        }
+        return nil
+    }
+
     static func equivalentProof(_ proof: String, now: Observation, before: Observation?) -> String? {
         guard let colon = proof.firstIndex(of: ":") else { return nil }
         let kind = proof[..<colon], body = proof[proof.index(after: colon)...].trimmingCharacters(in: .whitespaces)
