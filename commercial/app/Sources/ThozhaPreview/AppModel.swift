@@ -1816,11 +1816,17 @@ final class AppModel: ObservableObject {
         let traceProvider = provider
         let traceProviderName = traceProvider.name
         let traceModel = traceProvider.modelIdentifier
+        let visualAuthorizationUtterance = tasks.get(taskID).map { lastUserUtterance($0.conversationID) } ?? ""
         executionTraces.updateContext(taskID, provider: traceProviderName, model: traceModel,
                                       targetApplication: app, targetBundleID: bundleIdentifier(for: app))
         let engine = ObjectiveEngine(env: AXEnvironment(), planner: planner)
         let traces = executionTraces
         engine.onDiagnostic = { event in traces.append(event, to: taskID) }
+        engine.visualRecovery = { [weak self] step, observation, _, isCancelled in
+            guard let self, !isCancelled() else { return nil }
+            return await self.visualRecoveryForObjectiveStep(step, observation: observation, objective: visualAuthorizationUtterance,
+                                                             taskID: taskID)
+        }
         // Ownership never lapses while the engine is alive: each cancellation probe heartbeats it,
         // and losing ownership is treated as cancellation (no input after another owner took over).
         engine.isCancelled = { [tasks] in tasks.get(taskID)?.state == .cancelled || !DesktopInputLock.shared.heartbeat(taskID) }

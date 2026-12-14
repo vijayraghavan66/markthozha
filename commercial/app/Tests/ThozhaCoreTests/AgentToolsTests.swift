@@ -256,6 +256,8 @@ final class AgentToolsTests: XCTestCase {
         XCTAssertTrue(AddressedSpeechGate.isStayQuietCommand("Thozha stop listening"))
         XCTAssertFalse(AddressedSpeechGate.isStayQuietCommand("Ravi stay quiet", assistantName: "Thozha"))
         XCTAssertTrue(AddressedSpeechGate.isStayQuietCommand("hey தோழா அமைதியா இரு", assistantName: "Thozha"))
+        XCTAssertTrue(AddressedSpeechGate.isStayQuietCommand("summa iru"))
+        XCTAssertTrue(AddressedSpeechGate.isStayQuietCommand("Hey Thozha, kekaadhe", assistantName: "Thozha"))
         XCTAssertFalse(AddressedSpeechGate.isStayQuietCommand("the library was quiet today"))
         XCTAssertEqual(LiveSession.pauseListeningTool["name"] as? String, "pause_listening")
     }

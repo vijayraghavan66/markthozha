@@ -411,6 +411,7 @@ enum SelfTest {
     static func run(model: AppModel) async {
         if CommandLine.arguments.contains("stream-failure") { streamFailure(model: model); return }
         if CommandLine.arguments.contains("audio-output-setup") { audioOutputSetup(model: model); return }
+        if CommandLine.arguments.contains("permission-probe") { permissionProbe(model: model); return }
         if CommandLine.arguments.contains("sim-reliability") { await UserSimulationHarness.runReliabilityOnly(model: model); return }
         if CommandLine.arguments.contains("sim-unfamiliar") { await UserSimulationHarness.runUnfamiliarOnly(model: model); return }
         if CommandLine.arguments.contains("sim") { await UserSimulationHarness.run(model: model); return }
@@ -547,6 +548,25 @@ enum SelfTest {
             try? FileManager.default.removeItem(at: model.paths.root)
             exit(1)
         }
+    }
+
+    /// Read permission state without prompting or collecting screen/microphone data.
+    static func permissionProbe(model: AppModel) {
+        let mic = AVCaptureDevice.authorizationStatus(for: .audio)
+        let report: [String: Any] = [
+            "kind": "permission preflight",
+            "screen_recording_granted": CGPreflightScreenCaptureAccess(),
+            "accessibility_trusted": AXEnvironment.trusted,
+            "microphone_authorized": mic == .authorized,
+            "capture_attempted": false,
+            "microphone_opened": false,
+            "provider_requests": 0
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]),
+           let line = String(data: data, encoding: .utf8) { print(line) }
+        try? FileManager.default.removeItem(at: model.paths.root)
+        fflush(stdout)
+        exit(0)
     }
 
     /// Signed-app delivery acceptance: runs inside the real signed Thozha Preview.app

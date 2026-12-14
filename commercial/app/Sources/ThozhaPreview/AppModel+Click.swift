@@ -230,6 +230,14 @@ extension AppModel {
             do {
                 let ax = AXEnvironment()
                 let sigBefore = (try? await ax.observe(app: app)).map(DesktopClick.contentSignature)
+                // Check the active browser page before collection; a capture of a sensitive page
+                // must never happen even if we later decide not to send its pixels.
+                if BrowserController.supported.contains(app) {
+                    guard let tab = try? BrowserController(app: app).current(),
+                          !ObservationPolicy.isSensitive(url: tab.url, title: tab.title) else {
+                        return finish(.failed, "The active page is sensitive or could not be checked; no screenshot was captured.", [:])
+                    }
+                }
                 let cap = try await ScreenVision.captureWindowIdentified(app: app)
                 if ObservationPolicy.isSensitiveApp(app) { return finish(.failed, "Privacy exclusion", [:]) }
                 // Re-check the browser page right before transmission (it may have navigated).
@@ -263,7 +271,9 @@ extension AppModel {
                         // Unlabeled target with no accessible element of its own (canvas, custom view):
                         // identity = the grounded pixels are unchanged in a fresh capture of the SAME
                         // window at the SAME geometry, and the point is still inside that window.
-                        if h!.label.isEmpty, let fresh = try? await ScreenVision.captureWindowIdentified(app: app),
+                        if h!.label.isEmpty,
+                           (!BrowserController.supported.contains(app) || (try? BrowserController(app: app).current()).map { !ObservationPolicy.isSensitive(url: $0.url, title: $0.title) } == true),
+                           let fresh = try? await ScreenVision.captureWindowIdentified(app: app),
                            fresh.windowID == cap.windowID, fresh.bounds == cap.bounds,
                            let diff = ScreenVision.regionDifference(cap.0, fresh.0, box: hit.box) {
                             tasks.event(taskID, "identity", "unlabeled target: pixel identity diff \(String(format: "%.3f", diff)) in a fresh capture (local only, not sent)")
@@ -300,6 +310,40 @@ extension AppModel {
             }
         }
         return finish(.failed, "Visual grounding stayed stale.", [:])
+    }
+
+    /// Reuses the established single-control visual path for a missing AX target in
+    /// a multi-step objective. Capture remains window-scoped, user-authorized and
+    /// fail-closed; an accepted click without a fresh postcondition is never replayed.
+    func visualRecoveryForObjectiveStep(_ step: PlanStep, observation: Observation, objective: String,
+                                       taskID: String) async -> VisualRecoveryResult? {
+        let cancelled: @Sendable () -> Bool = { [tasks] in
+            tasks.get(taskID)?.state == .cancelled || !DesktopInputLock.shared.heartbeat(taskID)
+        }
+        guard ["press", "click"].contains(step.action), CGPreflightScreenCaptureAccess(), visionAvailable,
+              !ObservationPolicy.isSensitiveApp(observation.app), ObservationPolicy.controlDenial(observation.app) == nil,
+              VisualAuthorization.authorizes(utterance: objective, target: step.target), !cancelled() else { return nil }
+        if BrowserController.supported.contains(observation.app) {
+            guard let tab = try? BrowserController(app: observation.app).current(),
+                  !ObservationPolicy.isSensitive(url: tab.url, title: tab.title) else { return nil }
+        }
+        let conversation = tasks.get(taskID)?.conversationID ?? currentID
+        let before = DesktopClick.state(observation, pid: DesktopClick.pid(of: observation.app))
+        let run = ClickRun()
+        let result = await visual(step.target, app: observation.app, before: before, showOnly: false,
+                                  conv: conversation, taskID: taskID, authorized: true,
+                                  cancelled: cancelled, run: run) { state, message, extra in
+            var payload = extra
+            payload["status"] = state.rawValue
+            payload["message"] = message
+            return payload
+        }
+        let status = result["status"] as? String
+        guard status == TaskRecord.State.done.rawValue || status == TaskRecord.State.unverified.rawValue else { return nil }
+        let fresh = try? await AXEnvironment().observe(app: observation.app)
+        return VisualRecoveryResult(actionDispatched: true, observation: fresh,
+                                    note: (result["message"] as? String) ?? "Visual fallback action was dispatched",
+                                    durationMs: result["ms"] as? Int ?? 0)
     }
 
     /// The SAME task continues in the ObjectiveEngine (observe → plan → act → verify → replan),

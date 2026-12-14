@@ -1,6 +1,16 @@
 import XCTest
 @testable import ThozhaCore
 
+private final class VisualRecoveryCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    private var cancelled = false
+    func increment() { lock.lock(); value += 1; lock.unlock() }
+    var count: Int { lock.lock(); defer { lock.unlock() }; return value }
+    func cancel() { lock.lock(); cancelled = true; lock.unlock() }
+    var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
+}
+
 /// Replays raw model replies (text) through the real decode + validate + repair path.
 struct RawPlanner: ObjectivePlanner {
     let replies: [String]
@@ -94,6 +104,96 @@ final class PlannerRobustnessTests: XCTestCase {
         XCTAssertEqual(result.plannerCalls, 1)
         XCTAssertEqual(planner.box.i, 1)
         XCTAssertEqual(app.presses, ["Format > Bold"])
+    }
+    func testVisualRecoveryCanCompleteAXMissingStepOnlyWithFreshProof() async {
+        let app = FakeApp()
+        let planner = ScriptPlanner(plans: [Plan(steps: [
+            PlanStep(action: "click", target: "Invisible toggle", expect: "checked:Format > Bold")
+        ], completion: "checked:Format > Bold")])
+        let engine = ObjectiveEngine(env: app, planner: planner)
+        let recoveryCalls = VisualRecoveryCounter()
+        engine.visualRecovery = { _, _, _, _ in
+            recoveryCalls.increment()
+            app.bold = true
+            let fresh = try? await app.observe(app: "Fake")
+            return VisualRecoveryResult(actionDispatched: true, observation: fresh, note: "synthetic visual click")
+        }
+        let result = await engine.run(objective: "Click Visual Bold", app: "Fake")
+        XCTAssertEqual(result.status, .verified, result.summary)
+        XCTAssertEqual(recoveryCalls.count, 1)
+        XCTAssertTrue(app.presses.isEmpty, "the fallback acts through the injected visual executor, not stale AX refs")
+        XCTAssertTrue(result.trace.contains { $0.outcome == .verified && $0.note.contains("synthetic visual click") })
+    }
+
+    func testVisualRecoveryStopsAfterDispatchedActionWithoutFreshProof() async {
+        let app = FakeApp()
+        let planner = ScriptPlanner(plans: [Plan(steps: [
+            PlanStep(action: "click", target: "Invisible toggle", expect: "checked:Format > Bold")
+        ], completion: "checked:Format > Bold")])
+        let engine = ObjectiveEngine(env: app, planner: planner)
+        let recoveryCalls = VisualRecoveryCounter()
+        engine.visualRecovery = { _, observation, _, _ in
+            recoveryCalls.increment()
+            return VisualRecoveryResult(actionDispatched: true, observation: observation, note: "synthetic visual click")
+        }
+        let result = await engine.run(objective: "Click Visual Bold", app: "Fake")
+        XCTAssertEqual(result.status, .unverified)
+        XCTAssertEqual(recoveryCalls.count, 1, "an unverified visual side effect must never be replayed")
+        XCTAssertTrue(app.presses.isEmpty)
+    }
+    func testCancellationAfterVisualDispatchReportsPossibleEffectWithoutRetry() async {
+        let app = FakeApp()
+        let planner = ScriptPlanner(plans: [Plan(steps: [
+            PlanStep(action: "click", target: "Invisible toggle", expect: "checked:Format > Bold")
+        ], completion: "checked:Format > Bold")])
+        let engine = ObjectiveEngine(env: app, planner: planner)
+        let control = VisualRecoveryCounter()
+        engine.isCancelled = { control.isCancelled }
+        engine.visualRecovery = { _, _, _, _ in
+            control.increment(); control.cancel()
+            return VisualRecoveryResult(actionDispatched: true, observation: nil, note: "synthetic visual click")
+        }
+        let result = await engine.run(objective: "Click Visual Bold", app: "Fake")
+        XCTAssertEqual(result.status, .cancelled)
+        XCTAssertEqual(control.count, 1)
+        XCTAssertTrue(result.summary.contains("may have taken effect"))
+        XCTAssertTrue(app.presses.isEmpty)
+    }
+    func testVisualRecoveryRequestsAreBoundedPerObjective() async {
+        let app = FakeApp()
+        let planner = ScriptPlanner(plans: [
+            Plan(steps: [PlanStep(action: "click", target: "Invisible A", expect: "value:done")], completion: "value:done"),
+            Plan(steps: [PlanStep(action: "click", target: "Invisible B", expect: "value:done")], completion: "value:done"),
+            Plan(steps: [PlanStep(action: "click", target: "Invisible C", expect: "value:done")], completion: "value:done"),
+        ])
+        let engine = ObjectiveEngine(env: app, planner: planner)
+        engine.maxPlannerCalls = 3
+        engine.maxVisualRecoveryCalls = 1
+        let recoveryCalls = VisualRecoveryCounter()
+        engine.visualRecovery = { _, observation, _, _ in
+            recoveryCalls.increment()
+            return VisualRecoveryResult(actionDispatched: false, observation: observation, note: "visual unavailable")
+        }
+        _ = await engine.run(objective: "Click the Invisible controls", app: "Fake")
+        XCTAssertEqual(recoveryCalls.count, 1, "visual requests are capped to bound captures/provider cost")
+        XCTAssertTrue(app.presses.isEmpty)
+    }
+    func testVisualRecoveryNeverCapturesOrActsBeforeConsequentialApproval() async {
+        let app = FakeApp()
+        let planner = ScriptPlanner(plans: [Plan(steps: [
+            PlanStep(action: "click", target: "Send message", expect: "value:sent")
+        ], completion: "value:sent")])
+        let engine = ObjectiveEngine(env: app, planner: planner)
+        let recoveryCalls = VisualRecoveryCounter()
+        engine.requestApproval = { _, _ in false }
+        engine.visualRecovery = { _, _, _, _ in
+            recoveryCalls.increment()
+            return VisualRecoveryResult(actionDispatched: true, observation: nil, note: "must not run")
+        }
+        let result = await engine.run(objective: "Click Send message", app: "Fake")
+        XCTAssertEqual(result.status, .awaitingApproval)
+        XCTAssertEqual(recoveryCalls.count, 0)
+        XCTAssertTrue(app.presses.isEmpty)
     }
     func testCooldownAdviceUsesConfiguredGeminiModelAndFallbackToggle() {
         let health = ProviderHealth()

@@ -19,14 +19,14 @@ This register consolidates the read-only audit and live checks in this session. 
 | AUD-09 deduplication set clears wholesale | **Verified** | Replaced whole-set reset with a FIFO cache (512 IDs) that evicts only the oldest ID. `VoiceReliabilityTests.testToolCallDeduplicationCacheEvictsOldestWithoutClearingRecentIDs` passes. |
 | AUD-10 rate-limit status uses default model/fallback | **Verified** | `ObjectiveEngine.providerAvailability` now derives provider/model candidates from the actual `ModelPlanner` / `TieredPlanner`, including the selected fallback path. Voice delegate preflight uses the same configured planner. `PlannerRobustnessTests.testCooldownAdviceUsesConfiguredGeminiModelAndFallbackToggle` proves the selected model's synthetic daily cooldown is reported when fallback is off and that enabled fallback reports availability. No network request. |
 | AUD-11 ambient speaker can pause listening | **Verified** | Pause directives are language/mode/assistant-addressed; third-party names cannot pause wake-word mode. `AgentToolsTests` and `sim-reliability` cover synthetic cases. |
-| AUD-12 trace writes block caller on serial queue | **Verified** | Trace mutations enqueue ordered snapshots on the existing serial persistence queue rather than synchronously waiting. Eventual ordered persistence test passes; full suite 371/371. |
+| AUD-12 trace writes block caller on serial queue | **Verified** | Trace mutations enqueue ordered snapshots on the existing serial persistence queue rather than synchronously waiting. Eventual ordered persistence test passes; full suite 376/376. |
 | AUD-13 repeated `Observation.facts` construction | **Verified** | `Observation` now memoizes its fact set behind a thread-safe per-value cache and resets it on relevant property mutation. A 700-control regression proves repeated checks reuse one build and mutating a copy does not poison the original. |
 | AUD-14 selected audio output may be unavailable before graph starts | **Verified for playback-only setup; microphone session remains open** | Playback nodes are attached/connected and the engine graph is prepared before output AudioUnit device selection. The isolated installed-app hardware test selected an available non-default output, started/stopped the playback-only graph, scheduled zero buffers, opened no mic, and made zero provider requests. Full duplex and voice capture still require Vijay. |
 | AUD-15 shared AX reference cache | **Verified fail-closed interleave; no misdirected action** | Observation-scoped IDs and PID checks reject stale targets after a later observation replaces the single slot; `AgentToolsTests.testAXReferenceCacheInterleavingRejectsStaleTargetInsteadOfReturningAnotherObservation` returns nil for the old ID. Mutating tasks use shared `DesktopInputLock` exclusivity/wait/cancellation. No concurrent device interaction was run. |
 | AUD-16 user-visible results corrupted by diagnostic redaction | **Verified** | User-facing sanitizer preserves ordinary email/order identifiers while diagnostics keep broad redaction. Diagnostics and persistence tests pass. |
-| T-01…T-04 audit test-quality gaps | **Partially verified** | Added negative regressions for PTT, wake multi-tools, type/click, numbers, wait, bounded dedupe, AX cache interleaving, redaction, trace persistence, configured cooldown and cached facts; AppModel stream cleanup has an installed-app injected failure test. Full `ComputerToolService` surface and singleton isolation remain open. |
+| T-01…T-04 audit test-quality gaps | **Partially verified** | Added negative regressions for PTT, wake multi-tools, type/click, numbers, wait, bounded dedupe, AX cache interleaving, redaction, trace persistence, configured cooldown, cached facts and visual recovery safety. AppModel stream cleanup has an installed-app injected failure test. Full `ComputerToolService` surface and singleton isolation remain open. |
 
-Focused verification on 15 December: native privacy tests **8/8**, `AgentToolsTests` **14/14**, and the integrated Swift suite **371/371**. The browser companion passed **35/35 Node + 4/4 local fixture** and Manifest V3 validation. Runtime `sim-reliability` passed **6/6**, stream-failure injection passed, and playback-only setup on a non-default output passed; all made zero provider requests, and these runtime checks made zero desktop actions/microphone access.
+Focused verification on 15 December: native privacy tests **8/8**, `AgentToolsTests` **14/14**, visual recovery/planner tests **19/19**, and the integrated Swift suite **376/376**. The browser companion passed **35/35 Node + 4/4 local fixture** and Manifest V3 validation. Runtime `sim-reliability` passed **6/6**, stream-failure injection passed, and playback-only setup on a non-default output passed; all made zero provider requests, and these runtime checks made zero desktop actions/microphone access.
 
 ## Open implementation issues
 
@@ -83,27 +83,23 @@ Focused verification on 15 December: native privacy tests **8/8**, `AgentToolsTe
 
 ### INT-001 — Multi-step native objectives do not use visual grounding as a recovery source
 
-- **Severity / status:** P2 · Confirmed capability gap; no live failure reproduced
+- **Severity / status:** P2 · Visual recovery implemented; real capture/provider acceptance blocked externally
 - **Affected capability:** Unfamiliar native applications with AX-hidden controls
-- **Reproduction:** `AppModel.makeEngine` constructs `ObjectiveEngine` with `AXEnvironment`; screen capture/grounding is available in separate screen-description and single-control click paths, not in the multi-step observation loop.
-- **Expected / actual:** When expressly authorized and permitted, an unfamiliar multi-step task can use AX first and visual grounding as a bounded fallback. Current objective planning sees AX observations only.
-- **Root cause:** No visual-observation adapter is connected to `ObjectiveEngine`.
-- **Files:** `AppModel.swift`, `AppModel+Vision.swift`, `AppModel+Click.swift`, `ThozhaAX/AXEnvironment.swift`.
-- **Correction:** After other P1 work, decide whether a bounded per-step grounding hook is in closed-beta scope; preserve sensitive-app exclusions, user authorization, freshness, hit testing, and independent postconditions.
-- **Dependencies:** Screen Recording permission and authorized fixture app.
-- **Acceptance:** AX-hidden custom control succeeds only after explicit visual authorization; denied/sensitive/stale cases do not capture or act; no postcondition means unverified.
+- **Reproduction:** Before this correction, a step with an AX-missing press/click target was recorded as not found and replanned; only the separate single-control tool had a visual fallback.
+- **Expected / actual:** The engine should use AX first and then a bounded visual fallback when the user's objective authorizes the target and Screen Recording/provider capability is available. The shared recovery hook now does this; no live visual request was sent.
+- **Root cause:** `ObjectiveEngine` had no application-provided recovery hook for an AX-missing step.
+- **Files:** `ThozhaCore/Objective.swift`, `ThozhaPreview/AppModel.swift`, `AppModel+Click.swift`, `AppModel+Vision.swift`.
+- **Correction:** `ObjectiveEngine` now exposes an optional, bounded visual-recovery hook for AX-missing press/click targets. The Preview wires it to the existing single-control Gemini grounding path: app-window-only capture, explicit target authorization, sensitive-app/page exclusions, consequential approval, hit testing and window/content freshness checks, a three-recovery task cap, and independent fresh postcondition. A dispatched action without proof becomes unverified and is never replayed.
+- **Dependencies:** Screen Recording TCC permission and a confirmed no-charge Gemini inference tier (paid requests are prohibited for this acceptance).
+- **Acceptance:** Planner tests exercise successful AX-miss recovery, failed proof/no replay, cancellation after dispatch, per-task request bounds, and approval denial before capture. They use a fake callback and no screenshot/provider call. The isolated `permission-probe` self-test reports TCC state without prompting or capture; run it on the next installed candidate. Real AX-hidden control recovery remains unverified pending Screen Recording permission and a confirmed no-charge Gemini tier.
 
-### VOICE-001 — Some conversational safety phrases are English-only
+### VOICE-001 — Multilingual stop/pause recognition
 
-- **Severity / status:** P2 · Confirmed source gap, not human-tested
-- **Affected capability:** Tamil/Tanglish wake-word, pause, and stay-quiet behavior
-- **Reproduction:** Listening/transcription hints support English/Tamil/Tanglish, while `AddressedSpeechGate` / pause phrase matching includes English forms and wake-name matching is English token/fuzzy matching.
-- **Expected / actual:** Equivalent supported-language stop/pause phrases should safely close the speech gate; some non-English equivalents are not recognized by deterministic gates.
-- **Root cause:** Multilingual transcription does not provide multilingual phrase normalization for deterministic safety commands.
-- **Files:** `AmbientSpeechFilter.swift`, `AppModel.swift`, `LiveSession.swift`.
-- **Correction:** Add reviewed language-specific stop/pause phrase recognition without broadening tool execution authorization; never infer a wake word from ambient speech.
-- **Dependencies:** Synthetic multilingual fixtures; human microphone access is separate.
-- **Acceptance:** Addressed and ambient English/Tamil/Tanglish fixtures verify tool gate, pause, interruption and no false dispatch; use synthetic audio until a user grants microphone access.
+- **Severity / status:** Verified in synthetic fixtures; human voice acceptance remains in HUM-001
+- **Affected capability:** Tamil/Tanglish wake-word, pause and stay-quiet behavior
+- **Root cause / correction:** Deterministic command matching now includes reviewed Tamil/Tanglish phrases, while wake/PTT authorization still gates execution and third-party names cannot silence wake-word mode.
+- **Files:** `AmbientSpeechFilter.swift`, `AppModel.swift`, `AgentToolsTests.swift`.
+- **Acceptance:** Synthetic Tamil (`அமைதியா இரு`) and Tanglish (`summa iru`, `kekaadhe`) commands are recognized; ambient phrasing and third-party addressees remain blocked. Full-duplex microphone pronunciation/ASR is separate and requires Vijay.
 
 ### PRIV-001 — Saved memory is intentionally shared unless marked local-only
 
@@ -216,3 +212,9 @@ Focused verification on 15 December: native privacy tests **8/8**, `AgentToolsTe
 - 8a8ebd5 only reconciles the register and evidence; installed/running executable remains source 255e972 (PID 790, --no-auto-listen). Full Swift is 371/371; extension is 35/35 Node + 4/4 fixture. Rollback 27390ea remains preserved.
 - AUD-15 interleaving is verified fail-closed in an isolated reference-cache regression; concurrent real applications were not exercised. PRIV-001 shared global memory is intentional and documented, with local-only provider exclusion tests.
 - Remaining: multi-step visual grounding not integrated into ObjectiveEngine; no paid-safe Gemini page-task inference; human full-duplex voice; Developer ID/notarization. No DMG created.
+
+## Visual recovery implementation checkpoint — source working tree after 8a8ebd5
+
+- Multi-step ObjectiveEngine recovery is now implemented in uncommitted source. It remains opt-in via an injected handler; Preview only invokes it after an AX-missing press/click when Screen Recording preflight, Gemini key presence, explicit user target authorization, non-sensitive app/page status, and any required consequential approval are satisfied. It captures the app window only, freshness/hit-tests the grounded point, and requires a fresh step postcondition. The engine bounds attempts to three, stops on cancellation, and never replays a dispatched unverified click.
+- Synthetic tests cover fresh-proof success, absent proof without replay, cancellation after dispatch, per-task recovery cap, and approval denial before the handler. Full Swift suite **376/376**.
+- This is not live visual acceptance: no screenshot or Gemini vision request was made. The next installed candidate includes a permission-only self-test that reads Screen Recording/Accessibility/microphone preflight state without prompting or capture. A no-charge Gemini tier still must be confirmed before live visual or browser-page inference.

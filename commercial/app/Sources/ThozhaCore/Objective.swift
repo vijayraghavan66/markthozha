@@ -204,6 +204,22 @@ public struct PlanStep: Codable, Equatable, Sendable {
     }
 }
 
+/// One authorized visual fallback attempt. Once an input event was dispatched,
+/// callers must not retry it if fresh observation or proof is unavailable.
+public struct VisualRecoveryResult: Sendable {
+    public var actionDispatched: Bool
+    public var observation: Observation?
+    public var note: String
+    public var durationMs: Int
+
+    public init(actionDispatched: Bool, observation: Observation?, note: String, durationMs: Int = 0) {
+        self.actionDispatched = actionDispatched; self.observation = observation
+        self.note = String(note.prefix(240)); self.durationMs = max(0, durationMs)
+    }
+}
+
+public typealias VisualRecoveryHandler = @Sendable (PlanStep, Observation, String, @Sendable () -> Bool) async -> VisualRecoveryResult?
+
 public struct Plan: Codable, Equatable, Sendable {
     public var steps: [PlanStep]
     public var completion: String?     // fact proving the whole objective is done
@@ -344,6 +360,8 @@ public final class ObjectiveEngine: @unchecked Sendable {
     /// A dialog is attributed to our action only if it appeared within this window after it.
     public var dialogCausalityWindow: TimeInterval = 6
     public var maxPlannerCalls = 6
+    /// Vision fallback can be billable and captures pixels, so bound it per objective.
+    public var maxVisualRecoveryCalls = 3
     public var maxSteps = 16
     public var maxDuration: TimeInterval = 90
     public var isCancelled: @Sendable () -> Bool = { false }
@@ -360,6 +378,9 @@ public final class ObjectiveEngine: @unchecked Sendable {
     public var onActionAccepted: (@Sendable (PlanStep, UIElement?, Observation) -> Void)?
     /// Fired before each consequential step; return true only after a real user approval.
     public var requestApproval: (@Sendable (PlanStep, String) async -> Bool)?
+    /// Optional AX-miss recovery. The app implementation must require screen permission,
+    /// explicit target authorization, fresh hit-testing, and an app-scoped capture.
+    public var visualRecovery: VisualRecoveryHandler?
 
     public init(env: DesktopEnvironment, planner: ObjectivePlanner) { self.env = env; self.planner = planner }
 
@@ -427,6 +448,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
         var app = app   // an open_app step moves observation to the newly fronted app
         let arithmetic = ArithmeticObjective.parse(objective)
         var arithmeticVerificationRetries = 0
+        var visualRecoveryCalls = 0
         var trace: [TraceEntry] = []
         var effectEvidence: [String] = []
         var plannerCalls = 0, observations = 0, consecutiveFailures = 0
@@ -766,6 +788,58 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 }
                 var el = Self.resolve(step.target, in: obs)
                 if (step.action == "press" || step.action == "click" || (step.action == "scroll" && !step.target.isEmpty)) && el == nil {
+                    if visualRecoveryCalls < max(0, maxVisualRecoveryCalls),
+                       ["press", "click"].contains(step.action), let visualRecovery, let app {
+                        visualRecoveryCalls += 1
+                        let descriptor = ActionDescriptor(verb: step.action, targetLabel: step.target, app: obs.app, origin: .plan)
+                        switch policy.decide(descriptor) {
+                        case .deny(let why):
+                            record(.init(step: step, outcome: .refused, ms: 0, note: why))
+                            return finish(.failed, "Refused: \(why)")
+                        case .needsApproval(let why):
+                            record(.init(step: step, outcome: .awaitingApproval, ms: 0, note: why))
+                            guard let ask = requestApproval, await ask(step, why) else { return finish(.awaitingApproval, why) }
+                            if isCancelled() { return finish(.cancelled, "Cancelled while waiting for visual-action approval") }
+                            guard let fresh = try? await observeTraced(app: app), fresh.app == obs.app,
+                                  fresh.window == obs.window, !fresh.ownedByAssistant else {
+                                return finish(.unverified, "The app window changed during approval; nothing was visually clicked.")
+                            }
+                            obs = fresh; observations += 1
+                        case .allow: break
+                        }
+                        let recovery = await visualRecovery(step, obs, objective, isCancelled)
+                        if isCancelled() {
+                            if recovery?.actionDispatched == true {
+                                record(.init(step: step, outcome: .cancelled, ms: recovery?.durationMs ?? 0,
+                                             note: "cancelled after one visual action dispatch; never replayed"))
+                                return finish(.cancelled, "Cancelled after a visual action was sent; it may have taken effect. I did not retry it.")
+                            }
+                            return finish(.cancelled, "Cancelled before the visual fallback acted")
+                        }
+                        if let recovered = recovery, recovered.actionDispatched {
+                            let beforeVisualStep = obs
+                            acted = true
+                            executedCounts[sig, default: 0] += 1
+                            if firstActionMs == nil { firstActionMs = Int(Date().timeIntervalSince(runStart) * 1000) }
+                            if let lastActionEnd { interActionMs.append(Int(Date().timeIntervalSince(lastActionEnd) * 1000)) }
+                            let ended = Date(); lastActionEnd = ended; lastSideEffect = (step.action, ended)
+                            guard let fresh = recovered.observation else {
+                                record(.init(step: step, outcome: .unverified, ms: recovered.durationMs,
+                                             note: "\(recovered.note); fresh post-action observation unavailable"))
+                                return finish(.unverified, "The visual action was sent once, but its result could not be freshly observed. I did not retry it.")
+                            }
+                            observations += 1; actedObservations.append(fresh); obs = fresh
+                            guard let proof = step.expect?.lowercased(), !proof.isEmpty,
+                                  fresh.newlyHas(proof, since: beforeVisualStep) else {
+                                record(.init(step: step, outcome: .unverified, ms: recovered.durationMs,
+                                             note: "\(recovered.note); no new matching postcondition"))
+                                return finish(.unverified, "The visual action was sent once, but the requested result was not independently verified. I did not retry it.")
+                            }
+                            record(.init(step: step, outcome: .verified, ms: recovered.durationMs,
+                                         note: "\(recovered.note); verified \(proof)"))
+                            continue
+                        }
+                    }
                     stepGuard.record(tool: step.action, arguments: stepArgs, status: .notFound)
                     record(.init(step: step, outcome: .failed, ms: 0, note: "target not present in fresh observation"))
                     consecutiveFailures += 1; replan = true; break
