@@ -409,6 +409,7 @@ enum SelfTest {
     }
 
     static func run(model: AppModel) async {
+        if CommandLine.arguments.contains("sim-reliability") { await UserSimulationHarness.runReliabilityOnly(model: model); return }
         if CommandLine.arguments.contains("sim-unfamiliar") { await UserSimulationHarness.runUnfamiliarOnly(model: model); return }
         if CommandLine.arguments.contains("sim") { await UserSimulationHarness.run(model: model); return }
         if CommandLine.arguments.contains("delivery") { await delivery(model: model); return }

@@ -125,8 +125,8 @@ extension AppModel {
         // Explicit IDs must belong to this conversation (strict isolation).
         if let tid = taskID, let t = tasks.get(tid), t.conversationID != conv {
             return ["status": "refused", "note": "That task belongs to another conversation."] }
-        let target = taskID.flatMap { tasks.get($0) } ?? CodingRegistry.shared.lastCodingTask[conv].flatMap { tasks.get($0) }
-            ?? mine.first { !$0.state.isTerminal } ?? mine.first
+        let target = taskID.flatMap { tasks.get($0) } ?? mine.first { !$0.state.isTerminal }
+            ?? CodingRegistry.shared.lastCodingTask[conv].flatMap { tasks.get($0) } ?? mine.first
         func describe(_ t: TaskRecord) -> [String: Any] {
             let recent = t.events.suffix(6).map { "\($0.kind): \($0.detail.prefix(120))" }
             return ["task_id": t.id, "role": t.role, "objective": String(t.objective.prefix(160)), "state": t.state.rawValue,
@@ -184,9 +184,12 @@ extension AppModel {
                 launchCoding(agent, n.id, req, h)
                 return ["status": "queued", "task_id": n.id, "resumes": t.id, "note": "Continues in the same workspace; existing files are kept."]
             }
-            if t.role == "supervisor" || (t.role == "desktop" && t.resumable) {
+            if t.role == "supervisor" {
                 resume(t.id)
                 return ["status": "submitted", "task_id": t.id]
+            }
+            if t.role == "computer" {
+                return resumeRateLimitedComputerTask(t)
             }
             return ["status": "refused", "note": "Desktop actions are not replayed automatically unless paused for recovery; ask again to run them fresh."]
         case "preview":

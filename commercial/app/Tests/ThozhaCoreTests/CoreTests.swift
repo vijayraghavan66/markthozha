@@ -128,6 +128,37 @@ final class TaskTests: XCTestCase {
         _ = TaskStore(paths: p).recoverAfterRestart()
         XCTAssertNil(TaskStore(paths: p).claimCodingResume(queued.id), "a crashed resume with its own recoverable child must be resumed from that child, not forked from the original")
     }
+
+    func testRateLimitedComputerTaskResumesOnlyFromZeroActionCheckpointAndClaimsOnce() throws {
+        let p = tmpPaths(); let tasks = TaskStore(paths: p)
+        let safeJSON = try JSONEncoder().encode(ComputerObjectiveCheckpoint(objective: "Open Calculator and calculate 24 times 17", app: "Calculator", steps: 0))
+        let safe = tasks.create(objective: "Open Calculator and calculate 24 times 17", role: "computer", conversation: "c1", resumable: true,
+                                checkpoint: String(decoding: safeJSON, as: UTF8.self))
+        tasks.setState(safe.id, .paused, result: "Planner quota exhausted before action")
+        let first = try XCTUnwrap(TaskStore(paths: p).claimComputerResume(safe.id))
+        XCTAssertEqual(first.state, .running)
+        XCTAssertNil(TaskStore(paths: p).claimComputerResume(safe.id), "two resume requests must not dispatch the same action")
+
+        let unsafeJSON = try JSONEncoder().encode(ComputerObjectiveCheckpoint(objective: "Send a message", app: "Browser", steps: 1))
+        let unsafe = tasks.create(objective: "Send a message", role: "computer", conversation: "c1", resumable: true,
+                                  checkpoint: String(decoding: unsafeJSON, as: UTF8.self))
+        tasks.setState(unsafe.id, .paused, result: "Planner quota exhausted after an action")
+        XCTAssertNil(TaskStore(paths: p).claimComputerResume(unsafe.id), "a partial objective must never be replayed automatically")
+        XCTAssertEqual(tasks.get(unsafe.id)?.state, .paused)
+    }
+
+    func testClaimedZeroActionObjectiveCanRecoverAfterRestartWithoutPriorEffects() throws {
+        let p = tmpPaths(); let tasks = TaskStore(paths: p)
+        let data = try JSONEncoder().encode(ComputerObjectiveCheckpoint(objective: "Open Notes", app: "Notes", steps: 0))
+        let task = tasks.create(objective: "Open Notes", role: "computer", conversation: "c1", resumable: true,
+                                checkpoint: String(decoding: data, as: UTF8.self))
+        tasks.setState(task.id, .paused)
+        XCTAssertNotNil(TaskStore(paths: p).claimComputerResume(task.id))
+        let reopened = TaskStore(paths: p)
+        XCTAssertEqual(reopened.recoverAfterRestart().requeued, [task.id])
+        XCTAssertNotNil(TaskStore(paths: p).claimComputerResume(task.id), "a crash before any action retains one explicit safe resume path")
+        XCTAssertNil(TaskStore(paths: p).claimComputerResume(task.id))
+    }
 }
 
 final class LicenseTests: XCTestCase {

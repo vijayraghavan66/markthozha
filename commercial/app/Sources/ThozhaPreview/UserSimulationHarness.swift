@@ -73,6 +73,75 @@ struct SimResult {
 enum UserSimulationHarness {
     nonisolated static let baseSeed: UInt64 = 20261214
 
+    /// Quota-free release checks for provider classification, tool authorization,
+    /// and safe task recovery. This mode uses no network, microphone or desktop APIs.
+    static func runReliabilityOnly(model: AppModel) async {
+        var cases: [[String: Any]] = []
+        func add(_ id: String, _ passed: Bool, _ actual: String) {
+            cases.append(["id": id, "passed": passed, "actual": actual])
+        }
+
+        let rpm = ProviderHealth.classify429(headers: [:], body: Data(#"{"error":{"message":"requests per minute exceeded"}}"#.utf8))
+        let tpm = ProviderHealth.classify429(headers: [:], body: Data(#"{"error":{"message":"tokens per minute exceeded"}}"#.utf8))
+        let daily = ProviderHealth.classify429(headers: [:], body: Data(#"{"error":{"message":"daily quota exhausted"}}"#.utf8))
+        add("429-rpm-tpm-daily", rpm.kind == .rpm && tpm.kind == .tpm && daily.kind == .daily,
+            "rpm=\(rpm.kind.rawValue),tpm=\(tpm.kind.rawValue),daily=\(daily.kind.rawValue)")
+
+        let candidates = GeminiProvider.modelCandidates(primary: "fixture-primary", allowFallback: true)
+        let noFallback = GeminiProvider.modelCandidates(primary: "fixture-primary", allowFallback: false)
+        let fallbackSafe = candidates.first == "fixture-primary" && candidates.count > 1 &&
+            noFallback == ["fixture-primary"] && candidates.allSatisfy { $0.lowercased().contains("gemini") || $0 == "fixture-primary" }
+        add("gemini-only-opt-in-fallback", fallbackSafe, candidates.joined(separator: ","))
+
+        var gate = AddressedSpeechGate(attentionWindowSeconds: 20)
+        let tools = ["delegate", "computer", "browser", "click_control", "files", "coding_agent", "remember"]
+        let ambientBlocked = tools.allSatisfy { name in
+            !gate.shouldAuthorizeToolCall(name: name, transcript: "Are you using the calculator?", mode: .wakeWord,
+                                          assistantName: "Thozha", pushToTalkActive: false)
+        }
+        let addressedAllowed = tools.allSatisfy { name in
+            gate.shouldAuthorizeToolCall(name: name, transcript: "Hey Thozha open Calculator", mode: .wakeWord,
+                                         assistantName: "Thozha", pushToTalkActive: false)
+        }
+        let ambientFollowupBlocked = !gate.shouldAuthorizeToolCall(name: "computer", transcript: "open Notes", mode: .wakeWord,
+                                                                   assistantName: "Thozha", pushToTalkActive: false)
+        let pushToTalkBlocked = !gate.shouldAuthorizeToolCall(name: "computer", transcript: "open Calculator", mode: .pushToTalk,
+                                                              assistantName: "Thozha", pushToTalkActive: false)
+        let muteAllowed = gate.shouldAuthorizeToolCall(name: "pause_listening", transcript: "", mode: .wakeWord,
+                                                       assistantName: "Thozha", pushToTalkActive: false)
+        add("live-tool-addressing-boundary", ambientBlocked && addressedAllowed && ambientFollowupBlocked && pushToTalkBlocked && muteAllowed,
+            "ambient=\(ambientBlocked),addressed=\(addressedAllowed),ambient_followup=\(ambientFollowupBlocked),ptt_release=\(pushToTalkBlocked),mute=\(muteAllowed)")
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("thozha-reliability-sim-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = TaskStore(paths: AppPaths(root: root))
+        let safeData = try? JSONEncoder().encode(ComputerObjectiveCheckpoint(objective: "Open Calculator", app: "Calculator", steps: 0))
+        let safe = store.create(objective: "Open Calculator", role: "computer", conversation: "sim", resumable: true,
+                                checkpoint: safeData.map { String(decoding: $0, as: UTF8.self) })
+        store.setState(safe.id, .paused)
+        let claimed = TaskStore(paths: AppPaths(root: root)).claimComputerResume(safe.id)
+        let duplicateBlocked = TaskStore(paths: AppPaths(root: root)).claimComputerResume(safe.id) == nil
+        let partialData = try? JSONEncoder().encode(ComputerObjectiveCheckpoint(objective: "Send a message", app: "Browser", steps: 1))
+        let partial = store.create(objective: "Send a message", role: "computer", conversation: "sim", resumable: true,
+                                   checkpoint: partialData.map { String(decoding: $0, as: UTF8.self) })
+        store.setState(partial.id, .paused)
+        let partialBlocked = TaskStore(paths: AppPaths(root: root)).claimComputerResume(partial.id) == nil
+        add("rate-limit-resume-crash-duplicate-guard", claimed?.state == .running && duplicateBlocked && partialBlocked,
+            "zero_action_claimed=\(claimed != nil),duplicate_blocked=\(duplicateBlocked),partial_replay_blocked=\(partialBlocked)")
+
+        let passed = cases.allSatisfy { $0["passed"] as? Bool == true }
+        let report: [String: Any] = ["kind": "quota-free provider and voice reliability simulation",
+                                     "external_provider_requests": 0, "desktop_actions": 0,
+                                     "passed": passed, "cases": cases]
+        SelfTest.write(report, model, "selftest-reliability.json")
+        if let outPath = ProcessInfo.processInfo.environment["THOZHA_SIM_OUT"] ?? ProcessInfo.processInfo.environment["THOZHA_SELFTEST_OUT"],
+           let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: URL(fileURLWithPath: outPath))
+        }
+        try? FileManager.default.removeItem(at: model.paths.root)
+        NSApp.terminate(nil)
+    }
+
     /// Generates 210 reproducible scenarios (140 dev, 70 heldout) across all categories.
     static func generateCorpus(seed: UInt64 = baseSeed) -> [SimScenario] {
         var rng = SeededRNG(seed: seed)

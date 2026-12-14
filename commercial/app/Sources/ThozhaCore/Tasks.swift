@@ -198,6 +198,33 @@ public final class TaskStore: @unchecked Sendable {
         return claimed
     }
 
+    /// Claims a quota-paused computer objective only when the persisted checkpoint
+    /// proves no action step ran. Replaying a partially executed objective could
+    /// duplicate clicks, typing, sends, or other side effects, so those stay review-only.
+    public func claimComputerResume(_ id: String) -> TaskRecord? {
+        lock.lock()
+        guard persistenceProblem == nil, let i = tasks.firstIndex(where: { task in
+            guard task.id == id, task.role == "computer", [.paused, .queued].contains(task.state),
+                  task.resumable, let raw = task.checkpoint,
+                  let data = raw.data(using: .utf8),
+                  let cp = try? JSONDecoder().decode(ComputerObjectiveCheckpoint.self, from: data)
+            else { return false }
+            return !cp.objective.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && cp.steps == 0
+        }) else { lock.unlock(); return nil }
+        var next = tasks
+        next[i].state = .running
+        next[i].updated = Date()
+        next[i].events.append(.init(at: next[i].updated, kind: "resume-claimed", detail: "zero-action checkpoint"))
+        do { try store.save(next) }
+        catch {
+            persistenceProblem = store.lastFailure ?? "Task changes could not be saved."
+            lock.unlock(); onChange?(); return nil
+        }
+        let claimed = next[i]; tasks = next
+        lock.unlock(); onChange?()
+        return claimed
+    }
+
     /// Called at launch. Anything that was mid-flight is not silently resumed:
     /// resumable tasks go back to queued; others become `interrupted` for review.
     @discardableResult

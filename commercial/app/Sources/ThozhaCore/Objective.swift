@@ -259,6 +259,19 @@ public struct ObjectiveResult: Equatable, Sendable {
     public var retryAfterSeconds: Int? = nil
 }
 
+/// Durable state for an objective stopped by provider quota before any action
+/// was attempted. Only a zero-step checkpoint is safe to replay automatically.
+public struct ComputerObjectiveCheckpoint: Codable, Equatable, Sendable {
+    public let objective: String
+    public let app: String?
+    public let steps: Int
+    public let savedAt: Date
+
+    public init(objective: String, app: String?, steps: Int, savedAt: Date = Date()) {
+        self.objective = objective; self.app = app; self.steps = steps; self.savedAt = savedAt
+    }
+}
+
 public protocol DesktopEnvironment: Sendable {
     func observe(app: String?) async throws -> Observation
     func perform(_ step: PlanStep, on element: UIElement?, in obs: Observation) async throws -> Bool

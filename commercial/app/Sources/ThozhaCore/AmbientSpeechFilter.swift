@@ -99,4 +99,20 @@ public struct AddressedSpeechGate: Sendable {
             return false
         }
     }
+
+    /// Tool execution is stricter than conversational follow-up: in wake-word
+    /// mode each tool-producing utterance must contain the wake word itself.
+    /// A prior attention window may permit ordinary conversation, but it cannot
+    /// authorize a later ambient utterance to trigger computer or data access.
+    public mutating func shouldAuthorizeToolCall(name: String, transcript: String, mode: ListeningMode,
+                                                 assistantName: String, pushToTalkActive: Bool,
+                                                 now: Date = Date()) -> Bool {
+        if name == "pause_listening" { return true }
+        if mode == .pushToTalk && !pushToTalkActive { return false }
+        if mode == .wakeWord {
+            guard Self.containsWakeWord(transcript, assistantName: assistantName) else { return false }
+            openAttentionWindow(now: now)
+        }
+        return true
+    }
 }

@@ -23,6 +23,20 @@ final class IntelligenceRecoveryTests: XCTestCase {
         }
     }
 
+    struct RateLimitedPlanner: ObjectivePlanner {
+        func plan(objective: String, observation: Observation, trace: [TraceEntry], context: String) async throws -> Plan {
+            throw ProviderError.rateLimited
+        }
+    }
+    final class RateLimitAfterActionPlanner: ObjectivePlanner, @unchecked Sendable {
+        private let lock = NSLock(); private var calls = 0
+        func plan(objective: String, observation: Observation, trace: [TraceEntry], context: String) async throws -> Plan {
+            let call = lock.withLock { calls += 1; return calls }
+            if call == 1 { return Plan(steps: [PlanStep(action: "key", target: "", text: "a")]) }
+            throw ProviderError.rateLimited
+        }
+    }
+
     /// One plan, predictable keystrokes executed back to back without a rescan per step.
     func testBatchedKeyStepsSkipPerStepObservation() async {
         let env = CountingEnv()
@@ -53,6 +67,23 @@ final class IntelligenceRecoveryTests: XCTestCase {
         XCTAssertTrue(h.contextBlock("A").contains("37*46="))
         XCTAssertEqual(h.contextBlock("B"), "", "another conversation must not inherit this objective")
         XCTAssertEqual(h.lastApp("A"), "Calculator")
+    }
+
+    func testRateLimitBeforeFirstActionSuspendsWithZeroStepTrace() async {
+        let env = CountingEnv()
+        let result = await ObjectiveEngine(env: env, planner: RateLimitedPlanner()).run(objective: "Open Calculator", app: "Calculator")
+        XCTAssertTrue(result.suspendedByRateLimit)
+        XCTAssertTrue(result.trace.isEmpty)
+        XCTAssertTrue(env.performed.isEmpty)
+    }
+
+    func testRateLimitAfterActionPreservesPartialTraceForReviewOnly() async {
+        let env = CountingEnv()
+        let result = await ObjectiveEngine(env: env, planner: RateLimitAfterActionPlanner()).run(objective: "Type A then save", app: "TextEdit")
+        XCTAssertTrue(result.suspendedByRateLimit)
+        XCTAssertEqual(result.trace.count, 1)
+        XCTAssertEqual(result.trace.first?.outcome, .executed)
+        XCTAssertEqual(env.performed, ["a"])
     }
 
     func testScreenQuestionClassification() {

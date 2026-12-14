@@ -120,11 +120,10 @@ extension GeminiProvider: StreamingProvider {
         guard let key = secrets.get("gemini"), !key.isEmpty else { throw ProviderError.missingKey("Gemini") }
         let candidates = Self.modelCandidates(primary: model, allowFallback: allowModelFallback)
         var lastError: Error = ProviderError.rateLimited
-        for (idx, candidate) in candidates.enumerated() {
+        for candidate in candidates {
             let healthKey = ProviderHealth.healthKey(provider: name, model: candidate)
-            if idx < candidates.count - 1,
-               let until = ProviderHealth.shared.blockedUntil(healthKey),
-               until.timeIntervalSinceNow > 2.0 {
+            if let until = ProviderHealth.shared.blockedUntil(healthKey), until.timeIntervalSinceNow > 2.0 {
+                lastError = ProviderError.rateLimited
                 continue
             }
             var req = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(candidate):streamGenerateContent?alt=sse")!)

@@ -1965,6 +1965,16 @@ final class AppModel: ObservableObject {
             if settledLiveToolIDs.count > 256 { settledLiveToolIDs.removeAll() }
             settledLiveToolIDs.insert(id)
         }
+        if case .toolCall(let id, let name, _) = e,
+           !speechGate.shouldAuthorizeToolCall(name: name, transcript: userUtterance,
+                                               mode: listeningMode, assistantName: assistantName,
+                                               pushToTalkActive: pushToTalkActive) {
+            live?.respondTool(id: id, name: name, result: [
+                "status": "ignored_unaddressed_speech",
+                "note": "No tool ran. In wake-word mode, say the assistant name in the same request; in push-to-talk mode, hold the hotkey while speaking."
+            ])
+            return
+        }
         switch e {
         case .ready: reconnects = 0; voiceStatus = "Listening"; voiceWatchdog?.cancel(); scheduleVoiceOutcome()
         case .audio(let d):
@@ -2166,11 +2176,6 @@ final class AppModel: ObservableObject {
                 live?.respondTool(id: id, name: name, result: ["status": "rejected", "note": "No valid executable objective"])
                 return
             }
-            if listeningMode == .wakeWord, !userUtterance.isEmpty,
-               !speechGate.shouldAcceptTurn(transcript: userUtterance, mode: .wakeWord, assistantName: assistantName) {
-                live?.respondTool(id: id, name: name, result: ["status": "ignored_ambient_speech", "note": "Wake word not detected; do not act on unaddressed background speech."])
-                return
-            }
             if [.computer, .browser].contains(i.route) {
                 let avail = ProviderHealth.shared.availability(
                     provider: "Gemini",
@@ -2354,20 +2359,27 @@ final class AppModel: ObservableObject {
                 let timing = "first action \(r.firstActionMs.map { "\($0) ms" } ?? "–") · planner \(r.plannerMs) ms" + (inter.isEmpty ? "" : " · median gap \(inter[inter.count / 2]) ms")
                 let tiers = tiered.map { t in t.tiersUsed.isEmpty ? "" : " · tiers " + t.tiersUsed.map { $0.rawValue }.joined(separator: ",") } ?? ""
                 if r.suspendedByRateLimit {
-                    struct ObjectiveCheckpoint: Codable { let objective: String; let app: String?; let steps: Int; let savedAt: Date }
-                    let cp = (try? JSONEncoder().encode(ObjectiveCheckpoint(objective: objective, app: target, steps: r.trace.count, savedAt: Date()))).flatMap { String(data: $0, encoding: .utf8) }
-                    tasks.update(t.id) { rec in
-                        rec.state = .paused
-                        rec.resumable = true
-                        rec.checkpoint = cp
-                        rec.result = "Paused: provider rate-limited (retry in ~\(r.retryAfterSeconds ?? 30)s)"
+                    let cp = ComputerObjectiveCheckpoint(objective: objective, app: target, steps: r.trace.count)
+                    let retry = r.retryAfterSeconds ?? 30
+                    let waitMsg: String
+                    if r.trace.isEmpty, let data = try? JSONEncoder().encode(cp), let encoded = String(data: data, encoding: .utf8) {
+                        tasks.update(t.id) { rec in
+                            rec.state = .paused
+                            rec.resumable = true
+                            rec.checkpoint = encoded
+                            rec.result = "Paused before any action because the planner was rate-limited (retry in ~\(retry)s)."
+                        }
+                        waitMsg = "Paused before acting because the planner is rate-limited (retry in ~\(retry)s). This task can safely resume."
+                    } else {
+                        tasks.setState(t.id, .unverified,
+                                       result: "Planner rate-limited after \(r.trace.count) recorded steps. Automatic replay was disabled because earlier actions may already have changed the app; review its current state before starting a fresh request.")
+                        waitMsg = "The planner was rate-limited after some steps. I stopped without replaying them; check the app before asking me to continue."
                     }
-                    let waitMsg = "Paused because the action planner is rate-limited (retry in ~\(r.retryAfterSeconds ?? 30)s). Say 'resume' or click Resume in Activity."
                     conversations.append(Message(role: .task, text: waitMsg, taskID: t.id), to: conversation)
                     PointerBridge.shared.hide()
                     await MainActor.run {
                         self.refresh()
-                        self.announceToVoice(conversation, "Planner unavailable due to rate limit; task paused and can be resumed in ~\(r.retryAfterSeconds ?? 30) seconds.")
+                        self.announceToVoice(conversation, waitMsg)
                     }
                     return
                 }
@@ -2392,13 +2404,36 @@ final class AppModel: ObservableObject {
             resumeObjective(id)
             return
         }
-        if task.role == "desktop", let cpText = task.checkpoint,
-           let obj = try? JSONSerialization.jsonObject(with: Data(cpText.utf8)) as? [String: Any],
-           let objective = obj["objective"] as? String, !objective.isEmpty {
-            let appName = obj["app"] as? String
-            tasks.setState(task.id, .done, result: "Resumed in a new run")
-            startObjective(objective, app: appName, conversation: task.conversationID)
+        let result = resumeRateLimitedComputerTask(task)
+        if result["status"] as? String != "queued" {
+            let note = result["note"] as? String ?? "The task could not be resumed."
+            conversations.append(Message(role: .system, text: note), to: task.conversationID)
+            refresh()
         }
+    }
+
+    func resumeRateLimitedComputerTask(_ task: TaskRecord) -> [String: Any] {
+        guard task.role == "computer", task.resumable, [.paused, .queued].contains(task.state),
+              let cpText = task.checkpoint,
+              let cp = try? JSONDecoder().decode(ComputerObjectiveCheckpoint.self, from: Data(cpText.utf8)),
+              cp.steps == 0, !cp.objective.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return ["status": "refused", "note": "This task may already have changed the app or has no safe checkpoint. Review its current state and submit a fresh request instead of replaying actions."]
+        }
+        guard AXEnvironment.trusted else {
+            return ["status": "unavailable", "note": "Accessibility permission is required before the paused computer task can resume."]
+        }
+        guard hasGeminiKey else {
+            return ["status": "unavailable", "note": "Gemini is not configured; the paused task was not resumed."]
+        }
+        guard tasks.persistenceFailure == nil else {
+            return ["status": "unavailable", "note": "Task storage is unavailable; the paused task was not resumed."]
+        }
+        guard tasks.claimComputerResume(task.id) != nil else {
+            return ["status": "refused", "note": "The task is no longer safely resumable or another request already claimed it."]
+        }
+        startObjective(cp.objective, app: cp.app, conversation: task.conversationID, continuing: task.id)
+        return ["status": "queued", "task_id": task.id,
+                "note": "Resuming the same task from its zero-action checkpoint; no earlier action is replayed."]
     }
 
     // MARK: routines (explicitly configured; notify only)

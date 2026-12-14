@@ -256,4 +256,38 @@ final class AgentToolsTests: XCTestCase {
         XCTAssertFalse(AddressedSpeechGate.isStayQuietCommand("the library was quiet today"))
         XCTAssertEqual(LiveSession.pauseListeningTool["name"] as? String, "pause_listening")
     }
+
+    func testWakeWordAndPushToTalkAuthorizeEveryLiveToolAtDispatchBoundary() {
+        var gate = AddressedSpeechGate(attentionWindowSeconds: 20)
+        let now = Date(timeIntervalSince1970: 100)
+        let actionTools = ["delegate", "computer", "browser", "click_control", "files", "coding_agent", "remember"]
+        for tool in actionTools {
+            XCTAssertFalse(gate.shouldAuthorizeToolCall(name: tool, transcript: "Are you using the calculator?",
+                                                        mode: .wakeWord, assistantName: "Thozha",
+                                                        pushToTalkActive: false, now: now), "ambient speech must not authorize \(tool)")
+            XCTAssertFalse(gate.shouldAuthorizeToolCall(name: tool, transcript: "",
+                                                        mode: .wakeWord, assistantName: "Thozha",
+                                                        pushToTalkActive: false, now: now), "missing transcript must fail closed for \(tool)")
+            XCTAssertTrue(gate.shouldAuthorizeToolCall(name: tool, transcript: "Hey Thozha open Calculator",
+                                                       mode: .wakeWord, assistantName: "Thozha",
+                                                       pushToTalkActive: false, now: now), "addressed request should authorize \(tool)")
+        }
+        // A previous addressed turn's follow-up window is conversational only;
+        // it does not authorize a fresh tool call without a wake word.
+        XCTAssertTrue(gate.shouldAcceptTurn(transcript: "open Notes", mode: .wakeWord,
+                                           assistantName: "Thozha", now: now.addingTimeInterval(1)))
+        XCTAssertFalse(gate.shouldAuthorizeToolCall(name: "computer", transcript: "open Notes",
+                                                    mode: .wakeWord, assistantName: "Thozha",
+                                                    pushToTalkActive: false, now: now.addingTimeInterval(1)))
+        XCTAssertTrue(gate.shouldAuthorizeToolCall(name: "pause_listening", transcript: "",
+                                                   mode: .wakeWord, assistantName: "Thozha",
+                                                   pushToTalkActive: false, now: now))
+
+        XCTAssertFalse(gate.shouldAuthorizeToolCall(name: "computer", transcript: "open Calculator",
+                                                    mode: .pushToTalk, assistantName: "Thozha",
+                                                    pushToTalkActive: false, now: now))
+        XCTAssertTrue(gate.shouldAuthorizeToolCall(name: "computer", transcript: "open Calculator",
+                                                   mode: .pushToTalk, assistantName: "Thozha",
+                                                   pushToTalkActive: true, now: now))
+    }
 }
