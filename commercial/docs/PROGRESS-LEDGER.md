@@ -152,3 +152,10 @@ Updated: 14 December 2026 (branch `codex/commercial-integration`)
 - T-02 review exposed a real cancellation defect: native `computer.wait` slept to completion and reported success even if cancellation arrived after start.
 - Fixed the service to poll in bounded 100 ms intervals and stop on the task cancellation signal or Swift task cancellation. A direct `ComputerToolService.execute` regression returns `cancelled` in 111 ms. `AgentToolsTests` **15/15**; full Swift **378/378**.
 - The exact candidate build audited immediately before this fix was `84a664b`; rebuild/audit after committing the correction. Direct click/key/menu/scroll/drag/focus action coverage remains incomplete and is recorded as a non-closed T-02 test gap.
+
+
+## Guarded ComputerToolService TextEdit harness — working tree after `7e400ea`
+
+- Added a disposable no-provider direct-service self-test for launch, window listing/focus, observe, type, key save, menu save, and quit. It refuses pre-existing TextEdit processes and verifies ownership of exactly one filename-bound window before each tool call.
+- The debug harness returned the expected safe skip because TextEdit was already running; it did not read or modify that window. Integrated Swift remains **378/378**. Actual service action results are not claimed; the fixture must be rerun in an idle TextEdit environment.
+- The latest audited Preview is `7e400ea` before the new test code. Run the official build-only pipeline and exact-bundle self-tests after committing this harness; keep installation and DMG blocked by the remaining external acceptance gates.

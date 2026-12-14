@@ -1,5 +1,6 @@
 import AVFoundation
 import AppKit
+import ApplicationServices
 import Vision
 import ThozhaCore
 import ThozhaAX
@@ -425,6 +426,7 @@ enum SelfTest {
         if CommandLine.arguments.contains("audio-output-setup") { audioOutputSetup(model: model); return }
         if CommandLine.arguments.contains("permission-probe") { permissionProbe(model: model); return }
         if CommandLine.arguments.contains("visual-capture-probe") { await visualCaptureProbe(model: model); return }
+        if CommandLine.arguments.contains("computer-tool-textedit") { await computerToolTextEditFixture(model: model); return }
         if CommandLine.arguments.contains("native-firefox-fixture") { await nativeFirefoxFixture(model: model); return }
         if CommandLine.arguments.contains("sim-reliability") { await UserSimulationHarness.runReliabilityOnly(model: model); return }
         if CommandLine.arguments.contains("sim-unfamiliar") { await UserSimulationHarness.runUnfamiliarOnly(model: model); return }
@@ -617,6 +619,125 @@ enum SelfTest {
         try? FileManager.default.removeItem(at: model.paths.root)
         fflush(stdout)
         exit(passed ? 0 : 1)
+    }
+
+    /// Exercises the production computer tool against one test-owned TextEdit document.
+    /// It refuses to run when TextEdit is already open, binds every step to the one
+    /// fixture window, uses no provider, and verifies the saved bytes independently.
+    static func computerToolTextEditFixture(model: AppModel) async {
+        let bundleID = "com.apple.TextEdit"
+        if NSWorkspace.shared.runningApplications.contains(where: { $0.bundleIdentifier == bundleID && !$0.isTerminated }) {
+            print(#"{"kind":"ComputerToolService TextEdit fixture","status":"skipped","reason":"TextEdit is already running; existing windows were left untouched","provider_requests":0}"#)
+            try? FileManager.default.removeItem(at: model.paths.root); exit(0)
+        }
+        guard AXEnvironment.trusted, let appURL = AXEnvironment.installedURL("TextEdit") else {
+            print(#"{"kind":"ComputerToolService TextEdit fixture","status":"skipped","reason":"TextEdit or Accessibility permission unavailable","provider_requests":0}"#)
+            try? FileManager.default.removeItem(at: model.paths.root); exit(0)
+        }
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("thozha-computer-tool-\(UUID().uuidString)", isDirectory: true)
+        let file = root.appendingPathComponent("ThozhaToolFixture-\(UUID().uuidString).txt")
+        let token = file.deletingPathExtension().lastPathComponent
+        var fixtureApp: NSRunningApplication?
+        var report: [String: Any] = ["kind":"ComputerToolService TextEdit fixture", "provider_requests":0]
+        func apps() -> [NSRunningApplication] {
+            NSWorkspace.shared.runningApplications.filter { $0.bundleIdentifier == bundleID && !$0.isTerminated }
+        }
+        func ownsOnlyFixtureWindow(_ pid: pid_t) -> Bool {
+            let matching = apps()
+            guard matching.count == 1, matching[0].processIdentifier == pid else { return false }
+            let application = AXUIElementCreateApplication(pid)
+            var rawWindows: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &rawWindows) == .success,
+                  let windows = rawWindows as? [AXUIElement], windows.count == 1 else { return false }
+            var rawTitle: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(windows[0], kAXTitleAttribute as CFString, &rawTitle) == .success,
+                  let title = rawTitle as? String else { return false }
+            return title.contains(token)
+        }
+
+        do {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            try Data().write(to: file, options: .atomic)
+            let configuration = NSWorkspace.OpenConfiguration(); configuration.activates = true
+            _ = try await NSWorkspace.shared.open([file], withApplicationAt: appURL, configuration: configuration)
+            for _ in 0..<50 {
+                let running = apps()
+                guard running.count <= 1 else { throw ObservationError.notReady("unique test-owned TextEdit process") }
+                if let app = running.first, ownsOnlyFixtureWindow(app.processIdentifier) {
+                    fixtureApp = app; break
+                }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            guard let fixtureApp, ownsOnlyFixtureWindow(fixtureApp.processIdentifier) else {
+                throw ObservationError.notReady("unique disposable TextEdit window")
+            }
+            let pid = fixtureApp.processIdentifier
+            let service = ComputerToolService()
+
+            let launched = await service.execute(AgentToolArguments(["action":"open_app", "app":"TextEdit"]))
+            report["open_app_status"] = launched.status.rawValue
+            guard launched.status == .ok, ownsOnlyFixtureWindow(pid) else { throw ObservationError.notReady("owned app after open_app") }
+
+            let windows = await service.execute(AgentToolArguments(["action":"list_windows", "app":"TextEdit"]))
+            let rows = windows.data["windows"] as? [[String: Any]] ?? []
+            let discoveredTitle = rows.first.flatMap { $0["title"] as? String } ?? ""
+            report["list_windows_status"] = windows.status.rawValue
+            report["owned_window_count"] = rows.count
+            guard windows.status == .ok, rows.count == 1, discoveredTitle.contains(token) else {
+                throw ObservationError.notReady("owned window discovery")
+            }
+
+            let focused = await service.execute(AgentToolArguments(["action":"focus_window", "app":"TextEdit", "title":token]))
+            report["focus_window_status"] = focused.status.rawValue
+            guard focused.status == .ok, ownsOnlyFixtureWindow(pid) else { throw ObservationError.notReady("owned window focus") }
+            let observed = await service.execute(AgentToolArguments(["action":"observe", "app":"TextEdit"]))
+            report["observe_status"] = observed.status.rawValue
+            guard observed.status == .ok, observed.window?.contains(token) == true else { throw ObservationError.notReady("owned window observation") }
+
+            let first = "Thozha computer tool"
+            let typed = await service.execute(AgentToolArguments(["action":"type", "app":"TextEdit", "text":first]))
+            report["type_verified"] = typed.status == .ok && typed.verified
+            guard ownsOnlyFixtureWindow(pid), typed.status == .ok, typed.verified else { throw ObservationError.notReady("target-specific type verification") }
+            let saved = await service.execute(AgentToolArguments(["action":"key", "app":"TextEdit", "keys":"cmd+s"]))
+            let firstOnDisk = (try? String(contentsOf: file, encoding: .utf8)) == first
+            report["key_save_verified"] = saved.status == .ok && saved.verified
+            report["independent_first_save"] = firstOnDisk
+            guard ownsOnlyFixtureWindow(pid), saved.status == .ok, firstOnDisk else { throw ObservationError.notReady("independent first save") }
+
+            let second = " works"
+            let typedAgain = await service.execute(AgentToolArguments(["action":"type", "app":"TextEdit", "text":second]))
+            report["second_type_verified"] = typedAgain.status == .ok && typedAgain.verified
+            guard ownsOnlyFixtureWindow(pid), typedAgain.status == .ok, typedAgain.verified else { throw ObservationError.notReady("second target-specific type verification") }
+            let menuSave = await service.execute(AgentToolArguments(["action":"menu", "app":"TextEdit", "path":"File > Save"]))
+            let expected = first + second
+            let menuBytesVerified = (try? String(contentsOf: file, encoding: .utf8)) == expected
+            report["menu_save_status"] = menuSave.status.rawValue
+            report["independent_menu_save"] = menuBytesVerified
+            guard ownsOnlyFixtureWindow(pid), menuBytesVerified else { throw ObservationError.notReady("independent menu save") }
+
+            let quit = await service.execute(AgentToolArguments(["action":"quit_app", "app":"TextEdit"]))
+            let exited = fixtureApp.isTerminated || kill(pid, 0) != 0
+            report["quit_app_status"] = quit.status.rawValue
+            report["fixture_process_exit_verified"] = exited
+            guard exited else { throw ObservationError.notReady("fixture process exit") }
+            try? FileManager.default.removeItem(at: root)
+            report["status"] = "passed"
+        } catch {
+            report["status"] = "failed"
+            report["reason"] = String(Redactor.redact(String(describing: error)).prefix(180))
+            if let fixtureApp, !fixtureApp.isTerminated, ownsOnlyFixtureWindow(fixtureApp.processIdentifier) {
+                fixtureApp.terminate()
+                for _ in 0..<20 where !fixtureApp.isTerminated { try? await Task.sleep(for: .milliseconds(100)) }
+                if !fixtureApp.isTerminated { fixtureApp.forceTerminate() }
+            }
+            if fixtureApp?.isTerminated != false { try? FileManager.default.removeItem(at: root) }
+            report["fixture_process_exit_verified"] = fixtureApp?.isTerminated ?? true
+        }
+        try? FileManager.default.removeItem(at: model.paths.root)
+        if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]),
+           let line = String(data: data, encoding: .utf8) { print(line) }
+        fflush(stdout); exit((report["status"] as? String) == "failed" ? 1 : 0)
     }
 
     /// Runs a file-only, network-isolated Firefox instance with a disposable profile,

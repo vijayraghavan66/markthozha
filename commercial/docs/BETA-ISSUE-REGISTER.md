@@ -38,7 +38,7 @@ Focused verification on 15 December: native privacy tests **8/8**, `AgentToolsTe
 - **Root cause:** The wait action had no cancellation-aware polling loop.
 - **Files:** `commercial/app/Sources/ThozhaAX/ComputerToolService.swift`, `commercial/app/Tests/ThozhaCoreTests/AgentToolsTests.swift`.
 - **Correction:** The wait now sleeps in at most 100 ms intervals, returns `cancelled` on the service cancellation signal or task cancellation, and only reports completion after the deadline and a final cancellation check.
-- **Acceptance:** Direct service-level `AgentToolsTests.testComputerWaitStopsPromptlyWhenCancelledAfterStarting` passes; focused `AgentToolsTests` passes **15/15** and the integrated Swift suite passes **378/378**. A clean official build of the fix is pending.
+- **Acceptance:** Direct service-level `AgentToolsTests.testComputerWaitStopsPromptlyWhenCancelledAfterStarting` passes; focused `AgentToolsTests` passes **15/15** and the integrated Swift suite passes **378/378**. Official `7e400ea` build provenance and bundle audit pass; offline smoke and isolated permission/visual fixtures pass with zero provider requests.
 
 ### CRED-001 — Isolated Preview initially missed the existing development Gemini key
 
@@ -250,3 +250,10 @@ Focused verification on 15 December: native privacy tests **8/8**, `AgentToolsTe
 - T-02 direct service testing exposed TOOL-001: `computer.wait` did not notice cancellation after its initial dispatch and could report success late. The production path now polls in 100 ms slices, honors the service cancellation closure and `Task.isCancelled`, and confirms cancellation once more before success.
 - Direct regression `AgentToolsTests.testComputerWaitStopsPromptlyWhenCancelledAfterStarting` passes within 111 ms; focused `AgentToolsTests` **15/15** and full Swift **378/378** pass. This closes the wait cancellation defect; full direct tool-action coverage for click/key/menu/scroll/drag/focus remains a test gap.
 - Current source has not yet been officially built/audited with TOOL-001. Build-only and exact-candidate smoke/permission/fixture checks are the next action; no installation or DMG is authorized until blocked functional acceptance closes.
+
+
+## Direct computer-tool fixture preparation — working tree after `7e400ea`
+
+- Added a guarded no-provider TextEdit self-test that exercises the production `ComputerToolService` calls for app launch, window listing/focus, observation, typing, key-based save, menu save and quit. It only proceeds when TextEdit was not already running and Thozha verifies a single process with a single window whose title contains the disposable fixture token before each action.
+- The test compiled, then correctly reported `skipped` because TextEdit was already running; existing process/windows were left untouched. The full Swift suite remains **378/378**. The real tool-action sequence is still unverified pending an idle TextEdit window and the next official build.
+- Latest candidate `7e400ea` was audited before this test harness change; no install or DMG was made. Preserve the installed `38d07e0` bundle and existing rollback.

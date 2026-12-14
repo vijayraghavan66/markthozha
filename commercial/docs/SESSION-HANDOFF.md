@@ -277,3 +277,10 @@ The published handoff was verified against source. The installed Preview remains
 - T-02 review found `ComputerToolService.wait` only slept once and could return success after a mid-wait cancel. It now polls at 100 ms, honors both the service cancellation callback and Swift task cancellation, and verifies cancellation before completion.
 - Regression `AgentToolsTests.testComputerWaitStopsPromptlyWhenCancelledAfterStarting` passes in 111 ms. Focused AgentTools **15/15** and full Swift suite **378/378** pass.
 - Official candidate `84a664b` predates this correction. Commit/push the fix with the updated checkpoint, then build/audit exactly once and rerun offline smoke, permission, visual and Firefox fixtures. Do not install/DMG while live Gemini, voice, Firefox-consent/Safari and Apple-signing gates remain open.
+
+
+## Direct `ComputerToolService` fixture — pending final build after `7e400ea`
+
+- Added `--selftest computer-tool-textedit`, guarded to run only when TextEdit was not already running and when one process exposes exactly one window with the unique disposable filename token. It calls the production service for open, list/focus/observe, type, Cmd+S, File > Save and quit, then verifies the file bytes and process exit; no Gemini provider is used.
+- The compiled debug harness safely skipped because TextEdit was already running; it left the existing app/windows untouched. The tool sequence is not yet runtime-verified. Full Swift suite **378/378** passes.
+- Run the fixture only after TextEdit is closed and the idle window is authorized. Then perform the clean official build/audit/self-tests; preserve the installed `38d07e0`, do not install or package until blocked live acceptance is resolved.
