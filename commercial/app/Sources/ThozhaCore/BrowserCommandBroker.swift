@@ -17,6 +17,7 @@ public final class BrowserCommandBroker: @unchecked Sendable {
     private var pausedTasks = Set<String>()
     private var lastPoll = Date.distantPast
     private var pollSequence: UInt64 = 0
+    private var lastExtensionVersion: String?
     private let maxCommands = 64
     private let commandTimeout: Duration
 
@@ -72,6 +73,12 @@ public final class BrowserCommandBroker: @unchecked Sendable {
     public var connected: Bool { isConnected(at: Date()) }
     public func isConnected(at date: Date) -> Bool { lock.lock(); defer { lock.unlock() }; return date.timeIntervalSince(lastPoll) < 35 }
     public var pollsReceived: UInt64 { lock.lock(); defer { lock.unlock() }; return pollSequence }
+    public var extensionVersion: String? { lock.lock(); defer { lock.unlock() }; return lastExtensionVersion }
+    public func recordExtensionVersion(_ version: String?) {
+        guard let version, version.range(of: #"^\d+\.\d+\.\d+$"#, options: .regularExpression) != nil else { return }
+        lock.lock(); lastExtensionVersion = String(version.prefix(16)); lock.unlock()
+    }
+    public func clearExtensionVersion() { lock.lock(); lastExtensionVersion = nil; lock.unlock() }
 
     /// Completes exactly one app-issued command. Unknown or late IDs are refused.
     @discardableResult

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makeRequest, parseResponse, cleanText, validateBrowserCommand, enrichNativeRequest, contentActionPayload, extensionClientId, confirmCreatedTab, sitePermissionPattern, classifyInjectionError, sanitizeTaskProgress } from '../src/protocol.js';
+import { makeRequest, parseResponse, cleanText, validateBrowserCommand, enrichNativeRequest, contentActionPayload, extensionClientId, confirmCreatedTab, sitePermissionPattern, classifyInjectionError, sanitizeTaskProgress, tabQueryScope } from '../src/protocol.js';
 
 test('request has versioned ID and object payload', () => {
   const request = makeRequest('observe', { tabId: 3 }, 'req-1');
@@ -39,12 +39,21 @@ test('per-install client identity enriches every RPC without mutating request or
   assert.equal(clientID, '0'.repeat(32));
   assert.match(clientID, /^[0-9a-f]{32}$/);
   const request = makeRequest('pair', { code: '123456' }, 'pair-1');
-  const nativeRequest = enrichNativeRequest(request, clientID);
-  assert.deepEqual(nativeRequest.payload, { code: '123456', clientID });
+  const nativeRequest = enrichNativeRequest(request, clientID, '0.1.5');
+  assert.deepEqual(nativeRequest.payload, { code: '123456', clientID, extensionVersion: '0.1.5' });
   assert.deepEqual(request.payload, { code: '123456' });
   const pagePayload = contentActionPayload({ action: 'fill', targetId: 'd1', value: 'hello', clientID: 'leak' }, 'doc');
   assert.deepEqual(pagePayload, { action: 'fill', targetId: 'd1', value: 'hello', documentToken: 'doc' });
   assert.equal(Object.hasOwn(pagePayload, 'clientID'), false);
+  assert.throws(() => enrichNativeRequest(request, clientID, 'unknown'));
+});
+
+test('tab request scopes distinguish explicit all-tabs from named and adjacent tabs', () => {
+  assert.deepEqual(tabQueryScope(''), { kind: 'all' });
+  assert.deepEqual(tabQueryScope('List all tabs'), { kind: 'all' });
+  assert.deepEqual(tabQueryScope('Switch to the Gmail tab'), { kind: 'title', pattern: '*gmail*' });
+  assert.deepEqual(tabQueryScope('Go to the previous tab'), { kind: 'relative', offset: -1 });
+  assert.deepEqual(tabQueryScope('Open a tab'), { kind: 'active' });
 });
 
 test('navigation commands require one active tab and credential-free HTTP(S) URL', () => {

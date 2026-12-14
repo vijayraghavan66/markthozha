@@ -3,6 +3,44 @@ import XCTest
 @testable import ThozhaCore
 
 final class BrowserIntegrationSimulationTests: XCTestCase {
+    func testTabMetadataScopeKeepsOnlyActiveAndObjectiveRelevantTabs() {
+        let objective = "Switch to the Gmail tab"
+        XCTAssertTrue(BrowserExtensionEnvironment.needsTabMetadata(objective))
+        XCTAssertTrue(BrowserExtensionEnvironment.shouldExposeTabMetadata(
+            title: "Current page", url: "https://current.example/", active: true, objective: objective))
+        XCTAssertTrue(BrowserExtensionEnvironment.shouldExposeTabMetadata(
+            title: "Gmail - Inbox", url: "https://mail.google.com/", active: false, objective: objective))
+        XCTAssertFalse(BrowserExtensionEnvironment.shouldExposeTabMetadata(
+            title: "Company support case", url: "https://support.example/case/123", active: false, objective: objective))
+        XCTAssertTrue(BrowserExtensionEnvironment.shouldExposeTabMetadata(
+            title: "Company support case", url: "https://support.example/case/123", active: false, objective: "List all tabs"))
+    }
+
+    func testUnrelatedTabMetadataIsRemovedBeforeNativeObservationEscapes() async throws {
+        let broker = BrowserCommandBroker()
+        let objective = "Switch to the Gmail tab"
+        let environment = BrowserExtensionEnvironment(broker: broker, taskID: "tab-scope", objective: objective, browserName: "Dia")
+        let observing = Task { try await environment.observe(app: "Dia") }
+        let (task, command, method, payload) = try await next(broker)
+        XCTAssertEqual(method, "observe")
+        XCTAssertEqual(payload["includeTabs"], .bool(true))
+        let rawTabs: [NativeBridgeJSON] = [
+            .object(["tabId": .number(1), "title": .string("Current page"), "url": .string("https://current.example/"), "active": .bool(true)]),
+            .object(["tabId": .number(2), "title": .string("Gmail Inbox"), "url": .string("https://mail.google.com/"), "active": .bool(false)]),
+            .object(["tabId": .number(3), "title": .string("Company support case"), "url": .string("https://support.example/case/123"), "active": .bool(false)])
+        ]
+        XCTAssertTrue(broker.complete(taskID: task, commandID: command, result: .object([
+            "title": .string("Current page"), "url": .string("https://current.example/"), "documentToken": .string("doc"),
+            "tabId": .number(1), "text": .string("Current page"), "elements": .array([]), "tabs": .array(rawTabs)
+        ])))
+        let observation = try await observing.value
+        let tabLabels = observation.elements.filter { $0.role == "browser-tab" }.map(\.label).joined(separator: "\n")
+        XCTAssertTrue(tabLabels.contains("Current page"))
+        XCTAssertTrue(tabLabels.contains("Gmail Inbox"))
+        XCTAssertFalse(tabLabels.contains("Company support case"))
+        XCTAssertFalse(tabLabels.contains("support.example"))
+    }
+
     func testDiaUsesSharedBrowserPlanningActions() {
         XCTAssertTrue(ModelPlanner.supportsBrowserOperations(for: "Dia"))
         XCTAssertTrue(ModelPlanner.supportsBrowserOperations(for: "Google Chrome"))
@@ -11,6 +49,8 @@ final class BrowserIntegrationSimulationTests: XCTestCase {
 
     func testOpeningNewTabDoesNotRequestMetadataPermission() {
         XCTAssertFalse(BrowserExtensionEnvironment.needsTabMetadata("Open https://example.com in a new tab"))
+        XCTAssertFalse(BrowserExtensionEnvironment.needsTabMetadata("Open a new tab"))
+        XCTAssertTrue(BrowserExtensionEnvironment.needsTabMetadata("Open the Gmail tab"))
         XCTAssertTrue(BrowserExtensionEnvironment.needsTabMetadata("Switch to the other tab"))
         XCTAssertTrue(BrowserExtensionEnvironment.needsTabMetadata("List tabs and select the Docs tab"))
     }

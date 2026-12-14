@@ -10,7 +10,7 @@ Start the local fixture when needed:
 python3 commercial/browser-extension/tools/fixture_server.py --port 18766
 ```
 
-Before live testing, verify the loaded unpacked extension reports the current source version (`0.1.4`), Dia uses the exact native host origin `pninhcnbaeplbfoojjgdbhhcjbgpafpe`, and the matching Preview reports paired and connected. Browser host permission is user-gesture gated; grant only `http://127.0.0.1:18766/*` from Thozha's extension controls. Do not add a wildcard permission or edit browser profile permission stores directly.
+Before live testing, verify the loaded unpacked extension reports the current source version (`0.1.5`), Dia uses the exact native host origin `pninhcnbaeplbfoojjgdbhhcjbgpafpe`, and the matching Preview reports paired and connected. Browser host permission is user-gesture gated; grant only `http://127.0.0.1:18766/*` from Thozha's extension controls. Do not add a wildcard permission or edit browser profile permission stores directly.
 
 ## Live sequence
 

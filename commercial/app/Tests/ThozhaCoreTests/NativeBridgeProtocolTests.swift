@@ -42,6 +42,14 @@ final class NativeBridgeProtocolTests: XCTestCase {
         XCTAssertEqual(errorCode(try response(handler.handle(request("poll", ["clientID": clientA])))), "not_paired")
     }
 
+    func testStatusConfirmsValidatedLoadedExtensionVersion() throws {
+        let state = PairingState(); state.set(clientA, true)
+        let handler = NativeBridgeProtocol(pairedState: { state.contains($0) })
+        let reply = try response(handler.handle(request("status", ["clientID": clientA, "extensionVersion": "0.1.5"])))
+        XCTAssertEqual((reply["result"] as? [String: Any])?["extensionVersion"] as? String, "0.1.5")
+        XCTAssertEqual(errorCode(try response(handler.handle(request("status", ["clientID": clientA, "extensionVersion": "invalid"])))), "invalid_request")
+    }
+
     func testReplyEchoesIDAndClientScopedOperations() throws {
         let state = PairingState(); state.set(clientA, true)
         let handler = NativeBridgeProtocol(pairedState: { state.contains($0) }, operation: { request in
@@ -96,6 +104,17 @@ final class NativeBridgeProtocolTests: XCTestCase {
 }
 
 final class BrowserCommandBrokerTests: XCTestCase {
+    func testConnectedExtensionVersionIsValidatedAndClearedOnUnpair() {
+        let broker = BrowserCommandBroker()
+        XCTAssertNil(broker.extensionVersion)
+        broker.recordExtensionVersion("0.1.5")
+        XCTAssertEqual(broker.extensionVersion, "0.1.5")
+        broker.recordExtensionVersion("bad")
+        XCTAssertEqual(broker.extensionVersion, "0.1.5")
+        broker.clearExtensionVersion()
+        XCTAssertNil(broker.extensionVersion)
+    }
+
     func testPollSequenceProvidesContentFreeReconnectEvidence() {
         let broker = BrowserCommandBroker()
         XCTAssertEqual(broker.pollsReceived, 0)

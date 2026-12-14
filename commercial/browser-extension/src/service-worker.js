@@ -1,4 +1,4 @@
-import { makeRequest, parseResponse, cleanText, validateBrowserCommand, enrichNativeRequest, contentActionPayload, extensionClientId, confirmCreatedTab, classifyInjectionError, sanitizeTaskProgress } from './protocol.js';
+import { makeRequest, parseResponse, cleanText, validateBrowserCommand, enrichNativeRequest, contentActionPayload, extensionClientId, confirmCreatedTab, classifyInjectionError, sanitizeTaskProgress, tabQueryScope } from './protocol.js';
 
 const HOST = 'com.vijayraghavan.thozha';
 const ACTIONS = new Set(['click', 'fill', 'select', 'scroll']);
@@ -87,7 +87,7 @@ function sendNativeRequest(request, timeoutMs = 10000) {
 
 async function nativeCall(method, payload = {}, timeoutMs = 10000) {
   const clientID = await getClientId();
-  const request = enrichNativeRequest(makeRequest(method, payload), clientID);
+  const request = enrichNativeRequest(makeRequest(method, payload), clientID, chrome.runtime.getManifest().version);
   return sendNativeRequest(request, timeoutMs);
 }
 
@@ -124,16 +124,36 @@ async function injectAndObserve(tabId, query) {
   return { ...reply.result, tabId };
 }
 
-async function listCurrentWindowTabs() {
+async function listCurrentWindowTabs(query = '', currentTab = null) {
   if (!await chrome.permissions.contains({ permissions: ['tabs'] })) {
     throw Object.assign(new Error('Tab listing permission has not been granted'), { code: 'permission_unavailable' });
   }
-  const tabs = await chrome.tabs.query({ currentWindow: true });
-  return tabs.slice(0, 100).map(tab => {
+  const active = currentTab || (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+  const scope = tabQueryScope(query);
+  let tabs = [];
+  if (scope.kind === 'all') {
+    tabs = await chrome.tabs.query({ currentWindow: true });
+  } else if (scope.kind === 'title') {
+    tabs = await chrome.tabs.query({ currentWindow: true, title: scope.pattern });
+  } else if (scope.kind === 'relative' || scope.kind === 'index') {
+    const index = scope.kind === 'index' ? scope.index : (active?.index ?? 0) + scope.offset;
+    if (Number.isInteger(index) && index >= 0) tabs = await chrome.tabs.query({ currentWindow: true, index });
+  } else if (scope.kind === 'last') {
+    // Chrome exposes no last-index query. Read the window list locally, then
+    // retain only the active and final tabs before the native boundary.
+    const all = await chrome.tabs.query({ currentWindow: true });
+    const last = all.reduce((best, tab) => !best || tab.index > best.index ? tab : best, null);
+    tabs = last ? [last] : [];
+  } else {
+    tabs = active ? [active] : [];
+  }
+  const selected = new Map();
+  if (active?.id) selected.set(active.id, active);
+  for (const tab of tabs) if (tab?.id) selected.set(tab.id, tab);
+  return [...selected.values()].slice(0, scope.kind === 'all' ? 100 : 4).map(tab => {
     let url = '';
     try { const parsed = new URL(tab.url || ''); parsed.search = ''; parsed.hash = ''; url = parsed.href; } catch {}
-    return { tabId: tab.id, title: cleanText(tab.title || 'Untitled tab', 160), url,
-      active: Boolean(tab.active), windowId: tab.windowId };
+    return { tabId: tab.id, title: cleanText(tab.title || 'Untitled tab', 160), url, active: Boolean(tab.active) };
   });
 }
 
@@ -168,7 +188,7 @@ async function executeBrowserRequest(method, payload, taskId) {
   if (method === 'observe') {
     if (payload.query !== undefined && typeof payload.query !== 'string') throw new Error('Invalid observation query');
     const observation = await injectAndObserve(tab.id, payload.query);
-    if (payload.includeTabs === true) observation.tabs = await listCurrentWindowTabs();
+    if (payload.includeTabs === true) observation.tabs = await listCurrentWindowTabs(payload.query || '', tab);
     return observation;
   }
   if (method !== 'act' || typeof payload.documentToken !== 'string' || payload.documentToken.length > 80 ||

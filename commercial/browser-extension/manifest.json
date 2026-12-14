@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Thozha Browser Companion",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "A user-paired browser execution surface for Thozha.",
   "minimum_chrome_version": "116",
   "permissions": ["activeTab", "scripting", "nativeMessaging", "storage"],

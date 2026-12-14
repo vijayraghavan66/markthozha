@@ -126,6 +126,7 @@ final class AppModel: ObservableObject {
                 unpair: { clientID in
                     guard pairing.accepts(clientID) else { return }
                     pairing.unpair(); commands.cancelAll()
+                    commands.clearExtensionVersion()
                     for task in taskStore.running where task.role == "browser" {
                         taskStore.setState(task.id, .cancelled, result: "Browser companion was unpaired")
                     }
@@ -135,6 +136,7 @@ final class AppModel: ObservableObject {
                 operation: { request in
                     switch request.method {
                     case "poll":
+                        commands.recordExtensionVersion(request.payload["extensionVersion"] as? String)
                         var response = commands.poll()
                         if let task = taskStore.all.filter({ $0.role == "browser" }).max(by: { $0.updated < $1.updated }) {
                             response["progress"] = .object([
@@ -212,8 +214,10 @@ final class AppModel: ObservableObject {
                     case "acceptanceBridgeStatus":
                         guard let auth = acceptanceAuth,
                               auth.verify(clientID: request.clientID, token: request.payload["token"] as? String ?? "") else { return nil }
-                        return ["paired": .bool(pairing.isPaired), "connected": .bool(commands.connected),
-                                "pollSequence": .number(Double(commands.pollsReceived))]
+                        var result: [String: NativeBridgeJSON] = ["paired": .bool(pairing.isPaired), "connected": .bool(commands.connected),
+                                                                  "pollSequence": .number(Double(commands.pollsReceived))]
+                        if let version = commands.extensionVersion { result["extensionVersion"] = .string(version) }
+                        return result
                     case "acceptanceReconnect":
                         guard let auth = acceptanceAuth,
                               auth.verify(clientID: request.clientID, token: request.payload["token"] as? String ?? ""),

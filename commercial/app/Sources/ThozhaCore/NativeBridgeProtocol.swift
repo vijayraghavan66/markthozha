@@ -103,7 +103,10 @@ public final class NativeBridgeProtocol: @unchecked Sendable {
             let reply: NativeBridgeReply
             switch request.method {
             case "hello": reply = NativeBridgeReply(id: request.id, result: ["protocol": .string("1")])
-            case "status": reply = NativeBridgeReply(id: request.id, result: ["paired": .bool(pairedState(request.clientID)), "native": .string("ready")])
+            case "status":
+                var result: [String: NativeBridgeJSON] = ["paired": .bool(pairedState(request.clientID)), "native": .string("ready")]
+                if let version = request.payload["extensionVersion"] as? String { result["extensionVersion"] = .string(version) }
+                reply = NativeBridgeReply(id: request.id, result: result)
             case "pair":
                 guard !pairedState(request.clientID), let code = request.payload["code"] as? String, pairingVerifier(request.clientID, code) else {
                     reply = NativeBridgeReply(id: request.id, errorCode: "pairing_rejected", message: "Pairing was not approved by Thozha."); break
@@ -137,18 +140,18 @@ public final class NativeBridgeProtocol: @unchecked Sendable {
         guard data.count <= 1_048_576, let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let version = obj["version"] as? Int, version == 1, let id = obj["id"] as? String, !id.isEmpty, id.utf8.count <= 128,
               let method = obj["method"] as? String, methods.contains(method), let payload = obj["payload"] as? [String: Any] else { throw bad() }
-        let keys: Set<String>
+        var keys: Set<String>
         switch method {
         case "hello": keys = ["clientID"]
         case "status", "unpair", "poll", "listTabs": keys = ["clientID"]
         case "pair": keys = ["clientID", "code"]
         case "activateTab": keys = ["clientID", "tabId"]
         case "observe":
-            let allowed: Set<String> = ["clientID", "tabId", "query"]
+            let allowed: Set<String> = ["clientID", "tabId", "query", "extensionVersion"]
             guard Set(payload.keys).isSubset(of: allowed) else { throw bad() }
             keys = Set(payload.keys)
         case "act":
-            let allowed: Set<String> = ["clientID", "tabId", "documentToken", "action"]
+            let allowed: Set<String> = ["clientID", "tabId", "documentToken", "action", "extensionVersion"]
             guard Set(payload.keys).isSubset(of: allowed) else { throw bad() }
             keys = Set(payload.keys)
         case "cancel": keys = ["clientID", "taskId"]
@@ -158,6 +161,11 @@ public final class NativeBridgeProtocol: @unchecked Sendable {
         case "acceptanceStatus", "acceptanceCancel": keys = ["clientID", "token", "taskId"]
         case "acceptanceBridgeStatus", "acceptanceReconnect": keys = ["clientID", "token"]
         default: throw bad()
+        }
+        if let rawVersion = payload["extensionVersion"] {
+            guard let extensionVersion = rawVersion as? String, extensionVersion.utf8.count <= 16,
+                  extensionVersion.range(of: #"^\d+\.\d+\.\d+$"#, options: .regularExpression) != nil else { throw bad() }
+            keys.insert("extensionVersion")
         }
         if method == "observe" { guard Set(payload.keys).isSubset(of: keys) else { throw bad() } }
         else { guard Set(payload.keys) == keys else { throw bad() } }

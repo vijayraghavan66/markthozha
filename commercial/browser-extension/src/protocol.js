@@ -13,10 +13,42 @@ export function makeRequest(method, payload = {}, id = crypto.randomUUID()) {
   return { version: PROTOCOL_VERSION, id, method, payload };
 }
 
-export function enrichNativeRequest(request, clientID) {
+export function enrichNativeRequest(request, clientID, extensionVersion) {
   if (!request || !request.payload || typeof request.payload !== 'object' || Array.isArray(request.payload) ||
       typeof clientID !== 'string' || !/^[0-9a-f]{32}$/.test(clientID)) throw new TypeError('Invalid native client identity');
-  return { ...request, payload: { ...request.payload, clientID } };
+  const payload = { ...request.payload, clientID };
+  if (extensionVersion !== undefined) {
+    if (typeof extensionVersion !== 'string' || !/^\d+\.\d+\.\d+$/.test(extensionVersion)) throw new TypeError('Invalid extension version');
+    payload.extensionVersion = extensionVersion;
+  }
+  return { ...request, payload };
+}
+
+/// Minimize multi-tab metadata before requesting it from Chrome. Full enumeration
+/// is reserved for an explicit list-all request; named and relative requests are narrower.
+export function tabQueryScope(query = '') {
+  const text = cleanText(query, 512).toLocaleLowerCase();
+  if (!text) return { kind: 'all' }; // popup's explicit List tabs button
+  if (/\b(?:list|show)\s+(?:all\s+)?(?:open\s+)?tabs?\b|\b(?:all|every)\s+(?:open\s+)?tabs?\b|\bwhich\s+tabs?\s+(?:are|do)\b/.test(text)) {
+    return { kind: 'all' };
+  }
+  if (/\b(?:previous|prior)\s+tab\b/.test(text)) return { kind: 'relative', offset: -1 };
+  if (/\bnext\s+tab\b/.test(text)) return { kind: 'relative', offset: 1 };
+  if (/\bfirst\s+tab\b/.test(text)) return { kind: 'index', index: 0 };
+  if (/\blast\s+tab\b/.test(text)) return { kind: 'last' };
+  if (/\b(?:other|another)\s+tab\b/.test(text)) return { kind: 'relative', offset: 1 };
+
+  const candidates = [
+    text.match(/\b(?:switch|select|choose|activate|find|open|close|go)\s+(?:to\s+)?(?:the\s+|my\s+)?(.+?)\s+tab\b/)?.[1],
+    text.match(/\btab\s+(?:named|called|titled)\s+(.+)$/)?.[1],
+    text.match(/\bwhich\s+tab\b.*?\b(?:has|contains|for|named|called|titled)\s+(.+)$/)?.[1]
+  ].filter(Boolean);
+  const ignored = new Set(['the','my','a','an','to','tab','tabs','switch','select','choose','activate','find','open','close','go','please','me','which','has','contains','for','named','called','titled','and','then']);
+  const target = candidates.map(value => cleanText(value, 80).replace(/[*?]/g, ' ').trim())
+    .map(value => value.split(/\s+/).filter(word => word.length > 1 && !ignored.has(word)).join(' '))
+    .find(Boolean);
+  if (!target) return { kind: 'active' };
+  return { kind: 'title', pattern: `*${target}*` };
 }
 
 export function extensionClientId(randomBytes = crypto.getRandomValues(new Uint8Array(16))) {

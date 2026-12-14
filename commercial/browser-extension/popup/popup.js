@@ -15,9 +15,12 @@ function clearError() { errorBox.hidden = true; errorBox.textContent = ''; }
 
 async function refreshStatus() {
   clearError();
+  const localVersion = chrome.runtime.getManifest().version;
+  $('#extension-version').textContent = `v${localVersion}`;
   try {
     const status = await rpc('status');
-    $('#connection').textContent = status?.paired ? `Paired · ${status.browser || 'Browser'}` : 'Not paired';
+    const confirmedVersion = typeof status?.extensionVersion === 'string' ? ` · Native confirmed v${status.extensionVersion}` : '';
+    $('#connection').textContent = status?.paired ? `Paired · ${status.browser || 'Browser'}${confirmedVersion}` : `Not paired${confirmedVersion}`;
   } catch (error) {
     $('#connection').textContent = 'Native Thozha companion unavailable'; showError(error);
   }

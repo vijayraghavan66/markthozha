@@ -22,12 +22,38 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
     }
 
     static func needsTabMetadata(_ objective: String) -> Bool {
-        objective.range(of: #"\b(?:switch|select|choose|activate|list|show|find|close|which)\b.{0,60}\b(?:tab|tabs)\b|\b(?:other|another|previous|next|first|last|existing|named|titled)\s+tabs?\b"#,
+        if objective.range(of: #"\bopen\b.{0,60}\bnew\s+tab\b"#, options: [.regularExpression, .caseInsensitive]) != nil { return false }
+        return objective.range(of: #"\b(?:switch|select|choose|activate|list|show|find|close|open|which|go\s+to)\b.{0,60}\b(?:tab|tabs)\b|\b(?:other|another|previous|next|first|last|existing|named|titled)\s+tabs?\b"#,
+                               options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    static func explicitAllTabsRequest(_ objective: String) -> Bool {
+        objective.range(of: #"\b(?:list|show)\s+(?:all\s+)?(?:open\s+)?tabs?\b|\b(?:all|every)\s+(?:open\s+)?tabs?\b|\bwhich\s+tabs?\s+(?:are|do)\b"#,
                        options: [.regularExpression, .caseInsensitive]) != nil
     }
 
+    /// Defense-in-depth: even if an extension returns a wider tab list, only active,
+    /// explicitly requested all-tabs, relative-neighbor, or objective-matching tabs
+    /// enter the observation that can reach Gemini or diagnostics.
+    static func shouldExposeTabMetadata(title: String, url: String, active: Bool, objective: String) -> Bool {
+        if active || explicitAllTabsRequest(objective) { return true }
+        let q = objective.lowercased()
+        if q.range(of: #"\b(?:previous|prior|next|first|last|other|another)\s+tabs?\b"#,
+                   options: .regularExpression) != nil { return true }
+        let ignored: Set<String> = ["switch", "select", "choose", "activate", "list", "show", "find", "close", "open",
+                                    "which", "tab", "tabs", "the", "a", "an", "my", "to", "for", "me", "please",
+                                    "with", "has", "contains", "named", "called", "titled", "in", "on", "and", "then"]
+        let terms = q.split { !$0.isLetter && !$0.isNumber }
+            .map(String.init).filter { $0.count >= 3 && !ignored.contains($0) }
+        guard !terms.isEmpty else { return false }
+        let candidate = (title + " " + url).lowercased()
+        return terms.contains { candidate.contains($0) }
+    }
+
     public func observe(app: String?) async throws -> Observation {
-        var payload: [String: NativeBridgeJSON] = ["query": .string(String(objective.prefix(80)))]
+        // Keep the full bounded objective for tab-target narrowing; the service
+        // worker separately truncates the page-text relevance query to 80 chars.
+        var payload: [String: NativeBridgeJSON] = ["query": .string(String(objective.prefix(512)))]
         if let tabID = lock.withLock({ self.tabID }), let number = Double(tabID) { payload["tabId"] = .number(number) }
         if includeTabs { payload["includeTabs"] = .bool(true) }
         let result = try await broker.perform(taskID: taskID, method: "observe", payload: payload)
@@ -57,11 +83,15 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
         }
         if !url.isEmpty { elements.append(UIElement(id: "browser-page-url", role: "statictext", label: String(url.prefix(1000)))) }
         if includeTabs, case .array(let tabs)? = object["tabs"] {
+            var nonActiveCount = 0
+            let maxNonActive = Self.explicitAllTabsRequest(objective) ? 100 : 4
             for item in tabs {
                 guard case .object(let tab) = item, case .number(let id)? = tab["tabId"],
                       case .string(let tabTitle)? = tab["title"] else { continue }
                 let tabURL: String = { if case .string(let value)? = tab["url"] { return value }; return "" }()
                 let active: Bool = { if case .bool(let value)? = tab["active"] { return value }; return false }()
+                guard Self.shouldExposeTabMetadata(title: tabTitle, url: tabURL, active: active, objective: objective) else { continue }
+                if !active { nonActiveCount += 1; if nonActiveCount > maxNonActive { continue } }
                 elements.append(UIElement(id: "tab-\(Int(id))", role: "browser-tab", label: tabURL.isEmpty ? tabTitle : "\(tabTitle) · \(tabURL)", selected: active))
             }
         }
