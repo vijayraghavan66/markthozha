@@ -87,7 +87,10 @@ def main():
          "items": sorted(ALLOWED_IMPORTS - {"ThozhaCore", "ThozhaAX", "PackageDescription", "XCTest"})},
     ], "third_party_packages": []}
     if "--no-write" not in sys.argv[1:]:
-        (ROOT / "commercial/SBOM.json").write_text(json.dumps(sbom, indent=2) + "\n")
+        sbom_path = ROOT / "commercial/SBOM.json"
+        new_text = json.dumps(sbom, indent=2) + "\n"
+        if not sbom_path.exists() or sbom_path.read_text(errors="ignore") != new_text:
+            sbom_path.write_text(new_text)
 
     if problems:
         print("PROVENANCE GATE: FAIL"); [print(" -", p) for p in problems]; return 1

@@ -61,7 +61,14 @@ public enum ProviderHTTP {
     public static func send(_ req: URLRequest, provider: String, session: URLSession,
                             health: ProviderHealth = .shared, maxAttempts: Int = 3,
                             sleep: @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64($0 * 1e9)) }) async throws -> Data {
-        if health.blockedUntil(provider) != nil { throw ProviderError.rateLimited }
+        if let until = health.blockedUntil(provider) {
+            let remaining = until.timeIntervalSinceNow
+            if remaining > 0 && remaining <= 10.0 {
+                try await sleep(remaining + 0.1)
+            } else if remaining > 10.0 {
+                throw ProviderError.rateLimited
+            }
+        }
         for attempt in 0..<maxAttempts {
             let t0 = Date()
             let (data, resp) = try await session.data(for: req)

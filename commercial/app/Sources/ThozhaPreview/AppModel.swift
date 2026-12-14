@@ -942,6 +942,10 @@ final class AppModel: ObservableObject {
                 startObjective(intent.objective, app: a["app"] ?? "Calculator", conversation: conv)
                 refresh(); return
             }
+            if actionKind == "open_app", Self.objectiveNeedsMultiStepAfterOpen(intent.objective, app: a["app"] ?? intent.app) {
+                startObjective(intent.objective, app: a["app"] ?? intent.app, conversation: conv)
+                refresh(); return
+            }
             let args: [String: Any] = [
                 "action": actionKind, "app": a["app"] ?? "", "name": a["folder"] ?? "",
                 "parent": a["parent"] ?? "", "expression": a["expression"] ?? ""]
@@ -1045,6 +1049,15 @@ final class AppModel: ObservableObject {
     }
 
     // MARK: local deterministic tier
+
+    static func objectiveNeedsMultiStepAfterOpen(_ objective: String, app: String?) -> Bool {
+        let lower = objective.lowercased()
+        let appLower = (app ?? "").lowercased()
+        // Strip the opening "open <app>" phrase so we check whether anything remains to do inside the app.
+        let stripped = appLower.isEmpty ? lower : lower.replacingOccurrences(of: appLower, with: "")
+        return stripped.range(of: #"\b(search|play|watch|click|press|type|write|enter|send|submit|read|close|switch|scroll|save|ask|find|select|calculate|multiply|divide|add|subtract|check)\b"#,
+                              options: .regularExpression) != nil
+    }
 
     static func knownApp(_ name: String) -> String? {
         let n = name.trimmingCharacters(in: .whitespaces)

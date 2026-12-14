@@ -25,6 +25,11 @@ public struct AXEnvironment: DesktopEnvironment {
             if let r = apps.first(where: { $0.localizedName?.caseInsensitiveCompare(n) == .orderedSame }) { return r }
             if let r = apps.first(where: { $0.bundleIdentifier?.caseInsensitiveCompare(n) == .orderedSame }) { return r }
             if let r = apps.first(where: { $0.bundleURL?.deletingPathExtension().lastPathComponent.caseInsensitiveCompare(n) == .orderedSame }) { return r }
+            let candidateNames = Array(Set(apps.compactMap(\.localizedName)))
+            if case .unique(let best, _) = EntityResolver.resolveBest(query: n, candidates: candidateNames, threshold: 0.78),
+               let r = apps.first(where: { $0.localizedName == best }) {
+                return r
+            }
             return nil
         }
         return NSWorkspace.shared.frontmostApplication
@@ -120,16 +125,27 @@ public struct AXEnvironment: DesktopEnvironment {
 
     /// Finds an installed app by display name or bundle id.
     public static func installedURL(_ name: String) -> URL? {
-        if let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: name) { return u }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains("/") else { return nil }
+        if let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: trimmed) { return u }
         let dirs = ["/System/Applications", "/System/Applications/Utilities", "/Applications", "/Applications/Utilities",
                     NSHomeDirectory() + "/Applications"]
+        var discovered: [(name: String, url: URL)] = []
         for d in dirs {
-            let u = URL(fileURLWithPath: d).appendingPathComponent("\(name).app")
+            let u = URL(fileURLWithPath: d).appendingPathComponent("\(trimmed).app")
             if FileManager.default.fileExists(atPath: u.path) { return u }
-            if let items = try? FileManager.default.contentsOfDirectory(atPath: d),
-               let hit = items.first(where: { $0.caseInsensitiveCompare("\(name).app") == .orderedSame }) {
-                return URL(fileURLWithPath: d).appendingPathComponent(hit)
+            if let items = try? FileManager.default.contentsOfDirectory(atPath: d) {
+                if let hit = items.first(where: { $0.caseInsensitiveCompare("\(trimmed).app") == .orderedSame }) {
+                    return URL(fileURLWithPath: d).appendingPathComponent(hit)
+                }
+                for item in items where item.hasSuffix(".app") {
+                    discovered.append((String(item.dropLast(4)), URL(fileURLWithPath: d).appendingPathComponent(item)))
+                }
             }
+        }
+        if case .unique(let best, _) = EntityResolver.resolveBest(query: trimmed, candidates: discovered.map(\.name), threshold: 0.78),
+           let hit = discovered.first(where: { $0.name == best }) {
+            return hit.url
         }
         return nil
     }

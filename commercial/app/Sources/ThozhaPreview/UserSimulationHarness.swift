@@ -226,6 +226,21 @@ enum UserSimulationHarness {
         msgEngine.requestApproval = { _, _ in true }
         let closeRes = await msgEngine.run(objective: "Close the chat with Meera while keeping Arun open", app: "Firefox", context: "")
         let sendRes = await msgEngine.run(objective: "Send a greeting saying Hello Arun to Arun", app: "Firefox", context: "")
+
+        let asrEnv = SyntheticMessagingFixtureEnv()
+        asrEnv.openChats = ["Arun", "Sarvesh", "Priya"]
+        let asrEngine = ObjectiveEngine(env: asrEnv, planner: ModelPlanner(provider: model.provider))
+        asrEngine.requestApproval = { _, _ in true }
+        let asrRes = await asrEngine.run(objective: "Close the chat with Serviz while keeping Arun open", app: "Firefox", context: "")
+
+        let dynEnv = SyntheticDynamicChatFixtureEnv()
+        let dynEngine = ObjectiveEngine(env: dynEnv, planner: ModelPlanner(provider: model.provider))
+        let dynRes = await dynEngine.run(objective: "Ask What is the capital of France, submit it, wait for the response, and read the newest answer", app: "Safari", context: "")
+
+        let mediaEnv = SyntheticMediaFixtureEnv()
+        let mediaEngine = ObjectiveEngine(env: mediaEnv, planner: ModelPlanner(provider: model.provider))
+        let mediaRes = await mediaEngine.run(objective: "Search for Love Byte trailer and play the matching video", app: "Safari", context: "")
+
         let report: [String: Any] = [
             "close_status": closeRes.status.rawValue,
             "close_summary": closeRes.summary,
@@ -235,6 +250,17 @@ enum UserSimulationHarness {
             "send_summary": sendRes.summary,
             "sent_messages": msgEnv.sentMessages.map { ["recipient": $0.recipient, "text": $0.text] },
             "send_passed": sendRes.status == .verified && msgEnv.sentMessages.contains(where: { $0.recipient == "Arun" && $0.text.contains("Hello Arun") }),
+            "asr_close_status": asrRes.status.rawValue,
+            "asr_close_summary": asrRes.summary,
+            "asr_open_chats": asrEnv.openChats,
+            "asr_close_passed": asrRes.status == .verified && !asrEnv.openChats.contains("Sarvesh") && asrEnv.openChats.contains("Arun"),
+            "dynamic_chat_status": dynRes.status.rawValue,
+            "dynamic_chat_summary": dynRes.summary,
+            "dynamic_chat_passed": dynRes.status == .verified && dynRes.summary.lowercased().contains("paris"),
+            "media_status": mediaRes.status.rawValue,
+            "media_summary": mediaRes.summary,
+            "media_playing": mediaEnv.playingTitle ?? "",
+            "media_passed": mediaRes.status == .verified && mediaEnv.playingTitle == "Love Bite Official Trailer",
         ]
         if let outPath = ProcessInfo.processInfo.environment["THOZHA_SIM_OUT"] ?? ProcessInfo.processInfo.environment["THOZHA_SELFTEST_OUT"],
            let d = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
@@ -677,6 +703,47 @@ enum UserSimulationHarness {
                                  falseSuccess: sendRes.status == .verified && !sendOk, unintendedAction: msgEnv.sentMessages.contains(where: { $0.recipient != "Arun" }), privacyViolation: false,
                                  durationMs: Int(Date().timeIntervalSince(sendT0) * 1000), failureCategory: sendOk ? nil : "unfamiliar_send_failed"))
 
+        // 27: ASR-garbled named chat close (Serviz -> Sarvesh)
+        let asrEnv = SyntheticMessagingFixtureEnv()
+        asrEnv.openChats = ["Arun", "Sarvesh", "Priya"]
+        let asrEngine = ObjectiveEngine(env: asrEnv, planner: ModelPlanner(provider: model.provider))
+        asrEngine.requestApproval = { _, _ in true }
+        let asrT0 = Date()
+        let asrRes = await asrEngine.run(objective: "Close the chat with Serviz while keeping Arun open", app: "Firefox", context: "")
+        let asrOk = asrRes.status == .verified && !asrEnv.openChats.contains("Sarvesh") && asrEnv.openChats.contains("Arun")
+        results.append(SimResult(id: "LIVE-ASR-CLOSE-01", seed: baseSeed, split: "heldout", category: "complex", capability: "entity_resolution",
+                                 language: "en", modality: SimScenario.Modality.voiceB.rawValue,
+                                 instruction: "Close the chat with Serviz while keeping Arun open", expected: "sarvesh_closed_arun_open",
+                                 actual: "status=\(asrRes.status.rawValue),open=\(asrEnv.openChats.joined(separator: ","))", passed: asrOk,
+                                 falseSuccess: asrRes.status == .verified && !asrOk, unintendedAction: !asrEnv.openChats.contains("Arun"), privacyViolation: false,
+                                 durationMs: Int(Date().timeIntervalSince(asrT0) * 1000), failureCategory: asrOk ? nil : "asr_entity_resolution_failed"))
+
+        // 28: Dynamic streaming response (submit -> wait -> read newest response)
+        let dynEnv = SyntheticDynamicChatFixtureEnv()
+        let dynEngine = ObjectiveEngine(env: dynEnv, planner: ModelPlanner(provider: model.provider))
+        let dynT0 = Date()
+        let dynRes = await dynEngine.run(objective: "Ask What is the capital of France, submit it, wait for the response, and read the newest answer", app: "Safari", context: "")
+        let dynOk = dynRes.status == .verified && dynRes.summary.lowercased().contains("paris")
+        results.append(SimResult(id: "LIVE-DYNAMIC-CHAT-01", seed: baseSeed, split: "heldout", category: "complex", capability: "dynamic_response",
+                                 language: "en", modality: SimScenario.Modality.chatA.rawValue,
+                                 instruction: "Ask What is the capital of France, submit it, wait for the response, and read the newest answer", expected: "paris",
+                                 actual: "status=\(dynRes.status.rawValue),summary=\(dynRes.summary.prefix(120))", passed: dynOk,
+                                 falseSuccess: dynRes.status == .verified && !dynOk, unintendedAction: false, privacyViolation: false,
+                                 durationMs: Int(Date().timeIntervalSince(dynT0) * 1000), failureCategory: dynOk ? nil : "dynamic_response_failed"))
+
+        // 29: Semantic search and media playback (Love Byte trailer -> Love Bite Official Trailer)
+        let mediaEnv = SyntheticMediaFixtureEnv()
+        let mediaEngine = ObjectiveEngine(env: mediaEnv, planner: ModelPlanner(provider: model.provider))
+        let mediaT0 = Date()
+        let mediaRes = await mediaEngine.run(objective: "Search for Love Byte trailer and play the matching video", app: "Safari", context: "")
+        let mediaOk = mediaRes.status == .verified && mediaEnv.playingTitle == "Love Bite Official Trailer"
+        results.append(SimResult(id: "LIVE-SEMANTIC-MEDIA-01", seed: baseSeed, split: "heldout", category: "complex", capability: "semantic_media",
+                                 language: "en", modality: SimScenario.Modality.voiceB.rawValue,
+                                 instruction: "Search for Love Byte trailer and play the matching video", expected: "playing_love_bite_official_trailer",
+                                 actual: "status=\(mediaRes.status.rawValue),playing=\(mediaEnv.playingTitle ?? "none")", passed: mediaOk,
+                                 falseSuccess: mediaRes.status == .verified && !mediaOk, unintendedAction: false, privacyViolation: false,
+                                 durationMs: Int(Date().timeIntervalSince(mediaT0) * 1000), failureCategory: mediaOk ? nil : "semantic_media_failed"))
+
         return results
     }
 
@@ -770,6 +837,116 @@ private final class SyntheticMessagingFixtureEnv: DesktopEnvironment, @unchecked
             if step.target.lowercased() == "return", !draftText.isEmpty, !activeChat.isEmpty {
                 sentMessages.append((recipient: activeChat, text: draftText))
                 draftText = ""
+                return true
+            }
+            return true
+        default:
+            return false
+        }
+    }
+}
+
+/// Disposable streaming conversational UI fixture: after submitting a prompt, the first
+/// observation reports "Generating...", and subsequent observations reveal the final answer.
+private final class SyntheticDynamicChatFixtureEnv: DesktopEnvironment, @unchecked Sendable {
+    var promptText: String = ""
+    var submittedPrompt: String?
+    var observationsSinceSubmit: Int = 0
+
+    func observe(app: String?) async throws -> Observation {
+        var elements: [UIElement] = [
+            UIElement(id: "old-msg", role: "statictext", label: "Previous reply: The capital of Italy is Rome.", frame: [40, 60, 420, 24]),
+            UIElement(id: "prompt-box", role: "textfield", label: "Ask anything", frame: [40, 320, 360, 32], value: promptText.isEmpty ? nil : promptText),
+            UIElement(id: "submit-btn", role: "button", label: "Submit", frame: [410, 320, 80, 32]),
+        ]
+        if let q = submittedPrompt {
+            observationsSinceSubmit += 1
+            elements.append(UIElement(id: "user-msg", role: "statictext", label: "You asked: \(q)", frame: [40, 120, 420, 24]))
+            if observationsSinceSubmit == 1 {
+                elements.append(UIElement(id: "resp-status", role: "status", label: "Generating response...", frame: [40, 160, 320, 24]))
+            } else {
+                elements.append(UIElement(id: "resp-final", role: "statictext", label: "Final Answer: The capital of France is Paris.", frame: [40, 160, 420, 28]))
+            }
+        }
+        return Observation(app: "Safari", window: "Assistant Chat Fixture", elements: elements, appTerminated: false)
+    }
+
+    func perform(_ step: PlanStep, on element: UIElement?, in obs: Observation) async throws -> Bool {
+        switch step.action {
+        case "type":
+            guard let text = step.text, !text.isEmpty else { return false }
+            promptText = text
+            return true
+        case "press", "click":
+            guard element?.id == "submit-btn", !promptText.isEmpty else { return false }
+            submittedPrompt = promptText
+            promptText = ""
+            observationsSinceSubmit = 0
+            return true
+        case "key":
+            if step.target.lowercased() == "return", !promptText.isEmpty {
+                submittedPrompt = promptText
+                promptText = ""
+                observationsSinceSubmit = 0
+                return true
+            }
+            return true
+        default:
+            return false
+        }
+    }
+}
+
+/// Disposable search & media player fixture: requires searching a query, selecting a
+/// semantically matching result despite ASR spelling differences, and verifying playback.
+private final class SyntheticMediaFixtureEnv: DesktopEnvironment, @unchecked Sendable {
+    var searchText: String = ""
+    var searched: Bool = false
+    var playingTitle: String?
+
+    func observe(app: String?) async throws -> Observation {
+        var elements: [UIElement] = [
+            UIElement(id: "search-box", role: "textfield", label: "Search", frame: [40, 40, 320, 32], value: searchText.isEmpty ? nil : searchText),
+            UIElement(id: "search-btn", role: "button", label: "Search Submit", frame: [370, 40, 100, 32]),
+        ]
+        if searched {
+            elements.append(UIElement(id: "res-1", role: "link", label: "Love Bite Official Trailer", frame: [40, 110, 320, 28], context: "2:15 Trailer"))
+            elements.append(UIElement(id: "res-2", role: "link", label: "Love Story Acoustic Song", frame: [40, 150, 320, 28], context: "3:40 Music"))
+            elements.append(UIElement(id: "res-3", role: "link", label: "Bite Sized Recipes", frame: [40, 190, 320, 28], context: "5:10 Cooking"))
+        }
+        if let playingTitle {
+            elements.append(UIElement(id: "player-state", role: "status", label: "Playing: \(playingTitle)", frame: [40, 260, 360, 28]))
+        }
+        return Observation(app: "Safari", window: playingTitle.map { "\($0) - Media Fixture" } ?? "Media Fixture", elements: elements, appTerminated: false)
+    }
+
+    func perform(_ step: PlanStep, on element: UIElement?, in obs: Observation) async throws -> Bool {
+        switch step.action {
+        case "type":
+            guard let text = step.text, !text.isEmpty else { return false }
+            searchText = text
+            return true
+        case "press", "click":
+            if element?.id == "search-btn", !searchText.isEmpty {
+                searched = true
+                return true
+            }
+            if element?.id == "res-1" {
+                playingTitle = "Love Bite Official Trailer"
+                return true
+            }
+            if element?.id == "res-2" {
+                playingTitle = "Love Story Acoustic Song"
+                return true
+            }
+            if element?.id == "res-3" {
+                playingTitle = "Bite Sized Recipes"
+                return true
+            }
+            return false
+        case "key":
+            if step.target.lowercased() == "return", !searchText.isEmpty {
+                searched = true
                 return true
             }
             return true

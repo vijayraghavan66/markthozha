@@ -152,4 +152,56 @@ final class AgentToolsTests: XCTestCase {
         let eff = ObjectiveEngine.stepEffect(before: before, after: after, step: PlanStep(action: "menu", target: "Window > Close Other Tabs"))
         XCTAssertEqual(eff, "tab count 3→1")
     }
+
+    func testEntityResolverPhoneticAndFuzzyMatching() throws {
+        let people = ["Dwarakesh", "Sarvesh", "Meera", "Arun"]
+        if case .unique(let hit, _) = EntityResolver.resolveBest(query: "Serviz", candidates: people) {
+            XCTAssertEqual(hit, "Sarvesh")
+        } else {
+            XCTFail("Expected Serviz to resolve to Sarvesh")
+        }
+        if case .unique(let hit, _) = EntityResolver.resolveBest(query: "Dwarakes", candidates: people) {
+            XCTAssertEqual(hit, "Dwarakesh")
+        } else {
+            XCTFail("Expected Dwarakes to resolve to Dwarakesh")
+        }
+
+        let apps = ["Calculator", "Safari", "TextEdit", "Visual Studio Code"]
+        if case .unique(let hit, _) = EntityResolver.resolveBest(query: "Calculater", candidates: apps) {
+            XCTAssertEqual(hit, "Calculator")
+        } else {
+            XCTFail("Expected Calculater to resolve to Calculator")
+        }
+        if case .unique(let hit, _) = EntityResolver.resolveBest(query: "Visual Studio Coat", candidates: apps) {
+            XCTAssertEqual(hit, "Visual Studio Code")
+        } else {
+            XCTFail("Expected Visual Studio Coat to resolve to Visual Studio Code")
+        }
+
+        let titles = ["Love Bite Official Trailer", "Cooking Pasta", "Jazz Playlist"]
+        if case .unique(let hit, _) = EntityResolver.resolveBest(query: "Love Byte Trailer", candidates: titles, threshold: 0.65) {
+            XCTAssertEqual(hit, "Love Bite Official Trailer")
+        } else {
+            XCTFail("Expected Love Byte Trailer to resolve to Love Bite Official Trailer")
+        }
+
+        // Ambiguous candidates must not silently guess
+        let closePairs = ["Alex Carter", "Alex Cooper"]
+        if case .ambiguous(let alts) = EntityResolver.resolveBest(query: "Alex C", candidates: closePairs) {
+            XCTAssertEqual(Set(alts), Set(closePairs))
+        } else {
+            XCTFail("Expected ambiguous result for Alex C")
+        }
+
+        // Contextual ASR-garbled resolution + wait action validation
+        let obs = Observation(app: "Firefox", window: "Cliq", elements: [
+            UIElement(id: "e1", role: "statictext", label: "Dwarakesh", frame: [10, 100, 100, 20]),
+            UIElement(id: "e2", role: "button", label: "Close", frame: [120, 100, 24, 24], context: "Dwarakesh"),
+            UIElement(id: "e3", role: "statictext", label: "Sarvesh", frame: [10, 160, 100, 20]),
+            UIElement(id: "e4", role: "button", label: "Close", frame: [120, 160, 24, 24], context: "Sarvesh"),
+        ])
+        XCTAssertEqual(ObjectiveEngine.resolve("button \"Close\" near \"Serviz\"", in: obs)?.id, "e4")
+        XCTAssertEqual(ObjectiveEngine.resolve("Close (Sarvesh)", in: obs)?.id, "e4")
+        XCTAssertNoThrow(try PlanValidator.validate(Plan(steps: [PlanStep(action: "wait", target: "", text: "2")])))
+    }
 }
