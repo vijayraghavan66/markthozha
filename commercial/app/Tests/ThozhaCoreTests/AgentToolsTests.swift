@@ -106,4 +106,24 @@ final class AgentToolsTests: XCTestCase {
         let sym = policy.execute(AgentToolArguments(["action": "read", "path": linkPath]))
         XCTAssertEqual(sym.status, .refused)
     }
+
+    func testIntentRouterDecodesFilesAndComputerActions() throws {
+        let filesJSON = """
+        {"route":"computer","reply":"Searching.","objective":"find notes","action":{"name":"files","action":"write","path":"~/Desktop/a.txt","text":"hi","overwrite":true}}
+        """
+        let filesIntent = try IntentRouter.decode(filesJSON)
+        XCTAssertEqual(filesIntent.route, .computer)
+        XCTAssertEqual(filesIntent.action?["name"], "files")
+        XCTAssertEqual(filesIntent.action?["action"], "write")
+        XCTAssertEqual(filesIntent.action?["overwrite"], "true")
+
+        let compJSON = """
+        {"route":"chat","reply":"Checking.","objective":"list windows","action":{"name":"computer","action":"list_windows","app":"TextEdit"}}
+        """
+        let compIntent = try IntentRouter.decode(compJSON)
+        XCTAssertEqual(compIntent.route, .computer)
+        XCTAssertEqual(compIntent.action?["name"], "computer")
+        XCTAssertEqual(compIntent.action?["action"], "list_windows")
+        XCTAssertEqual(compIntent.action?["app"], "TextEdit")
+    }
 }

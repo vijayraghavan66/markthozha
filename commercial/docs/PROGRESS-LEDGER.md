@@ -27,16 +27,21 @@ Updated: 14 December 2026 (branch `codex/commercial-integration`)
 
 ## Verification results
 
-- `swift test` (full suite): **335/335 passed**, 0 failures.
+- `swift test` (full suite): **336/336 passed**, 0 failures (includes `AgentToolsTests` 6/6 for text & voice `files`/`computer` decoding, call guard, annotations, observation budget, and symlink-safe file policy).
 - `node --test commercial/browser-extension/tests/*.test.js`: **34/34 passed**.
 - `python3 commercial/tools/provenance_check.py`: **PASS** (139 Swift files, 0 third-party packages).
-- `commercial/tools/build_preview.sh --build-only`: **PASS** (local-signed Preview, no Team ID).
-- `commercial/tools/audit_preview_bundle.py`: **PASS** (0 failures, `com.vijayraghavan.thozha.preview`, 1024x1024 icon, required entitlements).
+- `ThozhaAcceptance`:
+  - `routing`: 9/10 exact + 1 coding route (including English, Tamil/Tanglish chat & computer).
+  - `live`: Gemini Live ready in 320 ms, first audio 949 ms (4.61 s PCM), `delegate` tool call, Tanglish follow-up.
+  - `folders`: 8/8 passed with live Finder window verification.
+  - `coding` (`THOZHA_USE_CODEX=1`): `build_python` (done, 60 s, 4 sandboxed tests), `fix_bug` (done, 34 s, 1 sandboxed test), `cancel` (cancelled, 17 s, 0 surviving processes).
+  - `gemini-plan`: `click:button "Toggle fixture"` resolved in 1248 ms.
+  - `browserfetch`: `Example Domain` verified.
+  - Note: unsigned `ThozhaAcceptance` binary lacks macOS TCC Accessibility/Automation grants (`axfixture`, `calculator_keypad`, `browser_control` returned TCC denial); TCC grants are scoped to the signed `~/Applications/Thozha Preview.app` bundle.
 
 ## Remaining / next actions
 
-1. **Authorized live acceptance** (in a non-MDM-blocked or explicitly authorized test window):
-   - Reload Dia extension and run live browser `key` + `scroll` + multi-step form + cancellation acceptance on `http://127.0.0.1:18766/`.
-   - Run live Gemini + `ThozhaPreview` desktop acceptance (Calculator, Finder, TextEdit, disposable VS Code workspace, concurrent tasks, and human voice English/Tamil/Tanglish with interruptions).
-   - Install the clean committed Preview build after preserving rollback when authorized to replace the active session.
-2. **Commercial release gates (Gate B)**: Developer ID signing/notarization, production licensing/payment lifecycle, clean-machine migration, and legal/IP clearance remain separate open gates.
+1. **Signed-app interactive acceptance** (inside `~/Applications/Thozha Preview.app` with TCC Accessibility/Automation):
+   - Exercise interactive Calculator, TextEdit, disposable VS Code workspace, and Dia v0.1.6 extension reload + live fixture tasks.
+   - Human voice acceptance (English/Tamil/Tanglish with interruptions) and physical notch/multi-display visual check.
+2. **Commercial release gates (Gate B)**: Apple Developer ID signing, notarization, production licensing/payments, and legal/IP clearance remain separate open gates.

@@ -328,6 +328,7 @@ public struct ComputerToolService: Sendable {
                                                        on: nil, in: obs)
                 try? await Task.sleep(nanoseconds: 120_000_000)
             }
+            if isCancelled() { return AgentToolResult(status: .cancelled, summary: "Cancelled before typing.") }
             let ok = try await AXEnvironment().perform(PlanStep(action: "type", target: element?.label ?? "", text: text), on: element, in: obs)
             let after = (try? await freshObservation(app: name)) ?? obs
             let focusedValue = Self.focusedControl(after)?["value"] as? String
@@ -356,6 +357,7 @@ public struct ComputerToolService: Sendable {
                 return AgentToolResult(status: .permissionRequired, summary: denial, app: name)
             }
             let before = DesktopClick.state(obs, pid: DesktopClick.pid(of: name))
+            if isCancelled() { return AgentToolResult(status: .cancelled, summary: "Cancelled before sending key.") }
             let ok = try await AXEnvironment().perform(PlanStep(action: "key", target: keys), on: nil, in: obs)
             guard ok else { return AgentToolResult(status: .failed, summary: "The key event could not be dispatched to \(name).", app: name) }
             if keys.lowercased().contains("cmd+q"), let pid = DesktopClick.pid(of: name) {
@@ -411,6 +413,7 @@ public struct ComputerToolService: Sendable {
             }
             let joined = path.joined(separator: " > ")
             let before = DesktopClick.state(obs, pid: DesktopClick.pid(of: name))
+            if isCancelled() { return AgentToolResult(status: .cancelled, summary: "Cancelled before selecting menu.") }
             let ok = try await AXEnvironment().perform(PlanStep(action: "menu", target: joined), on: nil, in: obs)
             guard ok else {
                 let enabled = obs.menus[joined] ?? false

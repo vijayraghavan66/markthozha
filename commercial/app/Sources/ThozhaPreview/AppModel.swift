@@ -57,6 +57,14 @@ private final class BrowserAcceptanceBridgeControl: @unchecked Sendable {
     }
 }
 
+private final class LiveCancelRegistry: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = Set<String>()
+    func cancel(_ id: String) { lock.lock(); cancelled.insert(id); lock.unlock() }
+    func isCancelled(_ id: String) -> Bool { lock.lock(); defer { lock.unlock() }; return cancelled.contains(id) }
+    func reset() { lock.lock(); cancelled.removeAll(); lock.unlock() }
+}
+
 private final class WeakAppModelBox: @unchecked Sendable {
     weak var value: AppModel?
 }
@@ -515,6 +523,7 @@ final class AppModel: ObservableObject {
     private var reconnects = 0
     private var settledLiveToolIDs = Set<String>()
     private var cancelledLiveToolIDs = Set<String>()
+    private let liveCancelRegistry = LiveCancelRegistry()
 
     var guideCancel = false
     var lastAppByConversation: [String: String] = [:]
@@ -915,8 +924,21 @@ final class AppModel: ObservableObject {
         // Gemini selected a structured action: execute its arguments as given (same path as voice).
         if let a = intent.action, intent.route == .computer {
             if !intent.reply.isEmpty { conversations.append(Message(role: .assistant, text: intent.reply), to: conv) }
+            let actionKind = a["name"] ?? ""
+            if actionKind == "files" {
+                var raw: [String: Any] = [:]
+                for (k, v) in a where k != "name" { raw[k] = v }
+                runTextFilesAction(raw, objective: intent.objective.isEmpty ? "File operation" : intent.objective, conversation: conv)
+                refresh(); return
+            }
+            if actionKind == "computer" {
+                var raw: [String: Any] = [:]
+                for (k, v) in a where k != "name" { raw[k] = v }
+                runTextComputerAction(raw, objective: intent.objective.isEmpty ? "Computer action" : intent.objective, conversation: conv)
+                refresh(); return
+            }
             let args: [String: Any] = [
-                "action": a["name"] ?? "", "app": a["app"] ?? "", "name": a["folder"] ?? "",
+                "action": actionKind, "app": a["app"] ?? "", "name": a["folder"] ?? "",
                 "parent": a["parent"] ?? "", "expression": a["expression"] ?? ""]
             let r = macAction(args, conversation: conv)
             if let err = r["error"] as? String {
@@ -1075,6 +1097,72 @@ final class AppModel: ObservableObject {
         guard let action = LocalIntent.parse(text, knownApp: Self.knownApp) else { return false }
         runLocalAction(action, text: text, conversation: conv)
         return true
+    }
+
+    private func runTextFilesAction(_ raw: [String: Any], objective: String, conversation conv: String) {
+        guard let t = createDurableTask(objective: objective, role: "files", conversation: conv) else { return }
+        guard markTaskRunningDurably(t, conversation: conv) else { return }
+        let policy = fileTools
+        let guardBox = toolGuard
+        Task { @MainActor in
+            if let stop = guardBox.check(tool: "files", arguments: raw) {
+                tasks.setState(t.id, .failed, result: stop)
+                conversations.append(Message(role: .task, text: stop, taskID: t.id), to: conv)
+                refresh(); return
+            }
+            let result = await Self.runBoundedTool(seconds: 15) {
+                await Task.detached(priority: .userInitiated) {
+                    policy.execute(AgentToolArguments(raw))
+                }.value
+            }
+            guard tasks.get(t.id)?.state != .cancelled else { refresh(); return }
+            guardBox.record(tool: "files", arguments: raw, status: result.status)
+            let state: TaskRecord.State = result.status == .ok ? (result.verified ? .done : .unverified) : .failed
+            var reply = result.summary
+            if let results = result.data["results"] as? [[String: Any]], !results.isEmpty {
+                let paths = results.compactMap { $0["path"] as? String }.prefix(12)
+                if !paths.isEmpty { reply += "\n" + paths.joined(separator: "\n") }
+            } else if let text = result.data["text"] as? String, !text.isEmpty {
+                reply += "\n\n" + String(text.prefix(4000))
+            }
+            tasks.setState(t.id, state, result: result.summary)
+            conversations.append(Message(role: .task, text: reply, taskID: t.id), to: conv)
+            refresh()
+        }
+    }
+
+    private func runTextComputerAction(_ raw: [String: Any], objective: String, conversation conv: String) {
+        guard let t = createDurableTask(objective: objective, role: "computer", conversation: conv) else { return }
+        let actionName = (raw["action"] as? String ?? "").lowercased()
+        let annotations = AgentToolAnnotations.forCall(tool: "computer", action: actionName)
+        let guardBox = toolGuard
+        Task { @MainActor in
+            if let stop = guardBox.check(tool: "computer", arguments: raw) {
+                tasks.setState(t.id, .failed, result: stop)
+                conversations.append(Message(role: .task, text: stop, taskID: t.id), to: conv)
+                refresh(); return
+            }
+            let result: AgentToolResult
+            if !annotations.readOnly {
+                guard await acquireDesktopInput(for: t, conversation: conv) else { return }
+                defer { DesktopInputLock.shared.release(t.id) }
+                result = await Self.runBoundedTool(seconds: 25) { [tasks] in
+                    await ComputerToolService(isCancelled: { tasks.get(t.id)?.state == .cancelled }).execute(AgentToolArguments(raw))
+                }
+            } else {
+                guard markTaskRunningDurably(t, conversation: conv) else { return }
+                result = await Self.runBoundedTool(seconds: 15) { [tasks] in
+                    await ComputerToolService(isCancelled: { tasks.get(t.id)?.state == .cancelled }).execute(AgentToolArguments(raw))
+                }
+            }
+            guard tasks.get(t.id)?.state != .cancelled else { refresh(); return }
+            let digest = (result.data["observation_digest"] as? String).flatMap { UInt64($0) }
+            guardBox.record(tool: "computer", arguments: raw, status: result.status, observationDigest: digest)
+            let state: TaskRecord.State = result.status == .cancelled ? .cancelled : (result.status == .ok ? (result.verified ? .done : .unverified) : .failed)
+            tasks.setState(t.id, state, result: result.summary)
+            conversations.append(Message(role: .task, text: result.summary, taskID: t.id), to: conv)
+            refresh()
+        }
     }
 
     private static func runBoundedTool(seconds: TimeInterval,
@@ -1771,7 +1859,7 @@ final class AppModel: ObservableObject {
         if voiceOn { flushTurn(voiceConversation) }
         voiceOn = false; live?.close(); if let live { lastTransport = live.transportStats }; live = nil; voice.stop(); voice.onMic = nil
         reconnects = 0; turnSpeechAt = nil; liveInteractionInProgress = false; liveTurnAwaitingIdle = false
-        settledLiveToolIDs.removeAll(); cancelledLiveToolIDs.removeAll()
+        settledLiveToolIDs.removeAll(); cancelledLiveToolIDs.removeAll(); liveCancelRegistry.reset()
         stopMeters(); voiceStatus = "Off"
     }
 
@@ -1806,7 +1894,7 @@ final class AppModel: ObservableObject {
                 else if !voice.isSpeaking { voiceStatus = "Listening" }
             }
         case .toolCallCancellation(let ids):
-            for id in ids { cancelledLiveToolIDs.insert(id) }
+            for id in ids { cancelledLiveToolIDs.insert(id); liveCancelRegistry.cancel(id) }
             conversations.append(Message(role: .system, text: "The voice provider withdrew a tool call. A task already submitted may still be running; check Activity for its state."), to: conv)
             refresh()
         case .toolCall(let id, let name, let args) where name == "set_voice":
@@ -1862,24 +1950,27 @@ final class AppModel: ObservableObject {
             let actionName = (o["action"] as? String ?? "").lowercased()
             let annotations = AgentToolAnnotations.forCall(tool: name, action: actionName)
             let guardBox = toolGuard
+            let cancelReg = liveCancelRegistry
             Task { @MainActor in
                 let result: AgentToolResult
                 if !annotations.readOnly {
                     let lockID = "live-computer-\(id)"
-                    let acquired = await DesktopInputLock.shared.waitAndAcquire(lockID, timeout: 20, isCancelled: { false })
-                    guard acquired, self.voiceGeneration == generation else {
+                    let acquired = await DesktopInputLock.shared.waitAndAcquire(lockID, timeout: 20, isCancelled: {
+                        cancelReg.isCancelled(id)
+                    })
+                    guard acquired, self.voiceGeneration == generation, !cancelReg.isCancelled(id) else {
                         if acquired { DesktopInputLock.shared.release(lockID) }
-                        guard self.voiceGeneration == generation else { return }
+                        guard self.voiceGeneration == generation, !cancelReg.isCancelled(id) else { return }
                         self.live?.respondTool(id: id, name: name, result: AgentToolResult(status: .failed, summary: DesktopInputLock.busyMessage).payload())
                         return
                     }
                     defer { DesktopInputLock.shared.release(lockID) }
                     result = await Self.runBoundedTool(seconds: 25) {
-                        await ComputerToolService(isCancelled: { false }).execute(AgentToolArguments(o))
+                        await ComputerToolService(isCancelled: { cancelReg.isCancelled(id) }).execute(AgentToolArguments(o))
                     }
                 } else {
                     result = await Self.runBoundedTool(seconds: 15) {
-                        await ComputerToolService(isCancelled: { false }).execute(AgentToolArguments(o))
+                        await ComputerToolService(isCancelled: { cancelReg.isCancelled(id) }).execute(AgentToolArguments(o))
                     }
                 }
                 guard self.voiceGeneration == generation, !self.cancelledLiveToolIDs.contains(id) else { return }

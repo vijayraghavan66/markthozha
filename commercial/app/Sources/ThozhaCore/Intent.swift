@@ -31,8 +31,8 @@ public struct IntentRouter: Sendable {
         """
         \(identity)
         You route the user's latest message. Reply with JSON only:
-        {"route":"chat|computer|browser|coding|agents|task|guide|show|explain","reply":"text for the user","objective":"self-contained task","app":"exact running app name or null","url":"https://… or null","action":null or {"name":"open_app|open_folder|calculate","app":"exact app name","folder":"exact folder name only","parent":"Desktop|Documents|Downloads or null","expression":"digits and + - * / ( ) . only"}}
-        "action" is set ONLY for a direct, simple Mac action the user wants now: open_app (opens that app), open_folder (opens that folder), calculate (computes the expression in the Calculator app). Put the arguments exactly as the user meant them, in any language, with no descriptive words. For everything else leave action null.
+        {"route":"chat|computer|browser|coding|agents|task|guide|show|explain","reply":"text for the user","objective":"self-contained task","app":"exact running app name or null","url":"https://… or null","action":null or {"name":"open_app|open_folder|calculate|files|computer","app":"exact app name","folder":"exact folder name only","parent":"Desktop|Documents|Downloads or null","expression":"digits and + - * / ( ) . only","action":"for files: find|info|read|write|mkdir; for computer: list_apps|open_app|quit_app|list_windows|focus_window|observe|click|type|key|scroll|menu|drag","query":"search text","path":"file/folder path or menu path","text":"file content or text to type","overwrite":"true|false","title":"window title","target":"control label","keys":"key combo","from":"drag source","to":"drag target"}}
+        "action" is set ONLY for a direct, simple Mac or file action the user wants now: open_app, open_folder, calculate, files (find/info/read/write/mkdir in Desktop, Documents, Downloads, home), or computer (direct Mac action like list_apps, quit_app, list_windows, focus_window, drag). Put the arguments exactly as the user meant them, in any language, with no descriptive words. For multi-step UI workflows or everything else leave action null.
         Routes:
         - chat: conversation, questions, explanations you can answer directly. Put the full answer in reply.
         - computer: the user wants you to operate a Mac app (click, type, menus, change settings in an app). Thozha does it.
@@ -84,9 +84,13 @@ public struct IntentRouter: Sendable {
             if let u = i.url, !(u.hasPrefix("https://") || u.hasPrefix("http://")) { i.url = nil }
             if let a = obj["action"] as? [String: Any] {
                 var fields: [String: String] = [:]
-                for (k, v) in a { if let s = v as? String, !s.isEmpty, s != "null" { fields[k] = s } }
+                for (k, v) in a {
+                    if let s = v as? String, !s.isEmpty, s != "null" { fields[k] = s }
+                    else if let b = v as? Bool { fields[k] = b ? "true" : "false" }
+                    else if let n = v as? NSNumber { fields[k] = n.stringValue }
+                }
                 let name = fields["name"] ?? ""
-                let allowed = ["open_app", "open_folder", "calculate"]
+                let allowed = ["open_app", "open_folder", "calculate", "files", "computer"]
                 if allowed.contains(name) { i.action = fields; if i.route == .chat { i.route = .computer } }
             }
             return i
