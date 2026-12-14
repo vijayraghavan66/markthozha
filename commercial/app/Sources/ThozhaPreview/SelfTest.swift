@@ -649,6 +649,8 @@ enum SelfTest {
             user_pref("extensions.update.enabled", false);
             user_pref("browser.shell.checkDefaultBrowser", false);
             user_pref("browser.aboutwelcome.enabled", false);
+            user_pref("accessibility.force_disabled", 0);
+            user_pref("accessibility.enabled", true);
             user_pref("network.proxy.type", 1);
             user_pref("network.proxy.http", "127.0.0.1");
             user_pref("network.proxy.http_port", 9);
@@ -692,12 +694,16 @@ enum SelfTest {
             let ax = AXEnvironment()
             var initial: Observation?
             var sawExpectedWindow = false, sawExpectedButton = false, lastObservationError = ""
+            var elementCount = 0, roleCounts: [String: Int] = [:], sawFixtureStatus = false
             for _ in 0..<24 {
                 guard hasOnlyIsolatedFirefox() else { throw FirefoxIsolationError() }
                 do {
                     let seen = try await ax.observe(app: "Firefox")
                     sawExpectedWindow = seen.window.contains("Thozha Firefox AX Fixture")
                     sawExpectedButton = seen.elements.contains(where: { $0.role == "button" && $0.label == "Toggle fixture" })
+                    elementCount = seen.elements.count
+                    roleCounts = Dictionary(grouping: seen.elements.map(\.role), by: { $0 }).mapValues(\.count)
+                    sawFixtureStatus = seen.elements.contains(where: { $0.label.contains("State: ready") })
                     if sawExpectedWindow && sawExpectedButton { initial = seen; break }
                 } catch { lastObservationError = String(describing: error) }
                 if let firefox, firefox.isTerminated {
@@ -708,6 +714,9 @@ enum SelfTest {
             guard let initial else {
                 report["saw_fixture_window"] = sawExpectedWindow
                 report["saw_fixture_button"] = sawExpectedButton
+                report["saw_fixture_status_text"] = sawFixtureStatus
+                report["accessibility_element_count"] = elementCount
+                report["accessibility_roles"] = roleCounts
                 report["last_ax_error"] = lastObservationError
                 throw ObservationError.notReady("isolated Firefox fixture window")
             }
