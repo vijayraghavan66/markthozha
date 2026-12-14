@@ -169,7 +169,7 @@ public struct AXEnvironment: DesktopEnvironment {
     }
 
     /// Wait for usable Accessibility state only when an objective needs it.
-    public static func ensureReady(_ name: String, timeout: TimeInterval = 8) async throws -> NSRunningApplication {
+    public static func ensureReady(_ name: String, timeout: TimeInterval = 15) async throws -> NSRunningApplication {
         guard trusted else { throw ObservationError.accessibilityDenied }
         let wasRunning = app(named: name).map { $0.isFinishedLaunching && !$0.isTerminated } ?? false
         let r = try await launch(name)
@@ -177,17 +177,22 @@ public struct AXEnvironment: DesktopEnvironment {
         // legitimate state, observable through its menus. Waiting the full timeout for a window
         // there cost ~9 s on EVERY observation (measured); only a fresh launch waits.
         if wasRunning { return r }
+        // A cold Calculator launch took longer than the prior 8-second window on this Mac;
+        // wait for the AX tree rather than treating the startup delay as an app failure.
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            let root = AXUIElementCreateApplication(r.processIdentifier)
+            guard kill(r.processIdentifier, 0) == 0,
+                  let current = NSRunningApplication(processIdentifier: r.processIdentifier), !current.isTerminated else {
+                throw ObservationError.launchFailed(name)
+            }
+            let root = AXUIElementCreateApplication(current.processIdentifier)
             AXUIElementSetMessagingTimeout(root, 0.5)
             let wins: [AXUIElement] = attr(root, kAXWindowsAttribute) ?? []
-            if r.isFinishedLaunching, !wins.isEmpty { return r }
-            if r.isTerminated { throw ObservationError.launchFailed(name) }
+            if !wins.isEmpty || current.isFinishedLaunching { return current }
             try? await Task.sleep(nanoseconds: 120_000_000)
         }
         // Some apps legitimately have no window (menu-only); observation can still use menus.
-        if r.isFinishedLaunching { return r }
+        if let current = NSRunningApplication(processIdentifier: r.processIdentifier), current.isFinishedLaunching { return current }
         throw ObservationError.notReady(name)
     }
 

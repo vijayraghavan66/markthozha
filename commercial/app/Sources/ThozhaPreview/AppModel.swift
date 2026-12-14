@@ -1492,8 +1492,17 @@ final class AppModel: ObservableObject {
             conversations.append(Message(role: .system, text: "The paired browser companion is not connected. The page request was not dispatched."), to: conv)
             refresh(); return nil
         }
-        let directURL = acceptanceFixture ? nil : LocalIntent.explicitNewTabURL(in: intent.objective)
-        guard directURL != nil || hasGeminiKey else {
+        let requestedURL = LocalIntent.explicitNewTabURL(in: intent.objective)
+        let directURL: URL?
+        if acceptanceFixture {
+            directURL = requestedURL.flatMap { url in
+                guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+                      parts.scheme?.lowercased() == "http", parts.host?.lowercased() == "127.0.0.1",
+                      parts.port == 18766, parts.user == nil, parts.password == nil else { return nil }
+                return url
+            }
+        } else { directURL = requestedURL }
+        guard directURL != nil || hasGeminiKey || (acceptanceFixture && startPaused) else {
             conversations.append(Message(role: .system, text: "Autonomous browser tasks use Gemini reasoning. Add a Gemini API key in Settings before requesting page actions."), to: conv)
             refresh(); return nil
         }

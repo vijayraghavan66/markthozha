@@ -402,12 +402,39 @@ func axFixture() async {
         do {
             let app = try await AXEnvironment.ensureReady("Calculator")
             let o = try await ax.observe(app: "Calculator")
+            guard o.has("value:0") else {
+                out["calculator"] = ["skipped": "Calculator restored a non-zero display; no shared state changed"]
+                _ = app.terminate()
+                report["ax_fixture"] = out
+                return
+            }
             guard let seven = o.elements.first(where: { $0.role == "button" && $0.label == "7" }) else { throw ObservationError.notReady("Calculator 7 button") }
             let pressed = try await ax.perform(PlanStep(action: "press", target: "7"), on: seven, in: o)
             let after = try await ax.observe(app: "Calculator")
-            out["calculator"] = ["press_dispatch": pressed, "display_observed": after.has("value:7"), "note": "postcondition uses a fresh production AX observation"]
+            let clear = after.elements.first { $0.role == "button" && $0.label.localizedCaseInsensitiveContains("all clear") }
+            let cleared: Bool
+            if let clear {
+                cleared = try await ax.perform(PlanStep(action: "press", target: clear.label), on: clear, in: after)
+            } else { cleared = false }
+            let restored = try await ax.observe(app: "Calculator").has("value:0")
+            out["calculator"] = ["press_dispatch": pressed, "display_observed": after.has("value:7"),
+                                 "restored_to_zero": cleared && restored,
+                                 "note": "postcondition uses a fresh production AX observation and restores the temporary value"]
             _ = app.terminate()
-        } catch { out["calculator"] = ["error": "\(error)"] }
+        } catch {
+            let readiness: [String: Any] = {
+                guard let running = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == "Calculator" }) else {
+                    return ["process_present": false]
+                }
+                let root = AXUIElementCreateApplication(running.processIdentifier)
+                AXUIElementSetMessagingTimeout(root, 1)
+                var value: CFTypeRef?
+                let status = AXUIElementCopyAttributeValue(root, kAXWindowsAttribute as CFString, &value)
+                return ["process_present": true, "launch_finished": running.isFinishedLaunching,
+                        "windows_ax_status": status.rawValue, "window_count": (value as? [AXUIElement])?.count ?? 0]
+            }()
+            out["calculator"] = ["error": "\(error)", "readiness": readiness]
+        }
     }
     report["ax_fixture"] = out
 }
