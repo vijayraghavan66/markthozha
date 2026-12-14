@@ -842,8 +842,10 @@ final class AppModel: ObservableObject {
         if let (skill, args) = skills.matchWithArgs(text) {
             runSkill(skill, args: args, conversation: conv); return
         }
-        // Deterministic native tier: launch/URL/tab/folder operations with no model call.
-        if runLocal(text, conversation: conv) { return }
+        // Gemini-first: when a model is configured it interprets the raw request and selects the
+        // route. The regex tier runs only as an offline fallback, so it cannot override Gemini's
+        // reading of the sentence (e.g. "Thanks. Calculator open ..." was misread locally).
+        if !hasGeminiKey, !reasoningReady, runLocal(text, conversation: conv) { return }
         busy = true
         let history = (conversations.get(conv)?.messages.suffix(16) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n")
         let namedBrowser = DesktopAwareness.namedBrowser(in: text)
