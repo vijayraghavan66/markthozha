@@ -8,7 +8,7 @@ import ThozhaAX
 /// Usage: thozha-accept <routing|live|desktop|agents|browser|all>  → JSON on stdout.
 
 let earlyMode = CommandLine.arguments.dropFirst().first ?? "all"
-if ["acceptance-submit", "acceptance-submit-paused", "acceptance-run", "acceptance-status", "acceptance-cancel", "acceptance-cancel-after-first-action", "acceptance-bridge-status", "acceptance-reconnect"].contains(earlyMode) {
+if ["acceptance-submit", "acceptance-submit-paused", "acceptance-run", "acceptance-run-cancel-after-first-action", "acceptance-status", "acceptance-cancel", "acceptance-cancel-after-first-action", "acceptance-bridge-status", "acceptance-reconnect"].contains(earlyMode) {
     do {
         let result = try BrowserAcceptanceClient.run(mode: earlyMode, arguments: Array(CommandLine.arguments.dropFirst(2)))
         let data = try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])

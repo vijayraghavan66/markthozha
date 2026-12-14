@@ -20,9 +20,23 @@ private final class BrowserPairingEvents: @unchecked Sendable {
 
 private final class BrowserAcceptanceSubmission: @unchecked Sendable {
     private let lock = NSLock()
-    private var handler: (@Sendable (String, Bool) -> String?)?
-    func configure(_ handler: @escaping @Sendable (String, Bool) -> String?) { lock.lock(); self.handler = handler; lock.unlock() }
-    func submit(_ objective: String, startPaused: Bool) -> String? { lock.lock(); let h = handler; lock.unlock(); return h?(objective, startPaused) }
+    private var handler: (@Sendable (String, Bool, Bool) -> String?)?
+    func configure(_ handler: @escaping @Sendable (String, Bool, Bool) -> String?) { lock.lock(); self.handler = handler; lock.unlock() }
+    func submit(_ objective: String, startPaused: Bool, cancelAfterFirstAction: Bool) -> String? {
+        lock.lock(); let h = handler; lock.unlock(); return h?(objective, startPaused, cancelAfterFirstAction)
+    }
+}
+
+private final class BrowserAcceptanceCancellationGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var armed = true
+
+    func consume() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard armed else { return false }
+        armed = false
+        return true
+    }
 }
 
 private final class BrowserAcceptanceBridgeControl: @unchecked Sendable {
@@ -178,13 +192,15 @@ final class AppModel: ObservableObject {
                         }
                         return ["accepted": .bool(true)]
                     case "acceptanceSubmit":
+                        let requestedCancellation = request.payload["cancelAfterFirstAction"] as? Bool ?? false
                         guard let auth = acceptanceAuth,
                               let token = request.payload["token"] as? String,
                               auth.reserveSubmission(clientID: request.clientID, token: token),
                               taskStore.running.filter({ $0.role == "browser" }).isEmpty,
                               let objective = request.payload["objective"] as? String,
                               let startPaused = request.payload["startPaused"] as? Bool,
-                              let taskID = acceptanceSubmitter.submit(objective, startPaused: startPaused) else { return nil }
+                              let taskID = acceptanceSubmitter.submit(objective, startPaused: startPaused,
+                                                                     cancelAfterFirstAction: requestedCancellation) else { return nil }
                         return ["taskId": .string(taskID), "state": .string("queued")]
                     case "acceptanceStatus":
                         guard let auth = acceptanceAuth,
@@ -258,12 +274,13 @@ final class AppModel: ObservableObject {
         currentID = conversations.currentOrFirst().id
         if let acceptanceConversation = browserAcceptanceConversationID {
             let model = WeakAppModelBox(); model.value = self
-            browserAcceptanceSubmission.configure { [model] objective, startPaused in
+            browserAcceptanceSubmission.configure { [model] objective, startPaused, cancelAfterFirstAction in
                 let submit: @Sendable () -> String? = {
                     MainActor.assumeIsolated {
                         model.value?.startBrowserExtension(
                             RoutedIntent(route: .browser, objective: objective, app: "Dia"),
-                            conversation: acceptanceConversation, acceptanceFixture: true, startPaused: startPaused
+                            conversation: acceptanceConversation, acceptanceFixture: true, startPaused: startPaused,
+                            cancelAfterFirstAction: cancelAfterFirstAction
                         )
                     }
                 }
@@ -1267,7 +1284,7 @@ final class AppModel: ObservableObject {
     /// extension only provides tab-scoped observations/actions; it never plans.
     @discardableResult
     func startBrowserExtension(_ intent: RoutedIntent, conversation conv: String, acceptanceFixture: Bool = false,
-                               startPaused: Bool = false) -> String? {
+                               startPaused: Bool = false, cancelAfterFirstAction: Bool = false) -> String? {
         guard browserPairing.isPaired, browserCommands.connected else {
             conversations.append(Message(role: .system, text: "The paired browser companion is not connected. The page request was not dispatched."), to: conv)
             refresh(); return nil
@@ -1300,6 +1317,7 @@ final class AppModel: ObservableObject {
         let environment = BrowserExtensionEnvironment(broker: browserCommands, taskID: task.id,
                                                       objective: intent.objective, browserName: browserName,
                                                       allowedOrigin: acceptanceFixture ? acceptanceOrigin : nil)
+        let cancellationGate = acceptanceFixture && cancelAfterFirstAction ? BrowserAcceptanceCancellationGate() : nil
         if let url = directURL {
             executionTraces.updateContext(task.id, provider: "Local browser command", model: "tabs.create",
                                           targetApplication: browserName, targetBundleID: bundleIdentifier(for: browserName))
@@ -1346,6 +1364,11 @@ final class AppModel: ObservableObject {
         engine.isCancelled = { [tasks] in tasks.get(task.id)?.state == .cancelled }
         engine.onStep = { [tasks] entry in
             tasks.event(task.id, "browser-step", "\(entry.step.action): \(entry.outcome.rawValue)")
+        }
+        engine.onActionAccepted = { [tasks] _, _, _ in
+            if cancellationGate?.consume() == true {
+                tasks.setState(task.id, .cancelled, result: "Cancelled at the first completed browser action boundary by the acceptance harness")
+            }
         }
         let objective = intent.objective
         // Each owner-authorized fixture submission is an independent acceptance case.

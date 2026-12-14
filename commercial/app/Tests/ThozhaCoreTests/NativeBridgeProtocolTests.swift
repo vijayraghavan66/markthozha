@@ -96,6 +96,12 @@ final class NativeBridgeProtocolTests: XCTestCase {
         let accepted = try response(handler.handle(request("acceptanceSubmit", payload)))
         XCTAssertEqual((accepted["result"] as? [String: Any])?["taskID"] as? String, "task_acceptance1")
 
+        var cancelAtBoundary = payload; cancelAtBoundary["cancelAfterFirstAction"] = true
+        let armed = try response(handler.handle(request("acceptanceSubmit", cancelAtBoundary)))
+        XCTAssertEqual((armed["result"] as? [String: Any])?["taskID"] as? String, "task_acceptance1")
+        var malformedCancellation = payload; malformedCancellation["cancelAfterFirstAction"] = "yes"
+        XCTAssertEqual(errorCode(try response(handler.handle(request("acceptanceSubmit", malformedCancellation)))), "invalid_request")
+
         var wrongOrigin = payload; wrongOrigin["origin"] = "https://example.com"
         XCTAssertEqual(errorCode(try response(handler.handle(request("acceptanceSubmit", wrongOrigin)))), "invalid_request")
         var wrongToken = payload; wrongToken["token"] = String(repeating: "c", count: 64)

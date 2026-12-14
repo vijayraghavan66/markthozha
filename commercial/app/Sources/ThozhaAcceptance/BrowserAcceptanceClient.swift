@@ -8,13 +8,14 @@ enum BrowserAcceptanceClient {
 
     static func run(mode: String, arguments: [String]) throws -> [String: Any] {
         switch mode {
-        case "acceptance-submit", "acceptance-submit-paused", "acceptance-run":
+        case "acceptance-submit", "acceptance-submit-paused", "acceptance-run", "acceptance-run-cancel-after-first-action":
             let objective = arguments.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !objective.isEmpty, objective.utf8.count <= 1200 else { throw ClientError.invalid }
             let auth = try readAuth()
             let result = try rpc(method: "acceptanceSubmit", auth: auth, extra: [
                 "origin": "http://127.0.0.1:18766", "objective": objective,
-                "startPaused": mode == "acceptance-submit-paused"
+                "startPaused": mode == "acceptance-submit-paused",
+                "cancelAfterFirstAction": mode == "acceptance-run-cancel-after-first-action"
             ])
             guard let taskID = result["taskId"] as? String else { throw ClientError.invalid }
             if mode == "acceptance-submit" || mode == "acceptance-submit-paused" {

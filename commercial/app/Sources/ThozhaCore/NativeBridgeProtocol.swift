@@ -157,7 +157,12 @@ public final class NativeBridgeProtocol: @unchecked Sendable {
         case "cancel": keys = ["clientID", "taskId"]
         case "complete": keys = payload["ok"] as? Bool == true ? ["clientID", "taskId", "commandId", "ok", "result"] : ["clientID", "taskId", "commandId", "ok", "error"]
         case "taskControl": keys = ["clientID", "taskId", "action"]
-        case "acceptanceSubmit": keys = ["clientID", "token", "origin", "objective", "startPaused"]
+        case "acceptanceSubmit":
+            keys = ["clientID", "token", "origin", "objective", "startPaused"]
+            if let cancel = payload["cancelAfterFirstAction"] {
+                guard cancel as? Bool != nil else { throw bad() }
+                keys.insert("cancelAfterFirstAction")
+            }
         case "acceptanceStatus", "acceptanceCancel": keys = ["clientID", "token", "taskId"]
         case "acceptanceBridgeStatus", "acceptanceReconnect": keys = ["clientID", "token"]
         default: throw bad()

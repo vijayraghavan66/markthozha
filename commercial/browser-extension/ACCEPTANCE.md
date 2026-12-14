@@ -36,14 +36,14 @@ commercial/tools/build_preview.sh --build-only
 # --browser-acceptance --browser-acceptance-headless
 swift run --package-path commercial/app ThozhaAcceptance acceptance-run "Click Toggle fixture, fill Disposable note with Acceptance note, then click Save note and verify the result."
 swift run --package-path commercial/app ThozhaAcceptance acceptance-submit-paused "Click Toggle fixture"
+swift run --package-path commercial/app ThozhaAcceptance acceptance-run-cancel-after-first-action "Fill Disposable note with a cancellation marker, then save it."
 swift run --package-path commercial/app ThozhaAcceptance acceptance-status task_ID
 swift run --package-path commercial/app ThozhaAcceptance acceptance-cancel task_ID
-swift run --package-path commercial/app ThozhaAcceptance acceptance-cancel-after-first-action task_ID
 swift run --package-path commercial/app ThozhaAcceptance acceptance-reconnect
 curl --noproxy '*' http://127.0.0.1:18766/api/state
 ```
 
-The paused submission verifies cancellation before the first browser command; it does not open a tab or touch the fixture. `acceptance-cancel-after-first-action` waits for the first browser-step event at an action boundary, cancels there, and waits for the terminal cancellation result. API submissions are authenticated by a per-run owner token (0600 file under the 0700 Preview data directory), limited to 12 per minute, and serialized against other interface tasks. Status responses omit objectives, page text, action labels and task result strings. The reconnect command cycles the app socket only when no browser task is active, then requires a newer extension poll sequence. The CLI and service require an already configured Gemini key, a paired/connected Dia extension, and the exact fixture permission.
+The paused submission verifies cancellation before the first browser command; it does not open a tab or touch the fixture. `acceptance-run-cancel-after-first-action` arms cancellation before dispatch and trips at the first completed browser action boundary, avoiding a client-polling race that could allow a later action to finish. API submissions are authenticated by a per-run owner token (0600 file under the 0700 Preview data directory), limited to 12 per minute, and serialized against other interface tasks. Status responses omit objectives, page text, action labels and task result strings. The reconnect command cycles the app socket only when no browser task is active, then requires a newer extension poll sequence. The CLI and service require an already configured Gemini key, a paired/connected Dia extension, and the exact fixture permission.
 
 ## Automated source/API checks
 
