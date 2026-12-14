@@ -202,6 +202,8 @@ final class AgentToolsTests: XCTestCase {
         ])
         XCTAssertEqual(ObjectiveEngine.resolve("button \"Close\" near \"Serviz\"", in: obs)?.id, "e4")
         XCTAssertEqual(ObjectiveEngine.resolve("Close (Sarvesh)", in: obs)?.id, "e4")
+        XCTAssertTrue(obs.has("statictext “Sarvesh”"))
+        XCTAssertTrue(obs.has("button \"Close\""))
         XCTAssertNoThrow(try PlanValidator.validate(Plan(steps: [PlanStep(action: "wait", target: "", text: "2")])))
     }
 }

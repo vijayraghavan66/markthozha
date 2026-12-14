@@ -83,7 +83,16 @@ public struct Observation: Equatable, Sendable {
     /// Fact check that also accepts "value:X" when an editable text element contains X
     /// (documents rarely equal a typed sentence exactly).
     public func has(_ fact: String) -> Bool {
-        var f = fact.lowercased()
+        var f = fact.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        // Accept planner-formatted "role “label”" or "role \"label\"" as "role:label".
+        if !f.contains(":"), let qRange = f.range(of: #"^([a-z][a-z0-9_-]*)\s+[\"“](.+)[\"”]$"#, options: .regularExpression) {
+            let raw = String(f[qRange])
+            if let sp = raw.firstIndex(where: \.isWhitespace) {
+                let role = raw[..<sp]
+                let label = raw[raw.index(after: sp)...].trimmingCharacters(in: CharacterSet(charactersIn: " \"“”"))
+                f = "\(role):\(label)"
+            }
+        }
         // Displayed values are stored without grouping/direction marks ("1,702" → "1702").
         if f.hasPrefix("value:") { f = "value:" + String(f.dropFirst(6)).filter { !"\u{200E}\u{200F}\u{202A}\u{202C}".contains($0) } }
         if facts.contains(f) { return true }
@@ -560,8 +569,20 @@ public final class ObjectiveEngine: @unchecked Sendable {
                         replan = true; break
                     }
                     if let proof = (plan.completion ?? step.expect)?.lowercased(), obs.has(proof) || proof.hasPrefix("file:") {
+                        let needsActionAfterType = objective.range(of: #"\b(play|watch|submit|send|read|answer)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+                        let hasNonTypeAction = trace.contains { ["press", "click", "menu", "key"].contains($0.step.action) && $0.outcome != .failed && $0.outcome != .refused }
+                        if proof.hasPrefix("value:"), needsActionAfterType, !hasNonTypeAction, plannerCalls < maxPlannerCalls {
+                            record(.init(step: PlanStep(action: "done", target: ""), outcome: .unverified, ms: 0,
+                                         note: "Text was entered in the input field, but the objective also requires submitting, selecting, playing, or reading the result."))
+                            replan = true; break
+                        }
                         // A pre-existing result cannot prove this objective ran.
-                        if proven(proof, obs, baseline) { return finish(.verified, "Completed: \(proof)") }
+                        if proven(proof, obs, baseline) {
+                            if let ans = plan.answer?.trimmingCharacters(in: .whitespacesAndNewlines), !ans.isEmpty {
+                                return finish(.verified, ans)
+                            }
+                            return finish(.verified, "Completed: \(proof)")
+                        }
                     }
                     if let proof = (plan.completion ?? step.expect)?.lowercased(), let last = trace.last,
                        last.outcome == .verified, !last.note.isEmpty, let ev = Self.equivalentProof(proof, now: obs, before: baseline) {
@@ -1124,6 +1145,7 @@ extension ObjectiveEngine {
             let wantID = String(t.dropFirst(3)).trimmingCharacters(in: .whitespaces)
             if let hit = live.first(where: { $0.id == wantID }) { return hit }
         }
+        if let hit = live.first(where: { $0.id == t }) { return hit }
         if let idRange = t.range(of: #"\[id:([^\]\s]+)\]"#, options: [.regularExpression, .caseInsensitive]) {
             let tag = String(t[idRange])
             let wantID = String(tag.dropFirst(4).dropLast(1)).trimmingCharacters(in: .whitespaces)
@@ -1312,7 +1334,7 @@ public struct ModelPlanner: ObjectivePlanner {
         } ?? ""
         let system = """
         You plan authorized interface actions through Thozha's universal tools. The current target can be a native macOS app or a scoped browser tab. Reply with JSON only: {"steps":[{"action":"\(actions)","target":"exact observed label, optionally role-qualified (e.g. button \"Save\"), menu path, app name or URL (empty string for key/done/fail; scroll target may be empty)","text":"","expect":"role:label | selected:label | checked:Menu > Item | menu:Menu > Item | window:title | value:text | app-state:closed"}],"completion":"ONE fact in that exact format proving an action objective is complete","answer":"concise answer for a read-only question, otherwise empty","evidence":["one or more exact visible facts in the same fact format"],"reason":""}
-        Every field must be a string (use "" when not applicable, never null). press/menu require target; when a label appears multiple times, qualify it with near context (e.g. button "Close" near "Sarvesh") or id:<id>; click is a real click on a listed control; scroll uses text "up|down|left|right" on a listed scroll area; type requires text for a non-sensitive field; key requires supported key input; wait uses text seconds ("0.5"-"5") when waiting for dynamic or streaming content to finish loading before re-observing; open_app requires an application name. Prefer verified direct operations when available.\(browserInstruction) Typed text appears as "value:<text>" only when safely observable. Displayed values appear as "value:<text>" facts. A saved file is proven with "file:<absolute or ~ path>". An observed app process marked not running is a real postcondition; never reopen it merely to verify it.
+        Every field must be a string (use "" when not applicable, never null). press/menu require target; when a label appears multiple times, qualify it with near context (e.g. button "Close" near "Sarvesh") or id:<id>; click is a real click on a listed control; scroll uses text "up|down|left|right" on a listed scroll area; type requires text for a non-sensitive field; key requires supported key input; wait uses text seconds ("0.5"-"5") when waiting for dynamic or streaming content to finish loading before re-observing; open_app requires an application name. Prefer verified direct operations when available.\(browserInstruction) Typed text appears as "value:<text>" only when safely observable. Displayed values appear as "value:<text>" facts. A saved file is proven with "file:<absolute or ~ path>". An observed app process marked not running is a real postcondition; never reopen it merely to verify it. app-state:closed is ONLY for quitting an entire application; for closing a single chat, tab, or item, prove it with a remaining control (e.g. button:Arun) or status:... rather than app-state:closed.
         If a save/write objective includes an open document file fact in the screen, use that exact file fact as completion after saving; the engine checks the file's on-disk modification time independently.
         Save panels opened by your own steps are not in this observation: drive them with keys/type in one batch: key cmd+s (or menu File > Save…), type the file name (replaces the field), key cmd+shift+g, type the folder path, key return, key return. If the requested file type differs from the document's current format (e.g. .txt for a rich-text document), use the app's format-conversion menu first. Do not press panel buttons you cannot see listed. Confirmation sheets raised by your own steps (e.g. format conversion "OK") are answered automatically with their default button, so continue the batch through them: e.g. menu Format > Make Plain Text, then key cmd+s, type the name, etc. Never plan to press Replace/Overwrite/Delete yourself; those require the user's approval.
         Facts are machine-checked strings, not prose. Good completion facts: "checked:View > as List" (a menu item gaining a checkmark), "menu:Format > Make Rich Text" (a menu item that only exists after the change), "window:Untitled 3" (a new window), "selected:Bold".

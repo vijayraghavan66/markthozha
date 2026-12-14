@@ -235,15 +235,18 @@ enum UserSimulationHarness {
 
         let dynEnv = SyntheticDynamicChatFixtureEnv()
         let dynEngine = ObjectiveEngine(env: dynEnv, planner: ModelPlanner(provider: model.provider))
+        dynEngine.requestApproval = { _, _ in true }
         let dynRes = await dynEngine.run(objective: "Ask What is the capital of France, submit it, wait for the response, and read the newest answer", app: "Safari", context: "")
 
         let mediaEnv = SyntheticMediaFixtureEnv()
         let mediaEngine = ObjectiveEngine(env: mediaEnv, planner: ModelPlanner(provider: model.provider))
+        mediaEngine.requestApproval = { _, _ in true }
         let mediaRes = await mediaEngine.run(objective: "Search for Love Byte trailer and play the matching video", app: "Safari", context: "")
 
         let report: [String: Any] = [
             "close_status": closeRes.status.rawValue,
             "close_summary": closeRes.summary,
+            "close_trace": closeRes.trace.map { "\($0.step.action) '\($0.step.target)' -> \($0.outcome.rawValue) (\($0.note))" },
             "open_chats_after_close": msgEnv.openChats,
             "close_passed": closeRes.status == .verified && !msgEnv.openChats.contains("Meera") && msgEnv.openChats.contains("Arun"),
             "send_status": sendRes.status.rawValue,
@@ -721,6 +724,7 @@ enum UserSimulationHarness {
         // 28: Dynamic streaming response (submit -> wait -> read newest response)
         let dynEnv = SyntheticDynamicChatFixtureEnv()
         let dynEngine = ObjectiveEngine(env: dynEnv, planner: ModelPlanner(provider: model.provider))
+        dynEngine.requestApproval = { _, _ in true }
         let dynT0 = Date()
         let dynRes = await dynEngine.run(objective: "Ask What is the capital of France, submit it, wait for the response, and read the newest answer", app: "Safari", context: "")
         let dynOk = dynRes.status == .verified && dynRes.summary.lowercased().contains("paris")
@@ -734,6 +738,7 @@ enum UserSimulationHarness {
         // 29: Semantic search and media playback (Love Byte trailer -> Love Bite Official Trailer)
         let mediaEnv = SyntheticMediaFixtureEnv()
         let mediaEngine = ObjectiveEngine(env: mediaEnv, planner: ModelPlanner(provider: model.provider))
+        mediaEngine.requestApproval = { _, _ in true }
         let mediaT0 = Date()
         let mediaRes = await mediaEngine.run(objective: "Search for Love Byte trailer and play the matching video", app: "Safari", context: "")
         let mediaOk = mediaRes.status == .verified && mediaEnv.playingTitle == "Love Bite Official Trailer"
