@@ -583,14 +583,19 @@ public final class ObjectiveEngine: @unchecked Sendable {
                             return finish(.verified, "Completed: \(proof)")
                         }
                     }
-                    if let proof = (plan.completion ?? step.expect)?.lowercased(), let last = trace.last,
-                       last.outcome == .verified, !last.note.isEmpty {
+                    if let proof = (plan.completion ?? step.expect)?.lowercased(),
+                       let removedEntry = trace.last(where: { $0.outcome == .verified && $0.note.contains("removed") }) {
                         if let ev = Self.equivalentProof(proof, now: obs, before: baseline) {
-                            return finish(.verified, "Completed: \(ev) (\(last.note))")
+                            return finish(.verified, "Completed: \(ev) (\(removedEntry.note))")
                         }
-                        if last.note.contains("removed"), obs.has(proof) || proof == "app-state:closed" {
-                            return finish(.verified, "Completed: \(last.note)")
+                        if obs.has(proof) || proof == "app-state:closed" {
+                            return finish(.verified, "Completed: \(removedEntry.note)")
                         }
+                    }
+                    if let proof = (plan.completion ?? step.expect)?.lowercased(), let last = trace.last,
+                       last.outcome == .verified, !last.note.isEmpty,
+                       let ev = Self.equivalentProof(proof, now: obs, before: baseline) {
+                        return finish(.verified, "Completed: \(ev) (\(last.note))")
                     }
                     return finish(.unverified, "Planner reported completion without observable proof (claimed: \(Redactor.redact(String((plan.completion ?? step.expect ?? "none").prefix(80)))))")
                 }
@@ -808,9 +813,9 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 } else if let last = trace.last, last.outcome == .verified, !last.note.isEmpty,
                    let ev = Self.equivalentProof(proof, now: o, before: baseline) {
                     return finish(.verified, "Completed: \(ev) (\(last.note))")
-                } else if let last = trace.last, last.outcome == .verified, !last.note.isEmpty,
-                   last.note.contains("removed"), o.has(proof) || proof == "app-state:closed" {
-                    return finish(.verified, "Completed: \(last.note)")
+                } else if let removedEntry = trace.last(where: { $0.outcome == .verified && $0.note.contains("removed") }),
+                          o.has(proof) || proof == "app-state:closed" {
+                    return finish(.verified, "Completed: \(removedEntry.note)")
                 } else if o.has(proof), acted {
                     return finish(.unverified, "Result matches the earlier state; actions ran but the change could not be proven")
                 }

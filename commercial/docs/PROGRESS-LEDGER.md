@@ -24,6 +24,13 @@ Updated: 14 December 2026 (branch `codex/commercial-integration`)
    - `contextual_followup`: `route: computer`, `objective: "close TextEdit"`, `resolved_textedit: true`.
    - `cancellation`: `status: cancelled`, `cancelled_ok: true`.
 
+4. **General-purpose intelligence, entity resolution & reliability (`EntityResolver`, `ObjectiveEngine`, `Reliability`)**:
+   - Added general-purpose Unicode/phonetic/fuzzy `EntityResolver` (no hardcoded name tables) wired into `ObjectiveEngine.resolve` (with `near`, `(...)`, `[id:...]`, and strict `el.context` separation), `ModelPlanner` control ranking, and `AXEnvironment.app(named:)` / `installedURL(_:)`.
+   - Added `"wait"` action (0.5–5s bounded pause + fresh re-observation) for dynamic/streaming web responses, normalized `role “label”` completion proofs (including colons inside quotes), and extracted `incompleteObjectiveReason` so partial steps (typing into search/composer, selecting a row before closing/sending) cannot return premature `done`.
+   - Updated `ProviderHTTP.send` to sleep through short (`<= 10s`) `ProviderHealth.blockedUntil` cooldowns instead of immediately failing on transient RPM bursts.
+   - Updated `AppModel.dispatch` so `open_app` with multi-step verbs routes into `ObjectiveEngine` rather than stopping after opening the app.
+   - Fixed `provenance_check.py` to only rewrite `SBOM.json` when content changes, eliminating recurring `-dirty` release builds.
+
 ## Remaining blockers (human / external)
 
 1. **Human & physical checks**: Live human spoken English/Tamil/Tanglish voice acceptance with interruptions, physical notch/multi-display visual approval, and Dia extension v0.1.6 reload in the browser UI.
