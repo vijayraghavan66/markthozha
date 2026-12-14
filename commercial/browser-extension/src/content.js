@@ -15,6 +15,8 @@
   let documentPath = '';
   let token = '';
   let observationToken = '';
+  let observationIssuedAt = 0;
+  const OBSERVATION_TTL_MS = 60000;
   const ensureDocumentIdentity = () => {
     // Keep the raw route only inside this isolated script; the opaque token is
     // the only document identity ever sent to the native app.
@@ -87,6 +89,7 @@
     // SPA nodes and makes every previous target ID stale after re-observation.
     ids = new WeakMap(); nodes = new Map(); nextId = 0;
     observationToken = crypto.randomUUID();
+    observationIssuedAt = Date.now();
     if (isSensitivePage(allowSensitiveFixture, excludedDomains)) {
       return { sensitive: true };
     }
@@ -130,17 +133,23 @@
                  observationToken: requestedObservationToken, targetRole, targetLabel,
                  allowSensitiveFixture = false, excludedDomains = [] }) {
     if (requestedToken !== ensureDocumentIdentity()) throw new Error('Page changed; observe it again before acting');
-    if (!requestedObservationToken || requestedObservationToken !== observationToken) throw new Error('Observation expired; observe the page again before acting');
+    if (!requestedObservationToken || requestedObservationToken !== observationToken || (Date.now() - observationIssuedAt) > OBSERVATION_TTL_MS) {
+      throw new Error('Observation expired; observe the page again before acting');
+    }
     if (isSensitivePage(allowSensitiveFixture, excludedDomains)) throw new Error('Sensitive website content is not available to Thozha');
-    const el = action === 'scroll' && targetId === '__page__' ? (document.scrollingElement || document.documentElement) : nodes.get(targetId);
-    if (!el || !el.isConnected || !visible(el)) throw new Error('Element is stale; observe again before acting');
-    if (targetId !== '__page__' && (roleOf(el) !== clean(targetRole, 40) || labelOf(el) !== clean(targetLabel, 180))) {
+    const isPageScroll = action === 'scroll' && targetId === '__page__';
+    const isActiveKey = action === 'key' && targetId === '__active__';
+    const el = isPageScroll ? (document.scrollingElement || document.documentElement)
+      : (isActiveKey ? (document.activeElement || document.body) : nodes.get(targetId));
+    if (!el || !el.isConnected || (!isActiveKey && !visible(el))) throw new Error('Element is stale; observe again before acting');
+    if (!isPageScroll && !isActiveKey && (roleOf(el) !== clean(targetRole, 40) || labelOf(el) !== clean(targetLabel, 180))) {
       throw new Error('Element identity changed; observe the page again before acting');
     }
     if (sensitive(el)) throw new Error('Sensitive fields are never available to Thozha');
     if (el.disabled || el.getAttribute('aria-disabled') === 'true') throw new Error('Element is disabled');
     const before = stateFingerprint(el);
     const beforeValue = 'value' in el ? el.value : undefined;
+    const beforeScroll = 'scrollTop' in el ? el.scrollTop : undefined;
     switch (action) {
       case 'click':
         if (!el.matches('a[href],button,input[type=button],input[type=submit],input[type=checkbox],input[type=radio],[role=button],[role=link],[role=checkbox],[role=radio],[role=option],[role=menuitem]')) throw new Error('Target is not an interactive control');
@@ -164,9 +173,23 @@
         if (!Number.isFinite(delta) || Math.abs(delta) > 1200) throw new Error('Scroll amount is out of range');
         el.scrollBy({ top: delta, behavior: 'instant' }); break;
       }
+      case 'key': {
+        const allowedKeys = new Set(['Enter', 'Escape', 'Tab', 'ArrowDown', 'ArrowUp']);
+        if (typeof value !== 'string' || !allowedKeys.has(value)) throw new Error('Unsupported browser key');
+        const opts = { key: value, bubbles: true, cancelable: true };
+        el.dispatchEvent(new KeyboardEvent('keydown', opts));
+        el.dispatchEvent(new KeyboardEvent('keyup', opts));
+        if (value === 'Enter' && el.form && typeof el.form.requestSubmit === 'function') el.form.requestSubmit();
+        break;
+      }
       default: throw new Error('Unsupported browser action');
     }
-    return { dispatched: true, stateChanged: before !== stateFingerprint(el) || beforeValue !== ('value' in el ? el.value : undefined), documentToken: ensureDocumentIdentity() };
+    const afterScroll = 'scrollTop' in el ? el.scrollTop : undefined;
+    return {
+      dispatched: true,
+      stateChanged: before !== stateFingerprint(el) || beforeValue !== ('value' in el ? el.value : undefined) || beforeScroll !== afterScroll,
+      documentToken: ensureDocumentIdentity(),
+    };
   }
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {

@@ -45,13 +45,16 @@ public struct Observation: Equatable, Sendable {
     /// Browser extension generation that produced this exact target map.
     /// Native Accessibility observations leave it nil.
     public var browserObservationToken: String?
+    /// True when the observation hit a node/time budget and omitted controls.
+    public var truncated: Bool
     public init(app: String, window: String, elements: [UIElement], menus: [String: Bool] = [:],
                 checkedMenus: Set<String> = [], ownedByAssistant: Bool = false, dialog: ModalDialog? = nil,
-                appTerminated: Bool? = nil, documentPath: String? = nil, browserObservationToken: String? = nil) {
+                appTerminated: Bool? = nil, documentPath: String? = nil, browserObservationToken: String? = nil,
+                truncated: Bool = false) {
         self.app = app; self.window = window; self.elements = elements; self.menus = menus
         self.checkedMenus = checkedMenus; self.ownedByAssistant = ownedByAssistant; self.dialog = dialog
         self.appTerminated = appTerminated; self.documentPath = documentPath
-        self.browserObservationToken = browserObservationToken
+        self.browserObservationToken = browserObservationToken; self.truncated = truncated
     }
     /// Facts visible for postcondition checks.
     public var facts: Set<String> {
@@ -261,6 +264,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
     public var dialogCausalityWindow: TimeInterval = 6
     public var maxPlannerCalls = 6
     public var maxSteps = 16
+    public var maxDuration: TimeInterval = 90
     public var isCancelled: @Sendable () -> Bool = { false }
     public var onStep: (@Sendable (TraceEntry) -> Void)?
     /// Content-free stage events by default; the caller's trace store decides
@@ -411,8 +415,11 @@ public final class ObjectiveEngine: @unchecked Sendable {
         // A deterministic keypad plan is bounded by its own length, not the exploratory budget.
         var stepLimit = maxSteps
         var deterministicKeypad = false
+        let runDeadline = Date().addingTimeInterval(maxDuration)
+        let stepGuard = AgentToolCallGuard(maxConsecutiveFailures: 2, maxIdenticalSuccessfulNoProgress: 3)
         while plannerCalls < maxPlannerCalls && trace.count < stepLimit {
             if isCancelled() { return finish(.cancelled, "Cancelled") }
+            if Date() >= runDeadline { return finish(.budget, "Stopped after reaching the \(Int(maxDuration))s execution time budget") }
             var obs: Observation
             do { obs = try await observeTraced(app: app) }
             catch { return finish(.failed, "Could not observe the target application: \(error)") }
@@ -537,6 +544,14 @@ public final class ObjectiveEngine: @unchecked Sendable {
                     return finish(.unverified, "Planner reported completion without observable proof (claimed: \(Redactor.redact(String((plan.completion ?? step.expect ?? "none").prefix(80)))))")
                 }
                 if step.action == "fail" { return finish(.failed, plan.reason ?? "Planner could not find a way to proceed") }
+                if Date() >= runDeadline { return finish(.budget, "Stopped after reaching the \(Int(maxDuration))s execution time budget") }
+                // Keypad entry legitimately repeats keys ("24 × 24" presses 2 and 4 twice).
+                let keypadEntry = arithmetic != nil && step.action == "press" && Self.isKeypadKey(step.target)
+                let stepArgs: [String: Any] = ["target": step.target, "text": step.text ?? "", "app": app ?? obs.app]
+                if !keypadEntry, let stop = stepGuard.check(tool: step.action, arguments: stepArgs) {
+                    record(.init(step: step, outcome: .failed, ms: 0, note: stop))
+                    consecutiveFailures += 1; replan = true; break
+                }
 
                 // Fresh validation before every step that binds to a control or menu. Keystrokes and
                 // focused typing need no rebinding, so consecutive predictable steps run back to back
@@ -560,9 +575,6 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 let isRepeatableSideEffect = ["click", "press", "menu", "scroll", "type", "navigate", "open_tab", "activate_tab", "open_app"].contains(step.action)
                 let priorExecutions = executedCounts[sig, default: 0]
                 let requestedExecutions = Self.requestedRepeatCount(objective)
-                // Keypad entry legitimately repeats keys ("24 × 24" presses 2 and 4 twice).
-                // This was the root cause of "Step budget reached" for simple arithmetic.
-                let keypadEntry = arithmetic != nil && step.action == "press" && Self.isKeypadKey(step.target)
                 if isRepeatableSideEffect && !keypadEntry && priorExecutions >= requestedExecutions {
                     record(.init(step: step, outcome: .refused, ms: 0, note: "already performed; not repeated"))
                     // Never run the duplicate. If this batch already contains a distinct next
@@ -572,10 +584,12 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 }
                 var el = Self.resolve(step.target, in: obs)
                 if (step.action == "press" || step.action == "click" || (step.action == "scroll" && !step.target.isEmpty)) && el == nil {
+                    stepGuard.record(tool: step.action, arguments: stepArgs, status: .notFound)
                     record(.init(step: step, outcome: .failed, ms: 0, note: "target not present in fresh observation"))
                     consecutiveFailures += 1; replan = true; break
                 }
                 if step.action == "menu" && obs.menus[step.target] != true {
+                    stepGuard.record(tool: step.action, arguments: stepArgs, status: .notFound)
                     record(.init(step: step, outcome: .failed, ms: 0, note: "menu item missing or disabled"))
                     consecutiveFailures += 1; replan = true; break
                 }
@@ -619,10 +633,13 @@ public final class ObjectiveEngine: @unchecked Sendable {
                                     targetRole: el?.role, expectedPostconditionKind: Self.postconditionKind(step.expect),
                                     targetWindow: beforeStep.window, detail: dispatchError.map { String(describing: $0) }))
                 guard ok else {
+                    stepGuard.record(tool: step.action, arguments: stepArgs, status: .failed)
                     let note = dispatchFailure.map { "action failed [\($0)]" } ?? "action failed"
                     record(.init(step: step, outcome: .failed, ms: ms, note: note, targetRole: el?.role))
                     consecutiveFailures += 1; replan = true; break
                 }
+                let postDigest = AgentToolCallGuard.digest("\(obs.window)|\(obs.elements.count)|\(obs.elements.prefix(20).map(\.label).joined(separator: ","))")
+                stepGuard.record(tool: step.action, arguments: stepArgs, status: .ok, observationDigest: postDigest)
                 onActionAccepted?(step, el, beforeStep)
                 doneSignatures.insert(sig)
                 executedCounts[sig, default: 0] += 1
@@ -1146,11 +1163,24 @@ public struct ModelPlanner: ObjectivePlanner {
     public init(provider: ReasoningProvider) { self.provider = provider }
 
     public func plan(objective: String, observation o: Observation, trace: [TraceEntry], context: String) async throws -> Plan {
-        // Large web pages exceed the prompt budget; fixed-order truncation hid the chat composer
-        // (element ~460 of 468). Keep editable fields and dialog notices first, then the rest in order.
-        let rank: (UIElement) -> Int = { ["webdialog", "textarea", "textfield"].contains($0.role) ? 0 : 1 }
+        // Large web pages exceed the prompt budget; keep editable fields and dialog notices first,
+        // then controls lexically relevant to the objective, then the rest in tree order.
+        let objectiveTokens = Set(objective.lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { $0.count >= 2 && !["the", "and", "for", "with", "into", "from", "that", "this"].contains($0) })
+        let rank: (UIElement) -> Int = { el in
+            if ["webdialog", "textarea", "textfield"].contains(el.role) { return 0 }
+            let lower = el.label.lowercased()
+            if !objectiveTokens.isEmpty && objectiveTokens.contains(where: { lower.contains($0) }) { return 1 }
+            return 2
+        }
         let ordered = o.elements.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
-        let elements = ordered.prefix(160).map { "\($0.role) “\($0.label)”\($0.enabled ? "" : " (disabled)")\($0.selected ? " [selected]" : "")" }
+        let maxShown = 160
+        let elements = ordered.prefix(maxShown).map { "\($0.role) “\($0.label)”\($0.enabled ? "" : " (disabled)")\($0.selected ? " [selected]" : "")" }
+        let omittedCount = max(0, ordered.count - maxShown)
+        let omittedNote = (omittedCount > 0 || o.truncated)
+            ? "\n(note: \(omittedCount > 0 ? "\(omittedCount) controls omitted" : "tree truncated by budget"); scroll or use a more specific target if a control is missing)"
+            : ""
         // Alphabetical truncation used to hide whole menus (e.g. Format, View). Keep every top-level
         // menu represented: shallow items first, then deeper ones, bounded overall.
         let enabled = o.menus.filter { $0.value }.keys
@@ -1159,7 +1189,7 @@ public struct ModelPlanner: ObjectivePlanner {
         let appState = o.appTerminated.map { $0 ? "not running" : "running" } ?? "unknown"
         let asksToSave = objective.range(of: #"\b(save|write|export)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
         let documentFact = asksToSave ? (o.documentPath.map { "\nOpen document file fact: file:\($0)" } ?? "") : ""
-        let screen = "App: \(o.app)\nApplication process: \(appState)\nWindow: \(o.window)\(documentFact)\nControls:\n" + elements.joined(separator: "\n")
+        let screen = "App: \(o.app)\nApplication process: \(appState)\nWindow: \(o.window)\(documentFact)\nControls:\n" + elements.joined(separator: "\n") + omittedNote
             + "\nEnabled menu items:\n" + menus.joined(separator: "\n") + "\nChecked: " + o.checkedMenus.sorted().joined(separator: ", ")
         let done = trace.map { "\($0.step.action) \($0.step.target) → \($0.outcome.rawValue)\($0.note.isEmpty ? "" : " (\($0.note))")" }.joined(separator: "\n")
         let recovery = Self.recoveryGuidance(trace)

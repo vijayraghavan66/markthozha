@@ -513,6 +513,8 @@ final class AppModel: ObservableObject {
     private var announcementTask: Task<Void, Never>?
     private var voiceConversation = ""
     private var reconnects = 0
+    private var settledLiveToolIDs = Set<String>()
+    private var cancelledLiveToolIDs = Set<String>()
 
     var guideCancel = false
     var lastAppByConversation: [String: String] = [:]
@@ -520,6 +522,8 @@ final class AppModel: ObservableObject {
     var lastFolderByConversation: [String: String] = [:]
     /// What actually ran in each conversation; feeds planner and live-voice follow-ups.
     let executionHistory = ExecutionHistory()
+    private let toolGuard = AgentToolCallGuard()
+    private let fileTools = FileToolPolicy()
 
     func refresh() { revision += 1 }
 
@@ -1071,6 +1075,20 @@ final class AppModel: ObservableObject {
         guard let action = LocalIntent.parse(text, knownApp: Self.knownApp) else { return false }
         runLocalAction(action, text: text, conversation: conv)
         return true
+    }
+
+    private static func runBoundedTool(seconds: TimeInterval,
+                                       _ work: @escaping @Sendable () async -> AgentToolResult) async -> AgentToolResult {
+        await withTaskGroup(of: AgentToolResult.self) { group in
+            group.addTask { await work() }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(max(0.5, seconds) * 1_000_000_000))
+                return AgentToolResult(status: .failed, summary: "The tool timed out after \(Int(seconds)) seconds without completing.")
+            }
+            let first = await group.next() ?? AgentToolResult(status: .failed, summary: "Tool execution ended unexpectedly.")
+            group.cancelAll()
+            return first
+        }
     }
 
     /// Executes Gemini's structured arguments directly; the user's sentence is never re-parsed.
@@ -1720,7 +1738,7 @@ final class AppModel: ObservableObject {
         // history when creating a new session, avoiding duplicate conversation.
         let history = resume == nil ? (conversations.get(currentID)?.messages.suffix(10) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n") : ""
         cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. " + VoicePersona.instruction(config) + "\n" + Self.liveContract + "\n" + memory.contextBlock(forAgent: false, query: history) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)") + "\n" + executionHistory.contextBlock(currentID)
-        cfg.tools = [LiveSession.observeComputerTool, LiveSession.browserTool, LiveSession.delegateTool, LiveSession.codingAgentTool, LiveSession.taskControlTool, LiveSession.setVoiceTool, LiveSession.screenStatusTool, LiveSession.lookAtScreenTool, LiveSession.clickControlTool, LiveSession.macActionTool, LiveSession.rememberTool]
+        cfg.tools = [AgentToolSchemas.computer, AgentToolSchemas.files, LiveSession.observeComputerTool, LiveSession.browserTool, LiveSession.delegateTool, LiveSession.codingAgentTool, LiveSession.taskControlTool, LiveSession.setVoiceTool, LiveSession.screenStatusTool, LiveSession.lookAtScreenTool, LiveSession.clickControlTool, LiveSession.macActionTool, LiveSession.rememberTool]
         let generation = UUID(); voiceGeneration = generation
         let s = LiveSession(key: key, config: cfg, resume: resume)
         s.onEvent = { [weak self] e in
@@ -1753,13 +1771,19 @@ final class AppModel: ObservableObject {
         if voiceOn { flushTurn(voiceConversation) }
         voiceOn = false; live?.close(); if let live { lastTransport = live.transportStats }; live = nil; voice.stop(); voice.onMic = nil
         reconnects = 0; turnSpeechAt = nil; liveInteractionInProgress = false; liveTurnAwaitingIdle = false
+        settledLiveToolIDs.removeAll(); cancelledLiveToolIDs.removeAll()
         stopMeters(); voiceStatus = "Off"
     }
 
     private func onLive(_ e: LiveSession.Event) {
         let conv = voiceConversation
+        if case .toolCall(let id, _, _) = e, !id.isEmpty {
+            if settledLiveToolIDs.contains(id) || cancelledLiveToolIDs.contains(id) { return }
+            if settledLiveToolIDs.count > 256 { settledLiveToolIDs.removeAll() }
+            settledLiveToolIDs.insert(id)
+        }
         switch e {
-        case .ready: voiceStatus = "Listening"; voiceWatchdog?.cancel(); scheduleVoiceOutcome()
+        case .ready: reconnects = 0; voiceStatus = "Listening"; voiceWatchdog?.cancel(); scheduleVoiceOutcome()
         case .audio(let d):
             if let at = turnSpeechAt { firstNativeAudioMS = max(0, Int(Date().timeIntervalSince(at) * 1000)); turnSpeechAt = nil }
             voice.play(d); voiceStatus = "Speaking"
@@ -1781,7 +1805,8 @@ final class AppModel: ObservableObject {
                 if liveTurnAwaitingIdle { finishLiveTurn(conv) }
                 else if !voice.isSpeaking { voiceStatus = "Listening" }
             }
-        case .toolCallCancellation:
+        case .toolCallCancellation(let ids):
+            for id in ids { cancelledLiveToolIDs.insert(id) }
             conversations.append(Message(role: .system, text: "The voice provider withdrew a tool call. A task already submitted may still be running; check Activity for its state."), to: conv)
             refresh()
         case .toolCall(let id, let name, let args) where name == "set_voice":
@@ -1825,6 +1850,62 @@ final class AppModel: ObservableObject {
                 let r = await self.browserTool(o, conversation: conv)
                 guard self.voiceGeneration == generation else { return }
                 self.live?.respondTool(id: id, name: name, result: r)
+            }
+        case .toolCall(let id, let name, let args) where name == "computer":
+            flushTurn(conv)
+            let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
+            if let stop = toolGuard.check(tool: name, arguments: o) {
+                live?.respondTool(id: id, name: name, result: AgentToolResult(status: .repeatedFailure, summary: stop).payload())
+                return
+            }
+            let generation = voiceGeneration
+            let actionName = (o["action"] as? String ?? "").lowercased()
+            let annotations = AgentToolAnnotations.forCall(tool: name, action: actionName)
+            let guardBox = toolGuard
+            Task { @MainActor in
+                let result: AgentToolResult
+                if !annotations.readOnly {
+                    let lockID = "live-computer-\(id)"
+                    let acquired = await DesktopInputLock.shared.waitAndAcquire(lockID, timeout: 20, isCancelled: { false })
+                    guard acquired, self.voiceGeneration == generation else {
+                        if acquired { DesktopInputLock.shared.release(lockID) }
+                        guard self.voiceGeneration == generation else { return }
+                        self.live?.respondTool(id: id, name: name, result: AgentToolResult(status: .failed, summary: DesktopInputLock.busyMessage).payload())
+                        return
+                    }
+                    defer { DesktopInputLock.shared.release(lockID) }
+                    result = await Self.runBoundedTool(seconds: 25) {
+                        await ComputerToolService(isCancelled: { false }).execute(AgentToolArguments(o))
+                    }
+                } else {
+                    result = await Self.runBoundedTool(seconds: 15) {
+                        await ComputerToolService(isCancelled: { false }).execute(AgentToolArguments(o))
+                    }
+                }
+                guard self.voiceGeneration == generation, !self.cancelledLiveToolIDs.contains(id) else { return }
+                let digest = (result.data["observation_digest"] as? String).flatMap { UInt64($0) }
+                guardBox.record(tool: name, arguments: o, status: result.status, observationDigest: digest)
+                self.live?.respondTool(id: id, name: name, result: UntrustedContent.toolWrap(result.payload()))
+            }
+        case .toolCall(let id, let name, let args) where name == "files":
+            flushTurn(conv)
+            let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
+            if let stop = toolGuard.check(tool: name, arguments: o) {
+                live?.respondTool(id: id, name: name, result: AgentToolResult(status: .repeatedFailure, summary: stop).payload())
+                return
+            }
+            let generation = voiceGeneration
+            let policy = fileTools
+            let guardBox = toolGuard
+            Task { @MainActor in
+                let result = await Self.runBoundedTool(seconds: 15) {
+                    await Task.detached(priority: .userInitiated) {
+                        policy.execute(AgentToolArguments(o))
+                    }.value
+                }
+                guard self.voiceGeneration == generation, !self.cancelledLiveToolIDs.contains(id) else { return }
+                guardBox.record(tool: name, arguments: o, status: result.status)
+                self.live?.respondTool(id: id, name: name, result: UntrustedContent.toolWrap(result.payload()))
             }
         case .toolCall(let id, let name, let args) where name == "mac_action":
             flushTurn(conv)
@@ -1902,7 +1983,8 @@ final class AppModel: ObservableObject {
             live?.respondTool(id: id, name: name, result: r)
         case .closed(let why):
             guard voiceOn else { return }
-            let resume = voiceChange == nil && reconnects == 0 ? live?.resumptionHandle : nil
+            let resume = voiceChange == nil ? live?.resumptionHandle : nil
+            let attempt = reconnects
             reconnects += 1
             guard reconnects <= 3 else { stopVoice(); fail("Gemini Live disconnected: \(why)"); return }
             voiceWatchdog?.cancel(); voiceRetry?.cancel(); voiceChange?.cancel(); voiceChange = nil
@@ -1910,9 +1992,9 @@ final class AppModel: ObservableObject {
             flushTurn(conv); liveInteractionInProgress = false; liveTurnAwaitingIdle = false
             live?.close(); if let live { lastTransport = live.transportStats }; live = nil; voice.stop(); stopMeters()
             voiceStatus = "Reconnecting: \(why)"
-            let delay = reconnects
+            let delay = ProviderHealth.retryDelay(attempt: attempt, retryAfter: nil)
             voiceRetry = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                do { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) } catch { return }
                 guard let self, self.voiceOn, self.voiceGeneration == generation, self.currentID == conv else { return }
                 self.voiceRecoveries += 1; self.connectVoice(resume: resume)
             }

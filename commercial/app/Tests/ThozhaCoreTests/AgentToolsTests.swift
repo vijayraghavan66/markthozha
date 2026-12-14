@@ -1,0 +1,109 @@
+import XCTest
+@testable import ThozhaCore
+@testable import ThozhaAX
+
+final class AgentToolsTests: XCTestCase {
+    private var tempRoot: URL!
+
+    override func setUp() {
+        super.setUp()
+        tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("thozha-agent-tools-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: tempRoot)
+        super.tearDown()
+    }
+
+    func testArgumentsTolerantCoercion() throws {
+        let args = AgentToolArguments([
+            "action": "scroll",
+            "amount": "5",
+            "show_only": "true",
+            "replace": 1,
+            "empty": "   ",
+            "nilStr": "null",
+        ])
+        XCTAssertEqual(try args.requiredString("action"), "scroll")
+        XCTAssertEqual(args.int("amount"), 5)
+        XCTAssertEqual(args.bool("show_only"), true)
+        XCTAssertEqual(args.bool("replace"), true)
+        XCTAssertNil(args.string("empty"))
+        XCTAssertNil(args.string("nilStr"))
+        XCTAssertEqual(args.unknownKeys(known: ["action", "amount"]), ["empty", "nilStr", "replace", "show_only"])
+    }
+
+    func testCallGuardStopsRepeatedFailuresAndNoProgress() {
+        let guardBox = AgentToolCallGuard(maxConsecutiveFailures: 2, maxIdenticalSuccessfulNoProgress: 3)
+        let args: [String: Any] = ["action": "click", "target": "Save"]
+        XCTAssertNil(guardBox.check(tool: "computer", arguments: args))
+        guardBox.record(tool: "computer", arguments: args, status: .notFound)
+        XCTAssertNil(guardBox.check(tool: "computer", arguments: args))
+        guardBox.record(tool: "computer", arguments: args, status: .notFound)
+        XCTAssertNotNil(guardBox.check(tool: "computer", arguments: args))
+
+        // Different arguments should not be blocked.
+        let otherArgs: [String: Any] = ["action": "click", "target": "Cancel"]
+        XCTAssertNil(guardBox.check(tool: "computer", arguments: otherArgs))
+
+        // Three identical ok calls with unchanged observation digest trigger stop.
+        for _ in 0..<3 {
+            guardBox.record(tool: "computer", arguments: otherArgs, status: .ok, observationDigest: 42)
+        }
+        XCTAssertNotNil(guardBox.check(tool: "computer", arguments: otherArgs))
+    }
+
+    func testObservationBudgetReportsOmittedCount() {
+        let raw = (0..<10).map { i in
+            (id: "e\(i)", role: "button", label: "Btn \(i)", enabled: true, selected: false, frame: [Double(i), 0, 20, 20], value: Optional<String>.none)
+        }
+        let budgeted = AgentObservationBudget.budgetedElements(raw, max: 4)
+        XCTAssertEqual(budgeted.elements.count, 4)
+        XCTAssertEqual(budgeted.omitted, 6)
+    }
+
+    func testAnnotationsClassifyReadOnlyAndMutating() {
+        XCTAssertTrue(AgentToolAnnotations.forCall(tool: "computer", action: "observe").readOnly)
+        XCTAssertTrue(AgentToolAnnotations.forCall(tool: "computer", action: "list_apps").readOnly)
+        XCTAssertFalse(AgentToolAnnotations.forCall(tool: "computer", action: "click").readOnly)
+        XCTAssertTrue(AgentToolAnnotations.forCall(tool: "computer", action: "quit_app").destructive)
+        XCTAssertTrue(AgentToolAnnotations.forCall(tool: "files", action: "read").readOnly)
+        XCTAssertFalse(AgentToolAnnotations.forCall(tool: "files", action: "write").readOnly)
+    }
+
+    func testFileToolsScopedReadWriteFindAndSymlinkRefusal() throws {
+        let policy = FileToolPolicy(roots: [tempRoot])
+        let filePath = tempRoot.appendingPathComponent("hello.txt").path
+
+        let w1 = policy.execute(AgentToolArguments(["action": "write", "path": filePath, "text": "hello world"]))
+        XCTAssertEqual(w1.status, .ok)
+        XCTAssertTrue(w1.verified)
+
+        // Overwrite protection
+        let w2 = policy.execute(AgentToolArguments(["action": "write", "path": filePath, "text": "new"]))
+        XCTAssertEqual(w2.status, .refused)
+
+        let r1 = policy.execute(AgentToolArguments(["action": "read", "path": filePath]))
+        XCTAssertEqual(r1.status, .ok)
+        XCTAssertEqual(r1.data["text"] as? String, "hello world")
+
+        let f1 = policy.execute(AgentToolArguments(["action": "find", "query": "hello"]))
+        XCTAssertEqual(f1.status, .ok)
+        XCTAssertEqual((f1.data["results"] as? [[String: Any]])?.count, 1)
+
+        // Sensitive path and outside scope refused
+        let outside = policy.execute(AgentToolArguments(["action": "read", "path": "/etc/hosts"]))
+        XCTAssertEqual(outside.status, .refused)
+
+        let secret = policy.execute(AgentToolArguments(["action": "write", "path": tempRoot.appendingPathComponent("api_key.txt").path, "text": "x"]))
+        XCTAssertEqual(secret.status, .refused)
+
+        // Symlink refusal
+        let linkPath = tempRoot.appendingPathComponent("link.txt").path
+        try FileManager.default.createSymbolicLink(atPath: linkPath, withDestinationPath: filePath)
+        let sym = policy.execute(AgentToolArguments(["action": "read", "path": linkPath]))
+        XCTAssertEqual(sym.status, .refused)
+    }
+}

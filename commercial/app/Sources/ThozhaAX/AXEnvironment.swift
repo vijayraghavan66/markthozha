@@ -92,13 +92,15 @@ public struct AXEnvironment: DesktopEnvironment {
         return true
     }
 
-    nonisolated(unsafe) static var webEnabled = Set<pid_t>()
+    nonisolated(unsafe) static var webEnabled = Set<String>()
     static let webLock = NSLock()
-    /// Returns true the first time it enables the tree for a process (caller waits briefly for it to build).
+    /// Returns true the first time it enables the tree for a process instance (caller waits briefly for it to build).
     static func enableWebAccessibility(_ root: AXUIElement, pid: pid_t) -> Bool {
+        let started = NSRunningApplication(processIdentifier: pid)?.launchDate?.timeIntervalSince1970 ?? 0
+        let key = "\(pid):\(Int(started))"
         webLock.lock(); defer { webLock.unlock() }
-        guard !webEnabled.contains(pid) else { return false }
-        webEnabled.insert(pid)
+        guard !webEnabled.contains(key) else { return false }
+        webEnabled.insert(key)
         return AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success
     }
 
@@ -196,7 +198,13 @@ public struct AXEnvironment: DesktopEnvironment {
         var elements: [UIElement] = []
         var refs: [String: AXUIElement] = [:]
         let observationID = UUID().uuidString
-        if let w = win { Self.walk(w, depth: 0, into: &elements, refs: &refs, observationID: observationID, browser: BrowserController.supported.contains(ra.localizedName ?? "")) }
+        var truncated = false
+        let walkDeadline = Date().addingTimeInterval(1.2)
+        if let w = win {
+            Self.walk(w, depth: 0, into: &elements, refs: &refs, observationID: observationID,
+                      browser: BrowserController.supported.contains(ra.localizedName ?? ""),
+                      deadline: walkDeadline, truncated: &truncated)
+        }
         // Every open window title is a checkable fact (e.g. a new "Untitled 2" document).
         let wins: [AXUIElement] = Self.attr(root, kAXWindowsAttribute) ?? []
         for w in wins {
@@ -217,7 +225,7 @@ public struct AXEnvironment: DesktopEnvironment {
         AXRefCacheFrames.set(elements)
         return Observation(app: ra.localizedName ?? "", window: win.flatMap { Self.attr($0, kAXTitleAttribute) } ?? "",
                            elements: elements, menus: menus, checkedMenus: checked, ownedByAssistant: own, dialog: dialog,
-                           appTerminated: false, documentPath: documentPath)
+                           appTerminated: false, documentPath: documentPath, truncated: truncated)
     }
 
     /// Finds an attached sheet or a dialog window and its default button (AXDefaultButton).
@@ -292,7 +300,9 @@ public struct AXEnvironment: DesktopEnvironment {
     }
 
     static func walk(_ e: AXUIElement, depth: Int, into out: inout [UIElement], refs: inout [String: AXUIElement], observationID: String,
-                     browser: Bool = false, inWeb: Bool = false) {
+                     browser: Bool = false, inWeb: Bool = false,
+                     deadline: Date = Date().addingTimeInterval(1.2), truncated: inout Bool) {
+        if Date() >= deadline || out.count >= 700 { truncated = true; return }
         let role: String = attr(e, kAXRoleAttribute) ?? ""
         let web = inWeb || role == "AXWebArea"
         // Web dialogs (aria-modal) hide the page behind them from AX; report them so the
@@ -301,7 +311,7 @@ public struct AXEnvironment: DesktopEnvironment {
             || (attr(e, kAXRoleDescriptionAttribute) as String?) == "dialog" {
             out.append(UIElement(id: "\(observationID)-d\(out.count)", role: "webdialog", label: "Web page dialog is open (page content behind it is hidden)"))
         }
-        guard depth < 40, out.count < 700 else { return }
+        guard depth < 40, out.count < 700 else { truncated = true; return }
         // History/log entries (e.g. past calculations) are stale content, not current state:
         // including them produced false "already satisfied" verifications.
         if let ident: String = attr(e, kAXIdentifierAttribute),
@@ -340,7 +350,10 @@ public struct AXEnvironment: DesktopEnvironment {
             refs[id] = e
         }
         let kids: [AXUIElement] = attr(e, kAXChildrenAttribute) ?? []
-        for k in kids { walk(k, depth: depth + 1, into: &out, refs: &refs, observationID: observationID, browser: browser, inWeb: web) }
+        for k in kids {
+            if Date() >= deadline || out.count >= 700 { truncated = true; break }
+            walk(k, depth: depth + 1, into: &out, refs: &refs, observationID: observationID, browser: browser, inWeb: web, deadline: deadline, truncated: &truncated)
+        }
     }
 
     static func menus(_ e: AXUIElement, path: [String], into out: inout [String: Bool], checked: inout Set<String>, depth: Int) {

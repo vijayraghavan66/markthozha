@@ -157,6 +157,31 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
             guard case .object(let resultObject) = result, case .bool(true)? = resultObject["confirmed"] else { return false }
             return true
         }
+        if step.action == "key" {
+            let rawKey = (step.text?.isEmpty == false ? step.text : step.target) ?? ""
+            let mappedKey: String? = switch rawKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "return", "enter": "Enter"
+            case "escape", "esc": "Escape"
+            case "tab": "Tab"
+            case "down", "arrowdown": "ArrowDown"
+            case "up", "arrowup": "ArrowUp"
+            default: nil
+            }
+            guard let mappedKey else { return false }
+            var payload: [String: NativeBridgeJSON] = [
+                "tabId": .number(Double(currentTab) ?? -1), "documentToken": .string(token),
+                "observationToken": .string(currentGeneration),
+                "action": .object(["action": .string("key"), "targetId": .string("__active__"),
+                                   "targetRole": .string("document"), "targetLabel": .string(""),
+                                   "value": .string(mappedKey)])
+            ]
+            if allowedOrigin == sensitiveFixtureOrigin { payload["sensitiveFixtureOrigin"] = .string(sensitiveFixtureOrigin) }
+            let excludedDomains = Self.excludedDomainTokens
+            if !excludedDomains.isEmpty { payload["excludedDomains"] = .array(excludedDomains.map(NativeBridgeJSON.string)) }
+            let reply = try await broker.perform(taskID: taskID, method: "act", payload: payload)
+            guard case .object(let result) = reply, case .bool(true)? = result["dispatched"] else { return false }
+            return true
+        }
         if step.action == "scroll" && element == nil {
             let delta = step.text == "up" ? "-500" : "500"
             var payload: [String: NativeBridgeJSON] = [
