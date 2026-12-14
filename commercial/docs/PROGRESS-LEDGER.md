@@ -51,3 +51,16 @@ Updated: 14 December 2026 (branch `codex/commercial-integration`)
 - The installed PID remained stable for a 20-sample, 9m32s idle soak; RSS ranged 16,192–32,640 KB. This is bounded idle evidence only, not active-load or multi-day soak.
 
 - Provider-health cooldowns now persist across restart in `provider-health.json`; full Swift 349/349 includes the restart test.
+
+## Customer artifact safety correction — f39c7aa
+
+- A binary scan of the e1db342 package found SwiftPM embedding the absolute development workspace path in both executables. The official build pipeline now runs `strip -S` on the copied app and Pointer binaries before signing; the independent bundle auditor rejects `/Users/<name>/` or `/home/<name>/` paths. Release-tool suite: 8/8.
+- f39c7aa DMG scan: 6 packaged files; zero embedded home paths, zero credential/private-data filenames and zero common API/private-key patterns. `hdiutil verify` passes; mounted bundle signature/provenance audit passes. DMG SHA-256 `93a0da2c5a5fb1fe5092a1eda02f39aaaae542fda1c02c643e4e44abfe090aa4`. The packaged app's isolated offline smoke passed.
+- macOS `spctl --assess --type execute` rejects the local-signed app with no Team ID. No Gatekeeper bypass will be suggested; closed-beta distribution to friends is blocked until Developer ID signing/notarization and clean-machine acceptance. Installed f39c7aa and preserved rollbacks are verified.
+
+
+## Closed-beta package audit — f39c7aa
+
+- Release artifacts now strip SwiftPM debug sections before codesigning; the independent auditor detects absolute user-home paths. The e1db342 DMG had leaked build/source paths, so it is superseded and its rollback is not a distribution artifact.
+- f39c7aa DMG scan: six files; no development paths, credential/private-data filenames or common credential patterns. DMG SHA-256 `93a0da2c5a5fb1fe5092a1eda02f39aaaae542fda1c02c643e4e44abfe090aa4`; mounted bundle audit and `hdiutil verify` pass; packaged offline smoke passes.
+- `spctl --assess --type execute` rejects f39c7aa because this is local-signed without a Team ID. No Gatekeeper bypass is advised. Friend distribution remains blocked on Developer ID/notarization and clean-machine onboarding acceptance.

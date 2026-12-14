@@ -3,19 +3,20 @@
 Updated: 2026-12-14T19:35+05:30
 Branch: `codex/commercial-integration` (remote `markthozha`)
 Base Checkpoint Before This Handoff: `6d0acf7` (preceded by `8b45114`, `6d7d4e2`)
-Current Code Checkpoint: `e1db342`
+Current Code Checkpoint: `f39c7aa`
 
 ## 1. Installed Application, Build & Rollback Locations
 
-- **Installed Preview App**: `~/Applications/Thozha Preview.app` (`0.1.0/e1db342`, clean build — no `-dirty`), running PID 13642 with `--no-auto-listen`.
-- **Bundle Audit (`e1db342`)**: `failures: []`, `signature_valid: true`, `Thozha 3.0 Local Code Signing`, `team_identifier: "not set"`, Main SHA-256 `9334d7df21d3fd42ddf48271f19563b0dffa44f67c52a5add6d40ecf58bb4cf1`, Pointer SHA-256 `2c31cd46b1a3ec554fef0e224e30789db5590cfe5cf07eb7e6be63ce928b7cc7`.
+- **Installed Preview App**: `~/Applications/Thozha Preview.app` (`0.1.0/f39c7aa`, clean build — no `-dirty`), running PID 24627 with `--no-auto-listen`.
+- **Bundle Audit (`f39c7aa`)**: `failures: []`, `signature_valid: true`, `Thozha 3.0 Local Code Signing`, `team_identifier: "not set"`, Main SHA-256 `c7ade5fbf22d5c30bf68904f67858e312a2e1debcb420dd531d51734b0517158`, Pointer SHA-256 `2a6dd876574426e4deb3ffbd6ecabecba525d4005489eedc8ef508f8f73bfd94`.
 - **DMG**: `/Users/vijay-25589/Projects/Thozha-3.0/commercial/build/Thozha-Preview-0.1.0.dmg` (SHA-256 `005e8287680bac3ca1980c8b241a6d12e76305bc38646244c006d7f9a1d62c73`).
-- **Current DMG**: `commercial/build/Thozha-Preview-0.1.0-e1db342.dmg` (SHA-256 `2b73a5b43e762b58acd65722977f6aeaea5106d53d022b3ced7f7907e5411410`; image verification and mounted bundle audit pass).
+- **Current DMG**: `commercial/build/Thozha-Preview-0.1.0-f39c7aa.dmg` (SHA-256 `93a0da2c5a5fb1fe5092a1eda02f39aaaae542fda1c02c643e4e44abfe090aa4`; image verification and mounted bundle audit pass).
 - **Preserved Rollbacks**:
   - `~/Applications/Thozha Preview.rollback-7e21cc2.app`
   - `~/Applications/Thozha Preview.rollback-540bfd1.app` (also referenced in prior ledger)
   - `~/Applications/Thozha Preview.rollback-6d0acf7-before-1e12e98.app` (exact pre-install bundle; audit passes)
   - `~/Applications/Thozha Preview.rollback-1e12e98-before-e1db342.app` (exact pre-install bundle; audit passes)
+  - `~/Applications/Thozha Preview.rollback-e1db342-before-f39c7aa.app` (exact pre-install bundle; legacy audit reports embedded source paths; not a beta artifact)
 - **User Profile Isolation**: Real user profile in `~/Library/Application Support/Thozha Preview/` (`userName: "Vijay"`) is preserved; `--selftest` runs in isolated temporary `AppPaths`.
 - **Untracked Directory**: `commercial/.build/` remains untracked (do not delete without owner authorization).
 
@@ -160,3 +161,12 @@ The published handoff was verified against source. The installed Preview remains
 - Dia's extension details page for the exact extension ID reported v0.1.6, enabled, with the localhost fixture grant. The authenticated Preview bridge returned `paired=true`, `connected=true`, `extensionVersion=0.1.6`. Forced reconnect succeeded (poll sequence 32→33). An owner-authenticated task queued paused before the first command was cancelled and reached terminal `cancelled`; no browser action or provider call was issued.
 - The temporary owner-only acceptance token was removed when headless acceptance stopped. The normal installed Preview relaunched as PID 13642 with auto-listening disabled.
 - The Dia accessibility snapshot incidentally surfaced unrelated tab labels; no such tab was selected, opened or read. CUA interaction stopped. This leaves live fixture observation/click/form completion unverified; avoid tab enumeration and await a safely scoped fixture-only interaction route.
+
+## Closed-beta artifact safety audit — f39c7aa (14 December 2026)
+
+- SwiftPM release binaries originally embedded absolute developer workspace source/object paths. This was a confirmed customer-package leak, not app runtime content. `build_preview.sh` now strips debug sections from the copied main executable and Pointer helper before codesigning, and `audit_preview_bundle.py` fails if either executable contains an absolute user-home development path. The new audit check has a regression test.
+- f39c7aa DMG scan found zero user-home paths, credential/private-data filenames or common API/private-key patterns in its six packaged files. Main and Pointer executables pass the stricter bundle audit. The DMG at `commercial/build/Thozha-Preview-0.1.0-f39c7aa.dmg` has SHA-256 `93a0da2c5a5fb1fe5092a1eda02f39aaaae542fda1c02c643e4e44abfe090aa4`; `hdiutil verify` passes. Its exact mounted bundle audit passes.
+- Packaged-app offline smoke passed: conversation/task stores reloaded, Pointer helper was present, test data was isolated and removed. It emitted `sandbox_extension_issue_file_to_process failed` while launching from the mounted image; this is recorded as a package-launch warning, not hidden.
+- macOS `spctl --assess --type execute --verbose=4` rejected the locally signed, no-Team-ID app. **Do not distribute this DMG to friends and do not ask testers to bypass Gatekeeper.** Developer ID signing/notarization and a fresh-machine launch/onboarding test are required first.
+- Installed Preview is now f39c7aa (PID 24627, `--no-auto-listen`), with exact `e1db342` rollback preserved before replacement; earlier `6d0acf7` and `1e12e98` backups remain. Existing Preview data path was not changed.
+- Closed-beta acceptance remains incomplete: no fresh-profile onboarding/settings/permission-denial run, no live human voice or visual review, and no Gemini-planned Dia page action (quota preserved). Dia v0.1.6 bridge pair/version/reconnect and paused-before-action cancellation were verified; no page content was read or mutated.
