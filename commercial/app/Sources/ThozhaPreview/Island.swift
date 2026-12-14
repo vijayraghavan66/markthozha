@@ -220,9 +220,9 @@ struct IslandView: View {
     var approvalRequired: Bool { m.tasks.running.contains { $0.state == .awaitingApproval } }
     var activeTaskCount: Int { m.tasks.running.filter { $0.state == .running || $0.state == .verifying }.count }
     var activityGlow: Double {
-        if approvalRequired { return 0.52 }
-        if thinking { return 0.42 }
-        if working { return 0.30 }
+        if approvalRequired { return 0.56 }
+        if thinking { return 0.48 }
+        if working { return 0.38 }
         return 0
     }
 }
@@ -260,7 +260,7 @@ struct AgentGlyph: View {
             HStack(spacing: 2) {
                 Image(systemName: "sparkle").font(.system(size: 11, weight: .semibold))
                     .rotationEffect(.degrees(reduceMotion ? 0 : t.truncatingRemainder(dividingBy: 6) * 60))
-                    .opacity(reduceMotion ? 1 : 0.6 + 0.4 * sin(t * 3))
+                    .opacity(reduceMotion ? 1 : 0.75 + 0.25 * sin(t * 3))
                 if count > 1 { Text(count > 9 ? "9+" : "\(count)").font(.system(size: 7, weight: .bold)).monospacedDigit() }
             }.foregroundStyle(T.pearl).accessibilityLabel("\(count) active tasks")
         }.accessibilityLabel("Agents working")

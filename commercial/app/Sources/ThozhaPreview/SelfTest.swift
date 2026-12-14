@@ -82,6 +82,10 @@ enum SelfTest {
             capture("working-collapsed")
             model.tasks.setState(task.id, .done, result: "Visual acceptance fixture complete")
             model.refresh()
+            model.levels.update(mic: 0.25, play: 0.12)
+            try? await Task.sleep(for: .milliseconds(120))
+            capture("synthetic-audio-reactive")
+            model.levels.update(mic: 0, play: 0)
         }
         for i in 0..<cycles {
             model.select(i.isMultiple(of: 2) ? original : second)
