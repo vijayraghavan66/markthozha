@@ -659,25 +659,14 @@ enum SelfTest {
             try? FileManager.default.removeItem(at: root); try? FileManager.default.removeItem(at: model.paths.root); exit(1)
         }
 
-        let logURL = root.appendingPathComponent("firefox-process.log")
-        FileManager.default.createFile(atPath: logURL.path, contents: Data(), attributes: [.posixPermissions: 0o600])
-        let logHandle = try? FileHandle(forWritingTo: logURL)
-        let process = Process()
-        process.executableURL = firefoxApp.appendingPathComponent("Contents/MacOS/firefox")
-        process.arguments = ["--no-remote", "--profile", profile.path, fixture.absoluteString]
-        process.currentDirectoryURL = root
-        process.standardOutput = logHandle; process.standardError = logHandle
         var report: [String: Any] = ["kind":"native Firefox AX fixture", "provider_requests":0, "profile_isolated":true]
-        var launched = false
+        var firefox: NSRunningApplication?
         do {
-            try process.run(); launched = true
-            var ownApp: NSRunningApplication?
-            for _ in 0..<60 {
-                if let candidate = NSRunningApplication(processIdentifier: process.processIdentifier),
-                   candidate.bundleIdentifier == "org.mozilla.firefox" { ownApp = candidate; break }
-                try await Task.sleep(for: .milliseconds(100))
-            }
-            guard ownApp != nil else { throw ObservationError.launchFailed("isolated Firefox process") }
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = true
+            configuration.arguments = ["--no-remote", "--profile", profile.path, fixture.absoluteString]
+            firefox = try await NSWorkspace.shared.openApplication(at: firefoxApp, configuration: configuration)
+            guard firefox?.bundleIdentifier == "org.mozilla.firefox" else { throw ObservationError.launchFailed("isolated Firefox process") }
             let ax = AXEnvironment()
             var initial: Observation?
             for _ in 0..<24 {
@@ -711,12 +700,11 @@ enum SelfTest {
             report["status"] = "failed"
             report["reason"] = String(describing: error).prefix(180)
         }
-        if launched && process.isRunning {
-            process.terminate()
-            for _ in 0..<30 where process.isRunning { try? await Task.sleep(for: .milliseconds(100)) }
-            if process.isRunning { process.interrupt() }
+        if let firefox, !firefox.isTerminated {
+            firefox.terminate()
+            for _ in 0..<30 where !firefox.isTerminated { try? await Task.sleep(for: .milliseconds(100)) }
+            if !firefox.isTerminated { firefox.forceTerminate() }
         }
-        try? logHandle?.close()
         try? FileManager.default.removeItem(at: root)
         try? FileManager.default.removeItem(at: model.paths.root)
         if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]),
