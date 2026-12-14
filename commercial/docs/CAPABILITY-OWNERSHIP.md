@@ -57,6 +57,12 @@ Each row reports the highest supported evidence level and the remaining release 
 | Extended stability / resource soak | BLOCKED | A 10-minute headless Preview bridge soak at `5568185` sampled 11 times: paired/connected throughout, poll sequence 741→1649, RSS 25,792–26,576 KB (ending 560 KB below start). | Stability/QA | Longer soak, restart/network-loss recovery and broader resource-growth measures remain open. |
 | Commercial/legal release gate | BLOCKED | `RELEASE-RUNBOOK.md`, `DISTRIBUTION.md`, `LICENSING-MATRIX.md` | Product owner/counsel | Clean-room/IP, employment, provider terms, Apple Developer ID/notarization, production licensing/payment and explicit launch approval unresolved. |
 
+## 14 December rate-limit resilience & ambient voice handoff (`6d0acf7`)
+
+- Diagnosed `task_cb0bca20f500490b` (`gemini-3.5-flash-lite` 11.6–11.8 s planning calls hitting `provider_rate_limited`) and `models/gemini-3.1-flash-live-preview` ambient-speech continuity.
+- Added RPM/TPM/daily 429 classification, per-model `ProviderHealth` cooldowns, compatible Gemini fallback ladder (`allowGeminiModelFallback`), durable `ObjectiveCheckpoint` suspension/resumption, `ListeningMode` (`continuous`, `wake_word`, `push_to_talk`), `AddressedSpeechGate`, `pause_listening`, and Live planner-availability preflight.
+- Verified `swift test` 339/339, `node --test` 34/34, `provenance_check.py` PASS (141 Swift files), and clean `audit_preview_bundle.py` (`failures: []`, checkpoint `6d0acf7`). Full handoff in `commercial/docs/SESSION-HANDOFF.md`.
+
 ## Immediate safe sequence
 
 1. Continue source work and the explicitly authorized headless loopback browser fixture; do not drive physical desktop input, capture screenshots, inspect employer data, modify MDM or security controls, or run flagged executables.

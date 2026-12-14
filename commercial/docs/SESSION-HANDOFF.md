@@ -1,0 +1,105 @@
+# Thozha Commercial — Development Session Handoff
+
+Updated: 2026-12-14T18:43+05:30
+Branch: `codex/commercial-integration` (remote `markthozha`)
+Base Checkpoint Before This Handoff: `6d0acf7` (preceded by `8b45114`, `6d7d4e2`)
+
+## 1. Installed Application, Build & Rollback Locations
+
+- **Installed Preview App**: `~/Applications/Thozha Preview.app` (`0.1.0/6d0acf7`, clean build — no `-dirty`).
+- **Bundle Audit (`6d0acf7`)**: `failures: []`, `signature_valid: true`, `Thozha 3.0 Local Code Signing`, `team_identifier: "not set"`, Main SHA-256 `3c911744b5e1b554274311f1783de9575193ebddcd912f80e40f930f76170e9a`, Pointer SHA-256 `9e800360005642889816cf2ab956b18710eb68761fb2fd5d763e48352c278ea9`.
+- **DMG**: `/Users/vijay-25589/Projects/Thozha-3.0/commercial/build/Thozha-Preview-0.1.0.dmg` (SHA-256 `005e8287680bac3ca1980c8b241a6d12e76305bc38646244c006d7f9a1d62c73`).
+- **Preserved Rollbacks**:
+  - `~/Applications/Thozha Preview.rollback-7e21cc2.app`
+  - `~/Applications/Thozha Preview.rollback-540bfd1.app` (also referenced in prior ledger)
+- **User Profile Isolation**: Real user profile in `~/Library/Application Support/Thozha Preview/` (`userName: "Vijay"`) is preserved; `--selftest` runs in isolated temporary `AppPaths`.
+- **Untracked Directory**: `commercial/.build/` remains untracked (do not delete without owner authorization).
+
+## 2. Completed Implementation Work (through `6d0acf7`)
+
+### A. General Entity Resolution, Dynamic UI & False-Success Fixes (`2b99a41`..`8b45114`)
+- `commercial/app/Sources/ThozhaCore/EntityResolver.swift`: Unicode-folded Damerau-Levenshtein + consonant-class phonetic skeleton (`resolveBest`, `similarity`) for ASR errors (`"Serviz"` → `"Sarvesh"`, `"Dwarakes"` → `"Dwarakesh"`, `"Love Byte"` → `"Love Bite"`, `"Calculater"` → `"Calculator"`) with ambiguity refusal.
+- `commercial/app/Sources/ThozhaAX/AXEnvironment.swift`: `app(named:)` and `installedURL(_:)` fall back to `EntityResolver.resolveBest(..., threshold: 0.78)`.
+- `commercial/app/Sources/ThozhaCore/Objective.swift`:
+  - Added `"wait"` action (0.5–5.0s bounded re-observation) to `PlanValidator`, `ObjectiveEngine.run`, and `ModelPlanner`.
+  - Fixed `ObjectiveEngine.resolve` (`(...)`, `near`, `[id:...]`, strict `el.context` separation so adjacent 40px rows never cross-match).
+  - Normalized `role “label”` completion proofs (including colons inside quotes) in `Observation.has`.
+  - Extracted `incompleteObjectiveReason(...)` for both `done` and batch-end verification to prevent premature completion on `value:`/`selected:`/`window:` before closing/sending/playing.
+  - Recognized verified item-removal (`“X” item removed`) across follow-up steps.
+- `commercial/app/Sources/ThozhaPreview/AppModel.swift`: Routed multi-step `open_app` intents into `ObjectiveEngine`.
+- `commercial/tools/provenance_check.py`: Only rewrites `commercial/SBOM.json` when content changes, eliminating recurring `-dirty` builds.
+
+### B. Provider Rate-Limit Recovery, Model Fallback & Task Suspension (`6d0acf7`)
+- `commercial/app/Sources/ThozhaCore/Reliability.swift`:
+  - Added `RateLimitKind` (`rpm`, `tpm`, `daily`, `unknown`), `ProviderHealth.classify429(headers:body:)` (`Retry-After`, `retry-after-ms`, body quota text), `ProviderHealth.recordRateLimit`, `ProviderHealth.healthKey(provider:model:)`, and `ProviderHealth.availability(provider:models:)`.
+  - `ProviderHTTP.send` sleeps through short (`<= 10s`) `blockedUntil` cooldowns, classifies 429s, and skips pointless retries on `.daily` exhaustion.
+- `commercial/app/Sources/ThozhaCore/Gemini.swift` & `Streaming.swift`:
+  - Added `GeminiProvider.compatibleFallbackModels` (`["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite"]`) and `allowModelFallback` (same configured Gemini key / Pro quota; never switches to paid external providers silently).
+  - Per-model `ProviderHealth` tracking in both `complete` and `stream`; `SSEClient.run` now honors short cooldowns and records classified 429s.
+- `commercial/app/Sources/ThozhaCore/Objective.swift` & `AppModel.swift` & `AppModel+Coding.swift`:
+  - On `provider_rate_limited`, `ObjectiveEngine` returns `suspendedByRateLimit = true` immediately instead of amplifying retries.
+  - `AppModel.startObjective` durably suspends rate-limited tasks as `.paused`, `resumable = true` with `ObjectiveCheckpoint` JSON, and `AppModel.resume` / `task_control("resume")` resumes paused desktop tasks.
+
+### C. Live Availability Sync, Ambient Speech & Listening Modes (`6d0acf7`)
+- `commercial/app/Sources/ThozhaCore/Setup.swift`: Added `ListeningMode` (`continuous`, `wakeWord`, `pushToTalk`) and `allowGeminiModelFallback: Bool?`.
+- `commercial/app/Sources/ThozhaCore/AmbientSpeechFilter.swift`: Stronger ambient attenuation during playback/noise (`0.12` / `0.22` floor) + `AddressedSpeechGate` (wake-word + fuzzy name match + 20s attention window + `isStayQuietCommand`).
+- `commercial/app/Sources/ThozhaCore/LiveSession.swift`: Added `pauseListeningTool` (`pause_listening`).
+- `commercial/app/Sources/ThozhaPreview/AppModel.swift`:
+  - Wired `ListeningMode` (continuous, wake-word filtering in `onLive`, and `⌘⇧Space` push-to-talk via `NSEvent` monitor + thread-safe `micGateOpen` + `endAudioStream()` on release).
+  - Immediate `"stay quiet"` / `"stop listening"` handling in `.userText` and `pause_listening` tool call.
+  - Live `delegate` preflight checks `ProviderHealth.shared.availability(...)` and returns `status: "rate_limited"` with `retry_after_seconds` so Gemini Live never promises execution when the planner is unavailable.
+  - Updated `liveContract` for ambient/background speech restraint, planner-availability honesty, and unrestricted multilingual support.
+- `commercial/app/Sources/ThozhaPreview/SetupViews.swift`: Added Listening mode picker and compatible Gemini model fallback toggle in `AudioPanel`.
+
+## 3. Confirmed Root Causes & Provider / Benchmark Findings
+
+- **Runtime trace diagnosis (`task_cb0bca20f500490b`, `execution-traces.json`)**:
+  - Planning model: `gemini-3.5-flash-lite` (11.6–11.8 s per planning call).
+  - Live voice model: `models/gemini-3.1-flash-live-preview`.
+  - Root causes of `"Planner unavailable: Rate limited by provider"`: `ProviderHealth` tracked cooldowns globally by `"Gemini"` instead of per-model, did not distinguish RPM/TPM/daily 429s, had no compatible Gemini model fallback for planning/streaming, and `ObjectiveEngine` amplified retries (3 × 3 attempts) instead of suspending durably.
+  - Root causes of Live continuing on surrounding speech: `AmbientSpeechFilter` never muted or gated unaddressed speech, `wake_word` / `push_to_talk` were unimplemented, and `AppModel` had no `pause_listening` tool or planner-availability preflight.
+- **Google Gemini quota notes**: Active models (`gemini-3.5-flash-lite`, `gemini-3.1-flash-live-preview`) have dynamic per-GCP-project RPM/TPM/RPD limits; `gemini-2.5-flash` and `gemini-2.5-pro` are deprecated (auto-redirecting to `3.5-flash-lite` / `3.8-flash`).
+- **Local M5 16 GB Ollama benchmark (measured)**:
+  - `llama3.2:3b`: 4.33 s (50.6 tok/s) — failed structured UI ER prompt (`"target": "exact label"`).
+  - `qwen3.5:4b`: timed out (>30 s).
+  - **Decision**: Per user constraint (*"no local models or use very fast and light local models as i dont want to slow my laptop down, max 3B"*), local LLMs remain **off** by default.
+- **Open-source licensing verified**: Silero VAD (MIT), `smart-turn` v3 (BSD-2), WeSpeaker/SpeechBrain/Bifrost/RouteLLM (Apache-2.0), LiteLLM core (MIT). Avoided `ten-vad` (non-compete), `openWakeWord` weights (CC BY-NC-SA), `Qwen2.5-3B` (research license).
+
+## 4. Executed Tests & Actual Results
+
+- **`swift test`** (on `6d0acf7` source): **339/339 passed**, 0 failures.
+- **Node extension tests** (`node --test`): **34/34 passed**, 0 failures.
+- **Provenance gate** (`provenance_check.py`): **PASS** (141 Swift files, 0 third-party packages).
+- **Bundle audit** (`audit_preview_bundle.py` on `6d0acf7`): **PASS** (`failures: []`).
+- **Prior `--selftest sim` (`6d7d4e2`)**: 238/240 (99.17%) overall — 210/210 deterministic (100%), 28/30 live signed-app (93.33%), 0 false-successes, 0 unintended actions, 0 privacy violations.
+
+## 5. Pending Tests, Unfinished Work & Next Steps
+
+1. **Pending runtime checks (run when Gemini quota is fresh)**:
+   - Verify `--selftest sim-unfamiliar` & `--selftest sim` on `6d0acf7`+ (note: `task-986` started `sim-unfamiliar` at handoff time).
+   - Add controlled rate-limit + Live availability + `pause_listening` / wake-word E2E simulation cases to `UserSimulationHarness` and run them.
+   - Measure latency/token reduction from Gemini Live direct tool calls (`mac_action`, `files`, `computer`, `observe_computer`, `click_control`) vs `delegate`.
+2. **Unfinished / Future Enhancements**:
+   - Optional local lightweight VAD (`silero-vad` ONNX / CoreML) if acoustic-only gating beyond `AmbientSpeechFilter` + `setVoiceProcessingEnabled(true)` is needed without CPU/RAM overhead.
+   - Global hotkey (`NSEvent.addGlobalMonitorForEvents`) for push-to-talk when Thozha is not frontmost (requires Input Monitoring / Accessibility awareness; currently local monitor handles in-app `⌘⇧Space`).
+   - Relaunch `~/Applications/Thozha Preview.app` normally after any `--selftest` run so the user's installed assistant is live.
+
+## 6. Commands to Resume Development
+
+```bash
+cd /Users/vijay-25589/Projects/Thozha-3.0
+git status -s
+swift test --package-path commercial/app --scratch-path /tmp/thozha-full-tests
+find commercial/browser-extension -name "*.test.*" -exec node --test {} +
+python3 commercial/tools/provenance_check.py --sbom commercial/SBOM.json
+bash commercial/tools/build_preview.sh --dmg
+python3 commercial/tools/audit_preview_bundle.py "$HOME/Applications/Thozha Preview.app"
+```
+
+## 7. Security Considerations & Public Beta Blockers
+
+- **Security**: Never log credentials or request bodies; `AllowFallback` to external paid APIs remains opt-in (`false` by default); Codex CLI stays Preview-only and sandboxed (`thozha_agent`, network disabled, credential paths denied); `commercial/.build/` preserved untouched.
+- **Remaining Human / External Blockers (Gate B)**:
+  1. Live human spoken English/Tamil/Tanglish voice acceptance with real ambient speech, interruptions, and physical notch/multi-display visual approval.
+  2. Dia extension v0.1.6 reload in the browser UI.
+  3. Apple Developer ID Team signing, notarization, production licensing/payments, and external legal/IP clearance.

@@ -31,6 +31,11 @@ Updated: 14 December 2026 (branch `codex/commercial-integration`)
    - Updated `AppModel.dispatch` so `open_app` with multi-step verbs routes into `ObjectiveEngine` rather than stopping after opening the app.
    - Fixed `provenance_check.py` to only rewrite `SBOM.json` when content changes, eliminating recurring `-dirty` release builds.
 
+5. **Provider rate-limit recovery, Live availability sync, & ambient voice modes (`6d0acf7`)**:
+   - Implemented 429 RPM/TPM/daily classification (`ProviderHealth.classify429`), per-model health tracking (`ProviderHealth.healthKey`), compatible Gemini model fallback (`GeminiProvider.compatibleFallbackModels`), and durable `.paused`/`resumable` `ObjectiveCheckpoint` suspension/resumption.
+   - Implemented `ListeningMode` (`continuous`, `wakeWord`, `pushToTalk` with `⌘⇧Space`), `AddressedSpeechGate`, immediate `"stay quiet"` / `pause_listening` support, and Live `delegate` planner-availability preflight.
+   - See [SESSION-HANDOFF.md](SESSION-HANDOFF.md) for full benchmark, diagnostic, and resume details.
+
 ## Remaining blockers (human / external)
 
 1. **Human & physical checks**: Live human spoken English/Tamil/Tanglish voice acceptance with interruptions, physical notch/multi-display visual approval, and Dia extension v0.1.6 reload in the browser UI.
