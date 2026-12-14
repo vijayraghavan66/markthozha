@@ -199,18 +199,53 @@ public final class WorkspaceLocks: @unchecked Sendable {
 }
 
 /// Exclusive ownership of the user's keyboard/mouse among Thozha's own executors, so two
-/// desktop objectives never interleave synthetic input. Non-blocking: a second objective is
-/// refused with the owner's identity instead of queuing silently.
+/// desktop objectives never interleave synthetic input. Executors may fail fast with `acquire`
+/// or explicitly queue with `waitAndAcquire`; queued work remains cancellable and bounded.
 public final class DesktopInputLock: @unchecked Sendable {
     public static let shared = DesktopInputLock()
+    public static let busyMessage = "I couldn't start this request because another Thozha task is still using the interface. This request made no changes; try again when that task finishes."
     private let l = NSLock(); private var owner: (task: String, since: Date, beat: Date)?
+    private var waiters: [String] = []
     /// Ownership never expires while the owner keeps heartbeating (an active executor);
     /// only an owner silent for `staleAfter` (crashed / leaked) can be displaced.
     public func acquire(_ task: String, staleAfter: TimeInterval = 180) -> String? {
         l.lock(); defer { l.unlock() }
         if let o = owner, o.task != task, Date().timeIntervalSince(o.beat) < staleAfter { return o.task }
         if owner?.task == task { owner!.beat = Date(); return nil }
+        if let first = waiters.first, first != task { return first }
+        if waiters.first == task { waiters.removeFirst() }
         owner = (task, Date(), Date()); return nil
+    }
+    /// Queue a Thozha action behind the active input owner. The queue is FIFO and
+    /// cancellation/timeout releases the waiting position without dispatching input.
+    public func waitAndAcquire(_ task: String, timeout: TimeInterval = 45,
+                               isCancelled: @escaping @Sendable () -> Bool = { false }) async -> Bool {
+        guard !isCancelled() else { return false }
+        let deadline = ContinuousClock.now + .seconds(max(0, timeout))
+        let acquiredImmediately = l.withLock { () -> Bool in
+            if owner?.task == task { owner!.beat = Date(); return true }
+            if let current = owner, Date().timeIntervalSince(current.beat) >= 180 { owner = nil }
+            if owner == nil && waiters.isEmpty {
+                owner = (task, Date(), Date()); return true
+            }
+            if !waiters.contains(task) { waiters.append(task) }
+            return false
+        }
+        if acquiredImmediately { return true }
+
+        while ContinuousClock.now < deadline {
+            if isCancelled() { removeWaiter(task); return false }
+            let acquired = l.withLock { () -> Bool in
+                if let current = owner, Date().timeIntervalSince(current.beat) >= 180 { owner = nil }
+                guard owner == nil, waiters.first == task else { return false }
+                waiters.removeFirst(); owner = (task, Date(), Date())
+                return true
+            }
+            if acquired { return true }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        removeWaiter(task)
+        return false
     }
     /// Executors call this before each input-producing step; returns false if ownership was lost.
     @discardableResult public func heartbeat(_ task: String) -> Bool {
@@ -220,4 +255,6 @@ public final class DesktopInputLock: @unchecked Sendable {
     }
     public func release(_ task: String) { l.lock(); if owner?.task == task { owner = nil }; l.unlock() }
     public var current: String? { l.lock(); defer { l.unlock() }; return owner?.task }
+
+    private func removeWaiter(_ task: String) { l.lock(); waiters.removeAll { $0 == task }; l.unlock() }
 }

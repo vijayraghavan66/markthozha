@@ -555,6 +555,29 @@ final class AppModel: ObservableObject {
         refresh(); return false
     }
 
+    /// All input-producing executors acquire the same FIFO lock before changing task
+    /// state or touching an interface. A queued task remains cancellable and durable.
+    func acquireDesktopInput(for task: TaskRecord, conversation: String, timeout: TimeInterval = 45) async -> Bool {
+        if DesktopInputLock.shared.current != nil {
+            tasks.event(task.id, "waiting", "another Thozha task owns interface input")
+        }
+        let acquired = await DesktopInputLock.shared.waitAndAcquire(task.id, timeout: timeout,
+            isCancelled: { [tasks] in tasks.get(task.id)?.state == .cancelled })
+        guard acquired else {
+            guard tasks.get(task.id)?.state != .cancelled else { refresh(); return false }
+            tasks.setState(task.id, .failed, result: DesktopInputLock.busyMessage)
+            conversations.append(Message(role: .task, text: DesktopInputLock.busyMessage, taskID: task.id), to: conversation)
+            refresh(); return false
+        }
+        guard tasks.get(task.id)?.state != .cancelled else {
+            DesktopInputLock.shared.release(task.id); refresh(); return false
+        }
+        guard markTaskRunningDurably(task, conversation: conversation) else {
+            DesktopInputLock.shared.release(task.id); return false
+        }
+        return true
+    }
+
     func createBrowserPairingCode() {
         guard !browserPairing.isPaired else {
             browserBridgeStatus = "This browser installation is already paired. Unpair it before pairing another one."
@@ -1039,17 +1062,9 @@ final class AppModel: ObservableObject {
     @discardableResult
     func runLocalAction(_ action: LocalAction, text: String, conversation conv: String) -> String {
         guard let t = createDurableTask(objective: text, role: "local", conversation: conv) else { return "" }
-        // Every input-producing executor shares desktop ownership (browser history keys, tab
-        // switches, app activation) so it can't interleave with a running click or objective.
-        if let owner = DesktopInputLock.shared.acquire(t.id) {
-            tasks.setState(t.id, .failed, result: "Another desktop task (\(owner)) is using the keyboard and mouse; not started.")
-            refresh(); return t.id
-        }
-        guard markTaskRunningDurably(t, conversation: conv) else {
-            DesktopInputLock.shared.release(t.id); return t.id
-        }
         let t0 = Date()
         Task { @MainActor in
+            guard await acquireDesktopInput(for: t, conversation: conv) else { return }
             defer { DesktopInputLock.shared.release(t.id) }
             var state: TaskRecord.State = .done, msg = ""
             func browser(_ b: String?) -> BrowserController { Self.browser(named: b) }
@@ -1304,14 +1319,6 @@ final class AppModel: ObservableObject {
             executionTraces.append(.init(stage: "acceptance_gate", outcome: "paused", action: "none"), to: task.id)
             return task.id
         }
-        if let owner = DesktopInputLock.shared.acquire(task.id) {
-            tasks.setState(task.id, .failed, result: "Another desktop/browser task (\(owner)) owns the active interface; this request was not started.")
-            conversations.append(Message(role: .task, text: "Waiting is safer: another interface task is still running. Try again after it finishes.", taskID: task.id), to: conv)
-            refresh(); return nil
-        }
-        guard markTaskRunningDurably(task, conversation: conv) else {
-            DesktopInputLock.shared.release(task.id); return nil
-        }
         let browserName = acceptanceFixture ? "Dia" : (intent.app ?? "Browser")
         let acceptanceOrigin = "http://127.0.0.1:18766"
         let environment = BrowserExtensionEnvironment(broker: browserCommands, taskID: task.id,
@@ -1319,35 +1326,44 @@ final class AppModel: ObservableObject {
                                                       allowedOrigin: acceptanceFixture ? acceptanceOrigin : nil)
         let cancellationGate = acceptanceFixture && cancelAfterFirstAction ? BrowserAcceptanceCancellationGate() : nil
         if let url = directURL {
-            executionTraces.updateContext(task.id, provider: "Local browser command", model: "tabs.create",
-                                          targetApplication: browserName, targetBundleID: bundleIdentifier(for: browserName))
-            executionTraces.append(.init(stage: "browser_dispatch", outcome: "started", action: "openTab", targetRole: "browser_tab"), to: task.id)
             let traces = executionTraces
-            Task.detached { [tasks, conversations, traces] in
-                defer { DesktopInputLock.shared.release(task.id) }
-                do {
-                    let confirmed = try await environment.openNewTab(url)
-                    guard tasks.get(task.id)?.state != .cancelled else { return }
-                    let state: TaskRecord.State = confirmed ? .done : .unverified
-                    traces.append(.init(stage: "browser_verification", outcome: confirmed ? "verified" : "unverified",
-                                        failureCategory: confirmed ? nil : "tab_not_confirmed", action: "openTab",
-                                        targetRole: "browser_tab"), to: task.id)
-                    let destination = (url.host ?? "local page") + url.path
-                    let summary = confirmed
-                        ? "Opened a new active tab at \(destination). Existing tabs and page contents were not inspected."
-                        : "The browser did not confirm the new active tab. Existing tabs and page contents were not inspected."
-                    tasks.event(task.id, "browser-step", "openTab: \(state.rawValue)")
-                    tasks.setState(task.id, state, result: summary)
-                    conversations.append(Message(role: .task, text: "\(browserName) task \(state.rawValue): \(summary)", taskID: task.id), to: conv)
-                    await MainActor.run { self.refresh(); self.announceToVoice(conv, "\(browserName) task \(state.rawValue): \(summary)") }
-                } catch {
-                    guard tasks.get(task.id)?.state != .cancelled else { return }
-                    traces.append(.init(stage: "browser_dispatch", outcome: "failed",
-                                        failureCategory: "browser_command_failed", action: "openTab"), to: task.id)
-                    let summary = "New-tab request failed: \(String(describing: error)). No existing page was inspected."
-                    tasks.setState(task.id, .failed, result: summary)
-                    conversations.append(Message(role: .task, text: "\(browserName) task failed: \(summary)", taskID: task.id), to: conv)
-                    await MainActor.run { self.refresh() }
+            Task { @MainActor in
+                guard await self.acquireDesktopInput(for: task, conversation: conv) else { return }
+                guard self.browserPairing.isPaired, self.browserCommands.connected else {
+                    let message = "The paired browser companion disconnected while this request was waiting; no browser action was started."
+                    tasks.setState(task.id, .failed, result: message)
+                    conversations.append(Message(role: .task, text: message, taskID: task.id), to: conv)
+                    DesktopInputLock.shared.release(task.id); self.refresh(); return
+                }
+                executionTraces.updateContext(task.id, provider: "Local browser command", model: "tabs.create",
+                                              targetApplication: browserName, targetBundleID: bundleIdentifier(for: browserName))
+                executionTraces.append(.init(stage: "browser_dispatch", outcome: "started", action: "openTab", targetRole: "browser_tab"), to: task.id)
+                Task.detached { [tasks, conversations, traces] in
+                    defer { DesktopInputLock.shared.release(task.id) }
+                    do {
+                        let confirmed = try await environment.openNewTab(url)
+                        guard tasks.get(task.id)?.state != .cancelled else { return }
+                        let state: TaskRecord.State = confirmed ? .done : .unverified
+                        traces.append(.init(stage: "browser_verification", outcome: confirmed ? "verified" : "unverified",
+                                            failureCategory: confirmed ? nil : "tab_not_confirmed", action: "openTab",
+                                            targetRole: "browser_tab"), to: task.id)
+                        let destination = (url.host ?? "local page") + url.path
+                        let summary = confirmed
+                            ? "Opened a new active tab at \(destination). Existing tabs and page contents were not inspected."
+                            : "The browser did not confirm the new active tab. Existing tabs and page contents were not inspected."
+                        tasks.event(task.id, "browser-step", "openTab: \(state.rawValue)")
+                        tasks.setState(task.id, state, result: summary)
+                        conversations.append(Message(role: .task, text: "\(browserName) task \(state.rawValue): \(summary)", taskID: task.id), to: conv)
+                        await MainActor.run { self.refresh(); self.announceToVoice(conv, "\(browserName) task \(state.rawValue): \(summary)") }
+                    } catch {
+                        guard tasks.get(task.id)?.state != .cancelled else { return }
+                        traces.append(.init(stage: "browser_dispatch", outcome: "failed",
+                                            failureCategory: "browser_command_failed", action: "openTab"), to: task.id)
+                        let summary = "New-tab request failed: \(String(describing: error)). No existing page was inspected."
+                        tasks.setState(task.id, .failed, result: summary)
+                        conversations.append(Message(role: .task, text: "\(browserName) task failed: \(summary)", taskID: task.id), to: conv)
+                        await MainActor.run { self.refresh() }
+                    }
                 }
             }
             return task.id
@@ -1382,32 +1398,41 @@ final class AppModel: ObservableObject {
                 .map { "\($0.role.rawValue): \(String($0.text.prefix(400)))" }.joined(separator: "\n")
             taskContext = recentContext + "\n" + executionHistory.contextBlock(conv)
         }
-        Task.detached { [tasks, conversations, traces] in
-            defer { DesktopInputLock.shared.release(task.id) }
-            if acceptanceFixture, let fixtureURL = URL(string: acceptanceOrigin + "/") {
-                do {
-                    guard try await environment.openNewTab(fixtureURL) else { throw BrowserEnvironmentError.outsideAcceptanceOrigin }
-                    traces.append(.init(stage: "acceptance_fixture", outcome: "opened", action: "openTab", targetRole: "browser_tab"), to: task.id)
-                } catch {
-                    traces.append(.init(stage: "acceptance_fixture", outcome: "failed", failureCategory: "fixture_tab_not_opened"), to: task.id)
-                    tasks.setState(task.id, .failed, result: "The authorized local fixture tab could not be opened.")
-                    conversations.append(Message(role: .task, text: "Browser acceptance task failed before observing a page.", taskID: task.id), to: conv)
-                    await MainActor.run { self.refresh() }
-                    return
+        Task { @MainActor in
+            guard await self.acquireDesktopInput(for: task, conversation: conv) else { return }
+            guard self.browserPairing.isPaired, self.browserCommands.connected else {
+                let message = "The paired browser companion disconnected while this request was waiting; no browser action was started."
+                tasks.setState(task.id, .failed, result: message)
+                conversations.append(Message(role: .task, text: message, taskID: task.id), to: conv)
+                DesktopInputLock.shared.release(task.id); self.refresh(); return
+            }
+            Task.detached { [tasks, conversations, traces] in
+                defer { DesktopInputLock.shared.release(task.id) }
+                if acceptanceFixture, let fixtureURL = URL(string: acceptanceOrigin + "/") {
+                    do {
+                        guard try await environment.openNewTab(fixtureURL) else { throw BrowserEnvironmentError.outsideAcceptanceOrigin }
+                        traces.append(.init(stage: "acceptance_fixture", outcome: "opened", action: "openTab", targetRole: "browser_tab"), to: task.id)
+                    } catch {
+                        traces.append(.init(stage: "acceptance_fixture", outcome: "failed", failureCategory: "fixture_tab_not_opened"), to: task.id)
+                        tasks.setState(task.id, .failed, result: "The authorized local fixture tab could not be opened.")
+                        conversations.append(Message(role: .task, text: "Browser acceptance task failed before observing a page.", taskID: task.id), to: conv)
+                        await MainActor.run { self.refresh() }
+                        return
+                    }
                 }
+                let result = await engine.run(objective: objective, app: browserName, context: taskContext)
+                let state: TaskRecord.State = switch result.status {
+                case .verified: .done
+                case .unverified: .unverified
+                case .failed: .failed
+                case .awaitingApproval: .awaitingApproval
+                case .cancelled: .cancelled
+                case .budget: .unverified
+                }
+                tasks.setState(task.id, state, result: result.summary)
+                conversations.append(Message(role: .task, text: "\(browserName) task \(state.rawValue): \(result.summary)", taskID: task.id), to: conv)
+                await MainActor.run { self.refresh(); self.announceToVoice(conv, "\(browserName) task \(state.rawValue): \(result.summary)") }
             }
-            let result = await engine.run(objective: objective, app: browserName, context: taskContext)
-            let state: TaskRecord.State = switch result.status {
-            case .verified: .done
-            case .unverified: .unverified
-            case .failed: .failed
-            case .awaitingApproval: .awaitingApproval
-            case .cancelled: .cancelled
-            case .budget: .unverified
-            }
-            tasks.setState(task.id, state, result: result.summary)
-            conversations.append(Message(role: .task, text: "\(browserName) task \(state.rawValue): \(result.summary)", taskID: task.id), to: conv)
-            await MainActor.run { self.refresh(); self.announceToVoice(conv, "\(browserName) task \(state.rawValue): \(result.summary)") }
         }
         return task.id
     }
@@ -1511,23 +1536,20 @@ final class AppModel: ObservableObject {
         guard let steps = try? skills.instantiate(skill, args) else {
             conversations.append(Message(role: .assistant, text: "“\(skill.name)” needs: \(skill.parameters.joined(separator: ", "))."), to: conv); refresh(); return }
         guard let t = createDurableTask(objective: "Skill: \(skill.name)", role: "skill", conversation: conv) else { return }
-        guard markTaskRunningDurably(t, conversation: conv) else { return }
-        if let owner = DesktopInputLock.shared.acquire(t.id) {
-            tasks.setState(t.id, .failed, result: "Another desktop task (\(owner)) owns input; this skill was not started.")
-            conversations.append(Message(role: .task, text: "Skill not started: another desktop task owns keyboard and mouse input.", taskID: t.id), to: conv)
-            refresh(); return
-        }
-        if !skill.app.isEmpty { NSWorkspace.shared.runningApplications.first { $0.localizedName == skill.app }?.activate() }
-        let engine = makeEngine(taskID: t.id)
-        let started = Date()
-        Task.detached { [tasks, conversations, skills] in
-            defer { DesktopInputLock.shared.release(t.id) }
-            let r = await engine.runFixed(steps, app: skill.app.isEmpty ? nil : skill.app)
-            skills.recordRun(skill.id, verified: r.status == .verified)
-            let ms = Int(Date().timeIntervalSince(started) * 1000)
-            tasks.setState(t.id, Self.state(r.status), result: "\(r.summary) (\(ms) ms, 0 planner calls)")
-            conversations.append(Message(role: .task, text: "\(r.status.rawValue): \(r.summary) — \(ms) ms, no model call", taskID: t.id), to: conv)
-            await MainActor.run { self.refresh() }
+        Task { @MainActor in
+            guard await self.acquireDesktopInput(for: t, conversation: conv) else { return }
+            if !skill.app.isEmpty { NSWorkspace.shared.runningApplications.first { $0.localizedName == skill.app }?.activate() }
+            let engine = self.makeEngine(taskID: t.id)
+            let started = Date()
+            Task.detached { [tasks, conversations, skills] in
+                defer { DesktopInputLock.shared.release(t.id) }
+                let r = await engine.runFixed(steps, app: skill.app.isEmpty ? nil : skill.app)
+                skills.recordRun(skill.id, verified: r.status == .verified)
+                let ms = Int(Date().timeIntervalSince(started) * 1000)
+                tasks.setState(t.id, Self.state(r.status), result: "\(r.summary) (\(ms) ms, 0 planner calls)")
+                conversations.append(Message(role: .task, text: "\(r.status.rawValue): \(r.summary) — \(ms) ms, no model call", taskID: t.id), to: conv)
+                await MainActor.run { self.refresh() }
+            }
         }
     }
 
@@ -1546,9 +1568,9 @@ final class AppModel: ObservableObject {
     [OBSERVE]
     Before answering what is open, which site or tab is showing, or whether something (e.g. ChatGPT in Dia) is open, call observe_computer and answer only from its result. Never guess.
     [ONE ACTION]
-    Switch to an already-open tab: browser focus_tab (never open_url, never a new tab). Open a URL, back, forward, close tab: browser. Click, press, tap or select ONE visible control, or point at one (show_only): click_control with the control's words; for "that button" / "the other one" resolve the label from the conversation and executed objectives.
+    Switch to an already-open tab: browser focus_tab (never open_url, never a new tab) only when switching tabs is the user's complete request. Open a URL, back, forward, close tab: browser. Click, press, tap or select ONE visible control, or point at one (show_only): click_control with the control's words; for "that button" / "the other one" resolve the label from the conversation and executed objectives.
     [OBJECTIVES]
-    Preserve any explicitly named application exactly in both `app` and `objective`; never silently substitute another app. If the app is unavailable or does not fit the requested task, ask a concise clarification and wait. For a request with several steps inside apps or a web page (type, menus, save, fill a form, "open X then do Y"), call delegate route=computer ONCE with the COMPLETE request as a self-contained objective; do not split it into single clicks yourself. It runs in the background: say briefly that you're on it and keep talking; the verified result arrives later. An intermediate success is not completion. If a result says unverified, do not repeat the action; tell the user what is uncertain.
+    Preserve any explicitly named application exactly in both `app` and `objective`; never silently substitute another app. If the app is unavailable or does not fit the requested task, ask a concise clarification and wait. For a request with several steps inside apps or a web page (type, menus, save, fill a form, "open X then do Y"), call delegate route=computer ONCE with the COMPLETE request as a self-contained objective; do not split it into single clicks yourself. Composing/sending a message, email, post or reply is one complete objective: delegate it once; never pre-focus the tab or click a control as a separate task first. The objective engine must verify the intended recipient, content and resulting page state before claiming completion; ask only for genuinely missing details or required approval. It runs in the background: say briefly that you're on it and keep talking; the verified result arrives later. An intermediate success is not completion. If a result says unverified, do not repeat the action; tell the user what is uncertain.
     [DELEGATION]
     You are the conversational front end; do not do substantial work in speech. ANY software request (build an app, website, script or project; fix a bug; add a feature; improve or explain a project) goes to coding_agent in the same turn, even if the user never says "agent" (use_selected_project=true for "my project", "the same project", "that project"). In-depth research, comparisons, reports or non-code documents: delegate route=agents. Teaching step by step: delegate route=guide; explaining a control without operating it: route=explain. Say one short sentence that it started, then keep talking. Never claim work is running unless the tool returned a task_id with state queued or running; never say it finished until the result is announced.
     [TASKS AND FOLLOW-UPS]
@@ -1964,40 +1986,36 @@ final class AppModel: ObservableObject {
             guard let created = createDurableTask(objective: objective, role: "computer", conversation: conversation) else { return }
             t = created
         }
-        if let owner = DesktopInputLock.shared.acquire(t.id) {
-            tasks.setState(t.id, .failed, result: "Another desktop task (\(owner)) is using the keyboard and mouse; not started to avoid conflicting input.")
-            conversations.append(Message(role: .task, text: "Waiting is safer: another desktop task is still running. Say stop that, or try again when it finishes.", taskID: t.id), to: conversation)
-            refresh(); return
-        }
-        guard markTaskRunningDurably(t, conversation: conversation) else {
-            DesktopInputLock.shared.release(t.id); return
-        }
-        if existing != nil { tasks.event(t.id, "replan", "escalated to planning executor (same objective)") }
-        let engine = makeEngine(taskID: t.id, app: target)
-        let tiered = engine.planner as? TieredPlanner
-        let ctx = (conversations.get(conversation)?.messages.suffix(6) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n")
-            + "\n" + executionHistory.contextBlock(conversation)
-        let history = executionHistory
-        Task.detached { [tasks, conversations, skills] in
-            // The observation layer activates the app and checks readiness.
-            let started = Date()
-            let r = await engine.run(objective: objective, app: target, context: "Recent conversation:\n\(ctx)")
-            DesktopInputLock.shared.release(t.id)
-            let ms = Int(Date().timeIntervalSince(started) * 1000)
-            history.record(conversation, objective: objective, app: target, result: r)
-            let inter = r.interActionMs.sorted()
-            let timing = "first action \(r.firstActionMs.map { "\($0) ms" } ?? "–") · planner \(r.plannerMs) ms" + (inter.isEmpty ? "" : " · median gap \(inter[inter.count / 2]) ms")
-            let tiers = tiered.map { t in t.tiersUsed.isEmpty ? "" : " · tiers " + t.tiersUsed.map { $0.rawValue }.joined(separator: ",") } ?? ""
-            tasks.setState(t.id, Self.state(r.status), result: "\(r.summary) · \(r.trace.count) steps · \(r.plannerCalls) planner calls\(tiers) · \(ms) ms · \(timing)")
-            var note = "\(r.status.rawValue): \(r.summary)"
-            // Verified runs become *proposed* skills; they only replay after the user approves them.
-            if r.status == .verified, r.plannerCalls > 0,
-               skills.proposeFromTrace(name: String(objective.prefix(60)), app: target, trace: r.trace) != nil {
-                note += "\nSaved as a proposed skill — approve it in Skills to repeat this without a model call."
+        Task { @MainActor in
+            guard await self.acquireDesktopInput(for: t, conversation: conversation) else { return }
+            if existing != nil { tasks.event(t.id, "replan", "escalated to planning executor (same objective)") }
+            let engine = self.makeEngine(taskID: t.id, app: target)
+            let tiered = engine.planner as? TieredPlanner
+            let ctx = (conversations.get(conversation)?.messages.suffix(6) ?? [])
+                .map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n")
+                + "\n" + executionHistory.contextBlock(conversation)
+            let history = executionHistory
+            Task.detached { [tasks, conversations, skills] in
+                defer { DesktopInputLock.shared.release(t.id) }
+                // The observation layer activates the app and checks readiness.
+                let started = Date()
+                let r = await engine.run(objective: objective, app: target, context: "Recent conversation:\n\(ctx)")
+                let ms = Int(Date().timeIntervalSince(started) * 1000)
+                history.record(conversation, objective: objective, app: target, result: r)
+                let inter = r.interActionMs.sorted()
+                let timing = "first action \(r.firstActionMs.map { "\($0) ms" } ?? "–") · planner \(r.plannerMs) ms" + (inter.isEmpty ? "" : " · median gap \(inter[inter.count / 2]) ms")
+                let tiers = tiered.map { t in t.tiersUsed.isEmpty ? "" : " · tiers " + t.tiersUsed.map { $0.rawValue }.joined(separator: ",") } ?? ""
+                tasks.setState(t.id, Self.state(r.status), result: "\(r.summary) · \(r.trace.count) steps · \(r.plannerCalls) planner calls\(tiers) · \(ms) ms · \(timing)")
+                var note = "\(r.status.rawValue): \(r.summary)"
+                // Verified runs become *proposed* skills; they only replay after the user approves them.
+                if r.status == .verified, r.plannerCalls > 0,
+                   skills.proposeFromTrace(name: String(objective.prefix(60)), app: target, trace: r.trace) != nil {
+                    note += "\nSaved as a proposed skill — approve it in Skills to repeat this without a model call."
+                }
+                conversations.append(Message(role: .task, text: note, taskID: t.id), to: conversation)
+                PointerBridge.shared.hide()
+                await MainActor.run { self.refresh(); self.announceToVoice(conversation, "Task \(r.status.rawValue) — \(r.summary)") }
             }
-            conversations.append(Message(role: .task, text: note, taskID: t.id), to: conversation)
-            PointerBridge.shared.hide()
-            await MainActor.run { self.refresh(); self.announceToVoice(conversation, "Task \(r.status.rawValue) — \(r.summary)") }
         }
     }
 

@@ -49,13 +49,14 @@ extension AppModel {
                                         role: "computer", conversation: conv) else {
             return ["status": "unavailable", "error": "Task storage is unavailable; the control was not acted on."]
         }
-        if !showOnly, let owner = DesktopInputLock.shared.acquire(t.id) {
-            tasks.setState(t.id, .failed, result: "Another desktop task (\(owner)) is using the keyboard and mouse.")
-            refresh()
-            return ["status": "busy", "error": "Another desktop task is running; not clicking to avoid conflicting input.", "owner": owner, "task_id": t.id]
-        }
-        guard markTaskRunningDurably(t, conversation: conv) else {
-            if !showOnly { DesktopInputLock.shared.release(t.id) }
+        if !showOnly {
+            guard await acquireDesktopInput(for: t, conversation: conv) else {
+                let wasCancelled = tasks.get(t.id)?.state == .cancelled
+                return ["status": wasCancelled ? "cancelled" : "busy",
+                        "error": wasCancelled ? "The click was cancelled while waiting; nothing was clicked." : DesktopInputLock.busyMessage,
+                        "task_id": t.id]
+            }
+        } else if !markTaskRunningDurably(t, conversation: conv) {
             return ["status": "unavailable", "error": "Task state could not be saved; the control was not acted on."]
         }
         refresh()
@@ -80,6 +81,11 @@ extension AppModel {
             ExecutionLearning.shared.record(.init(capability: "click", app: app, strategies: run.strategies, outcome: state.rawValue,
                                                   failure: state == .done ? nil : String(msg.prefix(80)), ms: ms))
             return r
+        }
+        if !showOnly, BrowserController.supported.contains(app),
+           let tab = try? BrowserController(app: app).current(),
+           ObservationPolicy.isSensitive(url: tab.url, title: tab.title) {
+            return finish(.failed, "Refused: the active \(app) page is now classified as sensitive; nothing was clicked.")
         }
         do {
             let ax = AXEnvironment()

@@ -169,6 +169,32 @@ final class SelfHealingSecurityTests: XCTestCase {
         l.release("t1"); XCTAssertNil(l.acquire("t2"))
     }
 
+    func testDesktopInputLockWaitsForOwnerAndHonorsCancellation() async throws {
+        let lock = DesktopInputLock()
+        XCTAssertNil(lock.acquire("owner"))
+        let waiting = Task { await lock.waitAndAcquire("queued", timeout: 2) }
+        try await Task.sleep(for: .milliseconds(60))
+        XCTAssertEqual(lock.acquire("later"), "owner", "a new caller cannot jump the queued request")
+        lock.release("owner")
+        let acquired = await waiting.value
+        XCTAssertTrue(acquired)
+        XCTAssertEqual(lock.current, "queued")
+        lock.release("queued")
+        let cancelled = await lock.waitAndAcquire("cancelled", timeout: 1, isCancelled: { true })
+        XCTAssertFalse(cancelled)
+        XCTAssertNil(lock.current)
+
+        let secondLock = DesktopInputLock()
+        XCTAssertNil(secondLock.acquire("owner"))
+        let started = Date()
+        let cancelledInQueue = await secondLock.waitAndAcquire("abandoned", timeout: 1,
+            isCancelled: { Date().timeIntervalSince(started) > 0.05 })
+        XCTAssertFalse(cancelledInQueue)
+        secondLock.release("owner")
+        XCTAssertNil(secondLock.acquire("next"), "a cancelled waiter must not block the next task")
+        secondLock.release("next")
+    }
+
     // MARK: task lifecycle
 
     func testQueuedUntilRunAndConcurrentRunRefused() async throws {
