@@ -146,3 +146,10 @@ The published handoff was verified against source. The installed Preview remains
 - Final full Swift suite: **349/349**. Browser extension remains **34/34 Node + 4/4 fixture**; native host **13/13**; provenance **143 Swift files, zero third-party packages**; release-tool tests **7/7**. The quota-free `sim-reliability` harness passes **5/5** with zero external requests and zero desktop actions.
 - The e1db342 app is installed and running as PID 95684 with auto-listening disabled. Its exact installed bundle audit passes. The e1db342 DMG is preserved under `commercial/build/`, SHA-256 `2b73a5b43e762b58acd65722977f6aeaea5106d53d022b3ced7f7907e5411410`; image verification and mounted bundle audit pass.
 - Dia v0.1.6 live acceptance, real quota exhaustion, spoken human acceptance and physical visual acceptance remain open. Apple Developer ID/notarization, legal/IP and production commercialization are separate unresolved gates.
+
+## Post-install verification — 14 December 2026
+
+- The installed e1db342 Preview remained alive for 20 idle samples over 9m32s (PID 95684, exact installed executable path, `--no-auto-listen`); RSS ranged 16,192–32,640 KB. This is an idle soak, not active-load or multi-day stability evidence.
+- Final full Swift suite after cooldown persistence: **349/349**. Extension **34/34 Node + 4/4 fixture**; native host **13/13**; manifest/provenance and release-tool tests pass. `sim-reliability` is **5/5** with zero external requests and zero desktop actions.
+- The initial script DMG attempt returned `hdiutil create failed - Resource busy` after building the app. Packaging the same audited bundle with a unique volume name succeeded; `hdiutil verify` passed and the mounted bundle audit matched e1db342. Persistent DMG: `commercial/build/Thozha-Preview-0.1.0-e1db342.dmg`, SHA-256 `2b73a5b43e762b58acd65722977f6aeaea5106d53d022b3ced7f7907e5411410`.
+- Latest published ledger checkpoint is `7f436ed` (documentation-only descendant of code checkpoint e1db342). `commercial/.build/` remains untouched/untracked.
