@@ -4,6 +4,11 @@ import Vision
 import ThozhaCore
 import ThozhaAX
 
+private struct FixtureObjectivePlanner: ObjectivePlanner {
+    let value: Plan
+    func plan(objective: String, observation: Observation, trace: [TraceEntry], context: String) async throws -> Plan { value }
+}
+
 /// Installed-app acceptance (`ThozhaPreview --selftest voice`). Runs inside the
 /// real Preview bundle so it uses Preview's own Keychain credential — the key is
 /// never read by another process, printed or written to the report.
@@ -414,6 +419,7 @@ enum SelfTest {
         if CommandLine.arguments.contains("audio-output-setup") { audioOutputSetup(model: model); return }
         if CommandLine.arguments.contains("permission-probe") { permissionProbe(model: model); return }
         if CommandLine.arguments.contains("visual-capture-probe") { await visualCaptureProbe(model: model); return }
+        if CommandLine.arguments.contains("native-firefox-fixture") { await nativeFirefoxFixture(model: model); return }
         if CommandLine.arguments.contains("sim-reliability") { await UserSimulationHarness.runReliabilityOnly(model: model); return }
         if CommandLine.arguments.contains("sim-unfamiliar") { await UserSimulationHarness.runUnfamiliarOnly(model: model); return }
         if CommandLine.arguments.contains("sim") { await UserSimulationHarness.run(model: model); return }
@@ -605,6 +611,98 @@ enum SelfTest {
         try? FileManager.default.removeItem(at: model.paths.root)
         fflush(stdout)
         exit(passed ? 0 : 1)
+    }
+
+    /// Exercises the native Accessibility path against Firefox's isolated profile
+    /// and local disposable page. It never connects the extension or a model.
+    static func nativeFirefoxFixture(model: AppModel) async {
+        let existing = NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "org.mozilla.firefox" }
+        guard existing == nil else {
+            print(#"{"kind":"native Firefox AX fixture","status":"skipped","reason":"Firefox is already running; existing profile was left untouched"}"#)
+            try? FileManager.default.removeItem(at: model.paths.root); exit(0)
+        }
+        guard AXEnvironment.trusted, let firefoxApp = AXEnvironment.installedURL("Firefox") else {
+            print(#"{"kind":"native Firefox AX fixture","status":"skipped","reason":"Firefox or Accessibility permission unavailable"}"#)
+            try? FileManager.default.removeItem(at: model.paths.root); exit(0)
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("thozha-firefox-ax-\(UUID().uuidString)", isDirectory: true)
+        let profile = root.appendingPathComponent("profile", isDirectory: true)
+        let fixture = root.appendingPathComponent("index.html")
+        try? FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
+        let html = """
+        <!doctype html><html><head><meta charset="utf-8"><title>Thozha Firefox AX Fixture</title></head>
+        <body><main><p id="state" role="status">State: ready</p>
+        <button type="button" onclick="document.getElementById('state').textContent='State: advanced'">Toggle fixture</button></main></body></html>
+        """
+        do { try html.write(to: fixture, atomically: true, encoding: .utf8) }
+        catch {
+            print(#"{"kind":"native Firefox AX fixture","status":"failed","reason":"fixture file could not be created"}"#)
+            try? FileManager.default.removeItem(at: root); try? FileManager.default.removeItem(at: model.paths.root); exit(1)
+        }
+        let logs = root.appendingPathComponent("firefox-process.log")
+        FileManager.default.createFile(atPath: logs.path, contents: Data(), attributes: [.posixPermissions: 0o600])
+        let process = Process()
+        process.executableURL = firefoxApp.appendingPathComponent("Contents/MacOS/firefox")
+        process.arguments = ["--no-remote", "--profile", profile.path, fixture.absoluteString]
+        process.standardOutput = try? FileHandle(forWritingTo: logs)
+        process.standardError = process.standardOutput
+        var started = false
+        var report: [String: Any] = ["kind":"native Firefox AX fixture", "app":"Firefox", "provider_requests":0]
+        do {
+            try process.run(); started = true
+            var launched: NSRunningApplication?
+            for _ in 0..<120 {
+                if let app = NSRunningApplication(processIdentifier: process.processIdentifier), app.bundleIdentifier == "org.mozilla.firefox" {
+                    launched = app; break
+                }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            guard launched != nil else { throw ObservationError.launchFailed("isolated Firefox profile") }
+            let ax = AXEnvironment()
+            var initial: Observation?
+            for _ in 0..<40 {
+                if let seen = try? await ax.observe(app: "Firefox"), seen.window.contains("Thozha Firefox AX Fixture"),
+                   seen.elements.contains(where: { $0.role == "button" && $0.label == "Toggle fixture" }) {
+                    initial = seen; break
+                }
+                try await Task.sleep(for: .milliseconds(150))
+            }
+            guard initial != nil else { throw ObservationError.notReady("isolated Firefox fixture window") }
+            let step = PlanStep(action: "press", target: "Toggle fixture", expect: "value:State: advanced")
+            let engine = ObjectiveEngine(env: ax, planner: FixtureObjectivePlanner(value: Plan(steps: [step], completion: step.expect)))
+            let lockID = "native-firefox-fixture-\(UUID().uuidString)"
+            let acquired = await DesktopInputLock.shared.waitAndAcquire(lockID, timeout: 2)
+            guard acquired else { throw NSError(domain: "ThozhaFirefoxFixture", code: 1, userInfo: [NSLocalizedDescriptionKey: DesktopInputLock.busyMessage]) }
+            engine.isCancelled = { !DesktopInputLock.shared.heartbeat(lockID) }
+            let result = await engine.run(objective: "Click Toggle fixture and verify the changed status", app: "Firefox")
+            DesktopInputLock.shared.release(lockID)
+            var independent = false
+            for _ in 0..<20 {
+                if let current = try? await ax.observe(app: "Firefox"), current.has("value:State: advanced") { independent = true; break }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            let passed = result.status == .verified && independent
+            report["status"] = passed ? "passed" : "failed"
+            var state: [String: Any] = ["status": result.status.rawValue, "ax_observation_verified": result.status == .verified,
+                                       "independent_fresh_ax_check": independent, "planner_calls": result.plannerCalls,
+                                       "provider_requests": 0]
+            if !passed { state["reason"] = "native AX objective did not verify the fixture result" }
+            if let initial { state["fixture_window_observed"] = initial.window.contains("Thozha Firefox AX Fixture") }
+            report["result"] = state
+        } catch {
+            report["status"] = "failed"
+            report["reason"] = String(describing: error).prefix(200)
+        }
+        if started && process.isRunning {
+            process.terminate()
+            for _ in 0..<30 where process.isRunning { try? await Task.sleep(for: .milliseconds(100)) }
+            if process.isRunning { process.interrupt() }
+        }
+        try? FileManager.default.removeItem(at: root)
+        try? FileManager.default.removeItem(at: model.paths.root)
+        if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]),
+           let line = String(data: data, encoding: .utf8) { print(line) }
+        fflush(stdout); exit((report["status"] as? String) == "failed" ? 1 : 0)
     }
 
     /// Signed-app delivery acceptance: runs inside the real signed Thozha Preview.app
