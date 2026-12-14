@@ -212,7 +212,9 @@ export function validateBrowserCommand(command) {
     try { const u = new URL(command.payload.url); return ['http:', 'https:'].includes(u.protocol) && !u.username && !u.password; }
     catch { return false; }
   }
-  if (command.method === 'listTabs') return Object.keys(command.payload).length === 0;
+  if (command.method === 'listTabs') return fixturePermissionValid && exclusionsValid &&
+    Object.keys(command.payload).every(k => ['query', 'excludedDomains', 'sensitiveFixtureOrigin'].includes(k)) &&
+    (command.payload.query === undefined || typeof command.payload.query === 'string' && command.payload.query.length <= 512);
   if (command.method === 'activateTab') return Object.keys(command.payload).length === 1 && Number.isInteger(command.payload.tabId);
   return Object.keys(command.payload).every(k => k === 'tabId') &&
     (command.payload.tabId === undefined || Number.isInteger(command.payload.tabId));

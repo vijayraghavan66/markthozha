@@ -95,7 +95,7 @@ final class BrowserIntegrationSimulationTests: XCTestCase {
     func testTabMetadataScopeKeepsOnlyActiveAndObjectiveRelevantTabs() {
         let objective = "Switch to the Gmail tab"
         XCTAssertTrue(BrowserExtensionEnvironment.needsTabMetadata(objective))
-        XCTAssertTrue(BrowserExtensionEnvironment.shouldExposeTabMetadata(
+        XCTAssertFalse(BrowserExtensionEnvironment.shouldExposeTabMetadata(
             title: "Current page", url: "https://current.example/", active: true, objective: objective))
         XCTAssertTrue(BrowserExtensionEnvironment.shouldExposeTabMetadata(
             title: "Gmail - Inbox", url: "https://mail.google.com/", active: false, objective: objective))
@@ -103,32 +103,33 @@ final class BrowserIntegrationSimulationTests: XCTestCase {
             title: "Company support case", url: "https://support.example/case/123", active: false, objective: objective))
         XCTAssertTrue(BrowserExtensionEnvironment.shouldExposeTabMetadata(
             title: "Company support case", url: "https://support.example/case/123", active: false, objective: "List all tabs"))
+        XCTAssertTrue(BrowserExtensionEnvironment.shouldExposeTabMetadata(
+            title: "Current page", url: "https://current.example/", active: true, objective: "What is open in the current tab?"))
     }
 
     func testUnrelatedTabMetadataIsRemovedBeforeNativeObservationEscapes() async throws {
         let broker = BrowserCommandBroker()
-        let objective = "Switch to the Gmail tab"
+        let objective = "Switch to the Invoices tab"
         let environment = BrowserExtensionEnvironment(broker: broker, taskID: "tab-scope", objective: objective, browserName: "Dia")
         let observing = Task { try await environment.observe(app: "Dia") }
         let (task, command, method, payload) = try await next(broker)
-        XCTAssertEqual(method, "observe")
-        XCTAssertEqual(payload["includeTabs"], .bool(true))
+        XCTAssertEqual(method, "listTabs")
+        XCTAssertEqual(payload["query"], .string(objective))
         let rawTabs: [NativeBridgeJSON] = [
             .object(["tabId": .number(1), "title": .string("Current page"), "url": .string("https://current.example/"), "active": .bool(true)]),
-            .object(["tabId": .number(2), "title": .string("Gmail Inbox"), "url": .string("https://mail.google.com/"), "active": .bool(false)]),
-            .object(["tabId": .number(3), "title": .string("Company support case"), "url": .string("https://support.example/case/123"), "active": .bool(false)])
+            .object(["tabId": .number(2), "title": .string("Invoices"), "url": .string("https://billing.example/invoices"), "active": .bool(false)]),
+            .object(["tabId": .number(3), "title": .string("Company support case"), "url": .string("https://support.example/case/123"), "active": .bool(false)]),
+            .object(["tabId": .number(4), "title": .string("Gmail Inbox"), "url": .string("https://mail.google.com/"), "active": .bool(false)])
         ]
-        XCTAssertTrue(broker.complete(taskID: task, commandID: command, result: .object([
-            "title": .string("Current page"), "url": .string("https://current.example/"), "documentToken": .string("doc"),
-            "observationToken": .string("obs-current"),
-            "tabId": .number(1), "text": .string("Current page"), "elements": .array([]), "tabs": .array(rawTabs)
-        ])))
+        XCTAssertTrue(broker.complete(taskID: task, commandID: command, result: .object(["tabs": .array(rawTabs)])))
         let observation = try await observing.value
         let tabLabels = observation.elements.filter { $0.role == "browser-tab" }.map(\.label).joined(separator: "\n")
-        XCTAssertTrue(tabLabels.contains("Current page"))
-        XCTAssertTrue(tabLabels.contains("Gmail Inbox"))
+        XCTAssertFalse(tabLabels.contains("Current page"))
+        XCTAssertTrue(tabLabels.contains("Invoices"))
         XCTAssertFalse(tabLabels.contains("Company support case"))
         XCTAssertFalse(tabLabels.contains("support.example"))
+        XCTAssertFalse(tabLabels.contains("Gmail Inbox"))
+        XCTAssertFalse(tabLabels.contains("mail.google.com"))
     }
 
     func testFixtureMultiTabObservationAndSwitchStayInsideAuthorizedOrigin() async throws {
@@ -137,26 +138,26 @@ final class BrowserIntegrationSimulationTests: XCTestCase {
                                                       browserName: "Dia", allowedOrigin: "http://127.0.0.1:18766")
         let observing = Task { try await environment.observe(app: "Dia") }
         let (task, command, method, payload) = try await next(broker)
-        XCTAssertEqual(method, "observe")
-        XCTAssertEqual(payload["includeTabs"], .bool(true))
+        XCTAssertEqual(method, "listTabs")
+        XCTAssertEqual(payload["query"], .string("Switch to the next tab"))
         let tabs: [NativeBridgeJSON] = [
             .object(["tabId": .number(11), "title": .string("Current fixture"), "url": .string("http://127.0.0.1:18766/"), "active": .bool(true)]),
             .object(["tabId": .number(12), "title": .string("Next fixture"), "url": .string("http://127.0.0.1:18766/next"), "active": .bool(false)]),
             .object(["tabId": .number(13), "title": .string("Private unrelated tab"), "url": .string("https://private.example/account"), "active": .bool(false)])
         ]
-        XCTAssertTrue(broker.complete(taskID: task, commandID: command, result: .object([
-            "title": .string("Current fixture"), "url": .string("http://127.0.0.1:18766/"), "documentToken": .string("doc"),
-            "observationToken": .string("obs-current"),
-            "tabId": .number(11), "text": .string("Fixture"), "elements": .array([]), "tabs": .array(tabs)
-        ])))
+        XCTAssertTrue(broker.complete(taskID: task, commandID: command, result: .object(["tabs": .array(tabs)])))
         let observation = try await observing.value
         let rows = observation.elements.filter { $0.role == "browser-tab" }
-        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(rows.count, 1)
         XCTAssertFalse(rows.contains { $0.label.contains("private.example") })
 
         let forged = UIElement(id: "tab-13", role: "browser-tab", label: "Private unrelated tab · https://private.example/account")
-        let forgedSwitch = try await environment.perform(PlanStep(action: "activate_tab", target: forged.label), on: forged, in: observation)
-        XCTAssertFalse(forgedSwitch)
+        do {
+            _ = try await environment.perform(PlanStep(action: "activate_tab", target: forged.label), on: forged, in: observation)
+            XCTFail("unobserved tab target must be rejected")
+        } catch BrowserEnvironmentError.staleTarget {
+            // expected: a tab outside the current metadata observation is stale
+        }
         let nextFixture = try XCTUnwrap(rows.first { $0.id == "tab-12" })
         let switching = Task { try await environment.perform(PlanStep(action: "activate_tab", target: nextFixture.label), on: nextFixture, in: observation) }
         let (switchTask, switchCommand, switchMethod, switchPayload) = try await next(broker)

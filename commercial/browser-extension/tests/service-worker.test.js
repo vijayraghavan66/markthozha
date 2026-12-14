@@ -208,25 +208,25 @@ test('sensitive and user-excluded sites are blocked before page injection or DOM
   }
 });
 
-test('multi-tab objectives query only the named tab and current active tab', async () => {
+test('named-tab objectives query metadata only and never observe the unrelated active page', async () => {
   const workerURL = pathToFileURL(fileURLToPath(new URL('../src/service-worker.js', import.meta.url))).href;
   const script = `
     const { parentPort, workerData } = require('node:worker_threads');
     const event=()=>{const listeners=[];return{addListener(fn){listeners.push(fn)},emit(v){for(const fn of listeners)fn(v)}}};
-    const queries=[], commands=[{taskId:'tabs-task',commandId:'observe',method:'observe',payload:{tabId:1,query:'Switch to the Invoice tab',includeTabs:true}}], completions=[];
-    const active={id:1,active:true,index:2,title:'Current browser page',url:'https://current.example/'};
-    const target={id:3,active:false,index:4,title:'Invoice dashboard',url:'https://billing.example/invoices?customer=private'};
+    const queries=[], injections=[], messages=[], commands=[{taskId:'tabs-task',commandId:'observe',method:'observe',payload:{tabId:1,query:'Switch to the Invoice tab',includeTabs:true,sensitiveFixtureOrigin:'http://127.0.0.1:18766'}}], completions=[];
+    const active={id:1,active:true,index:2,title:'Current fixture page',url:'http://127.0.0.1:18766/'};
+    const target={id:3,active:false,index:4,title:'Invoice dashboard',url:'http://127.0.0.1:18766/invoices?customer=private'};
     const port={onMessage:event(),onDisconnect:event(),postMessage(request){
       let result={}; if(request.method==='poll') result=commands.length?{command:commands.shift()}:{idle:true};
-      if(request.method==='complete'){ completions.push(request.payload); parentPort.postMessage({queries,completions}); result={accepted:true}; }
+      if(request.method==='complete'){ completions.push(request.payload); parentPort.postMessage({queries,injections,messages,completions}); result={accepted:true}; }
       setTimeout(()=>port.onMessage.emit({version:1,id:request.id,ok:true,result}),0);
     }};
     globalThis.chrome={
       storage:{local:{async get(){return{clientID:'6'.repeat(32)}},async set(){}}},
       runtime:{getManifest(){return{version:'0.1.6'}},connectNative(){return port},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(){return Promise.resolve()},lastError:null},
       permissions:{async contains(){return true}},
-      tabs:{async query(options){queries.push(options); if(options.active)return[active]; if(options.title==='*invoice*')return[target]; if(options.currentWindow&&!options.title)return[{...active,title:'Current browser page'},{...target,title:'Invoice dashboard'}, {id:9,title:'Unrelated work tab',url:'https://private.example/'}]; return[];},async sendMessage(_id,message){return message.type==='thozha.observe.v2'?{ok:true,result:{documentToken:'doc',observationToken:'obs',title:'Current browser page',url:active.url,text:'Visible page',elements:[]}}:{ok:true,result:{}}}},
-      scripting:{async executeScript(){return[{}]}}
+      tabs:{async query(options){queries.push(options); if(options.active)return[active]; if(options.title==='*invoice*')return[target]; if(options.currentWindow&&!options.title)return[{...active,title:'Current fixture page'},{...target,title:'Invoice dashboard'}, {id:9,title:'Unrelated work tab',url:'https://private.example/'}]; return[];},async sendMessage(_id,message){messages.push(message.type);return message.type==='thozha.observe.v2'?{ok:true,result:{documentToken:'doc',observationToken:'obs',title:active.title,url:active.url,text:'Visible page',elements:[]}}:{ok:true,result:{}}}},
+      scripting:{async executeScript(){injections.push(true);return[{}]}}
     };
     import(workerData).catch(error=>parentPort.postMessage({fatal:String(error)}));
   `;
@@ -238,10 +238,15 @@ test('multi-tab objectives query only the named tab and current active tab', asy
   await worker.terminate();
   assert.equal(result.fatal, undefined);
   assert.deepEqual(result.queries.filter(q => q.title), [{currentWindow:true,title:'*invoice*'}]);
+  assert.equal(result.queries.some(q => q.active), false);
   const tabs = result.completions[0].result.tabs;
-  assert.deepEqual(tabs.map(tab => tab.title), ['Current browser page','Invoice dashboard']);
+  assert.deepEqual(tabs.map(tab => tab.title), ['Invoice dashboard']);
   assert.equal(JSON.stringify(tabs).includes('private.example'), false);
   assert.equal(JSON.stringify(tabs).includes('customer=private'), false);
+  assert.equal(result.injections.length, 0);
+  assert.equal(result.messages.length, 0);
+  assert.equal('title' in result.completions[0].result, false);
+  assert.equal('text' in result.completions[0].result, false);
 });
 
 test('sensitive tab metadata is filtered before the native boundary', async () => {
@@ -249,7 +254,7 @@ test('sensitive tab metadata is filtered before the native boundary', async () =
   const script = `
     const { parentPort, workerData } = require('node:worker_threads');
     const event=()=>{const listeners=[];return{addListener(fn){listeners.push(fn)},emit(v){for(const fn of listeners)fn(v)}}};
-    const commands=[{taskId:'tabs-private',commandId:'observe-private',method:'observe',payload:{query:'Show all tabs',includeTabs:true}}], completions=[];
+    const commands=[{taskId:'tabs-private',commandId:'observe-private',method:'observe',payload:{query:'Show all tabs',includeTabs:true,excludedDomains:['private.example']}}], completions=[];
     const active={id:1,active:true,index:0,title:'Current page',url:'https://example.test/'};
     const port={onMessage:event(),onDisconnect:event(),postMessage(request){
       let result={}; if(request.method==='poll') result=commands.length?{command:commands.shift()}:{idle:true};
@@ -259,7 +264,7 @@ test('sensitive tab metadata is filtered before the native boundary', async () =
     globalThis.chrome={storage:{local:{async get(){return{clientID:'7'.repeat(32)}},async set(){}}},
       runtime:{getManifest(){return{version:'0.1.6'}},connectNative(){return port},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(){return Promise.resolve()},lastError:null},
       permissions:{async contains(){return true}},
-      tabs:{async query(options){if(options.active)return[active];if(options.currentWindow)return[active,{id:2,index:1,title:'Zoho Cliq conversations',url:'https://cliq.zoho.com/client/'},{id:3,index:2,title:'Personal mail',url:'https://mail.google.com/mail/u/0/'}];return[];},
+      tabs:{async query(options){if(options.active)return[active];if(options.currentWindow)return[active,{id:2,index:1,title:'Zoho Cliq conversations',url:'https://cliq.zoho.com/client/'},{id:3,index:2,title:'Personal mail',url:'https://mail.google.com/mail/u/0/'},{id:4,index:3,title:'Private case',url:'https://private.example/cases/1'}];return[];},
         async sendMessage(_id,message){return message.type==='thozha.observe.v2'?{ok:true,result:{documentToken:'doc',observationToken:'obs',title:active.title,url:active.url,text:'Visible',elements:[]}}:{ok:true,result:{}}}},
       scripting:{async executeScript(){return[{}]}}
     };
@@ -276,6 +281,7 @@ test('sensitive tab metadata is filtered before the native boundary', async () =
   assert.deepEqual(tabs.map(tab => tab.title), ['Current page']);
   assert.equal(JSON.stringify(tabs).includes('Zoho'), false);
   assert.equal(JSON.stringify(tabs).includes('mail.google'), false);
+  assert.equal(JSON.stringify(tabs).includes('private.example'), false);
 });
 
 test('cancellation blocks queued work and separate task IDs keep independent results', async () => {

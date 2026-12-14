@@ -121,9 +121,11 @@ test('page scroll can target the document without inventing an element ID', () =
 
 test('tab discovery and switching accept only numeric IDs and bounded methods', () => {
   assert.equal(validateBrowserCommand({ taskId: 't', commandId: 'c', method: 'listTabs', payload: {} }), true);
+  assert.equal(validateBrowserCommand({ taskId: 't', commandId: 'c', method: 'listTabs', payload: { query: 'Switch to Reports', excludedDomains: ['private.example'] } }), true);
   assert.equal(validateBrowserCommand({ taskId: 't', commandId: 'c', method: 'activateTab', payload: { tabId: 12 } }), true);
   assert.equal(validateBrowserCommand({ taskId: 't', commandId: 'c', method: 'activateTab', payload: { tabId: true } }), false);
   assert.equal(validateBrowserCommand({ taskId: 't', commandId: 'c', method: 'listTabs', payload: { allWindows: true } }), false);
+  assert.equal(validateBrowserCommand({ taskId: 't', commandId: 'c', method: 'listTabs', payload: { query: 'x'.repeat(513) } }), false);
 });
 
 test('content labels never fall back to input values and hides sensitive input types', () => {

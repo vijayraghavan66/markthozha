@@ -14,6 +14,7 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
     private var tabID: String?
     private var documentToken: String?
     private var observationToken: String?
+    private var tabActivatedForTask = false
     private var authorizedFixtureTabIDs = Set<String>()
 
     public init(broker: BrowserCommandBroker, taskID: String, objective: String = "", browserName: String = "Browser",
@@ -36,14 +37,19 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
                        options: [.regularExpression, .caseInsensitive]) != nil
     }
 
-    /// Defense-in-depth: even if an extension returns a wider tab list, only active,
-    /// explicitly requested all-tabs, relative-neighbor, or objective-matching tabs
+    static func explicitCurrentTabRequest(_ objective: String) -> Bool {
+        objective.range(of: #"\b(?:current|this|active)\s+tab\b|\bwhat\s+tab\s+am\s+i\s+on\b"#,
+                       options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// Defense-in-depth: even if an extension returns a wider tab list, only explicitly
+    /// requested current/all tabs, relative neighbors, or objective-matching tabs
     /// enter the observation that can reach Gemini or diagnostics.
     static func shouldExposeTabMetadata(title: String, url: String, active: Bool, objective: String) -> Bool {
-        if active || explicitAllTabsRequest(objective) { return true }
+        if explicitAllTabsRequest(objective) || (active && explicitCurrentTabRequest(objective)) { return true }
         let q = objective.lowercased()
-        if q.range(of: #"\b(?:previous|prior|next|first|last|other|another)\s+tabs?\b"#,
-                   options: .regularExpression) != nil { return true }
+        if !active, q.range(of: #"\b(?:previous|prior|next|first|last|other|another)\s+tabs?\b"#,
+                            options: .regularExpression) != nil { return true }
         let ignored: Set<String> = ["switch", "select", "choose", "activate", "list", "show", "find", "close", "open",
                                     "which", "tab", "tabs", "the", "a", "an", "my", "to", "for", "me", "please",
                                     "with", "has", "contains", "named", "called", "titled", "in", "on", "and", "then"]
@@ -61,8 +67,35 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
         if allowedOrigin == sensitiveFixtureOrigin { payload["sensitiveFixtureOrigin"] = .string(sensitiveFixtureOrigin) }
         let excludedDomains = Self.excludedDomainTokens
         if !excludedDomains.isEmpty { payload["excludedDomains"] = .array(excludedDomains.map(NativeBridgeJSON.string)) }
+        if includeTabs && !lock.withLock({ tabActivatedForTask }) {
+            let result = try await broker.perform(taskID: taskID, method: "listTabs", payload: payload)
+            guard case .object(let object) = result, case .array(let rawTabs)? = object["tabs"] else {
+                throw BrowserEnvironmentError.malformed
+            }
+            let generation = UUID().uuidString
+            var elements: [UIElement] = []
+            var nonActiveCount = 0
+            let maxNonActive = Self.explicitAllTabsRequest(objective) ? 100 : 4
+            lock.withLock { authorizedFixtureTabIDs.removeAll() }
+            for item in rawTabs {
+                guard case .object(let tab) = item, case .number(let id)? = tab["tabId"],
+                      case .string(let tabTitle)? = tab["title"] else { continue }
+                let tabURL: String = { if case .string(let value)? = tab["url"] { return value }; return "" }()
+                let active: Bool = { if case .bool(let value)? = tab["active"] { return value }; return false }()
+                if let allowedOrigin, URL(string: tabURL)?.origin != allowedOrigin { continue }
+                let authorizedFixture = allowedOrigin == sensitiveFixtureOrigin && URL(string: tabURL)?.origin == sensitiveFixtureOrigin
+                guard authorizedFixture || !BrowserPrivacyPolicy.isSensitive(url: tabURL, title: tabTitle) else { continue }
+                guard Self.shouldExposeTabMetadata(title: tabTitle, url: tabURL, active: active, objective: objective) else { continue }
+                if !active { nonActiveCount += 1; if nonActiveCount > maxNonActive { continue } }
+                let idText = "tab-\(Int(id))"
+                elements.append(UIElement(id: idText, role: "browser-tab", label: tabURL.isEmpty ? tabTitle : "\(tabTitle) · \(tabURL)", selected: active))
+                if allowedOrigin != nil { lock.withLock { _ = authorizedFixtureTabIDs.insert(idText) } }
+            }
+            lock.withLock { documentToken = "tabs-only"; observationToken = generation }
+            return Observation(app: browserName, window: "Browser tabs", elements: elements, browserObservationToken: generation)
+        }
         if let tabID = lock.withLock({ self.tabID }), let number = Double(tabID) { payload["tabId"] = .number(number) }
-        if includeTabs { payload["includeTabs"] = .bool(true) }
+        if includeTabs && !lock.withLock({ tabActivatedForTask }) { payload["includeTabs"] = .bool(true) }
         let result = try await broker.perform(taskID: taskID, method: "observe", payload: payload)
         guard case .object(let object) = result,
               case .string(let title)? = object["title"],
@@ -95,21 +128,6 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
             elements.append(UIElement(id: "browser-page-text", role: "statictext", label: String(text.prefix(12_000))))
         }
         if !url.isEmpty { elements.append(UIElement(id: "browser-page-url", role: "statictext", label: String(url.prefix(1000)))) }
-        if includeTabs, case .array(let tabs)? = object["tabs"] {
-            var nonActiveCount = 0
-            let maxNonActive = Self.explicitAllTabsRequest(objective) ? 100 : 4
-            for item in tabs {
-                guard case .object(let tab) = item, case .number(let id)? = tab["tabId"],
-                      case .string(let tabTitle)? = tab["title"] else { continue }
-                let tabURL: String = { if case .string(let value)? = tab["url"] { return value }; return "" }()
-                let active: Bool = { if case .bool(let value)? = tab["active"] { return value }; return false }()
-                if let allowedOrigin, URL(string: tabURL)?.origin != allowedOrigin { continue }
-                guard Self.shouldExposeTabMetadata(title: tabTitle, url: tabURL, active: active, objective: objective) else { continue }
-                if allowedOrigin != nil { lock.withLock { _ = authorizedFixtureTabIDs.insert("tab-\(Int(id))") } }
-                if !active { nonActiveCount += 1; if nonActiveCount > maxNonActive { continue } }
-                elements.append(UIElement(id: "tab-\(Int(id))", role: "browser-tab", label: tabURL.isEmpty ? tabTitle : "\(tabTitle) · \(tabURL)", selected: active))
-            }
-        }
         return Observation(app: browserName, window: String(title.prefix(240)), elements: elements,
                             browserObservationToken: generation)
     }
@@ -124,12 +142,12 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
         guard case .object(let result) = reply, case .bool(true)? = result["confirmed"],
               let newTab = Self.tabString(result["tabId"]) else { return false }
         lock.withLock { tabID = newTab; documentToken = nil; observationToken = nil }
+        lock.withLock { tabActivatedForTask = true }
         return true
     }
 
     public func perform(_ step: PlanStep, on element: UIElement?, in obs: Observation) async throws -> Bool {
-        guard let currentTab = lock.withLock({ tabID }), let token = lock.withLock({ documentToken }),
-              let currentGeneration = lock.withLock({ observationToken }),
+        guard let currentGeneration = lock.withLock({ observationToken }),
               obs.browserObservationToken == currentGeneration else { throw BrowserEnvironmentError.staleTarget }
         if step.action == "open_tab" {
             guard let url = Self.webURL(step.target) else { return false }
@@ -137,16 +155,22 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
             let result = try await broker.perform(taskID: taskID, method: "openTab", payload: ["url": .string(url.absoluteString)])
             guard case .object(let resultObject) = result, case .bool(true)? = resultObject["confirmed"],
                   let newTab = Self.tabString(resultObject["tabId"]) else { return false }
-            lock.withLock { tabID = newTab; documentToken = nil; observationToken = nil }
+            lock.withLock { tabID = newTab; documentToken = nil; observationToken = nil; tabActivatedForTask = true }
             return true
         }
         if step.action == "activate_tab" {
-            guard element?.role == "browser-tab", let idText = element?.id.dropFirst(4), let id = Double(idText) else { return false }
-            if allowedOrigin != nil, !lock.withLock({ authorizedFixtureTabIDs.contains(element?.id ?? "") }) { return false }
+            guard let element, element.role == "browser-tab",
+                  let observed = obs.elements.first(where: { $0.id == element.id }),
+                  observed.role == element.role, observed.label == element.label,
+                  let id = Double(element.id.dropFirst(4)) else { throw BrowserEnvironmentError.staleTarget }
+            if allowedOrigin != nil, !lock.withLock({ authorizedFixtureTabIDs.contains(element.id) }) { return false }
             let reply = try await broker.perform(taskID: taskID, method: "activateTab", payload: ["tabId": .number(id)])
             guard case .object(let result) = reply, case .bool(true)? = result["confirmed"] else { return false }
-            lock.withLock { tabID = String(Int(id)); documentToken = nil; observationToken = nil }
+            lock.withLock { tabID = String(Int(id)); documentToken = nil; observationToken = nil; tabActivatedForTask = true }
             return true
+        }
+        guard let currentTab = lock.withLock({ tabID }), let token = lock.withLock({ documentToken }) else {
+            throw BrowserEnvironmentError.staleTarget
         }
         if step.action == "navigate" {
             guard let url = Self.webURL(step.target),

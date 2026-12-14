@@ -143,12 +143,13 @@ function ensurePageNotSensitive(tab, fixtureAuthorized, excludedDomains = []) {
   }
 }
 
-async function listCurrentWindowTabs(query = '', currentTab = null) {
+async function listCurrentWindowTabs(query = '', currentTab = null, excludedDomains = [], fixtureOrigin = null) {
   if (!await chrome.permissions.contains({ permissions: ['tabs'] })) {
     throw Object.assign(new Error('Tab listing permission has not been granted'), { code: 'permission_unavailable' });
   }
-  const active = currentTab || (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
   const scope = tabQueryScope(query);
+  const active = currentTab || (['active', 'relative', 'index'].includes(scope.kind)
+    ? (await chrome.tabs.query({ active: true, currentWindow: true }))[0] : null);
   let tabs = [];
   if (scope.kind === 'all') {
     tabs = await chrome.tabs.query({ currentWindow: true });
@@ -167,9 +168,18 @@ async function listCurrentWindowTabs(query = '', currentTab = null) {
     tabs = active ? [active] : [];
   }
   const selected = new Map();
-  if (active?.id) selected.set(active.id, active);
+  // Only include the active tab when the request is explicitly about the
+  // current tab (or explicitly asks for all tabs). A named/relative tab task
+  // must not leak the unrelated active page's title or URL into the model.
+  if (active?.id && (scope.kind === 'active' || scope.kind === 'all')) selected.set(active.id, active);
   for (const tab of tabs) if (tab?.id) selected.set(tab.id, tab);
-  return [...selected.values()].filter(tab => !isSensitivePageWithUserExclusions(tab?.url, tab?.title, []))
+  return [...selected.values()].filter(tab => {
+    let origin = null;
+    try { origin = new URL(tab?.url || '').origin; } catch {}
+    const authorizedFixture = fixtureOrigin === AUTHORIZED_FIXTURE_ORIGIN && origin === fixtureOrigin;
+    if (fixtureOrigin && !authorizedFixture) return false;
+    return !isSensitivePageWithUserExclusions(tab?.url, tab?.title, excludedDomains, authorizedFixture);
+  })
     .slice(0, scope.kind === 'all' ? 100 : 4).map(tab => {
     let url = '';
     try { const parsed = new URL(tab.url || ''); parsed.search = ''; parsed.hash = ''; url = parsed.href; } catch {}
@@ -179,7 +189,14 @@ async function listCurrentWindowTabs(query = '', currentTab = null) {
 
 async function executeBrowserRequest(method, payload, taskId) {
   if (isCancelled(taskId)) throw Object.assign(new Error('Task was cancelled'), { code: 'cancelled' });
-  if (method === 'listTabs') return { tabs: await listCurrentWindowTabs() };
+  if (method === 'listTabs') return { tabs: await listCurrentWindowTabs(payload.query || '', null, payload.excludedDomains, payload.sensitiveFixtureOrigin) };
+  if (method === 'observe' && payload.includeTabs === true) {
+    if (payload.query !== undefined && typeof payload.query !== 'string') throw new Error('Invalid observation query');
+    // Tab selection is a metadata-only observation. Resolve the requested tabs
+    // without collecting the active page or any of its DOM/content.
+    return { tabListingOnly: true,
+      tabs: await listCurrentWindowTabs(payload.query || '', null, payload.excludedDomains, payload.sensitiveFixtureOrigin) };
+  }
   if (method === 'activateTab') {
     if (!Number.isInteger(payload.tabId)) throw Object.assign(new Error('Invalid tab ID'), { code: 'invalid_request' });
     if (!await chrome.permissions.contains({ permissions: ['tabs'] })) throw Object.assign(new Error('Tab switching permission has not been granted'), { code: 'permission_unavailable' });
@@ -210,7 +227,6 @@ async function executeBrowserRequest(method, payload, taskId) {
     const fixtureAuthorized = allowSensitiveFixture(payload, tab);
     ensurePageNotSensitive(tab, fixtureAuthorized, payload.excludedDomains);
     const observation = await injectAndObserve(tab.id, payload.query, fixtureAuthorized, payload.excludedDomains);
-    if (payload.includeTabs === true) observation.tabs = await listCurrentWindowTabs(payload.query || '', tab);
     return observation;
   }
   if (method !== 'act' || typeof payload.documentToken !== 'string' || payload.documentToken.length > 80 ||
