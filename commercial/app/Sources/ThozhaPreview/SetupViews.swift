@@ -432,13 +432,8 @@ struct Onboarding: View {
     }
 
     var skipLabel: String? {
-        switch stage {
-        case .conversation where !m.hasGeminiKey: "Set up Gemini later"
-        case .reasoning where m.config.primary == nil && m.hasGeminiKey: "Skip — continue with Gemini"
-        case .authentication where !m.reasoningReady: "Skip coding setup"
-        case .pointer: "Skip demo"
-        default: nil
-        }
+        SetupNavigation.skipLabel(stage: stage, hasGeminiKey: m.hasGeminiKey,
+                                  hasPrimary: m.config.primary != nil, reasoningReady: m.reasoningReady)
     }
     var canContinue: Bool {
         switch stage {
@@ -452,9 +447,7 @@ struct Onboarding: View {
     func advance(skipping: Bool) {
         if stage == .conversation { m.configure { $0.conversationSkipped = skipping } }
         if stage == .done { m.finishOnboarding(); return }
-        var next = SetupStage(rawValue: stage.rawValue + 1)!
-        if stage == .reasoning && skipping { next = .permissions }
-        go(next)
+        go(SetupNavigation.next(after: stage, skipping: skipping))
     }
 
     @ViewBuilder var content: some View {
@@ -641,8 +634,12 @@ struct SettingsView: View {
     @EnvironmentObject var m: AppModel
     @State var section: SettingsSection = .profile
     @State var limit = 10.0
-    @State var psize = 1.0; @State var pglow = 0.6; @State var pspeed = 1.0
-    @State var ptrail = true; @State var ppanel = true; @State var preduce = false
+    @AppStorage("pointerSize") var psize = 1.0
+    @AppStorage("pointerGlow") var pglow = 0.7
+    @AppStorage("pointerSpeed") var pspeed = 1.0
+    @AppStorage("pointerTrail") var ptrail = true
+    @AppStorage("pointerPanel") var ppanel = true
+    @AppStorage("pointerReduceMotion") var preduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {

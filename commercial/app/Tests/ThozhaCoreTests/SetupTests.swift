@@ -46,6 +46,20 @@ final class SetupTests: XCTestCase {
         XCTAssertEqual(reopened.captureDiagnosticContent, false)
     }
 
+    func testFreshOnboardingCanSkipProviderSetupAndReachPermissions() {
+        let conversationSkip = SetupNavigation.skipLabel(stage: .conversation, hasGeminiKey: false,
+                                                          hasPrimary: false, reasoningReady: false)
+        XCTAssertEqual(conversationSkip, "Set up Gemini later")
+        XCTAssertEqual(SetupNavigation.next(after: .conversation, skipping: true), .reasoning)
+
+        let reasoningSkip = SetupNavigation.skipLabel(stage: .reasoning, hasGeminiKey: false,
+                                                       hasPrimary: false, reasoningReady: false)
+        XCTAssertEqual(reasoningSkip, "Set up reasoning later")
+        XCTAssertEqual(SetupNavigation.next(after: .reasoning, skipping: true), .permissions)
+        XCTAssertEqual(SetupNavigation.skipLabel(stage: .authentication, hasGeminiKey: false,
+                                                  hasPrimary: false, reasoningReady: false), "Skip coding setup")
+    }
+
     func testReopenKeepsChoices() {
         let s = SetupStore(paths: tmp())
         s.update { $0.completed = true; $0.stage = .done; $0.voice = "Leda" }

@@ -52,6 +52,12 @@ final class PointerBridge: @unchecked Sendable {
         do { try p.run() } catch { NSLog("Thozha Pointer failed to start: %@", error.localizedDescription); return false }
         stdoutBuffer.removeAll(); event.removeAll()
         proc = p; input = inp.fileHandleForWriting
+        var saved: [String: Any] = ["cmd": "config"]
+        PointerPreferences().rendererPayload.forEach { saved[$0.key] = $0.value }
+        if saved.count > 1, let data = try? JSONSerialization.data(withJSONObject: saved) {
+            do { try input?.write(contentsOf: data + Data("\n".utf8)) }
+            catch { p.terminate(); proc = nil; input = nil; return false }
+        }
         return true
     }
 
@@ -96,7 +102,13 @@ final class PointerBridge: @unchecked Sendable {
     }
     func clear() { send(["cmd": "clear"]) }
     func hide() { send(["cmd": "hide"]) }
-    func configure(_ kv: [String: Any]) { var c = kv; c["cmd"] = "config"; send(c) }
+    func configure(_ kv: [String: Any]) {
+        var preferences = PointerPreferences()
+        preferences.apply(kv)
+        var command = preferences.rendererPayload
+        command["cmd"] = "config"
+        send(command)
+    }
     @discardableResult
     func stop() -> Bool {
         l.lock()

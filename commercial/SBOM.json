@@ -62,6 +62,7 @@
         "commercial/app/Sources/ThozhaCore/Objective.swift",
         "commercial/app/Sources/ThozhaCore/PointerMode.swift",
         "commercial/app/Sources/ThozhaCore/PointerPanelLayout.swift",
+        "commercial/app/Sources/ThozhaCore/PointerPreferences.swift",
         "commercial/app/Sources/ThozhaCore/ProviderBoundary.swift",
         "commercial/app/Sources/ThozhaCore/Providers.swift",
         "commercial/app/Sources/ThozhaCore/ReadOnlyObjectiveClassifier.swift",

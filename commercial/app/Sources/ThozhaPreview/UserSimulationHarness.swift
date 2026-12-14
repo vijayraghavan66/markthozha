@@ -124,6 +124,20 @@ enum UserSimulationHarness {
         add("live-tool-addressing-boundary", ambientBlocked && addressedAllowed && ambientFollowupBlocked && pushToTalkBlocked && muteAllowed,
             "ambient=\(ambientBlocked),addressed=\(addressedAllowed),ambient_followup=\(ambientFollowupBlocked),ptt_release=\(pushToTalkBlocked),mute=\(muteAllowed)")
 
+        let pointerSuite = "thozha-pointer-sim-\(UUID().uuidString)"
+        if let pointerDefaults = UserDefaults(suiteName: pointerSuite) {
+            defer { pointerDefaults.removePersistentDomain(forName: pointerSuite) }
+            var preferences = PointerPreferences(defaults: pointerDefaults)
+            preferences.apply(["size": 1.4, "glow": 0.8, "speed": 1.2, "trail": false,
+                               "panel": true, "reduce_motion": true], defaults: pointerDefaults)
+            let restored = PointerPreferences(defaults: pointerDefaults)
+            let persisted = restored.size == 1.4 && restored.glow == 0.8 && restored.speed == 1.2
+                && !restored.trail && restored.panel && restored.reduceMotion == true
+            add("pointer-settings-persist", persisted, "restored=\(persisted)")
+        } else {
+            add("pointer-settings-persist", false, "isolated UserDefaults suite unavailable")
+        }
+
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("thozha-reliability-sim-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         let store = TaskStore(paths: AppPaths(root: root))

@@ -2,6 +2,30 @@ import XCTest
 @testable import ThozhaCore
 
 final class PointerModeTests: XCTestCase {
+    func testPointerSettingsPersistAndRendererCanRehydrateAfterHelperRestart() {
+        let suite = "pointer-settings-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let initial = PointerPreferences(defaults: defaults)
+        XCTAssertEqual(initial.size, 1.0)
+        XCTAssertEqual(initial.glow, 0.7)
+        XCTAssertNil(initial.reduceMotion, "unset follows the helper's current system Reduce Motion setting")
+
+        var changed = initial
+        changed.apply(["size": 4.0, "glow": -1.0, "speed": 0.1, "trail": false,
+                       "panel": false, "reduce_motion": true], defaults: defaults)
+        let reopened = PointerPreferences(defaults: defaults)
+        XCTAssertEqual(reopened.size, 2.0)
+        XCTAssertEqual(reopened.glow, 0.0)
+        XCTAssertEqual(reopened.speed, 0.3)
+        XCTAssertFalse(reopened.trail)
+        XCTAssertFalse(reopened.panel)
+        XCTAssertTrue(reopened.reduceMotion ?? false)
+        XCTAssertEqual(reopened.rendererPayload["size"] as? Double, 2.0)
+        XCTAssertEqual(reopened.rendererPayload["reduce_motion"] as? Bool, true)
+    }
+
     func testPresentationModesMatchThePointerProtocol() {
         XCTAssertEqual(PointerMode.show.helperKind, "show")
         XCTAssertEqual(PointerMode.guide.helperKind, "guide")

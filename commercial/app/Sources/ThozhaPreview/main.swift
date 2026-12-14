@@ -6,7 +6,13 @@ import ThozhaCore
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model: AppModel
     override init() {
-        if CommandLine.arguments.contains("--offline-smoke") || CommandLine.arguments.contains("--ui-lifecycle-smoke") || CommandLine.arguments.contains("--browser-integration") {
+        let isolatedCustomerUIFixture = CommandLine.arguments.contains("--customer-ui-fixture")
+            && ProcessInfo.processInfo.environment["THOZHA_ENABLE_CUSTOMER_UI_FIXTURE"] == "1"
+            || ProcessInfo.processInfo.environment["THOZHA_CUSTOMER_UI_FIXTURE_LAUNCH"] == "1"
+                && ProcessInfo.processInfo.environment["THOZHA_ENABLE_CUSTOMER_UI_FIXTURE"] == "1"
+        if isolatedCustomerUIFixture {
+            model = AppModel(paths: AppPaths.default(), secrets: MemorySecretStore(), offlineFixture: true)
+        } else if CommandLine.arguments.contains("--offline-smoke") || CommandLine.arguments.contains("--ui-lifecycle-smoke") || CommandLine.arguments.contains("--browser-integration") {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("thozha-app-smoke-\(UUID().uuidString)")
             model = AppModel(paths: AppPaths(root: root), secrets: MemorySecretStore(), offlineFixture: true)
         } else if CommandLine.arguments.contains("--selftest") {

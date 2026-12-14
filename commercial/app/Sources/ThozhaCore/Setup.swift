@@ -14,6 +14,26 @@ public enum SetupStage: Int, Codable, CaseIterable, Sendable {
     }
 }
 
+/// Customer-safe onboarding navigation. Services remain optional at first launch;
+/// users can complete setup and grant permissions before connecting a provider.
+public enum SetupNavigation {
+    public static func skipLabel(stage: SetupStage, hasGeminiKey: Bool, hasPrimary: Bool, reasoningReady: Bool) -> String? {
+        switch stage {
+        case .conversation where !hasGeminiKey: "Set up Gemini later"
+        case .reasoning where !hasPrimary && hasGeminiKey: "Skip — continue with Gemini"
+        case .reasoning where !reasoningReady: "Set up reasoning later"
+        case .authentication where !reasoningReady: "Skip coding setup"
+        case .pointer: "Skip demo"
+        default: nil
+        }
+    }
+
+    public static func next(after stage: SetupStage, skipping: Bool) -> SetupStage {
+        if stage == .reasoning && skipping { return .permissions }
+        return SetupStage(rawValue: stage.rawValue + 1) ?? .done
+    }
+}
+
 public enum ReasoningVendor: String, Codable, CaseIterable, Sendable { case openai, claude }
 public enum AuthMethod: String, Codable, CaseIterable, Sendable { case api, cli }
 
