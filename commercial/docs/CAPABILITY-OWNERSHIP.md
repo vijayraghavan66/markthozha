@@ -443,3 +443,9 @@ Each row reports the highest supported evidence level and the remaining release 
 - Current installed application source is 255e972, with 27390ea rollback preserved. eab1a59 is a test/documentation-only descendant; Swift 371/371, extension 35/35 Node + 4/4 fixture.
 - Shared reviewed memory across conversations is intentional and disclosed; local-only records remain excluded from provider context.
 - AX reference-cache interleaving returns no stale target; the existing input lock still serializes mutating tasks. Actual concurrent physical desktop operations were not tested.
+
+
+## Current checkpoint — 8a8ebd5
+
+- Repository head is 8a8ebd5; installed binary remains 255e972, with 27390ea rollback. Full Swift 371/371 and browser 35/35 Node + 4/4 fixture pass.
+- Visual grounding remains available for one-off user-authorized controls but is not wired into multi-step ObjectiveEngine recovery. Real provider-driven browser actions, human full-duplex voice, and notarized distribution are open; no completion claim is made.

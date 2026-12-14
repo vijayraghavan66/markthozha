@@ -122,3 +122,10 @@ Updated: 14 December 2026 (branch `codex/commercial-integration`)
 - Repository head eab1a59 contains only evidence/status updates after the 2f71aff test commit; installed executable remains source 255e972. Full Swift suite 371/371, browser 35/35 Node + 4/4 fixture, manifest validation passes.
 - Closed audit classification: PRIV-001's shared memory is an explicit UI setting, with local-only provider exclusion tests; AUD-15 interleaving was simulated and stale IDs fail closed under the existing lock ownership model. No real concurrent app actions were issued.
 - Remaining acceptance is external or requires a scoped authorized fixture: paid-safe Gemini page tasks, visual grounding/Screen Recording, full-duplex human voice, notarization.
+
+
+## Current checkpoint — 8a8ebd5
+
+- Installed/running Preview source is 255e972; repository head 8a8ebd5 adds audit reconciliation only. Rollback 27390ea is preserved.
+- Swift 371/371; extension 35/35 Node + 4/4 fixture. No new DMG.
+- Remaining work is not a test-count gap: multi-step visual fallback, no-charge live Gemini/browser acceptance, human full-duplex voice, and Developer ID notarization remain open.

@@ -1,8 +1,8 @@
 # Thozha overnight continuation checkpoint
 
-Updated: 15 December 2026, 00:57 Asia/Kolkata
+Updated: 15 December 2026, 00:59 Asia/Kolkata
 Branch: `codex/commercial-integration`
-Latest pushed repository checkpoint: `eab1a59` (docs/evidence only after test checkpoint `2f71aff` and application source `255e972`)
+Latest pushed repository checkpoint: `8a8ebd5` (register/docs only after test checkpoint `2f71aff` and application source `255e972`)
 Current tracked working tree: clean; preserve untracked `commercial/.build/`.
 
 ## Current state

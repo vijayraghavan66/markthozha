@@ -245,3 +245,9 @@ The published handoff was verified against source. The installed Preview remains
 - Full Swift suite is 371/371; extension is 35/35 Node + 4/4 fixture; manifest validation passes. No mic, provider generation, live page action, or unrelated tab access occurred in this last test batch.
 - PRIV-001 is explicitly shared global memory per Memory UI; local-only records are excluded and covered by tests. AUD-15 stale references fail closed; concurrent physical interaction was not generated.
 - Continue at the remaining external/human gates: no-charge Gemini inference eligibility, Screen Recording/visual path, and Vijay's full-duplex voice session. No DMG until Developer ID/notarization and functional acceptance close.
+
+
+## Head reconciliation — 8a8ebd5
+
+- Repository head 8a8ebd5 reconciles the beta register after the AX-cache regression; installed app source is 255e972, PID 790, mic-off. Rollback 27390ea remains audited.
+- Full Swift 371/371 and extension 35/35 Node + 4/4 fixture pass. Remaining scope is explicit: multi-step visual fallback is not integrated; live Gemini browser actions have no paid-safe quota evidence; full-duplex voice requires Vijay; notarization requires Apple Developer ID credentials.

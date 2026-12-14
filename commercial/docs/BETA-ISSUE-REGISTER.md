@@ -210,3 +210,9 @@ Focused verification on 15 December: native privacy tests **8/8**, `AgentToolsTe
 - eab1a59 is a documentation/evidence-only descendant of 2f71aff; installed executable source remains 255e972 (PID 790, --no-auto-listen). Rollback 27390ea remains independently audited.
 - Full Swift suite 371/371, extension 35/35 Node + 4/4 fixture, and Manifest V3 validation pass. No provider request, microphone capture, desktop action, or unrelated tab read occurred in the latest verification.
 - PRIV-001 is closed as intentional shared reviewed memory; local-only records are excluded. AUD-15 is closed for misdirection risk: interleaving returns nil for stale observation IDs, and mutating tasks share the input lock. No live concurrent app operation was attempted.
+
+## Current repository head — 8a8ebd5
+
+- 8a8ebd5 only reconciles the register and evidence; installed/running executable remains source 255e972 (PID 790, --no-auto-listen). Full Swift is 371/371; extension is 35/35 Node + 4/4 fixture. Rollback 27390ea remains preserved.
+- AUD-15 interleaving is verified fail-closed in an isolated reference-cache regression; concurrent real applications were not exercised. PRIV-001 shared global memory is intentional and documented, with local-only provider exclusion tests.
+- Remaining: multi-step visual grounding not integrated into ObjectiveEngine; no paid-safe Gemini page-task inference; human full-duplex voice; Developer ID/notarization. No DMG created.
