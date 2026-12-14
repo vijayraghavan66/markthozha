@@ -222,3 +222,11 @@ The published handoff was verified against source. The installed Preview remains
 - AUD-14 playback setup ran on a real non-default output through the isolated self-test: graph start/stop passed, zero buffers scheduled, microphone not opened, provider requests 0. This is playback-only evidence, not full-duplex voice acceptance.
 - Full Swift suite now passes 370/370. Current installed/running app is still 27390ea; source fixes are uncommitted. Next: commit/push, official build-only, audit and install while preserving 27390ea rollback. Do not build a DMG.
 - Still open: live Gemini page actions (quota/billing unknown and no paid calls), full-duplex/human voice, INT-001 visual fallback and AUD-15 concurrent AX cache hypothesis. No unrelated pages/tabs were touched.
+
+
+## Installed correction checkpoint — 255e972 (15 December 2026)
+
+- Source changes from 27390ea are committed and pushed as 255e972. Official build-only provenance and bundle audit pass; installed Preview is 255e972 (main hash a67bf3fc025b7199e07e72700b1f16d494b03a504a9e3ec93afaac04946449fe, Pointer hash 78fad63bf3ccfe190a75e92ac2881f97a7e22fd50ccfa44bf909609463990732). PID 790 runs from the installed bundle with --no-auto-listen. Exact 27390ea rollback is independently audited at ~/Applications/Thozha Preview.rollback-27390ea-before-255e972.app.
+- Full Swift suite 370/370; browser 35/35 Node + 4/4 local fixture; Manifest V3 validation passes. Installed bundle offline smoke, stream-failure cleanup injection, reliability simulation 6/6, and playback-only non-default audio setup pass; provider calls are zero and the audio test scheduled no buffers or microphone capture.
+- Closed this cycle's confirmed P3 items AUD-07, AUD-10, AUD-12, AUD-13 and PRIV-002 with the evidence recorded in BETA-ISSUE-REGISTER.md. AUD-14 playback-only path passed; full duplex remains a human gate.
+- Remaining: no paid-safe Gemini page actions, microphone/full-duplex voice, INT-001 visual-grounding acceptance, AUD-15 interleaving reproduction, Apple Developer ID/notarization. Dia manifest is restored exactly; no fixture server runs. No DMG.

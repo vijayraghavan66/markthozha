@@ -196,3 +196,10 @@ Focused verification on 15 December: Swift observation/privacy tests passed **8/
 - Newer source changes are currently uncommitted and not yet built/installed. Their integrated tests pass: Swift **370/370**; browser companion **35/35 Node + 4/4 fixture**; Manifest V3 validation passes. The next build must preserve installed 27390ea as rollback.
 - Dia host manifest was restored byte-for-byte to its saved original with the official scripts; the temporary wrapper was removed and the localhost fixture server is stopped. Dia's previous isolated openTab/cancel/reconnect evidence remains from the earlier acceptance batch.
 - Gemini credential status remains model-catalog-verified only; no model generation or paid API request was made. Mic remains off. Local signing only, no Apple Team ID/notarization. No DMG created.
+
+## Superseding runtime snapshot — 15 December 2026
+
+- Latest pushed commit and installed/running Preview: `255e972`. Installed bundle audit passed; main SHA-256 `a67bf3fc025b7199e07e72700b1f16d494b03a504a9e3ec93afaac04946449fe`; Pointer SHA-256 `78fad63bf3ccfe190a75e92ac2881f97a7e22fd50ccfa44bf909609463990732`. Process PID 790 runs from `~/Applications/Thozha Preview.app` with `--no-auto-listen`. Rollback `~/Applications/Thozha Preview.rollback-27390ea-before-255e972.app` independently audits as 27390ea.
+- Full Swift suite **370/370**, browser companion **35/35 Node + 4/4 fixture**, Manifest V3 validation all pass. The exact installed bundle's offline smoke passed, and candidate-specific stream failure, reliability 6/6, and silent non-default output tests passed with zero provider requests.
+- Dia host manifest was restored byte-for-byte to its saved original with the official scripts; temporary wrapper and fixture server are stopped. Earlier isolated openTab/cancel/reconnect evidence remains from the preceding acceptance batch.
+- Gemini credential status remains model-catalog-verified only; no model generation or paid API request was made. Mic remains off. Local signing only, no Apple Team ID/notarization. No DMG created.

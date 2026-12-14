@@ -101,3 +101,11 @@ Updated: 14 December 2026 (branch `codex/commercial-integration`)
 - Audio playback graph preparation is verified on an available non-default output using playback-only, with zero audio buffers and no microphone capture. Full duplex remains a human acceptance gate.
 - Verification after the complete correction batch: Swift 370/370, extension 35/35 Node + 4/4 local fixture, Manifest V3 structural validation. Stream-failure, reliability simulation 6/6, and non-default audio-output injection pass with zero provider requests.
 - Installed app is still 27390ea while this source batch awaits commit/build/install. No DMG or live Gemini generation.
+
+
+## Installed privacy/audio/observation correction — 255e972 (15 December 2026)
+
+- The 255e972 candidate is installed and running as PID 790 with auto-listening disabled; exact 27390ea rollback is preserved. Both bundle audits pass. Main/Pointer SHA-256: a67bf3fc025b7199e07e72700b1f16d494b03a504a9e3ec93afaac04946449fe / 78fad63bf3ccfe190a75e92ac2881f97a7e22fd50ccfa44bf909609463990732.
+- Full Swift **370/370**, browser extension **35/35 Node + 4/4 fixture**, and Manifest V3 validation pass. Installed offline smoke confirms conversation/task reload and bundled Pointer. Stream-failure cleanup, reliability simulation **6/6**, and silent non-default output setup pass with zero provider calls.
+- Native and extension sensitive-domain policies now share parsed-host boundary semantics and separate title rules. Observation fact caching and AppModel stream failure cleanup have direct regression evidence.
+- No real Gemini inference was requested, microphone was not opened, and no DMG was created. Remaining gates are the ones listed in the current checkpoint and issue register.

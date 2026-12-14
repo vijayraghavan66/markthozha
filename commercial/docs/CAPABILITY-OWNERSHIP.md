@@ -422,3 +422,11 @@ Each row reports the highest supported evidence level and the remaining release 
 - **Stream failure reporting:** actual AppModel cleanup handler was exercised by an isolated app self-test after a partial response; no provider request. Runtime reliability simulation remains synthetic (6/6, zero provider/desktop actions).
 - **Audio:** a real available non-default output was selected in playback-only mode; the prepared graph started/stopped with zero queued audio and no microphone. Full-duplex voice remains unverified and requires Vijay.
 - **Installation:** current installed/running bundle remains 27390ea until the current tested source batch is committed and audited through build-only. Previous rollback remains in place. No distribution claim or DMG.
+
+
+## Installed evidence — 255e972 (15 December 2026)
+
+- The installed/running Preview is source checkpoint 255e972, PID 790, auto-listening disabled. Main and Pointer hashes match the audited candidate; rollback 27390ea is preserved and audited.
+- Verified on candidate: offline store/Pointer smoke, stream-failure cleanup, 6/6 quota-free reliability simulation, and non-default playback-only graph start/stop with no queued audio or microphone capture.
+- Automated regression: Swift 370/370; extension 35/35 Node + 4/4 fixture; manifest validation passes. Native/extension browser privacy boundaries and observation fact-cache copy isolation have focused coverage.
+- Real Gemini page-task inference remains blocked by unknown no-charge eligibility; human microphone/full-duplex voice and visual acceptance remain open; Developer ID notarization is unavailable. No distributable DMG is claimed.
