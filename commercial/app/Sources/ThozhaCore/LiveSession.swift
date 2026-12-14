@@ -42,12 +42,12 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
         }
         public static func forLanguage(_ language: SpeechLanguage) -> Self {
             let languages: [String] = switch language {
-            // All modes retain code-switching support: the selected setting is
-            // the reply language, while users may still speak English/Tamil/Hindi
-            // app names together in one request.
-            case .english: ["en-US", "ta-IN", "hi-IN"]
-            case .tamil: ["ta-IN", "en-US", "hi-IN"]
-            case .tanglish, .auto: ["en-US", "ta-IN", "hi-IN"]
+            // Tamil/English code-switching only. Hindi was previously hinted too, and
+            // Tamil speech was transcribed as Hindi (Devanagari) — the same failure
+            // Personal 5.5.1 fixed by hinting ta-IN + en-IN only.
+            case .english: ["en-IN", "en-US", "ta-IN"]
+            case .tamil, .tanglish: ["ta-IN", "en-IN"]
+            case .auto: ["en-IN", "ta-IN"]
             }
             return Self(languageCodes: languages, customVocabulary: [
                 "Calculator", "Notes", "TextEdit", "Finder", "Safari", "Google Chrome", "Dia",

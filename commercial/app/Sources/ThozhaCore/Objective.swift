@@ -367,7 +367,12 @@ public final class ObjectiveEngine: @unchecked Sendable {
                                 detail: e.note))
         }
         func evaluateVisibleArithmetic(_ current: Observation) async -> Observation? {
+            // Calculator keeps the evaluated expression as a history line above the result, so a
+            // visible expression is not evidence that Equals is still needed. Pressing again would
+            // repeat the last operation (37 + 58 = 95 → 153).
             guard let arithmetic, arithmetic.expressionVisible(in: current), !arithmeticEqualsAttempted,
+                  !arithmetic.resultVisible(in: current),
+                  !trace.contains(where: { $0.step.action == "press" && ["equals", "="].contains(Self.bareLabel($0.step.target)) && $0.outcome != .failed }),
                   !isCancelled(),
                   let equals = current.elements.first(where: {
                       $0.enabled && $0.role == "button" && ["equals", "=", "evaluate", "calculate"].contains($0.label.lowercased())
@@ -403,7 +408,10 @@ public final class ObjectiveEngine: @unchecked Sendable {
             return after
         }
 
-        while plannerCalls < maxPlannerCalls && trace.count < maxSteps {
+        // A deterministic keypad plan is bounded by its own length, not the exploratory budget.
+        var stepLimit = maxSteps
+        var deterministicKeypad = false
+        while plannerCalls < maxPlannerCalls && trace.count < stepLimit {
             if isCancelled() { return finish(.cancelled, "Cancelled") }
             var obs: Observation
             do { obs = try await observeTraced(app: app) }
@@ -427,7 +435,18 @@ public final class ObjectiveEngine: @unchecked Sendable {
                     let ctx = feedback.isEmpty ? context : context + "\nYour previous reply was rejected: \(feedback). Reply again with valid JSON."
                     let pt = Date()
                     defer { plannerMs += Int(Date().timeIntervalSince(pt) * 1000) }
-                    plan = try await planner.plan(objective: objective, observation: obs, trace: trace, context: ctx)
+                    // Recognized arithmetic in an app exposing a standard keypad: one deterministic
+                    // semantic plan instead of one model round per few keys. Falls back to the model.
+                    var deterministic: Plan? = nil
+                    deterministicKeypad = false
+                    if let arithmetic, !acted, trace.isEmpty, attempt == 1 {
+                        let p = try await ArithmeticAppPlanner(arithmetic: arithmetic).plan(objective: objective, observation: obs, trace: trace, context: ctx)
+                        if p.steps.first?.action != "fail" { deterministic = p; deterministicKeypad = true; plannerCalls -= 1; stepLimit = max(maxSteps, p.steps.count + 4) }
+                        onDiagnostic?(.init(stage: "planning", outcome: deterministic == nil ? "deterministic_unavailable" : "deterministic_keypad",
+                                            detail: p.reason))
+                    }
+                    if let deterministic { plan = deterministic }
+                    else { plan = try await planner.plan(objective: objective, observation: obs, trace: trace, context: ctx) }
                     try PlanValidator.validate(plan)
                     let latency = Int(Date().timeIntervalSince(pt) * 1000)
                     onDiagnostic?(.init(stage: "planning", durationMs: latency, outcome: "accepted",
@@ -472,7 +491,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 var step = rawStep
                 if step.action == "press", step.target.contains(" > "), obs.menus[step.target] != nil { step.action = "menu" }
                 if isCancelled() { return finish(.cancelled, "Cancelled") }
-                if trace.count >= maxSteps { return finish(.budget, "Step budget reached") }
+                if trace.count >= stepLimit { return finish(.budget, "Step budget reached (\(trace.count) steps; last: \(trace.last.map { "\($0.step.action) \($0.step.target) → \($0.outcome.rawValue)" } ?? "none"))") }
                 if step.action == "done" {
                     // Re-observe: earlier steps in this batch may have changed the screen since planning.
                     if idx > 0 {
@@ -495,7 +514,8 @@ public final class ObjectiveEngine: @unchecked Sendable {
                     }
                     if let arithmetic {
                         if let evaluated = await evaluateVisibleArithmetic(obs) { obs = evaluated }
-                        if proven(arithmetic.expectedFact, obs, baseline) {
+                        if acted, arithmetic.resultVisible(in: obs),
+                           proven(arithmetic.expectedFact, obs, baseline) || (deterministicKeypad && !(baseline.map(arithmetic.resultVisible) ?? false)) {
                             return finish(.verified, "Calculated \(arithmetic.expectedText) from the displayed result")
                         }
                         arithmeticVerificationRetries += 1
@@ -540,7 +560,10 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 let isRepeatableSideEffect = ["click", "press", "menu", "scroll", "type", "navigate", "open_tab", "activate_tab", "open_app"].contains(step.action)
                 let priorExecutions = executedCounts[sig, default: 0]
                 let requestedExecutions = Self.requestedRepeatCount(objective)
-                if isRepeatableSideEffect && priorExecutions >= requestedExecutions {
+                // Keypad entry legitimately repeats keys ("24 × 24" presses 2 and 4 twice).
+                // This was the root cause of "Step budget reached" for simple arithmetic.
+                let keypadEntry = arithmetic != nil && step.action == "press" && Self.isKeypadKey(step.target)
+                if isRepeatableSideEffect && !keypadEntry && priorExecutions >= requestedExecutions {
                     record(.init(step: step, outcome: .refused, ms: 0, note: "already performed; not repeated"))
                     // Never run the duplicate. If this batch already contains a distinct next
                     // action, continue only after that action's normal fresh-target validation.
@@ -625,7 +648,13 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 // effect (window title, check marks, menu titles flipping, controls appearing), polled
                 // briefly — not only by the planner's guessed expectation string. Without this, correct
                 // actions read as "unverified" and caused replans of already-performed commands.
-                if outcome != .verified, ["menu", "press", "click"].contains(step.action) {
+                // Keypad keys inside a deterministic arithmetic plan are verified collectively by the
+                // independently computed numeric result; polling ~1 s per digit and replanning on an
+                // unchanged display (e.g. All Clear on "0", or "9" after "9") wasted the whole budget.
+                let batchedKeypad = deterministicKeypad && step.expect == nil
+                    && (Self.isKeypadKey(step.target) || ["all clear", "clear", "ac"].contains(step.target.lowercased().replacingOccurrences(of: "button ", with: "").trimmingCharacters(in: CharacterSet(charactersIn: "\""))))
+                if batchedKeypad { outcome = .executed }
+                else if outcome != .verified, ["menu", "press", "click"].contains(step.action) {
                     for i in 0..<8 {
                         if i > 0 || step.expect == nil { try? await Task.sleep(nanoseconds: 120_000_000) }
                         guard let after = try? await observeTraced(app: app) else { continue }
@@ -646,7 +675,9 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 consecutiveFailures = 0
                 // A failed or unverified interaction invalidates the rest of its batch. Re-observe
                 // and ask the planner what to do next; continuing could repeat a non-idempotent action.
-                if outcome == .unverified { replan = true; break }
+                // In a deterministic keypad plan the final done step performs the strict numeric
+                // check (substring fact matching treats "1000" as containing "1").
+                if outcome == .unverified && !deterministicKeypad { replan = true; break }
                 // An intermediate expectation miss doesn't abort the batch: the next step is revalidated
                 // against a fresh observation and the completion fact decides success. Only the last
                 // step's miss forces a replan.
@@ -775,6 +806,22 @@ extension ObjectiveEngine {
     /// Maximum number of identical state-changing actions authorized by the user's wording.
     /// An unqualified objective means one action; this is a guard against planner duplication,
     /// not a command parser for normal objectives.
+    static func bareLabel(_ target: String) -> String {
+        var l = target.trimmingCharacters(in: .whitespaces).lowercased()
+        if l.hasPrefix("button ") { l = String(l.dropFirst(7)) }
+        return l.trimmingCharacters(in: CharacterSet(charactersIn: " \"“”"))
+    }
+
+    /// Stateless calculator keys that may be pressed repeatedly within one entry.
+    static func isKeypadKey(_ label: String) -> Bool {
+        var l = label.trimmingCharacters(in: .whitespaces).lowercased()
+        if l.hasPrefix("button ") { l = String(l.dropFirst(7)).trimmingCharacters(in: CharacterSet(charactersIn: " \"“”")) }
+        let words: Set<String> = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+                                  "point", "decimal", ".", "add", "plus", "+", "subtract", "minus", "−", "-",
+                                  "multiply", "×", "x", "divide", "÷", "/", "equals", "=", "change sign", "negate", "±"]
+        return words.contains(l) || (l.count == 1 && l.first!.isNumber)
+    }
+
     static func requestedRepeatCount(_ objective: String) -> Int {
         let text = objective.lowercased()
         if text.range(of: #"\b(?:twice|two times|double[- ]click)\b"#, options: .regularExpression) != nil { return 2 }

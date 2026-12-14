@@ -46,14 +46,15 @@ final class ArithmeticObjectiveTests: XCTestCase {
             }
 
             func perform(_ step: PlanStep, on element: UIElement?, in observation: Observation) async throws -> Bool {
-                pressed.append(step.target)
-                switch step.target {
+                let key = element?.label ?? step.target
+                pressed.append(key)
+                switch key {
                 case "All Clear": lhs = 0; input = ""; expression = ""; display = "0"; operationPending = false
                 case "Multiply": lhs = Double(input) ?? 0; input = ""; operationPending = true; expression = "\(Int(lhs)) ×"
                 case "Equals":
                     guard operationPending else { return false }
                     let result = lhs * (Double(input) ?? 0); input = String(Int(result)); display = input; operationPending = false
-                case "2", "4", "1", "7": input += step.target; display = operationPending ? "\(expression) \(input)" : input
+                case "2", "4", "1", "7": input += key; display = operationPending ? "\(expression) \(input)" : input
                 default: return false
                 }
                 if operationPending { display = "\(expression) \(input)" }
@@ -68,7 +69,7 @@ final class ArithmeticObjectiveTests: XCTestCase {
         let result = await engine.run(objective: "Open Calculator and multiply 24 by 17", app: "Calculator")
 
         XCTAssertEqual(result.status, .verified)
-        XCTAssertEqual(result.plannerCalls, 1)
+        XCTAssertEqual(result.plannerCalls, 0)   // deterministic keypad plan, no model round
         XCTAssertTrue(calculator.pressed.contains("Equals"))
         XCTAssertTrue(result.summary.contains("408"), result.summary)
     }

@@ -51,7 +51,7 @@ final class BrowserPairingStateTests: XCTestCase {
 final class LiveParseTests: XCTestCase {
     func testTranscriptionHintsKeepEnglishTamilAndTanglishAppNamesAvailable() {
         let hints = LiveSession.TranscriptionHints.forLanguage(.tamil)
-        XCTAssertEqual(hints.languageCodes, ["ta-IN", "en-US", "hi-IN"])
+        XCTAssertEqual(hints.languageCodes, ["ta-IN", "en-IN"]); XCTAssertFalse(hints.languageCodes.contains("hi-IN"))
         XCTAssertTrue(hints.customVocabulary.contains("Calculator"))
         XCTAssertEqual(hints.payload["mode"] as? String, "VERBATIM")
     }

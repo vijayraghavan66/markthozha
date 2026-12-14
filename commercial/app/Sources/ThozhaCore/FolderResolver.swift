@@ -20,7 +20,8 @@ public enum FolderResolver {
 
     /// "open the folder named X on my Desktop", "open X folder in downloads", "open the X folder",
     /// "open folder X". Returns nil when the text is not a named-folder request.
-    public static func parseNamed(_ text: String) -> (name: String, parent: String?)? {
+    public static func parseNamed(_ raw: String) -> (name: String, parent: String?)? {
+        let text = stripDescriptors(raw)
         let opener = #"^(?:open|show me|show|go to|take me to|bring up|reveal)\s+"#
         let parent = #"(?:\s+(?:on|in|from|inside|under)\s+(?:my |the )?(desktop|documents|downloads|pictures|music|movies|home(?: folder)?))?"#
         let quoted = #"[\"“‘']?(.+?)[\"”’']?"#
@@ -39,6 +40,18 @@ public enum FolderResolver {
             return (name, par)
         }
         return parseTanglishOrTamil(text)
+    }
+
+    /// Descriptive language around a folder name is not part of the name:
+    /// "open the folder named X visible on my desktop", "open X that's on the desktop",
+    /// "open the X folder which I can see on the desktop", "open X folder right there on desktop".
+    static let descriptor = #"(?:\s*,)?\s+(?:(?:that|which)(?:'s|’s| is)?\s+)?(?:(?:currently|right now|now|just)\s+)?(?:visible|shown|showing|displayed|sitting|located|lying|kept|placed|right there|over there|there|(?:that|which)?\s*(?:i|you) can see|i see)(?=\s+(?:on|in|from|inside|under)\b|\s*$)"#
+    static func stripDescriptors(_ text: String) -> String {
+        var t = text.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: ".!?"))
+        t = t.replacingOccurrences(of: descriptor, with: "", options: [.regularExpression, .caseInsensitive])
+        // "that is on my desktop" / "which is in Documents" → "on my desktop"
+        t = t.replacingOccurrences(of: #"\s+(?:that|which)(?:'s|’s| is)\s+(?=(?:on|in|inside|under)\s)"#, with: " ", options: [.regularExpression, .caseInsensitive])
+        return t
     }
 
     /// Relative names may be nested ("projects/site"); every component must be a plain name.
@@ -108,6 +121,18 @@ public enum FolderResolver {
                 if isDirectory(p, fm) { hits.append(p) }
             }
         }
+        if hits.isEmpty {
+            // Second tier: separator-insensitive ("client data" ↔ "client-data" ↔ "client_data").
+            let loose = looseKey(name)
+            for d in dirs where !loose.isEmpty {
+                let base = d.isEmpty ? home : home + "/" + d
+                guard let kids = try? fm.contentsOfDirectory(atPath: base) else { continue }
+                for k in kids where !k.hasPrefix(".") && looseKey(k) == loose {
+                    let p = base + "/" + k
+                    if isDirectory(p, fm) { hits.append(p) }
+                }
+            }
+        }
         let unique = Array(NSOrderedSet(array: hits.map { ($0 as NSString).resolvingSymlinksInPath })) as? [String] ?? hits
         switch unique.count {
         case 0: return .missing(searched: searched)
@@ -120,6 +145,9 @@ public enum FolderResolver {
         s.precomposedStringWithCanonicalMapping.lowercased()
             .replacingOccurrences(of: #"[\s_]+"#, with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespaces)
+    }
+    static func looseKey(_ s: String) -> String {
+        normalise(s).replacingOccurrences(of: #"[\s\-_.]+"#, with: "", options: .regularExpression)
     }
     static func isDirectory(_ p: String, _ fm: FileManager) -> Bool {
         var d: ObjCBool = false

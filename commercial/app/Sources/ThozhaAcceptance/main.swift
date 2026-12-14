@@ -33,7 +33,7 @@ if env["THOZHA_USE_PREVIEW_CREDENTIALS"] == "1" {
     if let k = env["THOZHA_OPENAI_KEY"] { try? memory.set(k, for: "openai") }
     secrets = memory
 }
-let offlineModes: Set<String> = ["skills", "browserctl", "guidedetect", "offline", "axprobe", "axfixture", "browserfetch", "awareness", "diaprobe", "scrollclick", "coding"]
+let offlineModes: Set<String> = ["skills", "browserctl", "guidedetect", "offline", "axprobe", "axfixture", "browserfetch", "awareness", "diaprobe", "scrollclick", "coding", "calculator_keypad", "folders"]
 struct NoKey: ReasoningProvider { let name = "none"; func complete(system: String, user: String, effort: String) async throws -> ModelReply { throw ProviderError.missingKey("any") } }
 let cliBase: ReasoningProvider? = env["THOZHA_USE_CODEX"] == "1" ? CLIReasoningProvider(tool: .codex) : nil
 let selectedBase: ReasoningProvider? = requestedMode == "gemini-plan"
@@ -159,6 +159,83 @@ func calculator() async {
                      "trace": r.trace.map { "\($0.step.action) \($0.step.target) \($0.step.text ?? "") → \($0.outcome.rawValue) (\($0.ms)ms)" }])
     }
     report["calculator"] = rows
+}
+
+/// Real Calculator through the production engine's deterministic keypad path. The model planner
+/// is replaced by one that refuses, so a pass proves no model round was spent. The expected value
+/// is computed independently and read back with a fresh AX observation.
+struct RefusingPlanner: ObjectivePlanner {
+    func plan(objective: String, observation: Observation, trace: [TraceEntry], context: String) async throws -> Plan {
+        Plan(steps: [PlanStep(action: "fail", target: "")], reason: "model planner not expected")
+    }
+}
+func calculatorKeypad() async {
+    guard AXEnvironment.trusted else { report["calculator_keypad"] = "accessibility not granted to this binary"; return }
+    var rows: [[String: Any]] = []
+    let cases: [(String, String)] = [
+        ("Open Calculator and calculate 24 × 24 × 24", "13824"), ("calculate 24 times 24 times 24", "13824"),
+        ("Calculator open panni 24 into 24 into 24 calculate pannu", "13824"),
+        ("calculate 37 plus 58", "95"), ("work out 900 minus 1234", "-334"), ("calculate 144 divided by 12", "12"),
+        ("calculate 3.75 times 8", "30"), ("calculate 100 / 8 - 2.5", "10"), ("calculate 7 × 6 × 5 × 4", "840"),
+    ]
+    for (obj, want) in cases {
+        let e = ObjectiveEngine(env: AXEnvironment(), planner: RefusingPlanner())
+        e.requestApproval = { _, _ in false }
+        let t = Date()
+        let r = await e.run(objective: obj, app: "Calculator")
+        let o = try? await AXEnvironment().observe(app: "Calculator")
+        let shown = ArithmeticObjective.parse(obj).map { a in o.map { a.resultVisible(in: $0) } ?? false } ?? false
+        rows.append(["objective": obj, "expected": want, "status": r.status.rawValue, "summary": r.summary, "ms": ms(t),
+                     "independent_display_shows_expected": shown, "planner_calls": r.plannerCalls, "steps": r.trace.count,
+                     "trace": r.trace.map { "\($0.step.action) \($0.step.target) → \($0.outcome.rawValue) \($0.note)" },
+                     "display": (o?.elements ?? []).filter { $0.role != "button" }.prefix(8).map { "\($0.role) \($0.label) | \($0.value ?? "")" }])
+    }
+    report["calculator_keypad"] = rows
+}
+
+/// Disposable Desktop folders only (prefix thozha-acc-); never lists or reads other folders' contents.
+func folderResolution() async {
+    let home = NSHomeDirectory(), fm = FileManager.default
+    let made = ["thozha-acc-450-client-data", "thozha-acc 01 Project Alpha", "thozha-acc_nested/inner two", "thozha-acc-twin"]
+    for d in made { try? fm.createDirectory(atPath: home + "/Desktop/" + d, withIntermediateDirectories: true) }
+    try? fm.createDirectory(atPath: home + "/Documents/thozha-acc-twin", withIntermediateDirectories: true)
+    defer {
+        for d in ["thozha-acc-450-client-data", "thozha-acc 01 Project Alpha", "thozha-acc_nested", "thozha-acc-twin"] { try? fm.removeItem(atPath: home + "/Desktop/" + d) }
+        try? fm.removeItem(atPath: home + "/Documents/thozha-acc-twin")
+    }
+    let cases: [(String, String)] = [
+        ("open the thozha-acc-450-client-data folder visible on the desktop", "Desktop/thozha-acc-450-client-data"),
+        ("Open the folder named thozha-acc-450-client-data visible on my desktop", "Desktop/thozha-acc-450-client-data"),
+        ("open thozha acc 450 client data folder", "Desktop/thozha-acc-450-client-data"),
+        ("open the folder called thozha-acc 01 Project Alpha on my desktop", "Desktop/thozha-acc 01 Project Alpha"),
+        ("open the folder thozha-acc_nested/inner two on the desktop", "Desktop/thozha-acc_nested/inner two"),
+        ("Desktop la thozha-acc-450-client-data folder open pannu", "Desktop/thozha-acc-450-client-data"),
+        ("open the thozha-acc-twin folder", "AMBIGUOUS"),
+        ("open the thozha-acc-missing folder on my desktop", "MISSING"),
+    ]
+    var rows: [[String: Any]] = []
+    for (text, want) in cases {
+        let a = LocalIntent.parse(text, home: home)
+        var got = "unparsed"
+        switch a {
+        case .openFolder(let p)?: got = p.replacingOccurrences(of: home + "/", with: "")
+        case .openNamedFolder(let n, let par)?:
+            switch FolderResolver.resolve(name: n, parent: par, home: home) {
+            case .ambiguous: got = "AMBIGUOUS"; case .missing: got = "MISSING"; case .found(let p): got = p
+            }
+        default: got = "\(String(describing: a))"
+        }
+        var finderOK: Any = "n/a"
+        if got == want, !want.hasPrefix("A"), !want.hasPrefix("M") {
+            NSWorkspace.shared.open(URL(fileURLWithPath: home + "/" + want))
+            try? await Task.sleep(for: .milliseconds(1200))
+            let front = osa(#"tell application "Finder" to get POSIX path of (target of front Finder window as alias)"#)
+            finderOK = front.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == (home + "/" + want).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            _ = osa(#"tell application "Finder" to close front Finder window"#)
+        }
+        rows.append(["input": text, "expected": want, "resolved": got, "pass": got == want && (finderOK as? Bool ?? true), "finder_front_window_matches": finderOK])
+    }
+    report["folders"] = rows
 }
 
 func desktop() async {
@@ -725,6 +802,8 @@ Task {
     if mode == "agents" || mode == "all" { await agents() }
     if mode == "desktop" { await desktop() }
     if mode == "calculator" { await calculator() }
+    if mode == "calculator_keypad" { await calculatorKeypad() }
+    if mode == "folders" { await folderResolution() }
     if mode == "desktop2" { await desktop2() }
     if mode == "parity" { await parity() }
     if mode == "parity55" { report["parity55"] = await parity55() }

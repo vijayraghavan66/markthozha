@@ -97,8 +97,9 @@ public enum VoicePersona {
         case .tamil: "Reply in Tamil."
         case .tanglish: "Reply in Tanglish: Tamil phrasing written and spoken casually, mixing English words."
         }
+        let script = " Write Tamil only in Tamil script (or Latin letters for Tanglish); never mix in Devanagari, Telugu, Malayalam or other scripts. Keep app names, file and folder names and numbers exactly as the user said them."
         let user = s.userName.isEmpty ? "" : " The user's name is \(s.userName)."
-        return "\(style) \(lang) Never answer in Hindi, Spanish, Korean or other languages unless the user clearly speaks them.\(user)"
+        return "\(style) \(lang)\(script) Never answer in Hindi, Spanish, Korean or other languages unless the user clearly speaks them.\(user)"
     }
 }
 
