@@ -343,12 +343,22 @@ struct MiniThozha: View {
 
     @ViewBuilder var chat: some View {
         Text(m.current?.title ?? "").font(T.caption).foregroundStyle(T.muted).lineLimit(1)
-        ForEach((m.current?.messages ?? []).suffix(30)) { msg in
-            Text(msg.text).font(.system(size: 12)).textSelection(.enabled)
-                .foregroundStyle(msg.role == .user ? T.pearl : (msg.role == .task ? T.amber : T.pearl.opacity(0.78)))
-                .padding(.horizontal, msg.role == .user ? 9 : 0).padding(.vertical, msg.role == .user ? 5 : 0)
-                .background(msg.role == .user ? T.graphite2 : .clear, in: RoundedRectangle(cornerRadius: 9))
-                .frame(maxWidth: .infinity, alignment: msg.role == .user ? .trailing : .leading)
+        if (m.current?.messages.isEmpty ?? true) && m.streamingText == nil && !m.busy {
+            VStack(spacing: 7) {
+                Spacer(minLength: 24)
+                Image(systemName: "sparkles").font(.system(size: 20, weight: .light)).foregroundStyle(T.amber.opacity(0.9))
+                Text("Ready when you are").font(.system(size: 12, weight: .medium)).foregroundStyle(T.pearl.opacity(0.86))
+                Text("Ask a question or give Thozha a task").font(.system(size: 10)).foregroundStyle(T.muted)
+                Spacer(minLength: 24)
+            }.frame(maxWidth: .infinity, minHeight: 160)
+        } else {
+            ForEach((m.current?.messages ?? []).suffix(30)) { msg in
+                Text(msg.text).font(.system(size: 12)).textSelection(.enabled)
+                    .foregroundStyle(msg.role == .user ? T.pearl : (msg.role == .task ? T.amber : T.pearl.opacity(0.78)))
+                    .padding(.horizontal, msg.role == .user ? 9 : 0).padding(.vertical, msg.role == .user ? 5 : 0)
+                    .background(msg.role == .user ? T.graphite2 : .clear, in: RoundedRectangle(cornerRadius: 9))
+                    .frame(maxWidth: .infinity, alignment: msg.role == .user ? .trailing : .leading)
+            }
         }
         if let s = m.streamingText { Text(s).font(.system(size: 12)).foregroundStyle(T.pearl.opacity(0.78)) }
         else if m.busy { ThinkingDots() }
