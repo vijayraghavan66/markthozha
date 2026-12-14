@@ -175,7 +175,8 @@
         "Speech",
         "SwiftUI",
         "UniformTypeIdentifiers",
-        "UserNotifications"
+        "UserNotifications",
+        "Vision"
       ]
     }
   ],

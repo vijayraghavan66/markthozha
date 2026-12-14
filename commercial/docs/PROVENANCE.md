@@ -14,3 +14,6 @@ The pointer's design came from *behaviour* seen in the personal edition (spring 
 
 ### 863682e
 New files `CodingSandbox.swift`, `ExecutionLearning.swift`, `SelfHealingSecurityTests.swift`: original. Behavioural reference only: Personal `core/codex_verifier.py`, `core/codex_workspace.py`. No Personal Python module is included in the commercial distribution. Provenance gate: PASS.
+
+### 68953ae / visual fixture follow-up
+The installed-app visual-capture self-test uses Apple's Vision framework for local OCR of a disposable Thozha-owned fixture window. The captured image remains in memory and is neither persisted nor sent to a provider. Vision is an Apple SDK framework, not a third-party package; the provenance allowlist and SBOM include it.
