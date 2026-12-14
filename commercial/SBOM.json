@@ -121,6 +121,7 @@
         "commercial/app/Tests/ThozhaCoreTests/DialogContinuationTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/ExecutionDiagnosticsTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/FolderResolverTests.swift",
+        "commercial/app/Tests/ThozhaCoreTests/GeminiFallbackTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/IntegrationTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/IntelligenceRecoveryTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/IslandLayoutTests.swift",

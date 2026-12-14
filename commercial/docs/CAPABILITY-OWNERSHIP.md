@@ -1,10 +1,18 @@
 # Commercial capability ownership ledger
 
+## Current takeover status — 14 December 2026 (`9dea4db`)
+
+- A common Live tool-dispatch gate now checks wake-word mode and PTT state before any tool-specific handler. In wake-word mode each tool-producing utterance must include the assistant name; pause listening remains available as a safe stop.
+- Quota-paused computer objectives resume in the same task only when their durable checkpoint records zero steps. Resume claims are atomic. If quota arrives after any recorded step, the task becomes `unverified` and requires review; it is not replayed.
+- Gemini text, streaming, image description and visual target lookup now use per-model health and the same explicit Gemini-only fallback toggle. Cooldowned models are skipped.
+- Verified by Swift 348/348, extension 34/34 Node + 4/4 fixture, native host 13/13, release-tool 7/7, provenance 142 Swift files/zero third-party packages and manifest validation. Quota-free `sim-reliability` passes 4/4 with 0 external provider requests and 0 desktop actions.
+- No real Gemini quota tests, full `sim`, `sim-unfamiliar`, human microphone acceptance or Dia v0.1.6 live runtime acceptance was performed. The installed Preview remains 6d0acf7; current changes await a clean official Preview build/audit. No public-beta, signing, legal or payment gate is claimed complete.
+
 Updated 14 December 2026 from source, Git history, documentation, isolated software checks and bounded live fixture acceptance. This is an ownership and release-gate ledger, not a claim that the product is stable.
 
 ## Current environment and repository
 
-- Original baseline: `ff2aa0b` (docs-only evidence for `533d10f`). Subsequent dated addenda below record source integration through checkpoint `90006f4`; `markthozha/codex/commercial-integration` is the publication branch; `markthozha/commercial/foundation` remains at `ff2aa0b`. `origin` is the upstream `FatihMakes/Mark-LVIII` remote and is not a publication target.
+- Original baseline: `ff2aa0b` (docs-only evidence for `533d10f`). Subsequent dated addenda below record source integration through `90006f4`, with the latest reliability corrections at `9dea4db`; `markthozha/codex/commercial-integration` is the publication branch; `markthozha/commercial/foundation` remains at `ff2aa0b`. `origin` is the upstream `FatihMakes/Mark-LVIII` remote and is not a publication target.
 - The current tree contains an untracked `commercial/.build/`; preserve it unless its owner authorizes cleanup. Personal source, branches and app are outside this ledger's changes.
 - This Mac is DEP/MDM enrolled. The user explicitly authorized unattended Preview-only browser acceptance against `http://127.0.0.1:18766/`; this does not authorize MDM/policy changes or inspection of employer applications, unrelated tabs, messages, or documents. Current acceptance uses a headless Preview mode and authenticated owner-only Unix socket; it does not drive the physical mouse/keyboard or capture the screen.
 - `ff2aa0b` adds evidence documents only. Its signed-app results refer to build `533d10f`; it is not a new binary build. Evidence: `evidence/signed-app-clicks-533d10f.json`, `evidence/signed-app-folders-533d10f.json`.

@@ -40,3 +40,10 @@ Updated: 14 December 2026 (branch `codex/commercial-integration`)
 
 1. **Human & physical checks**: Live human spoken English/Tamil/Tanglish voice acceptance with interruptions, physical notch/multi-display visual approval, and Dia extension v0.1.6 reload in the browser UI.
 2. **Commercial distribution (Gate B)**: Apple Developer ID signing, notarization, production licensing/payments, and legal/IP clearance.
+
+## Verified reliability follow-up (`9dea4db`)
+
+- Fixed a wake-word bypass: every Live tool call now passes a common deterministic authorization guard before any tool-specific handler. Wake-word actions require the assistant name in that same utterance; PTT actions require the hotkey still be held. `pause_listening` remains a permitted safety stop.
+- Fixed quota-resume role mismatch and unsafe replay: a zero-action computer objective is durably claimed and resumed as the same task; any trace steps make the objective review-only/unverified. Duplicate claims are refused.
+- Applied per-model Gemini health/fallback consistently to text, streaming, image description and visual grounding; known-cooled models are skipped, fallback remains controlled by the existing same-provider setting.
+- Verification: Swift 348/348; extension 34/34 Node + 4/4 fixture; release native host 13/13; manifest and provenance pass (142 Swift files, 0 third-party packages); release-tool tests 7/7. `--selftest sim-reliability` passes 4/4 with zero external requests and zero desktop actions. Real `sim`/`sim-unfamiliar` and human voice testing were not run to preserve quota and avoid unscoped desktop access.

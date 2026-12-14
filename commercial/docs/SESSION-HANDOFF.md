@@ -103,3 +103,26 @@ python3 commercial/tools/audit_preview_bundle.py "$HOME/Applications/Thozha Prev
   1. Live human spoken English/Tamil/Tanglish voice acceptance with real ambient speech, interruptions, and physical notch/multi-display visual approval.
   2. Dia extension v0.1.6 reload in the browser UI.
   3. Apple Developer ID Team signing, notarization, production licensing/payments, and external legal/IP clearance.
+
+## Verified continuation — 14 December 2026 (`9dea4db`)
+
+The published handoff was verified against source. The installed Preview remains `6d0acf7`; no install, rollback replacement, microphone use, actual provider request, or browser-profile interaction was performed during this continuation.
+
+### Corrections
+
+- **Wake-word execution boundary:** wake-word gating existed only in the `delegate` handler and ignored an empty transcript; direct Live tool handlers could bypass it. A common pre-dispatch guard now blocks every Live tool unless the current transcript contains the assistant name in wake-word mode, or push-to-talk is still held. `pause_listening` remains available as a safety stop. A previous 20-second attention window no longer authorizes a new tool action without the wake word.
+- **Quota pause/resume safety:** paused objectives are stored with role `computer`, while the resume path checked `desktop`. The old UI path marked the paused task done and started a new task, so it could replay side effects. Resume now atomically claims and continues the same task only when its durable checkpoint has zero action steps. If quota exhaustion follows any recorded step, the task becomes `unverified` and requires the user to review current app state before submitting a fresh objective. Duplicate claims are refused.
+- **Visual Gemini quota routing:** `describe` and `locate` previously recorded health against global `Gemini`; `locate` used a separate ladder that ignored the user's Gemini fallback toggle. Both now use per-model health, the same explicit Gemini-only candidate list and known-cooldown skipping as text and streaming requests.
+
+### Verification
+
+- Full Swift suite: **348/348** passed.
+- Browser extension: **34/34 Node** and **4/4 disposable-fixture Python** tests passed; manifest validation passed.
+- Native host: release build plus **13/13** protocol/installer tests passed. Provenance: **142 Swift files, 0 third-party packages**. Release-tool tests: **7/7**.
+- Quota fallback tests use a local `URLProtocol` fixture for completion, streaming, screen description and visual grounding. They prove a Gemini-only fallback, same-model cooldown reuse and the user opt-out; no external request or paid provider is used.
+- The `--selftest sim-reliability` mode reported all four policy cases passed: RPM/TPM/daily classification; Gemini-only opt-in fallback; unaddressed tool/PTT release rejection with the mute exception; and zero-step-only, single-claim recovery. Report: `/tmp/thozha-sim-reliability.json`. It records zero external provider requests and zero desktop actions.
+
+### Still pending
+
+- No `sim` or `sim-unfamiliar` run was performed: those modes call Gemini and may consume the limited live quota. Human spoken-language/ambient acceptance and Dia extension v0.1.6 acceptance remain separate gates. Current source changes have not been built into or installed over the 6d0 Preview yet.
+- Keep `commercial/.build/` untouched. The source commit is on `codex/commercial-integration`; the docs and final build/audit artifact should be recorded in a subsequent ledger update. Local signing, no Team ID/notarization, legal/IP and production licensing/payment blockers remain unchanged.
