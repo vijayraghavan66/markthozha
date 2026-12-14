@@ -109,3 +109,9 @@ Updated: 14 December 2026 (branch `codex/commercial-integration`)
 - Full Swift **370/370**, browser extension **35/35 Node + 4/4 fixture**, and Manifest V3 validation pass. Installed offline smoke confirms conversation/task reload and bundled Pointer. Stream-failure cleanup, reliability simulation **6/6**, and silent non-default output setup pass with zero provider calls.
 - Native and extension sensitive-domain policies now share parsed-host boundary semantics and separate title rules. Observation fact caching and AppModel stream failure cleanup have direct regression evidence.
 - No real Gemini inference was requested, microphone was not opened, and no DMG was created. Remaining gates are the ones listed in the current checkpoint and issue register.
+
+
+## AX interleave verification — repository checkpoint 2f71aff
+
+- Added a test using isolated Accessibility reference caches to interleave two observation maps. The stale ID returns nil after replacement; current ID is resolved only for its bound PID. Existing input-lock tests cover exclusive ownership/wait/cancellation. No physical AX event was sent.
+- Full Swift suite is now **371/371**; the browser/manifest suites remain **35/35 Node + 4/4 fixture** and valid. This checkpoint only adds test and audit-state updates; installed app source stays 255e972.

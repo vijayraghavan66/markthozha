@@ -430,3 +430,9 @@ Each row reports the highest supported evidence level and the remaining release 
 - Verified on candidate: offline store/Pointer smoke, stream-failure cleanup, 6/6 quota-free reliability simulation, and non-default playback-only graph start/stop with no queued audio or microphone capture.
 - Automated regression: Swift 370/370; extension 35/35 Node + 4/4 fixture; manifest validation passes. Native/extension browser privacy boundaries and observation fact-cache copy isolation have focused coverage.
 - Real Gemini page-task inference remains blocked by unknown no-charge eligibility; human microphone/full-duplex voice and visual acceptance remain open; Developer ID notarization is unavailable. No distributable DMG is claimed.
+
+
+## AX interleave status — repository checkpoint 2f71aff
+
+- The one-slot AX reference cache remains unchanged. Its suspected interleaving failure is fail-closed because IDs are observation-scoped and lookups are PID-bound; an isolated interleave test confirms stale IDs return nil rather than another observation's target. Mutating UI tasks retain the shared exclusive input lock. Concurrent real-app operation was not run.
+- Full Swift suite: 371/371. Installed build remains 255e972; 2f71aff is a test/documentation-only descendant.

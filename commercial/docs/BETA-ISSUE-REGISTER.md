@@ -203,3 +203,8 @@ Focused verification on 15 December: native privacy tests **8/8**, `AgentToolsTe
 - Full Swift suite **370/370**, browser companion **35/35 Node + 4/4 fixture**, Manifest V3 validation all pass. The exact installed bundle's offline smoke passed, and candidate-specific stream failure, reliability 6/6, and silent non-default output tests passed with zero provider requests.
 - Dia host manifest was restored byte-for-byte to its saved original with the official scripts; temporary wrapper and fixture server are stopped. Earlier isolated openTab/cancel/reconnect evidence remains from the preceding acceptance batch.
 - Gemini credential status remains model-catalog-verified only; no model generation or paid API request was made. Mic remains off. Local signing only, no Apple Team ID/notarization. No DMG created.
+
+## Repository checkpoint update — 2f71aff (15 December 2026)
+
+- Latest pushed repository HEAD is `2f71aff`; it adds the AX cache interleave regression and reconciled audit evidence. Installed application code remains 255e972 (no app source changes after that build); PID 790 still runs the installed bundle with `--no-auto-listen`, and the 27390ea rollback remains preserved.
+- Full Swift suite: **371/371**. `AgentToolsTests`: **14/14** including fail-closed AX cache interleaving. Browser suite remains **35/35 Node + 4/4 local fixture**. No provider request, microphone capture, desktop action, or unrelated tab read occurred in the latest test batch.

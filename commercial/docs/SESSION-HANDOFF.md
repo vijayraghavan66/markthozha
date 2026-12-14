@@ -230,3 +230,10 @@ The published handoff was verified against source. The installed Preview remains
 - Full Swift suite 370/370; browser 35/35 Node + 4/4 local fixture; Manifest V3 validation passes. Installed bundle offline smoke, stream-failure cleanup injection, reliability simulation 6/6, and playback-only non-default audio setup pass; provider calls are zero and the audio test scheduled no buffers or microphone capture.
 - Closed this cycle's confirmed P3 items AUD-07, AUD-10, AUD-12, AUD-13 and PRIV-002 with the evidence recorded in BETA-ISSUE-REGISTER.md. AUD-14 playback-only path passed; full duplex remains a human gate.
 - Remaining: no paid-safe Gemini page actions, microphone/full-duplex voice, INT-001 visual-grounding acceptance, AUD-15 interleaving reproduction, Apple Developer ID/notarization. Dia manifest is restored exactly; no fixture server runs. No DMG.
+
+
+## Repository test checkpoint — 2f71aff (15 December 2026)
+
+- Commit 2f71aff adds a synthetic AX cache interleave regression to the previously installed 255e972 code checkpoint; the application binary is unchanged, so 255e972 remains the exact installed source build and 27390ea remains rollback.
+- Full Swift suite passed 371/371; AgentToolsTests 14/14. The test confirms stale observation IDs and mismatched process IDs fail closed. It does not simulate concurrent physical applications or dispatch an AX action.
+- Remaining scope is unchanged: INT-001 visual fallback review, paid-safe live Gemini page actions, and human full-duplex voice acceptance. No model generation or microphone capture.
