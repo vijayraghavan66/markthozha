@@ -1,13 +1,13 @@
 # Commercial capability ownership ledger
 
-## Current takeover status — 14 December 2026 (`1e12e98`, code `9dea4db`)
+## Current takeover status — 14 December 2026 (`e1db342`)
 
 - A common Live tool-dispatch gate now checks wake-word mode and PTT state before any tool-specific handler. In wake-word mode each tool-producing utterance must include the assistant name; pause listening remains available as a safe stop.
 - Quota-paused computer objectives resume in the same task only when their durable checkpoint records zero steps. Resume claims are atomic. If quota arrives after any recorded step, the task becomes `unverified` and requires review; it is not replayed.
 - Gemini text, streaming, image description and visual target lookup now use per-model health and the same explicit Gemini-only fallback toggle. Cooldowned models are skipped.
-- Verified by Swift 348/348, extension 34/34 Node + 4/4 fixture, native host 13/13, release-tool 7/7, provenance 142 Swift files/zero third-party packages and manifest validation. Quota-free `sim-reliability` passes 4/4 with 0 external provider requests and 0 desktop actions.
-- Clean official Preview and DMG built/audited at `1e12e98`; image SHA-256 `b5eff9f41c0439af91c9b9d5103eaa0a97135583d291909d6bec877b03b2c9c6`. The mounted DMG bundle passed independent audit. The official installer replaced the installed 6d0 Preview only after preserving/auditing rollback `~/Applications/Thozha Preview.rollback-6d0acf7-before-1e12e98.app`; the installed 1e12e98 bundle audit passes and PID 85958 launched with auto-listening disabled.
-- No real Gemini quota tests, full `sim`, `sim-unfamiliar`, human microphone acceptance or Dia v0.1.6 live runtime acceptance was performed. No public-beta, signing, legal or payment gate is claimed complete.
+- Verified by Swift 349/349, extension 34/34 Node + 4/4 fixture, native host 13/13, release-tool 7/7, provenance 143 Swift files/zero third-party packages and manifest validation. Quota-free `sim-reliability` passes 5/5 with 0 external provider requests and 0 desktop actions.
+- Clean official Preview and DMG built/audited at `e1db342`; image SHA-256 `2b73a5b43e762b58acd65722977f6aeaea5106d53d022b3ced7f7907e5411410`. The mounted DMG bundle passed independent audit. The official installer replaced the installed 6d0 Preview after preserving/auditing rollback `~/Applications/Thozha Preview.rollback-6d0acf7-before-1e12e98.app`; then it preserved/audited the 1e12e98 rollback. The installed e1db342 bundle audit passes; PID 95684 launched with auto-listening disabled.
+- Per-model provider cooldowns are persisted across restart in `provider-health.json` and verified with a fresh `ProviderHealth` instance. No real Gemini quota tests, full `sim`, `sim-unfamiliar`, human microphone acceptance or Dia v0.1.6 live runtime acceptance was performed. No public-beta, signing, legal or payment gate is claimed complete.
 
 Updated 14 December 2026 from source, Git history, documentation, isolated software checks and bounded live fixture acceptance. This is an ownership and release-gate ledger, not a claim that the product is stable.
 

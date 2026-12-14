@@ -1,19 +1,21 @@
 # Thozha Commercial — Development Session Handoff
 
-Updated: 2026-12-14T19:12+05:30
+Updated: 2026-12-14T19:35+05:30
 Branch: `codex/commercial-integration` (remote `markthozha`)
 Base Checkpoint Before This Handoff: `6d0acf7` (preceded by `8b45114`, `6d7d4e2`)
+Current Code Checkpoint: `e1db342`
 
 ## 1. Installed Application, Build & Rollback Locations
 
-- **Installed Preview App**: `~/Applications/Thozha Preview.app` (`0.1.0/1e12e98`, clean build — no `-dirty`), running PID 85958 with `--no-auto-listen`.
-- **Bundle Audit (`1e12e98`)**: `failures: []`, `signature_valid: true`, `Thozha 3.0 Local Code Signing`, `team_identifier: "not set"`, Main SHA-256 `5005c9e10609279ecf65b0a9038a832717cd617e94f19527e2351b1199943647`, Pointer SHA-256 `2f8a1bb3803e686184b677ef5bec007476393c90cde8c52c9ebc96f2aceca519`.
+- **Installed Preview App**: `~/Applications/Thozha Preview.app` (`0.1.0/e1db342`, clean build — no `-dirty`), running PID 95684 with `--no-auto-listen`.
+- **Bundle Audit (`e1db342`)**: `failures: []`, `signature_valid: true`, `Thozha 3.0 Local Code Signing`, `team_identifier: "not set"`, Main SHA-256 `9334d7df21d3fd42ddf48271f19563b0dffa44f67c52a5add6d40ecf58bb4cf1`, Pointer SHA-256 `2c31cd46b1a3ec554fef0e224e30789db5590cfe5cf07eb7e6be63ce928b7cc7`.
 - **DMG**: `/Users/vijay-25589/Projects/Thozha-3.0/commercial/build/Thozha-Preview-0.1.0.dmg` (SHA-256 `005e8287680bac3ca1980c8b241a6d12e76305bc38646244c006d7f9a1d62c73`).
-- **Current DMG**: `commercial/build/Thozha-Preview-0.1.0-1e12e98.dmg` (SHA-256 `b5eff9f41c0439af91c9b9d5103eaa0a97135583d291909d6bec877b03b2c9c6`; image verification and mounted bundle audit pass).
+- **Current DMG**: `commercial/build/Thozha-Preview-0.1.0-e1db342.dmg` (SHA-256 `2b73a5b43e762b58acd65722977f6aeaea5106d53d022b3ced7f7907e5411410`; image verification and mounted bundle audit pass).
 - **Preserved Rollbacks**:
   - `~/Applications/Thozha Preview.rollback-7e21cc2.app`
   - `~/Applications/Thozha Preview.rollback-540bfd1.app` (also referenced in prior ledger)
   - `~/Applications/Thozha Preview.rollback-6d0acf7-before-1e12e98.app` (exact pre-install bundle; audit passes)
+  - `~/Applications/Thozha Preview.rollback-1e12e98-before-e1db342.app` (exact pre-install bundle; audit passes)
 - **User Profile Isolation**: Real user profile in `~/Library/Application Support/Thozha Preview/` (`userName: "Vijay"`) is preserved; `--selftest` runs in isolated temporary `AppPaths`.
 - **Untracked Directory**: `commercial/.build/` remains untracked (do not delete without owner authorization).
 
@@ -126,7 +128,7 @@ The published handoff was verified against source. The installed Preview remains
 
 ### Still pending
 
-- No `sim` or `sim-unfamiliar` run was performed: those modes call Gemini and may consume the limited live quota. Human spoken-language/ambient acceptance and Dia extension v0.1.6 acceptance remain separate gates. Current source is built and installed as `1e12e98` after preserving the 6d0 rollback.
+- No `sim` or `sim-unfamiliar` run was performed: those modes call Gemini and may consume the limited live quota. Human spoken-language/ambient acceptance and Dia extension v0.1.6 acceptance remain separate gates. Current source is built and installed as `e1db342` after preserving the 6d0 and 1e12e98 rollbacks.
 - Keep `commercial/.build/` untouched. The source and verification commits are published on `codex/commercial-integration`; the final build/audit is recorded below. Local signing, no Team ID/notarization, legal/IP and production licensing/payment blockers remain unchanged.
 
 ## Final Preview install and DMG verification — 14 December 2026 (`1e12e98`)
@@ -136,3 +138,11 @@ The published handoff was verified against source. The installed Preview remains
 - The previous installed `6d0acf7` bundle was copied to `~/Applications/Thozha Preview.rollback-6d0acf7-before-1e12e98.app` and independently audited before replacement. The official installer replaced only Preview; it launched from the installed path as PID 85958 with auto-listening disabled. The installed bundle audit passes. No microphone, Gemini/paid request, company app/data, or Dia tab was accessed.
 - Regression gates on source `9dea4db`: Swift 348/348; extension 34/34 Node + 4/4 local fixture; release native host 13/13; manifest/provenance and release-tool tests pass. The local `sim-reliability` run passed all four cases with zero provider requests and zero desktop actions.
 - Dia v0.1.6 runtime acceptance, live Gemini quota tests, `sim-unfamiliar`, human spoken English/Tamil/Tanglish and physical visual acceptance remain open. Local signing only; no Team ID/notarization, legal/IP clearance, production licensing/payment or public launch authorization.
+
+
+## Provider cooldown restart persistence and final artifact — 14 December 2026 (`e1db342`)
+
+- Normal Preview now persists per-model provider health to `provider-health.json` using the existing atomic owner-only store. This preserves daily/RPM/TPM cooldowns across app restart without persisting credentials or request contents. A regression test recreates `ProviderHealth` and verifies the cooldown remains active and clears after model success.
+- Final full Swift suite: **349/349**. Browser extension remains **34/34 Node + 4/4 fixture**; native host **13/13**; provenance **143 Swift files, zero third-party packages**; release-tool tests **7/7**. The quota-free `sim-reliability` harness passes **5/5** with zero external requests and zero desktop actions.
+- The e1db342 app is installed and running as PID 95684 with auto-listening disabled. Its exact installed bundle audit passes. The e1db342 DMG is preserved under `commercial/build/`, SHA-256 `2b73a5b43e762b58acd65722977f6aeaea5106d53d022b3ced7f7907e5411410`; image verification and mounted bundle audit pass.
+- Dia v0.1.6 live acceptance, real quota exhaustion, spoken human acceptance and physical visual acceptance remain open. Apple Developer ID/notarization, legal/IP and production commercialization are separate unresolved gates.
