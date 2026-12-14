@@ -110,7 +110,9 @@ final class BrowserCommandBrokerTests: XCTestCase {
         broker.recordExtensionVersion("0.1.5")
         XCTAssertEqual(broker.extensionVersion, "0.1.5")
         broker.recordExtensionVersion("bad")
-        XCTAssertEqual(broker.extensionVersion, "0.1.5")
+        XCTAssertNil(broker.extensionVersion, "a missing or malformed poll must clear stale version evidence")
+        broker.recordExtensionVersion("0.1.4")
+        XCTAssertEqual(broker.extensionVersion, "0.1.4")
         broker.clearExtensionVersion()
         XCTAssertNil(broker.extensionVersion)
     }

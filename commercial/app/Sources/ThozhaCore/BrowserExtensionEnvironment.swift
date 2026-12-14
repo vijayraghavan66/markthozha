@@ -12,13 +12,15 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
     private let lock = NSLock()
     private var tabID: String?
     private var documentToken: String?
+    private var authorizedFixtureTabIDs = Set<String>()
 
     public init(broker: BrowserCommandBroker, taskID: String, objective: String = "", browserName: String = "Browser",
                 allowedOrigin: String? = nil) {
         self.broker = broker; self.taskID = taskID; self.objective = String(objective.prefix(512))
         self.browserName = String(browserName.prefix(80))
         self.allowedOrigin = allowedOrigin
-        self.includeTabs = allowedOrigin == nil && Self.needsTabMetadata(objective)
+        self.includeTabs = Self.needsTabMetadata(objective)
+            && (allowedOrigin == nil || allowedOrigin == "http://127.0.0.1:18766")
     }
 
     static func needsTabMetadata(_ objective: String) -> Bool {
@@ -64,7 +66,7 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
               let rawTab = Self.tabString(object["tabId"]),
               case .array(let rawElements)? = object["elements"] else { throw BrowserEnvironmentError.malformed }
         if let allowedOrigin, URL(string: url)?.origin != allowedOrigin { throw BrowserEnvironmentError.outsideAcceptanceOrigin }
-        lock.withLock { tabID = rawTab; documentToken = token }
+        lock.withLock { tabID = rawTab; documentToken = token; authorizedFixtureTabIDs.removeAll() }
         var elements: [UIElement] = []
         for item in rawElements {
             guard case .object(let e) = item,
@@ -90,7 +92,9 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
                       case .string(let tabTitle)? = tab["title"] else { continue }
                 let tabURL: String = { if case .string(let value)? = tab["url"] { return value }; return "" }()
                 let active: Bool = { if case .bool(let value)? = tab["active"] { return value }; return false }()
+                if let allowedOrigin, URL(string: tabURL)?.origin != allowedOrigin { continue }
                 guard Self.shouldExposeTabMetadata(title: tabTitle, url: tabURL, active: active, objective: objective) else { continue }
+                if allowedOrigin != nil { lock.withLock { _ = authorizedFixtureTabIDs.insert("tab-\(Int(id))") } }
                 if !active { nonActiveCount += 1; if nonActiveCount > maxNonActive { continue } }
                 elements.append(UIElement(id: "tab-\(Int(id))", role: "browser-tab", label: tabURL.isEmpty ? tabTitle : "\(tabTitle) · \(tabURL)", selected: active))
             }
@@ -123,8 +127,8 @@ public final class BrowserExtensionEnvironment: DesktopEnvironment, @unchecked S
             return true
         }
         if step.action == "activate_tab" {
-            guard allowedOrigin == nil else { return false }
             guard element?.role == "browser-tab", let idText = element?.id.dropFirst(4), let id = Double(idText) else { return false }
+            if allowedOrigin != nil, !lock.withLock({ authorizedFixtureTabIDs.contains(element?.id ?? "") }) { return false }
             let reply = try await broker.perform(taskID: taskID, method: "activateTab", payload: ["tabId": .number(id)])
             guard case .object(let result) = reply, case .bool(true)? = result["confirmed"] else { return false }
             lock.withLock { tabID = String(Int(id)); documentToken = nil }

@@ -41,6 +41,41 @@ final class BrowserIntegrationSimulationTests: XCTestCase {
         XCTAssertFalse(tabLabels.contains("support.example"))
     }
 
+    func testFixtureMultiTabObservationAndSwitchStayInsideAuthorizedOrigin() async throws {
+        let broker = BrowserCommandBroker()
+        let environment = BrowserExtensionEnvironment(broker: broker, taskID: "fixture-tabs", objective: "Switch to the next tab",
+                                                      browserName: "Dia", allowedOrigin: "http://127.0.0.1:18766")
+        let observing = Task { try await environment.observe(app: "Dia") }
+        let (task, command, method, payload) = try await next(broker)
+        XCTAssertEqual(method, "observe")
+        XCTAssertEqual(payload["includeTabs"], .bool(true))
+        let tabs: [NativeBridgeJSON] = [
+            .object(["tabId": .number(11), "title": .string("Current fixture"), "url": .string("http://127.0.0.1:18766/"), "active": .bool(true)]),
+            .object(["tabId": .number(12), "title": .string("Next fixture"), "url": .string("http://127.0.0.1:18766/next"), "active": .bool(false)]),
+            .object(["tabId": .number(13), "title": .string("Private unrelated tab"), "url": .string("https://private.example/account"), "active": .bool(false)])
+        ]
+        XCTAssertTrue(broker.complete(taskID: task, commandID: command, result: .object([
+            "title": .string("Current fixture"), "url": .string("http://127.0.0.1:18766/"), "documentToken": .string("doc"),
+            "tabId": .number(11), "text": .string("Fixture"), "elements": .array([]), "tabs": .array(tabs)
+        ])))
+        let observation = try await observing.value
+        let rows = observation.elements.filter { $0.role == "browser-tab" }
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertFalse(rows.contains { $0.label.contains("private.example") })
+
+        let forged = UIElement(id: "tab-13", role: "browser-tab", label: "Private unrelated tab · https://private.example/account")
+        let forgedSwitch = try await environment.perform(PlanStep(action: "activate_tab", target: forged.label), on: forged, in: observation)
+        XCTAssertFalse(forgedSwitch)
+        let nextFixture = try XCTUnwrap(rows.first { $0.id == "tab-12" })
+        let switching = Task { try await environment.perform(PlanStep(action: "activate_tab", target: nextFixture.label), on: nextFixture, in: observation) }
+        let (switchTask, switchCommand, switchMethod, switchPayload) = try await next(broker)
+        XCTAssertEqual(switchMethod, "activateTab")
+        XCTAssertEqual(switchPayload["tabId"], .number(12))
+        XCTAssertTrue(broker.complete(taskID: switchTask, commandID: switchCommand, result: .object(["confirmed": .bool(true)])))
+        let switched = try await switching.value
+        XCTAssertTrue(switched)
+    }
+
     func testDiaUsesSharedBrowserPlanningActions() {
         XCTAssertTrue(ModelPlanner.supportsBrowserOperations(for: "Dia"))
         XCTAssertTrue(ModelPlanner.supportsBrowserOperations(for: "Google Chrome"))

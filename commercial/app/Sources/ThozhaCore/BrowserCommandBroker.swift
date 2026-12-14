@@ -75,8 +75,11 @@ public final class BrowserCommandBroker: @unchecked Sendable {
     public var pollsReceived: UInt64 { lock.lock(); defer { lock.unlock() }; return pollSequence }
     public var extensionVersion: String? { lock.lock(); defer { lock.unlock() }; return lastExtensionVersion }
     public func recordExtensionVersion(_ version: String?) {
-        guard let version, version.range(of: #"^\d+\.\d+\.\d+$"#, options: .regularExpression) != nil else { return }
-        lock.lock(); lastExtensionVersion = String(version.prefix(16)); lock.unlock()
+        lock.lock(); defer { lock.unlock() }
+        guard let version, version.range(of: #"^\d+\.\d+\.\d+$"#, options: .regularExpression) != nil else {
+            lastExtensionVersion = nil; return
+        }
+        lastExtensionVersion = String(version.prefix(16))
     }
     public func clearExtensionVersion() { lock.lock(); lastExtensionVersion = nil; lock.unlock() }
 
