@@ -77,6 +77,7 @@ final class IslandLayoutTests: XCTestCase {
         XCTAssertEqual(IslandLayout.indicatorExtension(thinking: false, working: true), 68)
         XCTAssertEqual(IslandLayout.indicatorExtension(thinking: true, working: true), 68)
         XCTAssertEqual(IslandLayout.indicatorExtension(thinking: false, working: false, approvalRequired: true), 68)
+        XCTAssertEqual(IslandLayout.indicatorExtension(thinking: false, working: false, terminalOutcome: true), 68)
     }
 
     func testThinkingAndWorkingGlowDoesNotDependOnAudio() {

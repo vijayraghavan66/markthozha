@@ -39,8 +39,9 @@ public enum IslandLayout {
 
     /// Both indicators share the same symmetric extension, so simultaneous
     /// thinking and agent work does not resize the Island a second time.
-    public static func indicatorExtension(thinking: Bool, working: Bool, approvalRequired: Bool = false) -> CGFloat {
-        thinking || working || approvalRequired ? wing * 2 : 0
+    public static func indicatorExtension(thinking: Bool, working: Bool, approvalRequired: Bool = false,
+                                           terminalOutcome: Bool = false) -> CGFloat {
+        thinking || working || approvalRequired || terminalOutcome ? wing * 2 : 0
     }
 
     /// Combines real mic/playback RMS with an independent task pulse. Activity

@@ -1,0 +1,29 @@
+{
+  "bundle_checkpoint": "1816d9b plus local Island acceptance changes (build-only bundle)",
+  "capture": "NSView cache of Thozha Island content only; no desktop/window capture",
+  "lifecycle": {
+    "activationRegular": true,
+    "approvalIndicator": true,
+    "closeKeepsIsland": true,
+    "expandCollapse": true,
+    "helperStopped": true,
+    "minimizeRestore": true,
+    "passed": true,
+    "rebuilds": 20,
+    "reopen": true
+  },
+  "source_checkpoint": "1816d9b plus local Island acceptance changes",
+  "states": [
+    "approval-collapsed",
+    "cancelled-collapsed",
+    "completion-collapsed",
+    "expanded",
+    "failure-collapsed",
+    "idle-collapsed",
+    "multiple-tasks-collapsed",
+    "synthetic-audio-reactive",
+    "thinking-collapsed",
+    "working-collapsed"
+  ],
+  "synthetic": true
+}

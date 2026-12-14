@@ -162,6 +162,10 @@ struct IslandView: View {
     @EnvironmentObject var m: AppModel
     @EnvironmentObject var geo: IslandGeometry
     @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @State private var terminalTaskID: String?
+    @State private var lastSeenTerminalID: String?
+    @State private var terminalState: TaskRecord.State?
+    @State private var terminalClearTask: Task<Void, Never>?
 
     var working: Bool { _ = m.revision; return m.tasks.agentsWorking }
     var thinking: Bool { m.busy }
@@ -188,6 +192,7 @@ struct IslandView: View {
                     HStack(spacing: 0) {
                         ZStack {
                             if approvalRequired { Image(systemName: "exclamationmark.circle.fill").font(.system(size: 10)).foregroundStyle(T.amber) }
+                            else if let terminalState { Image(systemName: terminalSymbol(terminalState)).font(.system(size: 10)).foregroundStyle(terminalColour(terminalState)) }
                             else if thinking { ThinkingDots() }
                         }.frame(width: wings.left.width)
                         Spacer(minLength: 0)
@@ -204,7 +209,9 @@ struct IslandView: View {
         .onChange(of: thinking) { _, _ in updateExtra() }
         .onChange(of: approvalRequired) { _, _ in updateExtra() }
         .onChange(of: geo.expanded) { _, _ in geo.onGeometryChanged?() }
-        .onAppear { updateExtra() }
+        .onChange(of: m.revision) { _, _ in refreshTerminalOutcome() }
+        .onAppear { initializeTerminalOutcome(); updateExtra() }
+        .onDisappear { terminalClearTask?.cancel(); terminalClearTask = nil }
 
         .animation(reduceMotion ? nil : T.spring, value: geo.expanded)
         .animation(reduceMotion ? nil : T.spring, value: geo.horizontalExtra)
@@ -213,7 +220,8 @@ struct IslandView: View {
     func updateExtra() {
         // Symmetric wings (the island is centred on the notch): any indicator opens both.
         geo.horizontalExtra = IslandLayout.indicatorExtension(thinking: thinking, working: working,
-                                                              approvalRequired: approvalRequired)
+                                                              approvalRequired: approvalRequired,
+                                                              terminalOutcome: terminalState != nil)
         geo.onGeometryChanged?()
     }
 
@@ -223,7 +231,55 @@ struct IslandView: View {
         if approvalRequired { return 0.56 }
         if thinking { return 0.48 }
         if working { return 0.38 }
+        if let terminalState {
+            switch terminalState {
+            case .done: return 0.34
+            case .cancelled: return 0.24
+            case .failed, .unverified, .interrupted: return 0.46
+            case .queued, .running, .awaitingApproval, .verifying, .paused: return 0
+            }
+        }
         return 0
+    }
+
+    func initializeTerminalOutcome() {
+        lastSeenTerminalID = m.tasks.all.filter(\.state.isTerminal).max { $0.updated < $1.updated }?.id
+    }
+
+    func refreshTerminalOutcome() {
+        guard let latest = m.tasks.all.filter(\.state.isTerminal).max(by: { $0.updated < $1.updated }),
+              latest.id != lastSeenTerminalID else { return }
+        lastSeenTerminalID = latest.id
+        terminalTaskID = latest.id
+        terminalState = latest.state
+        terminalClearTask?.cancel()
+        updateExtra()
+        let id = latest.id
+        terminalClearTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2.8))
+            guard !Task.isCancelled, terminalTaskID == id else { return }
+            terminalState = nil
+            terminalTaskID = nil
+            updateExtra()
+        }
+    }
+
+    func terminalSymbol(_ state: TaskRecord.State) -> String {
+        switch state {
+        case .done: "checkmark.circle.fill"
+        case .cancelled, .interrupted: "xmark.circle.fill"
+        case .failed, .unverified: "exclamationmark.triangle.fill"
+        case .queued, .running, .awaitingApproval, .verifying, .paused: "circle"
+        }
+    }
+
+    func terminalColour(_ state: TaskRecord.State) -> Color {
+        switch state {
+        case .done: T.amber
+        case .failed, .unverified: T.danger
+        case .cancelled, .interrupted: T.muted
+        case .queued, .running, .awaitingApproval, .verifying, .paused: T.pearl
+        }
     }
 }
 
