@@ -1,4 +1,5 @@
 import XCTest
+import ApplicationServices
 @testable import ThozhaCore
 @testable import ThozhaAX
 
@@ -357,5 +358,16 @@ final class AgentToolsTests: XCTestCase {
                                                                  focusBefore: nil, focusAfter: nil, text: "Hello"))
         XCTAssertFalse(ComputerToolService.shouldTryPointerFallback(afterAXPressAccepted: true))
         XCTAssertTrue(ComputerToolService.shouldTryPointerFallback(afterAXPressAccepted: false))
+    }
+
+    func testAXReferenceCacheInterleavingRejectsStaleTargetInsteadOfReturningAnotherObservation() {
+        let cache = AXRefCache()
+        let appElement = AXUIElementCreateApplication(pid_t(getpid()))
+        cache.set(["observation-a:button": appElement], menuRoot: appElement, appPID: 4242)
+        XCTAssertNotNil(cache.ref("observation-a:button", appPID: 4242))
+        cache.set(["observation-b:button": appElement], menuRoot: appElement, appPID: 4242)
+        XCTAssertNil(cache.ref("observation-a:button", appPID: 4242), "interleaving must fail closed for stale observation IDs")
+        XCTAssertNotNil(cache.ref("observation-b:button", appPID: 4242))
+        XCTAssertNil(cache.ref("observation-b:button", appPID: 4243), "references must stay bound to their observed process")
     }
 }
