@@ -11,6 +11,8 @@ IDENTITY="${THOZHA_SIGN_IDENTITY:-Thozha 3.0 Local Code Signing}"
 VERSION="0.1.0"
 BUILD="$(git -C "$HERE" rev-parse --short HEAD)"
 SANDBOX_KEYS="${THOZHA_LICENSE_KEYS:-$HOME/.thozha-vendor/sandbox}"
+SIGN_TIMESTAMP=(--timestamp=none)
+if [[ "$IDENTITY" == "Developer ID Application:"* ]]; then SIGN_TIMESTAMP=(--timestamp); fi
 # The current bundle and verification paths only support sandbox licensing.
 # Refuse to mislabel a sandbox-key build as a commercial release.
 if [ "${THOZHA_EDITION:-preview}" = "commercial" ]; then
@@ -61,7 +63,7 @@ cp "$ICON" "$APP/Contents/Resources/Thozha.icns"
 mkdir -p "$APP/Contents/Helpers"
 cp "$HERE/pointer/.build/arm64-apple-macosx/release/ThozhaPointer" "$APP/Contents/Helpers/ThozhaPointer"
 strip -S "$APP/Contents/Helpers/ThozhaPointer"
-codesign --force --options runtime --timestamp=none -s "$IDENTITY" "$APP/Contents/Helpers/ThozhaPointer"
+codesign --force --options runtime "${SIGN_TIMESTAMP[@]}" -s "$IDENTITY" "$APP/Contents/Helpers/ThozhaPointer"
 if [ ! -f "$SANDBOX_KEYS/sandbox.pub" ]; then "$BIN/thozha-license" keygen "$SANDBOX_KEYS" >/dev/null; fi
 cp "$SANDBOX_KEYS/sandbox.pub" "$APP/Contents/Resources/license.pub"   # public key only
 cat > "$APP/Contents/Info.plist" <<PLIST
@@ -95,7 +97,7 @@ cat > "$ENT" <<ENTS
   <key>com.apple.security.automation.apple-events</key><true/>
 </dict></plist>
 ENTS
-codesign --force --options runtime --timestamp=none --entitlements "$ENT" -s "$IDENTITY" "$APP"
+codesign --force --options runtime "${SIGN_TIMESTAMP[@]}" --entitlements "$ENT" -s "$IDENTITY" "$APP"
 codesign --verify --strict "$APP"
 # Development credential files must never be packaged (bundle or DMG).
 if find "$APP" -iname '*credentials*.json' | grep -q .; then

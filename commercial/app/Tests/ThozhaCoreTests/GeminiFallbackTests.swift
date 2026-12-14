@@ -1,7 +1,7 @@
 import XCTest
 @testable import ThozhaCore
 
-private final class GeminiQuotaURLProtocol: URLProtocol, @unchecked Sendable {
+final class GeminiQuotaURLProtocol: URLProtocol, @unchecked Sendable {
     struct Reply: Sendable { let status: Int; let headers: [String: String]; let body: Data }
     private static let lock = NSLock()
     nonisolated(unsafe) private static var handler: (@Sendable (URLRequest) -> Reply)?

@@ -46,17 +46,17 @@ Updated: 14 December 2026 (branch `codex/commercial-integration`)
 - Fixed a wake-word bypass: every Live tool call now passes a common deterministic authorization guard before any tool-specific handler. Wake-word actions require the assistant name in that same utterance; PTT actions require the hotkey still be held. `pause_listening` remains a permitted safety stop.
 - Fixed quota-resume role mismatch and unsafe replay: a zero-action computer objective is durably claimed and resumed as the same task; any trace steps make the objective review-only/unverified. Duplicate claims are refused.
 - Applied per-model Gemini health/fallback consistently to text, streaming, image description and visual grounding; known-cooled models are skipped, fallback remains controlled by the existing same-provider setting.
-- Verification: Swift 349/349; extension 34/34 Node + 4/4 fixture; release native host 13/13; manifest and provenance pass (143 Swift files, 0 third-party packages); release-tool tests 7/7. `--selftest sim-reliability` passes 5/5 with zero external requests and zero desktop actions. Real `sim`/`sim-unfamiliar` and human voice testing were not run to preserve quota and avoid unscoped desktop access.
+- Verification: Swift 351/351; extension 34/34 Node + 4/4 fixture; release native host 13/13; manifest and provenance pass (143 Swift files, 0 third-party packages); release-tool tests 12/12. `--selftest sim-reliability` passes 5/5 with zero external requests and zero desktop actions. Real `sim`/`sim-unfamiliar` and human voice testing were not run to preserve quota and avoid unscoped desktop access.
 - The clean official Preview+DMG at checkpoint `e1db342` passed bundle audit and mounted-DMG audit; `hdiutil verify` passed. DMG SHA-256: `2b73a5b43e762b58acd65722977f6aeaea5106d53d022b3ced7f7907e5411410`. The installed Preview now runs `e1db342` as PID 13642 with auto-listening disabled; exact `6d0acf7` and `1e12e98` rollback bundles are preserved and audited. Dia v0.1.6 bridge paired/connected and forced reconnect pass; Gemini-planned page action acceptance remains outstanding without using live quota.
 - The installed PID remained stable for a 20-sample, 9m32s idle soak; RSS ranged 16,192–32,640 KB. This is bounded idle evidence only, not active-load or multi-day soak.
 
-- Provider-health cooldowns now persist across restart in `provider-health.json`; full Swift 349/349 includes the restart test.
+- Provider-health cooldowns now persist across restart in `provider-health.json`; full Swift 351/351 includes the restart test.
 
 ## Customer artifact safety correction — f39c7aa
 
-- A binary scan of the e1db342 package found SwiftPM embedding the absolute development workspace path in both executables. The official build pipeline now runs `strip -S` on the copied app and Pointer binaries before signing; the independent bundle auditor rejects `/Users/<name>/` or `/home/<name>/` paths. Release-tool suite: 8/8.
+- A binary scan of the e1db342 package found SwiftPM embedding the absolute development workspace path in both executables. The official build pipeline now runs `strip -S` on the copied app and Pointer binaries before signing; the independent bundle auditor rejects `/Users/<name>/` or `/home/<name>/` paths. Release-tool suite: 12/12.
 - f39c7aa DMG scan: 6 packaged files; zero embedded home paths, zero credential/private-data filenames and zero common API/private-key patterns. `hdiutil verify` passes; mounted bundle signature/provenance audit passes. DMG SHA-256 `93a0da2c5a5fb1fe5092a1eda02f39aaaae542fda1c02c643e4e44abfe090aa4`. The packaged app's isolated offline smoke passed.
-- macOS `spctl --assess --type execute` rejects the local-signed app with no Team ID. No Gatekeeper bypass will be suggested; closed-beta distribution to friends is blocked until Developer ID signing/notarization and clean-machine acceptance. Installed f39c7aa and preserved rollbacks are verified.
+- macOS `spctl --assess --type execute` rejects the local-signed app with no Team ID. No Gatekeeper bypass will be suggested; closed-beta distribution to friends is blocked until Developer ID signing/notarization and clean-machine acceptance. Installed f39c7aa (PID 38051, auto-listening disabled) and preserved rollbacks are verified.
 
 
 ## Closed-beta package audit — f39c7aa
@@ -64,3 +64,9 @@ Updated: 14 December 2026 (branch `codex/commercial-integration`)
 - Release artifacts now strip SwiftPM debug sections before codesigning; the independent auditor detects absolute user-home paths. The e1db342 DMG had leaked build/source paths, so it is superseded and its rollback is not a distribution artifact.
 - f39c7aa DMG scan: six files; no development paths, credential/private-data filenames or common credential patterns. DMG SHA-256 `93a0da2c5a5fb1fe5092a1eda02f39aaaae542fda1c02c643e4e44abfe090aa4`; mounted bundle audit and `hdiutil verify` pass; packaged offline smoke passes.
 - `spctl --assess --type execute` rejects f39c7aa because this is local-signed without a Team ID. No Gatekeeper bypass is advised. Friend distribution remains blocked on Developer ID/notarization and clean-machine onboarding acceptance.
+
+## Closed-beta acceptance preparation — f39c7aa
+
+- Added a customer setup guide with an explicit non-distribution warning until Gatekeeper accepts the notarized candidate. Fresh-profile and denied-permission UI acceptance remain blocked by the current Gatekeeper rejection.
+- Setup field persistence (names, voice/style/language, model/fallback, listen mode, auto-listen, trace settings) and mocked Gemini validation (valid/403/429) are covered. Sanitized diagnostic export tests verify private context is omitted.
+- Developer ID timestamp mode and `notarize_preview_dmg.sh` are prepared, fail closed without the exact identity/profile, compare the signed app against the mounted DMG, and require notarization acceptance before stapling. Tool tests pass 12/12; no Apple credentials or notarization call.

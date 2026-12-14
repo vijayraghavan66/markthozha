@@ -22,6 +22,30 @@ final class SetupTests: XCTestCase {
         XCTAssertEqual(s.state.assistantName, "Friday"); XCTAssertEqual(s.state.language, .tanglish)
     }
 
+    func testCustomerSetupChoicesPersistAcrossReopen() {
+        let paths = tmp()
+        let first = SetupStore(paths: paths)
+        first.update {
+            $0.stage = .permissions; $0.userName = "Beta Tester"; $0.assistantName = "Thozha"
+            $0.voice = "Kore"; $0.style = .professional; $0.language = .tanglish
+            $0.liveModel = "models/gemini-3.1-flash-live-preview"; $0.primary = .init(vendor: .openai, method: .api)
+            $0.secondary = .init(vendor: .claude, method: .api); $0.allowFallback = true
+            $0.allowGeminiModelFallback = false; $0.micSensitivity = 0.7; $0.listeningMode = .wakeWord
+            $0.autoListen = false; $0.executionTraceLevel = .basic; $0.captureDiagnosticContent = false
+        }
+        let reopened = SetupStore(paths: paths).state
+        XCTAssertEqual(reopened.stage, .permissions); XCTAssertEqual(reopened.userName, "Beta Tester")
+        XCTAssertEqual(reopened.assistantName, "Thozha"); XCTAssertEqual(reopened.voice, "Kore")
+        XCTAssertEqual(reopened.style, .professional); XCTAssertEqual(reopened.language, .tanglish)
+        XCTAssertEqual(reopened.liveModel, "models/gemini-3.1-flash-live-preview")
+        XCTAssertEqual(reopened.primary, .init(vendor: .openai, method: .api))
+        XCTAssertEqual(reopened.secondary, .init(vendor: .claude, method: .api))
+        XCTAssertTrue(reopened.allowFallback); XCTAssertEqual(reopened.allowGeminiModelFallback, false)
+        XCTAssertEqual(reopened.micSensitivity, 0.7); XCTAssertEqual(reopened.listeningMode, .wakeWord)
+        XCTAssertEqual(reopened.autoListen, false); XCTAssertEqual(reopened.executionTraceLevel, .basic)
+        XCTAssertEqual(reopened.captureDiagnosticContent, false)
+    }
+
     func testReopenKeepsChoices() {
         let s = SetupStore(paths: tmp())
         s.update { $0.completed = true; $0.stage = .done; $0.voice = "Leda" }
@@ -87,4 +111,30 @@ final class SetupTests: XCTestCase {
         let e = explainProviderError(ProviderError.http(500, "bad key sk-abcdefghijklmnopqrstuvwxyz123456"))
         XCTAssertFalse(e.contains("abcdefghijklmnop"))
     }
+
+    func testGeminiKeyValidationUsesMockedProviderResponses() async {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [GeminiQuotaURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { GeminiQuotaURLProtocol.remove(); session.invalidateAndCancel() }
+
+        GeminiQuotaURLProtocol.install { _ in
+            .init(status: 200, headers: ["Content-Type": "application/json"], body: Data("{}".utf8))
+        }
+        let valid = await validateGeminiKey("fixture-only-key", session: session)
+        XCTAssertNil(valid)
+
+        GeminiQuotaURLProtocol.install { _ in
+            .init(status: 403, headers: ["Content-Type": "application/json"], body: Data("{}".utf8))
+        }
+        let rejected = await validateGeminiKey("fixture-only-key", session: session)
+        XCTAssertEqual(rejected, "Key rejected by Google")
+
+        GeminiQuotaURLProtocol.install { _ in
+            .init(status: 429, headers: ["Content-Type": "application/json"], body: Data("{}".utf8))
+        }
+        let limited = await validateGeminiKey("fixture-only-key", session: session)
+        XCTAssertEqual(limited, "Gemini returned HTTP 429")
+    }
+
 }
