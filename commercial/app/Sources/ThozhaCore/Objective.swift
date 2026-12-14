@@ -892,6 +892,12 @@ extension ObjectiveEngine {
             let hit = now.checkedMenus.subtracting(before?.checkedMenus ?? []).first {
                 ($0.components(separatedBy: ">").last?.trimmingCharacters(in: .whitespaces).lowercased() ?? "") == leaf }
             return hit.map { "checked:\($0.lowercased())" }
+        case "status":
+            let old = Set((before?.elements ?? []).filter { $0.role.lowercased() == "status" }.map { $0.label })
+            if let changed = now.elements.first(where: { $0.role.lowercased() == "status" && !old.contains($0.label) }) {
+                return "status:\(changed.label)"
+            }
+            return nil
         default: return nil
         }
     }
@@ -964,6 +970,12 @@ extension ObjectiveEngine {
             let bk = Set(b.menus.keys), ak = Set(a.menus.keys)
             if !bk.isEmpty, !ak.isEmpty, bk.contains(step.target), !ak.contains(step.target) {
                 return "“\(step.target)” flipped (toggle took effect)"
+            }
+        }
+        if ["click", "press"].contains(step.action) {
+            let oldStatuses = Set(b.elements.filter { $0.role.lowercased() == "status" }.map { $0.label })
+            if let changed = a.elements.first(where: { $0.role.lowercased() == "status" && !oldStatuses.contains($0.label) }) {
+                return "status changed to “\(changed.label.prefix(120))”"
             }
         }
         let bw = b.elements.filter { $0.role == "window" }.count, aw = a.elements.filter { $0.role == "window" }.count

@@ -19,6 +19,23 @@ final class ReadOnlyObjectiveTests: XCTestCase {
         }
     }
 
+    final class ChangingStatusFixture: DesktopEnvironment, @unchecked Sendable {
+        var status = "State: ready"
+        var changeOnClick = true
+
+        func observe(app: String?) async throws -> Observation {
+            Observation(app: "Dia", window: "Thozha fixture", elements: [
+                UIElement(id: "toggle", role: "button", label: "Toggle fixture"),
+                UIElement(id: "status", role: "status", label: status)
+            ])
+        }
+
+        func perform(_ step: PlanStep, on element: UIElement?, in observation: Observation) async throws -> Bool {
+            if changeOnClick && step.action == "click" { status = "State: advanced" }
+            return true
+        }
+    }
+
     func testReadOnlyQuestionReturnsVerifiedAnswerFromFreshVisibleEvidenceWithoutAction() async {
         let fixture = ReadOnlyFixture()
         let planner = ScriptPlanner(plans: [Plan(
@@ -64,6 +81,37 @@ final class ReadOnlyObjectiveTests: XCTestCase {
         XCTAssertEqual(result.status, .verified)
         XCTAssertEqual(result.summary, "The page shows “State: ready”.")
         XCTAssertEqual(fixture.actions, 0)
+    }
+
+    func testChangedStatusVerifiesClickEvenWhenPlannerGuessesWrongStatusLabel() async {
+        let fixture = ChangingStatusFixture()
+        let planner = ScriptPlanner(plans: [Plan(
+            steps: [PlanStep(action: "click", target: "Toggle fixture", expect: "status:State: basic"),
+                    PlanStep(action: "done", target: "")],
+            completion: "status:State: basic"
+        )])
+
+        let result = await ObjectiveEngine(env: fixture, planner: planner)
+            .run(objective: "Click Toggle fixture and confirm the status changed.", app: "Dia")
+
+        XCTAssertEqual(result.status, .verified)
+        XCTAssertEqual(fixture.status, "State: advanced")
+        XCTAssertTrue(result.summary.contains("status:State: advanced"))
+    }
+
+    func testClickWithNoStatusChangeDoesNotVerifyAStatusPostcondition() async {
+        let fixture = ChangingStatusFixture(); fixture.changeOnClick = false
+        let planner = ScriptPlanner(plans: [Plan(
+            steps: [PlanStep(action: "click", target: "Toggle fixture", expect: "status:State: basic"),
+                    PlanStep(action: "done", target: "")],
+            completion: "status:State: basic"
+        )])
+
+        let result = await ObjectiveEngine(env: fixture, planner: planner)
+            .run(objective: "Click Toggle fixture and confirm the status changed.", app: "Dia")
+
+        XCTAssertEqual(result.status, .unverified)
+        XCTAssertEqual(fixture.status, "State: ready")
     }
 
     func testActionInstructionsCannotUseReadOnlyCompletionPath() {
