@@ -7,7 +7,7 @@ Current Code Checkpoint: `e1db342`
 
 ## 1. Installed Application, Build & Rollback Locations
 
-- **Installed Preview App**: `~/Applications/Thozha Preview.app` (`0.1.0/e1db342`, clean build — no `-dirty`), running PID 95684 with `--no-auto-listen`.
+- **Installed Preview App**: `~/Applications/Thozha Preview.app` (`0.1.0/e1db342`, clean build — no `-dirty`), running PID 13642 with `--no-auto-listen`.
 - **Bundle Audit (`e1db342`)**: `failures: []`, `signature_valid: true`, `Thozha 3.0 Local Code Signing`, `team_identifier: "not set"`, Main SHA-256 `9334d7df21d3fd42ddf48271f19563b0dffa44f67c52a5add6d40ecf58bb4cf1`, Pointer SHA-256 `2c31cd46b1a3ec554fef0e224e30789db5590cfe5cf07eb7e6be63ce928b7cc7`.
 - **DMG**: `/Users/vijay-25589/Projects/Thozha-3.0/commercial/build/Thozha-Preview-0.1.0.dmg` (SHA-256 `005e8287680bac3ca1980c8b241a6d12e76305bc38646244c006d7f9a1d62c73`).
 - **Current DMG**: `commercial/build/Thozha-Preview-0.1.0-e1db342.dmg` (SHA-256 `2b73a5b43e762b58acd65722977f6aeaea5106d53d022b3ced7f7907e5411410`; image verification and mounted bundle audit pass).
@@ -137,19 +137,26 @@ The published handoff was verified against source. The installed Preview remains
 - The generated DMG passed `hdiutil verify`. It was mounted read-only and the app inside independently audited with the same source checkpoint and hashes. The persistent package is `commercial/build/Thozha-Preview-0.1.0-1e12e98.dmg`, SHA-256 `b5eff9f41c0439af91c9b9d5103eaa0a97135583d291909d6bec877b03b2c9c6`. The packaging tool emitted a deprecation warning, but the image checksum and mounted bundle audit are valid.
 - The previous installed `6d0acf7` bundle was copied to `~/Applications/Thozha Preview.rollback-6d0acf7-before-1e12e98.app` and independently audited before replacement. The official installer replaced only Preview; it launched from the installed path as PID 85958 with auto-listening disabled. The installed bundle audit passes. No microphone, Gemini/paid request, company app/data, or Dia tab was accessed.
 - Regression gates on source `9dea4db`: Swift 348/348; extension 34/34 Node + 4/4 local fixture; release native host 13/13; manifest/provenance and release-tool tests pass. The local `sim-reliability` run passed all four cases with zero provider requests and zero desktop actions.
-- Dia v0.1.6 runtime acceptance, live Gemini quota tests, `sim-unfamiliar`, human spoken English/Tamil/Tanglish and physical visual acceptance remain open. Local signing only; no Team ID/notarization, legal/IP clearance, production licensing/payment or public launch authorization.
+- Dia v0.1.6 bridge paired/connected, forced reconnect, and paused-before-action cancellation are verified. Live Gemini-planned page action, live quota, `sim-unfamiliar`, human spoken English/Tamil/Tanglish, and physical visual acceptance remain open. Local signing only; no Team ID/notarization, legal/IP clearance, production licensing/payment or public launch authorization.
 
 
 ## Provider cooldown restart persistence and final artifact — 14 December 2026 (`e1db342`)
 
 - Normal Preview now persists per-model provider health to `provider-health.json` using the existing atomic owner-only store. This preserves daily/RPM/TPM cooldowns across app restart without persisting credentials or request contents. A regression test recreates `ProviderHealth` and verifies the cooldown remains active and clears after model success.
 - Final full Swift suite: **349/349**. Browser extension remains **34/34 Node + 4/4 fixture**; native host **13/13**; provenance **143 Swift files, zero third-party packages**; release-tool tests **7/7**. The quota-free `sim-reliability` harness passes **5/5** with zero external requests and zero desktop actions.
-- The e1db342 app is installed and running as PID 95684 with auto-listening disabled. Its exact installed bundle audit passes. The e1db342 DMG is preserved under `commercial/build/`, SHA-256 `2b73a5b43e762b58acd65722977f6aeaea5106d53d022b3ced7f7907e5411410`; image verification and mounted bundle audit pass.
-- Dia v0.1.6 live acceptance, real quota exhaustion, spoken human acceptance and physical visual acceptance remain open. Apple Developer ID/notarization, legal/IP and production commercialization are separate unresolved gates.
+- The e1db342 app is installed and running as PID 13642 with auto-listening disabled after temporary headless acceptance ended. Its exact installed bundle audit passes. The e1db342 DMG is preserved under `commercial/build/`, SHA-256 `2b73a5b43e762b58acd65722977f6aeaea5106d53d022b3ced7f7907e5411410`; image verification and mounted bundle audit pass.
+- Dia v0.1.6 is paired/connected; forced reconnect and paused-before-action cancellation passed without a provider call. Gemini-planned page-task completion, real quota exhaustion, spoken human acceptance and physical visual acceptance remain open. Apple Developer ID/notarization, legal/IP and production commercialization are separate unresolved gates.
 
 ## Post-install verification — 14 December 2026
 
 - The installed e1db342 Preview remained alive for 20 idle samples over 9m32s (PID 95684, exact installed executable path, `--no-auto-listen`); RSS ranged 16,192–32,640 KB. This is an idle soak, not active-load or multi-day stability evidence.
 - Final full Swift suite after cooldown persistence: **349/349**. Extension **34/34 Node + 4/4 fixture**; native host **13/13**; manifest/provenance and release-tool tests pass. `sim-reliability` is **5/5** with zero external requests and zero desktop actions.
 - The initial script DMG attempt returned `hdiutil create failed - Resource busy` after building the app. Packaging the same audited bundle with a unique volume name succeeded; `hdiutil verify` passed and the mounted bundle audit matched e1db342. Persistent DMG: `commercial/build/Thozha-Preview-0.1.0-e1db342.dmg`, SHA-256 `2b73a5b43e762b58acd65722977f6aeaea5106d53d022b3ced7f7907e5411410`.
-- Latest published ledger checkpoint is `7f436ed` (documentation-only descendant of code checkpoint e1db342). `commercial/.build/` remains untouched/untracked.
+- Latest published ledger checkpoint is `b7cece7` (documentation-only descendant of code checkpoint e1db342). `commercial/.build/` remains untouched/untracked.
+
+
+## Scoped Dia bridge check — 14 December 2026
+
+- Dia's extension details page for the exact extension ID reported v0.1.6, enabled, with the localhost fixture grant. The authenticated Preview bridge returned `paired=true`, `connected=true`, `extensionVersion=0.1.6`. Forced reconnect succeeded (poll sequence 32→33). An owner-authenticated task queued paused before the first command was cancelled and reached terminal `cancelled`; no browser action or provider call was issued.
+- The temporary owner-only acceptance token was removed when headless acceptance stopped. The normal installed Preview relaunched as PID 13642 with auto-listening disabled.
+- The Dia accessibility snapshot incidentally surfaced unrelated tab labels; no such tab was selected, opened or read. CUA interaction stopped. This leaves live fixture observation/click/form completion unverified; avoid tab enumeration and await a safely scoped fixture-only interaction route.
