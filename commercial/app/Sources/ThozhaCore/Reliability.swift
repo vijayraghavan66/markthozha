@@ -1,5 +1,9 @@
 import Foundation
 
+public enum RateLimitKind: String, Codable, Equatable, Sendable {
+    case rpm, tpm, daily, unknown
+}
+
 /// Spec F-REL. Provider rate-limit handling, circuit breaking and diagnostics.
 /// Shared by every HTTP provider so retry behaviour is uniform and observable.
 public final class ProviderHealth: @unchecked Sendable {
@@ -8,6 +12,8 @@ public final class ProviderHealth: @unchecked Sendable {
         public var lastStatus = 0
         public var openUntil: Date?
         public var lastLatencyMs = 0
+        public var lastRateLimitKind: RateLimitKind?
+        public var lastRateLimitDetail: String?
     }
     private var snaps: [String: Snapshot] = [:]
     private let lock = NSLock()
@@ -40,6 +46,84 @@ public final class ProviderHealth: @unchecked Sendable {
         }
         if consecutive[p, default: 0] >= failureThreshold { s.openUntil = now.addingTimeInterval(cooldown); consecutive[p] = 0 }
         snaps[p] = s
+    }
+
+    public static func healthKey(provider: String, model: String?) -> String {
+        guard let model = model?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty else { return provider }
+        return "\(provider):\(model)"
+    }
+
+    public func availability(provider: String, models: [String], now: Date = Date()) -> (available: Bool, healthyModel: String?, retryAfterSeconds: Int?, kind: RateLimitKind?) {
+        lock.lock(); defer { lock.unlock() }
+        let candidates = models.isEmpty ? [provider] : models.map { Self.healthKey(provider: provider, model: $0) }
+        var earliestRetry: Date?
+        var lastKind: RateLimitKind?
+        for (idx, key) in candidates.enumerated() {
+            let snap = snaps[key]
+            if let open = snap?.openUntil, open > now {
+                if earliestRetry == nil || open < earliestRetry! {
+                    earliestRetry = open
+                    lastKind = snap?.lastRateLimitKind
+                }
+                continue
+            }
+            return (true, models.isEmpty ? nil : models[idx], nil, nil)
+        }
+        let secs = earliestRetry.map { max(1, Int(ceil($0.timeIntervalSince(now)))) }
+        return (false, nil, secs, lastKind)
+    }
+
+    public func recordRateLimit(_ p: String, kind: RateLimitKind, retryAfter: TimeInterval?, detail: String, latencyMs: Int, retry: Bool, now: Date = Date()) {
+        lock.lock(); defer { lock.unlock() }
+        var s = snaps[p] ?? Snapshot()
+        s.calls += 1; s.lastStatus = 429; s.lastLatencyMs = latencyMs
+        if retry { s.retries += 1 }
+        s.rateLimited += 1
+        s.lastRateLimitKind = kind
+        s.lastRateLimitDetail = String(detail.prefix(200))
+        consecutive[p, default: 0] += 1
+        if kind == .daily {
+            s.openUntil = now.addingTimeInterval(max(retryAfter ?? 3600, 3600))
+            consecutive[p] = 0
+        } else if let ra = retryAfter, ra > 10 {
+            s.openUntil = now.addingTimeInterval(min(ra, 180))
+            consecutive[p] = 0
+        } else if consecutive[p, default: 0] >= failureThreshold {
+            let backoff = retryAfter.map { min(max($0, cooldown), 120) } ?? cooldown
+            s.openUntil = now.addingTimeInterval(backoff)
+            consecutive[p] = 0
+        }
+        snaps[p] = s
+    }
+
+    public static func classify429(headers: [AnyHashable: Any], body: Data, now: Date = Date()) -> (kind: RateLimitKind, retryAfter: TimeInterval?, detail: String) {
+        var retrySecs: TimeInterval?
+        var headerMap: [String: String] = [:]
+        for (k, v) in headers {
+            headerMap[String(describing: k).lowercased()] = String(describing: v)
+        }
+        if let msStr = headerMap["retry-after-ms"], let ms = Double(msStr.trimmingCharacters(in: .whitespaces)) {
+            retrySecs = min(max(ms / 1000.0, 0), 3600)
+        } else if let ra = headerMap["retry-after"]?.trimmingCharacters(in: .whitespaces), !ra.isEmpty {
+            if let secs = Double(ra) { retrySecs = min(max(secs, 0), 3600) }
+            else {
+                let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+                if let d = f.date(from: ra) { retrySecs = min(max(d.timeIntervalSince(now), 0), 3600) }
+            }
+        }
+        let bodyText = String(data: body.prefix(1500), encoding: .utf8) ?? ""
+        let lower = bodyText.lowercased()
+        let kind: RateLimitKind
+        if lower.contains("per_day") || lower.contains("per day") || lower.contains("daily") || lower.contains("rpd") || lower.contains("tpd") {
+            kind = .daily
+        } else if lower.contains("tokens per minute") || lower.contains("tpm") || lower.contains("token") || headerMap["x-ratelimit-remaining-tokens"] == "0" {
+            kind = .tpm
+        } else if lower.contains("requests per minute") || lower.contains("rpm") || lower.contains("resource_exhausted") || headerMap["x-ratelimit-remaining-requests"] == "0" {
+            kind = .rpm
+        } else {
+            kind = .unknown
+        }
+        return (kind, retrySecs, Redactor.redact(bodyText))
     }
 
     /// Delay before retry `attempt` (0-based). Honours Retry-After (seconds or
@@ -75,10 +159,20 @@ public enum ProviderHTTP {
             let http = resp as? HTTPURLResponse
             let code = http?.statusCode ?? 0
             let ms = Int(Date().timeIntervalSince(t0) * 1000)
+            if code == 429 {
+                let info = ProviderHealth.classify429(headers: http?.allHeaderFields ?? [:], body: data)
+                health.recordRateLimit(provider, kind: info.kind, retryAfter: info.retryAfter, detail: info.detail, latencyMs: ms, retry: attempt > 0)
+                if info.kind == .daily || attempt == maxAttempts - 1 || health.blockedUntil(provider) != nil {
+                    throw ProviderError.rateLimited
+                }
+                let waitSecs = info.retryAfter.map { min(max($0, 0), 20) } ?? ProviderHealth.retryDelay(attempt: attempt, retryAfter: nil)
+                try await sleep(waitSecs)
+                continue
+            }
             health.record(provider, status: code, latencyMs: ms, retry: attempt > 0)
-            if code == 429 || code >= 500 {
+            if code >= 500 {
                 if attempt == maxAttempts - 1 || health.blockedUntil(provider) != nil {
-                    throw code == 429 ? ProviderError.rateLimited : ProviderError.http(code, "server")
+                    throw ProviderError.http(code, "server")
                 }
                 try await sleep(ProviderHealth.retryDelay(attempt: attempt, retryAfter: http?.value(forHTTPHeaderField: "Retry-After")))
                 continue

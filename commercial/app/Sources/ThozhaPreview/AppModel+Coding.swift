@@ -184,8 +184,11 @@ extension AppModel {
                 launchCoding(agent, n.id, req, h)
                 return ["status": "queued", "task_id": n.id, "resumes": t.id, "note": "Continues in the same workspace; existing files are kept."]
             }
-            if t.role == "supervisor" { resume(t.id); return ["status": "submitted", "task_id": t.id] }
-            return ["status": "refused", "note": "Desktop actions are not replayed automatically; ask again to run them fresh."]
+            if t.role == "supervisor" || (t.role == "desktop" && t.resumable) {
+                resume(t.id)
+                return ["status": "submitted", "task_id": t.id]
+            }
+            return ["status": "refused", "note": "Desktop actions are not replayed automatically unless paused for recovery; ask again to run them fresh."]
         case "preview":
             guard let ws = CodingRegistry.shared.projectByConversation[conv], let entry = CodingVerifier.previewEntry(ws) else {
                 return ["status": "unavailable", "note": "No static web entry point (index.html) in the current project."] }

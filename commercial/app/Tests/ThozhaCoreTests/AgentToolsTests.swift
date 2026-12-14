@@ -214,4 +214,46 @@ final class AgentToolsTests: XCTestCase {
         XCTAssertTrue(obs.has("button \"Close\""))
         XCTAssertNoThrow(try PlanValidator.validate(Plan(steps: [PlanStep(action: "wait", target: "", text: "2")])))
     }
+
+    func testRateLimitClassificationPerModelFallbackAndAddressedSpeechGate() {
+        // 1. RPM vs TPM vs Daily classification + Retry-After parsing
+        let rpm = ProviderHealth.classify429(headers: ["Retry-After": "12"], body: Data(#"{"error":{"message":"Requests per minute limit exceeded"}}"#.utf8))
+        XCTAssertEqual(rpm.kind, .rpm)
+        XCTAssertEqual(rpm.retryAfter, 12)
+
+        let tpm = ProviderHealth.classify429(headers: ["retry-after-ms": "2500"], body: Data(#"{"error":{"message":"Tokens per minute (TPM) exceeded"}}"#.utf8))
+        XCTAssertEqual(tpm.kind, .tpm)
+        XCTAssertEqual(tpm.retryAfter, 2.5)
+
+        let daily = ProviderHealth.classify429(headers: [:], body: Data(#"{"error":{"message":"Daily quota exhausted (requests per day)"}}"#.utf8))
+        XCTAssertEqual(daily.kind, .daily)
+
+        // 2. Per-model availability & compatible fallback ladder
+        let health = ProviderHealth()
+        let primaryKey = ProviderHealth.healthKey(provider: "Gemini", model: "gemini-3.5-flash-lite")
+        health.recordRateLimit(primaryKey, kind: .daily, retryAfter: 3600, detail: "daily", latencyMs: 100, retry: false)
+        let models = GeminiProvider.modelCandidates(primary: "gemini-3.5-flash-lite", allowFallback: true)
+        XCTAssertTrue(models.count >= 2)
+        let avail = health.availability(provider: "Gemini", models: models)
+        XCTAssertTrue(avail.available)
+        XCTAssertNotEqual(avail.healthyModel, "gemini-3.5-flash-lite")
+
+        let noFallback = health.availability(provider: "Gemini", models: GeminiProvider.modelCandidates(primary: "gemini-3.5-flash-lite", allowFallback: false))
+        XCTAssertFalse(noFallback.available)
+        XCTAssertEqual(noFallback.kind, .daily)
+
+        // 3. Addressed speech gate & stay-quiet detection
+        var gate = AddressedSpeechGate(attentionWindowSeconds: 20)
+        XCTAssertFalse(gate.shouldAcceptTurn(transcript: "Are you coming for lunch?", mode: .wakeWord, assistantName: "Thozha"))
+        XCTAssertTrue(gate.shouldAcceptTurn(transcript: "Hey Thozha open Safari", mode: .wakeWord, assistantName: "Thozha"))
+        // Follow-up within attention window works without repeating wake word
+        XCTAssertTrue(gate.shouldAcceptTurn(transcript: "open YouTube", mode: .wakeWord, assistantName: "Thozha"))
+        gate.closeAttentionWindow()
+        XCTAssertTrue(gate.shouldAcceptTurn(transcript: "Hey Thoza check mail", mode: .wakeWord, assistantName: "Thozha"))
+
+        XCTAssertTrue(AddressedSpeechGate.isStayQuietCommand("stay quiet"))
+        XCTAssertTrue(AddressedSpeechGate.isStayQuietCommand("Thozha stop listening"))
+        XCTAssertFalse(AddressedSpeechGate.isStayQuietCommand("the library was quiet today"))
+        XCTAssertEqual(LiveSession.pauseListeningTool["name"] as? String, "pause_listening")
+    }
 }

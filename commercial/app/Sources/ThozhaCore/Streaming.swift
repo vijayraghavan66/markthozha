@@ -58,17 +58,31 @@ enum SSEClient {
     static func run(_ req: URLRequest, provider: String, session: URLSession, health: ProviderHealth = .shared,
                     parse: ([String: Any]) -> SSEParse.Event,
                     onDelta: @Sendable (String) -> Void) async throws -> ModelReply {
-        if health.blockedUntil(provider) != nil { throw ProviderError.rateLimited }
+        if let until = health.blockedUntil(provider) {
+            let remaining = until.timeIntervalSinceNow
+            if remaining > 0 && remaining <= 10.0 {
+                try await Task.sleep(nanoseconds: UInt64((remaining + 0.1) * 1_000_000_000))
+            } else if remaining > 10.0 {
+                throw ProviderError.rateLimited
+            }
+        }
         let t0 = Date()
         let (bytes, resp) = try await session.bytes(for: req)
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        health.record(provider, status: code, latencyMs: Int(Date().timeIntervalSince(t0) * 1000), retry: false)
+        let http = resp as? HTTPURLResponse
+        let code = http?.statusCode ?? 0
+        let ms = Int(Date().timeIntervalSince(t0) * 1000)
         guard code == 200 else {
             var body = Data()
-            for try await b in bytes { body.append(b); if body.count > 300 { break } }
-            if code == 429 { throw ProviderError.rateLimited }
-            throw ProviderError.http(code, String(decoding: body, as: UTF8.self))
+            for try await b in bytes { body.append(b); if body.count > 1024 { break } }
+            if code == 429 {
+                let info = ProviderHealth.classify429(headers: http?.allHeaderFields ?? [:], body: body)
+                health.recordRateLimit(provider, kind: info.kind, retryAfter: info.retryAfter, detail: info.detail, latencyMs: ms, retry: false)
+                throw ProviderError.rateLimited
+            }
+            health.record(provider, status: code, latencyMs: ms, retry: false)
+            throw ProviderError.http(code, String(decoding: body.prefix(300), as: UTF8.self))
         }
+        health.record(provider, status: code, latencyMs: ms, retry: false)
         var text = "", tin = 0, tout = 0
         for try await line in bytes.lines {
             try Task.checkCancellation()
@@ -104,15 +118,31 @@ extension GeminiProvider: StreamingProvider {
     public func stream(system: String, user: String, effort: String,
                        onDelta: @escaping @Sendable (String) -> Void) async throws -> ModelReply {
         guard let key = secrets.get("gemini"), !key.isEmpty else { throw ProviderError.missingKey("Gemini") }
-        var req = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):streamGenerateContent?alt=sse")!)
-        req.httpMethod = "POST"; req.timeoutInterval = 120
-        req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONSerialization.data(withJSONObject: [
-            "systemInstruction": ["parts": [["text": system]]],
-            "contents": [["role": "user", "parts": [["text": user]]]],
-            "generationConfig": ["thinkingConfig": Self.thinkingConfig(model: model, effort: effort)]])
-        return try await SSEClient.run(req, provider: name, session: session, parse: SSEParse.gemini, onDelta: onDelta)
+        let candidates = Self.modelCandidates(primary: model, allowFallback: allowModelFallback)
+        var lastError: Error = ProviderError.rateLimited
+        for (idx, candidate) in candidates.enumerated() {
+            let healthKey = ProviderHealth.healthKey(provider: name, model: candidate)
+            if idx < candidates.count - 1,
+               let until = ProviderHealth.shared.blockedUntil(healthKey),
+               until.timeIntervalSinceNow > 2.0 {
+                continue
+            }
+            var req = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(candidate):streamGenerateContent?alt=sse")!)
+            req.httpMethod = "POST"; req.timeoutInterval = 120
+            req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: [
+                "systemInstruction": ["parts": [["text": system]]],
+                "contents": [["role": "user", "parts": [["text": user]]]],
+                "generationConfig": ["thinkingConfig": Self.thinkingConfig(model: candidate, effort: effort)]])
+            do {
+                return try await SSEClient.run(req, provider: healthKey, session: session, parse: SSEParse.gemini, onDelta: onDelta)
+            } catch ProviderError.rateLimited {
+                lastError = ProviderError.rateLimited
+                continue
+            }
+        }
+        throw lastError
     }
 }
 

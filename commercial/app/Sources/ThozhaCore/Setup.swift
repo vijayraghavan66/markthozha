@@ -37,6 +37,12 @@ public enum SpeechLanguage: String, Codable, CaseIterable, Sendable {
     public var label: String { self == .auto ? "Automatic" : rawValue.capitalized }
 }
 
+public enum ListeningMode: String, Codable, CaseIterable, Sendable {
+    case continuous = "continuous"
+    case wakeWord = "wake_word"
+    case pushToTalk = "push_to_talk"
+}
+
 public struct SetupState: Codable, Equatable, Sendable {
     public var stage: SetupStage = .welcome
     public var completed = false
@@ -51,7 +57,10 @@ public struct SetupState: Codable, Equatable, Sendable {
     public var secondary: ReasoningChoice?
     /// Only when the user explicitly allows it is the secondary used after a primary failure.
     public var allowFallback = false
+    /// Allow falling back across compatible Gemini models on the same configured key/Pro quota.
+    public var allowGeminiModelFallback: Bool?
     public var micSensitivity = 0.5
+    public var listeningMode: ListeningMode?
     public var inputDeviceUID: String?
     public var outputDeviceUID: String?
     /// User-controlled: start Gemini Live listening at launch. Optional so

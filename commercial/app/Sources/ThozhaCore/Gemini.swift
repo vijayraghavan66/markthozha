@@ -8,12 +8,26 @@ public struct GeminiProvider: ReasoningProvider {
     let secrets: SecretStore
     let model: String
     let session: URLSession
+    public let allowModelFallback: Bool
     public static var defaultModel: String {
         ProcessInfo.processInfo.environment["THOZHA_GEMINI_MODEL"]
             ?? UserDefaults.standard.string(forKey: "geminiModel") ?? "gemini-3.5-flash-lite"
     }
-    public init(secrets: SecretStore, model: String = GeminiProvider.defaultModel, session: URLSession = .shared) {
-        self.secrets = secrets; self.model = model; self.session = session
+    /// Compatible Gemini models included in the same configured Gemini API key / Pro quota.
+    public static let compatibleFallbackModels: [String] = [
+        "gemini-3.5-flash-lite",
+        "gemini-flash-lite-latest",
+        "gemini-3.1-flash-lite",
+        "gemini-2.5-flash-lite"
+    ]
+    public static func modelCandidates(primary: String, allowFallback: Bool) -> [String] {
+        guard allowFallback else { return [primary] }
+        var out = [primary]
+        for m in compatibleFallbackModels where !out.contains(m) { out.append(m) }
+        return out
+    }
+    public init(secrets: SecretStore, model: String = GeminiProvider.defaultModel, session: URLSession = .shared, allowModelFallback: Bool = true) {
+        self.secrets = secrets; self.model = model; self.session = session; self.allowModelFallback = allowModelFallback
     }
 
     static func budget(_ effort: String) -> Int {
@@ -31,17 +45,34 @@ public struct GeminiProvider: ReasoningProvider {
 
     public func complete(system: String, user: String, effort: String) async throws -> ModelReply {
         guard let key = secrets.get("gemini"), !key.isEmpty else { throw ProviderError.missingKey("Gemini") }
-        var req = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent")!)
-        req.httpMethod = "POST"; req.timeoutInterval = 90
-        req.setValue(key, forHTTPHeaderField: "x-goog-api-key")   // header, never in the URL/logs
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let body: [String: Any] = [
-            "systemInstruction": ["parts": [["text": system]]],
-            "contents": [["role": "user", "parts": [["text": user]]]],
-            "generationConfig": ["thinkingConfig": Self.thinkingConfig(model: model, effort: effort)],
-        ]
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        return try Self.parse(try await ProviderHTTP.send(req, provider: name, session: session))
+        let candidates = Self.modelCandidates(primary: model, allowFallback: allowModelFallback)
+        var lastError: Error = ProviderError.rateLimited
+        for (idx, candidate) in candidates.enumerated() {
+            let healthKey = ProviderHealth.healthKey(provider: name, model: candidate)
+            if idx < candidates.count - 1,
+               let until = ProviderHealth.shared.blockedUntil(healthKey),
+               until.timeIntervalSinceNow > 2.0 {
+                continue
+            }
+            var req = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(candidate):generateContent")!)
+            req.httpMethod = "POST"; req.timeoutInterval = 90
+            req.setValue(key, forHTTPHeaderField: "x-goog-api-key")   // header, never in the URL/logs
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            let body: [String: Any] = [
+                "systemInstruction": ["parts": [["text": system]]],
+                "contents": [["role": "user", "parts": [["text": user]]]],
+                "generationConfig": ["thinkingConfig": Self.thinkingConfig(model: candidate, effort: effort)],
+            ]
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+            do {
+                let attempts = candidates.count > 1 ? 2 : 3
+                return try Self.parse(try await ProviderHTTP.send(req, provider: healthKey, session: session, maxAttempts: attempts))
+            } catch ProviderError.rateLimited {
+                lastError = ProviderError.rateLimited
+                continue
+            }
+        }
+        throw lastError
     }
 
     /// One-off visual understanding of an authorized screen capture. The image is sent

@@ -255,6 +255,8 @@ public struct ObjectiveResult: Equatable, Sendable {
     public var firstActionMs: Int? = nil
     public var interActionMs: [Int] = []
     public var plannerMs: Int = 0
+    public var suspendedByRateLimit: Bool = false
+    public var retryAfterSeconds: Int? = nil
 }
 
 public protocol DesktopEnvironment: Sendable {
@@ -523,6 +525,16 @@ public final class ObjectiveEngine: @unchecked Sendable {
                     } else { category = "provider_or_planner_error" }
                     onDiagnostic?(.init(stage: "planning", outcome: "failed", failureCategory: category,
                                         retryCount: attempt, detail: String(describing: error)))
+                    if category == "provider_rate_limited" {
+                        let avail = ProviderHealth.shared.availability(
+                            provider: "Gemini",
+                            models: GeminiProvider.modelCandidates(primary: GeminiProvider.defaultModel, allowFallback: true)
+                        )
+                        var res = finish(.failed, "Planner unavailable: \(error)")
+                        res.suspendedByRateLimit = true
+                        res.retryAfterSeconds = avail.retryAfterSeconds
+                        return res
+                    }
                     if attempt >= 2 || isCancelled() { return finish(.failed, "Planner unavailable: \(error)") }
                     try? await Task.sleep(nanoseconds: 800_000_000)
                 }

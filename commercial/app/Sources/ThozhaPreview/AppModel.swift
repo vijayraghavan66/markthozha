@@ -468,7 +468,7 @@ final class AppModel: ObservableObject {
     /// and browser planning. Another reasoning engine is only a fallback after
     /// the user explicitly enables fallback and configures an API secondary.
     var provider: ReasoningProvider {
-        let gemini: ReasoningProvider? = hasGeminiKey ? GeminiProvider(secrets: secrets) : nil
+        let gemini: ReasoningProvider? = hasGeminiKey ? GeminiProvider(secrets: secrets, allowModelFallback: allowGeminiModelFallback) : nil
         let fallback: ReasoningProvider?
         if config.allowFallback, let choice = config.secondary, choice.method == .api {
             let candidate = ReasoningFactory.make(choice, secrets: secrets, cliAllowed: Self.cliAllowed)
@@ -490,7 +490,7 @@ final class AppModel: ObservableObject {
     func makePlanner() -> TieredPlanner {
         let cfg = fastPlannerConfig
         let fast: ObjectivePlanner? = (cfg.mode == .gemini && hasGeminiKey)
-            ? ModelPlanner(provider: MeteredProvider(inner: GeminiProvider(secrets: secrets, model: cfg.model), ledger: ledger)) : nil
+            ? ModelPlanner(provider: MeteredProvider(inner: GeminiProvider(secrets: secrets, model: cfg.model, allowModelFallback: allowGeminiModelFallback), ledger: ledger)) : nil
         return TieredPlanner(fast: fast, primary: ModelPlanner(provider: provider), config: cfg, budget: fastPlannerBudget)
     }
     var assistantName: String { let n = setup.state.assistantName; return n.isEmpty ? "Thozha" : n }
@@ -1751,7 +1751,11 @@ final class AppModel: ObservableObject {
     /// one executor per request, complete goals (never split into single clicks), claims only from tool results.
     static let liveContract = """
     [CONVERSATION]
-    Answer ordinary conversation, quick facts and opinions yourself without tools. Reply in the user's language: English, Tamil, or Tanglish (mixed). Tamil/Tanglish requests ("oru website pannu", "antha button-a click pannu", "adha save pannu") map to exactly the same tools. If a transcript is garbled, ask to repeat; never act on it.
+    Answer ordinary conversation, quick facts and opinions yourself without tools. Reply naturally in whatever language the user speaks (English, Tamil, Tanglish, Hindi, or any supported language) without restricting languages. Requests in any language map to the same tools. If a transcript is garbled, ask to repeat; never act on it.
+    [AMBIENT SPEECH & QUIET]
+    You may overhear background conversations, media/YouTube/TV playback, or people speaking to someone else. Stay silent and do NOT respond or call tools unless the user is addressing you directly. If the user asks you to stay quiet, be quiet, stop listening, or mute in any language, immediately call pause_listening and stop speaking.
+    [PLANNER AVAILABILITY]
+    If any tool or delegate returns status 'rate_limited' or 'paused', NEVER promise or claim that execution will happen; tell the user honestly that the action planner is temporarily rate-limited and suggest retrying after the reported cooldown (or resuming the paused task).
     [SELF]
     Changing your voice, language or style: set_voice. Can you see the screen: screen_status. What is on the screen / look at this: look_at_screen. Remember this: remember (the user reviews it).
     [OBSERVE]
@@ -1818,8 +1822,37 @@ final class AppModel: ObservableObject {
 
     /// Last actionable voice failure; stays visible after voice turns off.
     @Published var voiceError: String?
+    @Published var pushToTalkActive: Bool = false
+    private var speechGate = AddressedSpeechGate()
+    private var pttMonitor: Any?
+    private let micGateLock = NSLock()
+    nonisolated(unsafe) private var micGateOpen: Bool = true
+    private func updateMicGate() {
+        let open = listeningMode != .pushToTalk || pushToTalkActive
+        micGateLock.lock(); micGateOpen = open; micGateLock.unlock()
+    }
     var autoListen: Bool { config.autoListen ?? false }
     func setAutoListen(_ on: Bool) { configure { $0.autoListen = on } }
+    var listeningMode: ListeningMode { config.listeningMode ?? .continuous }
+    func setListeningMode(_ mode: ListeningMode) {
+        configure { $0.listeningMode = mode }
+        if mode != .pushToTalk { setPushToTalk(false) }
+        updateMicGate()
+    }
+    var allowGeminiModelFallback: Bool { config.allowGeminiModelFallback ?? true }
+    func setPushToTalk(_ active: Bool) {
+        guard pushToTalkActive != active else { return }
+        pushToTalkActive = active
+        updateMicGate()
+        if !active { live?.endAudioStream() }
+    }
+    func pauseListening(reason: String) {
+        speechGate.closeAttentionWindow()
+        stopVoice()
+        voiceStatus = "Quiet"
+        conversations.append(Message(role: .system, text: "Listening paused (\(reason))."), to: currentID)
+        refresh()
+    }
 
     /// Called at launch: only starts if the user explicitly enabled it.
     func autoStartVoiceIfEnabled() {
@@ -1858,7 +1891,7 @@ final class AppModel: ObservableObject {
         // history when creating a new session, avoiding duplicate conversation.
         let history = resume == nil ? (conversations.get(currentID)?.messages.suffix(10) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n") : ""
         cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. " + VoicePersona.instruction(config) + "\n" + Self.liveContract + "\n" + memory.contextBlock(forAgent: false, query: history) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)") + "\n" + executionHistory.contextBlock(currentID)
-        cfg.tools = [AgentToolSchemas.computer, AgentToolSchemas.files, LiveSession.observeComputerTool, LiveSession.browserTool, LiveSession.delegateTool, LiveSession.codingAgentTool, LiveSession.taskControlTool, LiveSession.setVoiceTool, LiveSession.screenStatusTool, LiveSession.lookAtScreenTool, LiveSession.clickControlTool, LiveSession.macActionTool, LiveSession.rememberTool]
+        cfg.tools = [AgentToolSchemas.computer, AgentToolSchemas.files, LiveSession.observeComputerTool, LiveSession.browserTool, LiveSession.delegateTool, LiveSession.codingAgentTool, LiveSession.taskControlTool, LiveSession.setVoiceTool, LiveSession.screenStatusTool, LiveSession.lookAtScreenTool, LiveSession.clickControlTool, LiveSession.macActionTool, LiveSession.rememberTool, LiveSession.pauseListeningTool]
         let generation = UUID(); voiceGeneration = generation
         let s = LiveSession(key: key, config: cfg, resume: resume)
         s.onEvent = { [weak self] e in
@@ -1867,7 +1900,14 @@ final class AppModel: ObservableObject {
                 self.onLive(e)
             }
         }
-        voice.onMic = { [weak s] d in s?.sendAudio(d) }
+        updateMicGate()
+        voice.onMic = { [weak self, weak s] d in
+            guard let self, let s else { return }
+            self.micGateLock.lock(); let open = self.micGateOpen; self.micGateLock.unlock()
+            guard open else { return }
+            s.sendAudio(d)
+        }
+        installPTTMonitorIfNeeded()
         live = s; voiceStatus = "Connecting…"; voiceOn = true
         firstNativeAudioMS = nil; turnSpeechAt = nil
         // Establish the transport before capture so early buffers can be queued
@@ -1884,7 +1924,30 @@ final class AppModel: ObservableObject {
         startMeters()
     }
 
+    private func installPTTMonitorIfNeeded() {
+        removePTTMonitor()
+        pttMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] ev in
+            guard let self, self.listeningMode == .pushToTalk else { return ev }
+            let flags = ev.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            // ⌘⇧Space toggles/holds push-to-talk
+            if ev.keyCode == 49 && flags.contains([.command, .shift]) {
+                self.setPushToTalk(ev.type == .keyDown)
+                return nil
+            }
+            if self.pushToTalkActive && ev.type == .keyUp && ev.keyCode == 49 {
+                self.setPushToTalk(false)
+            }
+            return ev
+        }
+    }
+
+    private func removePTTMonitor() {
+        if let m = pttMonitor { NSEvent.removeMonitor(m); pttMonitor = nil }
+        pushToTalkActive = false
+    }
+
     func stopVoice() {
+        removePTTMonitor()
         voiceGeneration = UUID()
         announcementTask?.cancel(); announcementTask = nil; pendingVoiceOutcomes.removeAll()
         voiceWatchdog?.cancel(); voiceRetry?.cancel(); voiceChange?.cancel(); voiceChange = nil
@@ -1910,7 +1973,14 @@ final class AppModel: ObservableObject {
         case .userText(let t):
             if userUtterance.isEmpty { turnSpeechAt = Date() }
             userUtterance += t
-        case .modelText(let t): modelUtterance += t
+            if AddressedSpeechGate.isStayQuietCommand(userUtterance) {
+                userUtterance = ""
+                pauseListening(reason: "User asked Thozha to stay quiet")
+                return
+            }
+        case .modelText(let t):
+            modelUtterance += t
+            if !t.isEmpty { speechGate.openAttentionWindow() }
         case .interrupted: voice.interrupt(); voiceStatus = "Listening"; flushTurn(conv)
         case .turnComplete:
             reconnects = 0
@@ -1929,6 +1999,11 @@ final class AppModel: ObservableObject {
             for id in ids { cancelledLiveToolIDs.insert(id); liveCancelRegistry.cancel(id) }
             conversations.append(Message(role: .system, text: "The voice provider withdrew a tool call. A task already submitted may still be running; check Activity for its state."), to: conv)
             refresh()
+        case .toolCall(let id, let name, let args) where name == "pause_listening":
+            let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
+            let reason = (o["reason"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            live?.respondTool(id: id, name: name, result: ["status": "paused", "note": "Microphone listening stopped."])
+            pauseListening(reason: reason.isEmpty ? "User asked Thozha to stay quiet" : reason)
         case .toolCall(let id, let name, let args) where name == "set_voice":
             flushTurn(conv)
             let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
@@ -2090,6 +2165,31 @@ final class AppModel: ObservableObject {
                   !i.objective.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 live?.respondTool(id: id, name: name, result: ["status": "rejected", "note": "No valid executable objective"])
                 return
+            }
+            if listeningMode == .wakeWord, !userUtterance.isEmpty,
+               !speechGate.shouldAcceptTurn(transcript: userUtterance, mode: .wakeWord, assistantName: assistantName) {
+                live?.respondTool(id: id, name: name, result: ["status": "ignored_ambient_speech", "note": "Wake word not detected; do not act on unaddressed background speech."])
+                return
+            }
+            if [.computer, .browser].contains(i.route) {
+                let avail = ProviderHealth.shared.availability(
+                    provider: "Gemini",
+                    models: GeminiProvider.modelCandidates(primary: GeminiProvider.defaultModel, allowFallback: allowGeminiModelFallback)
+                )
+                if !avail.available {
+                    let waitSecs = avail.retryAfterSeconds ?? 30
+                    let kind = avail.kind?.rawValue ?? "unknown"
+                    conversations.append(Message(role: .system, text: "Action planner temporarily rate-limited (\(kind); retry in ~\(waitSecs)s)."), to: conv)
+                    refresh()
+                    live?.respondTool(id: id, name: name, result: [
+                        "status": "rate_limited",
+                        "available": false,
+                        "quota_kind": kind,
+                        "retry_after_seconds": waitSecs,
+                        "note": "The action planner is currently rate-limited. Tell the user honestly that you cannot execute this right now and suggest retrying in about \(waitSecs) seconds. Do NOT promise execution."
+                    ])
+                    return
+                }
             }
             if let clarification = Self.applicationTargetClarification(i, userRequest: lastUserUtterance(conv)) {
                 conversations.append(Message(role: .assistant, text: clarification), to: conv)
@@ -2253,6 +2353,24 @@ final class AppModel: ObservableObject {
                 let inter = r.interActionMs.sorted()
                 let timing = "first action \(r.firstActionMs.map { "\($0) ms" } ?? "–") · planner \(r.plannerMs) ms" + (inter.isEmpty ? "" : " · median gap \(inter[inter.count / 2]) ms")
                 let tiers = tiered.map { t in t.tiersUsed.isEmpty ? "" : " · tiers " + t.tiersUsed.map { $0.rawValue }.joined(separator: ",") } ?? ""
+                if r.suspendedByRateLimit {
+                    struct ObjectiveCheckpoint: Codable { let objective: String; let app: String?; let steps: Int; let savedAt: Date }
+                    let cp = (try? JSONEncoder().encode(ObjectiveCheckpoint(objective: objective, app: target, steps: r.trace.count, savedAt: Date()))).flatMap { String(data: $0, encoding: .utf8) }
+                    tasks.update(t.id) { rec in
+                        rec.state = .paused
+                        rec.resumable = true
+                        rec.checkpoint = cp
+                        rec.result = "Paused: provider rate-limited (retry in ~\(r.retryAfterSeconds ?? 30)s)"
+                    }
+                    let waitMsg = "Paused because the action planner is rate-limited (retry in ~\(r.retryAfterSeconds ?? 30)s). Say 'resume' or click Resume in Activity."
+                    conversations.append(Message(role: .task, text: waitMsg, taskID: t.id), to: conversation)
+                    PointerBridge.shared.hide()
+                    await MainActor.run {
+                        self.refresh()
+                        self.announceToVoice(conversation, "Planner unavailable due to rate limit; task paused and can be resumed in ~\(r.retryAfterSeconds ?? 30) seconds.")
+                    }
+                    return
+                }
                 tasks.setState(t.id, Self.state(r.status), result: "\(r.summary) · \(r.trace.count) steps · \(r.plannerCalls) planner calls\(tiers) · \(ms) ms · \(timing)")
                 var note = "\(r.status.rawValue): \(r.summary)"
                 // Verified runs become *proposed* skills; they only replay after the user approves them.
@@ -2269,9 +2387,18 @@ final class AppModel: ObservableObject {
 
     func pause(_ id: String) { tasks.requestPause(id); refresh() }
     func resume(_ id: String) {
-        guard let task = tasks.get(id), task.role == "supervisor", task.resumable,
-              [.paused, .queued].contains(task.state) else { return }
-        resumeObjective(id)
+        guard let task = tasks.get(id), task.resumable, [.paused, .queued].contains(task.state) else { return }
+        if task.role == "supervisor" {
+            resumeObjective(id)
+            return
+        }
+        if task.role == "desktop", let cpText = task.checkpoint,
+           let obj = try? JSONSerialization.jsonObject(with: Data(cpText.utf8)) as? [String: Any],
+           let objective = obj["objective"] as? String, !objective.isEmpty {
+            let appName = obj["app"] as? String
+            tasks.setState(task.id, .done, result: "Resumed in a new run")
+            startObjective(objective, app: appName, conversation: task.conversationID)
+        }
     }
 
     // MARK: routines (explicitly configured; notify only)

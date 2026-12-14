@@ -488,4 +488,12 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
             "kind": ["type": "STRING", "enum": ["fact", "preference", "instruction"]]],
             "required": ["text"]],
     ]
+
+    /// Immediately pause/mute voice listening when the user asks Thozha to stay quiet or stop listening.
+    public static let pauseListeningTool: [String: Any] = [
+        "name": "pause_listening",
+        "description": "Immediately stop microphone listening and stay quiet when the user asks you to stay quiet, be quiet, stop listening, or mute in any language.",
+        "parameters": ["type": "OBJECT", "properties": [
+            "reason": ["type": "STRING", "description": "Short reason, e.g. user asked to stay quiet"]]],
+    ]
 }
