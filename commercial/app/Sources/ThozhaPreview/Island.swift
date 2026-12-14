@@ -53,9 +53,15 @@ final class IslandController {
         // Let the hosting view follow the panel's changing content proposal.
         // Capturing geo.size here freezes the root at its initial collapsed size;
         // the panel can expand while SwiftUI clips the island to that old frame.
-        p.contentView = NSHostingView(rootView: IslandView()
+        let hitRegion = IslandHitTestView(frame: NSRect(origin: .zero, size: frame.size))
+        hitRegion.geometry = geo
+        let hosting = NSHostingView(rootView: IslandView()
             .padding(geo.glowBleed)
             .environmentObject(model).environmentObject(geo))
+        hosting.frame = hitRegion.bounds
+        hosting.autoresizingMask = [.width, .height]
+        hitRegion.addSubview(hosting)
+        p.contentView = hitRegion
         p.orderFrontRegardless()
         panel = p
     }
@@ -79,6 +85,25 @@ final class IslandController {
         show()
     }
 
+}
+
+/// The panel includes transparent overscan for shadows, but only the visible
+/// island shape may receive clicks. Returning nil lets clicks fall through to
+/// ordinary menu-bar controls and applications below the transparent margin.
+@MainActor
+private final class IslandHitTestView: NSView {
+    weak var geometry: IslandGeometry?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let geometry else { return nil }
+        let local = convert(point, from: nil)
+        let panelBounds = CGRect(origin: .zero, size: bounds.size)
+        let visible = IslandLayout.visibleRect(panel: panelBounds, visibleSize: geometry.size,
+                                               padding: geometry.expanded ? 8 : 2,
+                                               overscan: geometry.glowBleed)
+        guard visible.contains(local) else { return nil }
+        return super.hitTest(point)
+    }
 }
 
 /// Shared geometry/hover state (independent horizontal and vertical extents).
@@ -134,7 +159,8 @@ struct IslandView: View {
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
                 IslandGlow(levels: m.levels, shape: shape, size: s, colour: m.glowColour,
-                           intensity: m.glowIntensity, spread: m.glowSpread, softness: m.glowSoftness)
+                           intensity: m.glowIntensity, spread: m.glowSpread, softness: m.glowSoftness,
+                           activity: activityGlow)
                 if geo.expanded {
                     MiniThozha().frame(width: s.width - 28, height: s.height - geo.notch.height - 14)
                         .padding(.top, geo.notch.height + 4)
@@ -147,9 +173,12 @@ struct IslandView: View {
                     // were drawn 12–29 pt from the left edge, i.e. 9 pt inside the notch.)
                     let wings = IslandLayout.wings(totalWidth: s.width, notchWidth: geo.notch.width, height: s.height)
                     HStack(spacing: 0) {
-                        ZStack { if thinking { ThinkingDots() } }.frame(width: wings.left.width)
+                        ZStack {
+                            if approvalRequired { Image(systemName: "exclamationmark.circle.fill").font(.system(size: 10)).foregroundStyle(T.amber) }
+                            else if thinking { ThinkingDots() }
+                        }.frame(width: wings.left.width)
                         Spacer(minLength: 0)
-                        ZStack { if working { AgentGlyph() } }.frame(width: wings.right.width)
+                        ZStack { if working { AgentGlyph(count: activeTaskCount) } }.frame(width: wings.right.width)
                     }.frame(width: s.width, height: s.height).clipped()
                 }
             }
@@ -160,6 +189,7 @@ struct IslandView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onChange(of: working) { _, _ in updateExtra() }
         .onChange(of: thinking) { _, _ in updateExtra() }
+        .onChange(of: approvalRequired) { _, _ in updateExtra() }
         .onChange(of: geo.expanded) { _, _ in geo.onGeometryChanged?() }
         .onAppear { updateExtra() }
 
@@ -169,8 +199,18 @@ struct IslandView: View {
 
     func updateExtra() {
         // Symmetric wings (the island is centred on the notch): any indicator opens both.
-        geo.horizontalExtra = IslandLayout.indicatorExtension(thinking: thinking, working: working)
+        geo.horizontalExtra = IslandLayout.indicatorExtension(thinking: thinking, working: working,
+                                                              approvalRequired: approvalRequired)
         geo.onGeometryChanged?()
+    }
+
+    var approvalRequired: Bool { m.tasks.running.contains { $0.state == .awaitingApproval } }
+    var activeTaskCount: Int { m.tasks.running.filter { $0.state == .running || $0.state == .verifying }.count }
+    var activityGlow: Double {
+        if approvalRequired { return 0.52 }
+        if thinking { return 0.42 }
+        if working { return 0.30 }
+        return 0
     }
 }
 
@@ -183,24 +223,33 @@ struct IslandGlow<S: Shape>: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     let shape: S; let size: CGSize; let colour: Color
     let intensity: Double; let spread: Double; let softness: Double
+    let activity: Double
     var body: some View {
-        let glow = min(1, sqrt(Double(levels.peak)) * 2.4) * intensity
-        shape.fill(Color.black).frame(width: size.width, height: size.height)
-            // Zero opacity in silence: pure black, no hard outline.
-            .overlay(shape.stroke(colour.opacity(glow), lineWidth: 1.4).blur(radius: CGFloat(softness) * 3))
-            .shadow(color: colour.opacity(glow * 0.85), radius: CGFloat(spread) * max(glow, 0.001))
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: glow)
+        TimelineView(.animation(minimumInterval: 0.08, paused: reduceMotion || activity == 0)) { context in
+            let phase = reduceMotion ? 1 : (0.5 + 0.5 * sin(context.date.timeIntervalSinceReferenceDate * 2.6))
+            let glow = IslandLayout.glowLevel(audioPeak: Double(levels.peak), activity: activity,
+                                              pulse: phase, intensity: intensity)
+            shape.fill(Color.black).frame(width: size.width, height: size.height)
+                // Silence stays clean; thinking/working use their own low-cost pulse.
+                .overlay(shape.stroke(colour.opacity(glow), lineWidth: 1.4).blur(radius: CGFloat(softness) * 3))
+                .shadow(color: colour.opacity(glow * 0.85), radius: CGFloat(spread) * max(glow, 0.001))
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: glow)
+        }
     }
 }
 
 struct AgentGlyph: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
+    var count: Int = 1
     var body: some View {
         TimelineView(.animation(paused: reduceMotion)) { ctx in
             let t = ctx.date.timeIntervalSinceReferenceDate
-            Image(systemName: "sparkle").font(.system(size: 11, weight: .semibold)).foregroundStyle(T.pearl)
-                .rotationEffect(.degrees(reduceMotion ? 0 : t.truncatingRemainder(dividingBy: 6) * 60))
-                .opacity(reduceMotion ? 1 : 0.6 + 0.4 * sin(t * 3))
+            HStack(spacing: 2) {
+                Image(systemName: "sparkle").font(.system(size: 11, weight: .semibold))
+                    .rotationEffect(.degrees(reduceMotion ? 0 : t.truncatingRemainder(dividingBy: 6) * 60))
+                    .opacity(reduceMotion ? 1 : 0.6 + 0.4 * sin(t * 3))
+                if count > 1 { Text(count > 9 ? "9+" : "\(count)").font(.system(size: 7, weight: .bold)).monospacedDigit() }
+            }.foregroundStyle(T.pearl).accessibilityLabel("\(count) active tasks")
         }.accessibilityLabel("Agents working")
     }
 }
@@ -233,7 +282,7 @@ struct MiniThozha: View {
             HStack(spacing: 14) {
                 tabButton("Chat", .chat); tabButton("Chats", .conversations); tabButton("Activity", .activity)
                 Spacer()
-                if m.tasks.agentsWorking { AgentGlyph() }
+                if m.tasks.agentsWorking { AgentGlyph(count: m.tasks.running.filter { $0.state == .running || $0.state == .verifying }.count) }
                 Button { geo.pinned.toggle() } label: { Image(systemName: geo.pinned ? "pin.fill" : "pin") }
                     .buttonStyle(.plain).foregroundStyle(geo.pinned ? T.amber : T.muted).help("Keep open")
                 Button { m.openWorkspace() } label: { Image(systemName: "macwindow") }

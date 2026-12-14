@@ -48,6 +48,18 @@ final class IslandLayoutTests: XCTestCase {
         XCTAssertEqual(hit.minY, screen.maxY - content.height - 2)
     }
 
+    func testExpandedHitRegionExcludesTransparentOverscan() {
+        let screen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let notch = CGRect(x: 664, y: 950, width: 184, height: 32)
+        let content = IslandLayout.expanded
+        let panel = IslandLayout.panel(screen: screen, notch: notch, size: content, overscan: 32)
+        let hit = IslandLayout.visibleRect(panel: CGRect(origin: .zero, size: panel.size),
+                                           visibleSize: content, padding: 8, overscan: 32)
+        XCTAssertTrue(hit.contains(CGPoint(x: panel.width / 2, y: panel.height / 2)))
+        XCTAssertFalse(hit.contains(CGPoint(x: 2, y: panel.height / 2)), "side overscan should pass menu-bar clicks through")
+        XCTAssertFalse(hit.contains(CGPoint(x: panel.width / 2, y: panel.height - 2)), "top glow overscan should be click-through")
+    }
+
     func testWingRectsAreSymmetricAndNeverOverlapNotch() {
         let notchWidth: CGFloat = 184
         let wings = IslandLayout.wings(totalWidth: notchWidth + 2 * IslandLayout.wing,
@@ -64,5 +76,13 @@ final class IslandLayoutTests: XCTestCase {
         XCTAssertEqual(IslandLayout.indicatorExtension(thinking: true, working: false), 68)
         XCTAssertEqual(IslandLayout.indicatorExtension(thinking: false, working: true), 68)
         XCTAssertEqual(IslandLayout.indicatorExtension(thinking: true, working: true), 68)
+        XCTAssertEqual(IslandLayout.indicatorExtension(thinking: false, working: false, approvalRequired: true), 68)
+    }
+
+    func testThinkingAndWorkingGlowDoesNotDependOnAudio() {
+        XCTAssertEqual(IslandLayout.glowLevel(audioPeak: 0, activity: 0, pulse: 0.5, intensity: 0.7), 0)
+        XCTAssertGreaterThan(IslandLayout.glowLevel(audioPeak: 0, activity: 0.4, pulse: 0.5, intensity: 1), 0.3)
+        XCTAssertGreaterThan(IslandLayout.glowLevel(audioPeak: 0.25, activity: 0, pulse: 0.5, intensity: 1), 0.9)
+        XCTAssertEqual(IslandLayout.glowLevel(audioPeak: 1, activity: 1, pulse: 1, intensity: 0), 0)
     }
 }
