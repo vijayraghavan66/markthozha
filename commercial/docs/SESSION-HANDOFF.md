@@ -251,3 +251,12 @@ The published handoff was verified against source. The installed Preview remains
 
 - Repository head 8a8ebd5 reconciles the beta register after the AX-cache regression; installed app source is 255e972, PID 790, mic-off. Rollback 27390ea remains audited.
 - Full Swift 371/371 and extension 35/35 Node + 4/4 fixture pass. Remaining scope is explicit: multi-step visual fallback is not integrated; live Gemini browser actions have no paid-safe quota evidence; full-duplex voice requires Vijay; notarization requires Apple Developer ID credentials.
+
+
+## Installed visual-recovery source — a3bab27 (15 December 2026)
+
+- a3bab27 is installed and running as PID 38105 with auto-listening disabled. Bundle audit passes; main/Pointer hashes are 8c555315eff05c13e0e33d337b065532664f329a509106e6747211773c9b69bb / c841cbcb10e3b4dc72013eb0f6894d90591a17f8cff3c2986899d207c0de598d. Rollback 255e972 is preserved and audited.
+- Full Swift suite: 376/376. Browser tests: 35/35 Node + 4/4 fixture; manifest validation passes. Installed offline smoke, stream-failure cleanup, reliability simulation 6/6, silent non-default output setup, and no-prompt permission probe pass.
+- Permission probe: Screen Recording granted, Accessibility trusted, microphone not authorized. No screenshot, provider request or microphone capture occurred.
+- Multi-step visual recovery is wired to the existing one-control vision path with explicit target authorization, sensitive-app/page checks, consequential approval, freshness/hit-testing, three-attempt task cap, cancellation, and independent proof. Synthetic tests pass; real visual fallback remains blocked by unknown no-charge Gemini vision eligibility.
+- No live Gemini browser/page action, human full-duplex voice, notarized DMG, or dynamic visual acceptance has been claimed.

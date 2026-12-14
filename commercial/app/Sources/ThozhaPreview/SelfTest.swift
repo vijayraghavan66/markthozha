@@ -1,5 +1,6 @@
 import AVFoundation
 import AppKit
+import Vision
 import ThozhaCore
 import ThozhaAX
 
@@ -412,6 +413,7 @@ enum SelfTest {
         if CommandLine.arguments.contains("stream-failure") { streamFailure(model: model); return }
         if CommandLine.arguments.contains("audio-output-setup") { audioOutputSetup(model: model); return }
         if CommandLine.arguments.contains("permission-probe") { permissionProbe(model: model); return }
+        if CommandLine.arguments.contains("visual-capture-probe") { await visualCaptureProbe(model: model); return }
         if CommandLine.arguments.contains("sim-reliability") { await UserSimulationHarness.runReliabilityOnly(model: model); return }
         if CommandLine.arguments.contains("sim-unfamiliar") { await UserSimulationHarness.runUnfamiliarOnly(model: model); return }
         if CommandLine.arguments.contains("sim") { await UserSimulationHarness.run(model: model); return }
@@ -567,6 +569,42 @@ enum SelfTest {
         try? FileManager.default.removeItem(at: model.paths.root)
         fflush(stdout)
         exit(0)
+    }
+
+    /// Capture only a disposable Thozha-owned fixture window and run local OCR;
+    /// never save the image or send it to a provider.
+    static func visualCaptureProbe(model: AppModel) async {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 180),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.title = "Thozha Visual Capture Fixture"
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 520, height: 180))
+        content.wantsLayer = true; content.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        let label = NSTextField(labelWithString: "THOZHA VISUAL FIXTURE")
+        label.frame = NSRect(x: 28, y: 100, width: 460, height: 32); content.addSubview(label)
+        let button = NSButton(title: "Visual toggle", target: nil, action: nil)
+        button.frame = NSRect(x: 28, y: 42, width: 180, height: 34); content.addSubview(button)
+        window.contentView = content; window.center(); NSApp.setActivationPolicy(.accessory); window.orderFrontRegardless()
+        var passed = false
+        var reason = ""
+        do {
+            try await Task.sleep(for: .milliseconds(250))
+            let (jpeg, _, _, _) = try await ScreenVision.captureWindowIdentified(app: "Thozha Preview")
+            let request = VNRecognizeTextRequest(); request.recognitionLevel = .accurate
+            try VNImageRequestHandler(data: jpeg).perform([request])
+            let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+                .joined(separator: " ").uppercased()
+            passed = text.contains("THOZHA VISUAL FIXTURE") && text.contains("VISUAL TOGGLE")
+            if !passed { reason = "local OCR did not find both disposable fixture labels" }
+        } catch { reason = "authorized fixture capture/OCR failed: \(error.localizedDescription)" }
+        window.close()
+        let report: [String: Any] = ["kind": "isolated visual capture fixture", "passed": passed,
+                                     "reason": reason, "provider_requests": 0, "image_saved": false,
+                                     "fixture_window_closed": !window.isVisible]
+        if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]),
+           let line = String(data: data, encoding: .utf8) { print(line) }
+        try? FileManager.default.removeItem(at: model.paths.root)
+        fflush(stdout)
+        exit(passed ? 0 : 1)
     }
 
     /// Signed-app delivery acceptance: runs inside the real signed Thozha Preview.app

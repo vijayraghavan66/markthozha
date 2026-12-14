@@ -129,3 +129,11 @@ Updated: 14 December 2026 (branch `codex/commercial-integration`)
 - Installed/running Preview source is 255e972; repository head 8a8ebd5 adds audit reconciliation only. Rollback 27390ea is preserved.
 - Swift 371/371; extension 35/35 Node + 4/4 fixture. No new DMG.
 - Remaining work is not a test-count gap: multi-step visual fallback, no-charge live Gemini/browser acceptance, human full-duplex voice, and Developer ID notarization remain open.
+
+
+## Visual recovery installed — a3bab27 (15 December 2026)
+
+- Multi-step ObjectiveEngine now invokes an optional app-provided visual recovery only after Accessibility misses a press/click target. The Preview reuses the single-control Gemini locator, captures only the app window, checks user target authorization and sensitive browser state before capture, applies existing consequential approval, validates hit-test/window freshness, caps recovery at three per objective, and requires a fresh postcondition. A dispatched but unverified action is terminal; cancellation does not replay it.
+- Synthetic tests verify recovery success with proof, no-replay without proof, approval denial, cancellation after dispatch and per-objective cap. No screenshot or provider request was sent.
+- Installed a3bab27; audit passes, main/Pointer hashes 8c555315eff05c13e0e33d337b065532664f329a509106e6747211773c9b69bb / c841cbcb10e3b4dc72013eb0f6894d90591a17f8cff3c2986899d207c0de598d. Rollback 255e972 preserved. Full Swift 376/376, extension 35/35 Node + 4/4 fixture.
+- Permission probe reports Screen Recording granted, Accessibility trusted, microphone not authorized; it made no capture, prompt or provider request. Real visual and Gemini browser acceptance remain pending no-charge eligibility.

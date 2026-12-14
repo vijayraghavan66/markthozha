@@ -449,3 +449,10 @@ Each row reports the highest supported evidence level and the remaining release 
 
 - Repository head is 8a8ebd5; installed binary remains 255e972, with 27390ea rollback. Full Swift 371/371 and browser 35/35 Node + 4/4 fixture pass.
 - Visual grounding remains available for one-off user-authorized controls but is not wired into multi-step ObjectiveEngine recovery. Real provider-driven browser actions, human full-duplex voice, and notarized distribution are open; no completion claim is made.
+
+
+## Visual recovery checkpoint — a3bab27
+
+- Multi-step native objectives now have a bounded visual fallback after AX target resolution fails. It is gated by explicit user intent, Screen Recording preflight, Gemini availability, sensitive-app/page exclusion, consequential approval, fresh window/content hit testing and independent result proof. No screenshot or Gemini request was used in this test cycle.
+- Installed a3bab27 passes bundle audit and offline smoke; 376/376 Swift, 35/35 Node + 4/4 fixture, manifest validation. Rollback 255e972 is preserved.
+- Screen Recording is granted; Accessibility is trusted; microphone is not authorized. Live visual inference needs confirmed no-charge eligibility. Full-duplex voice still requires Vijay.
