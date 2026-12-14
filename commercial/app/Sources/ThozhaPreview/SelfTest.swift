@@ -613,8 +613,8 @@ enum SelfTest {
         exit(passed ? 0 : 1)
     }
 
-    /// Exercises the native Accessibility path against Firefox's isolated profile
-    /// and local disposable page. It never connects the extension or a model.
+    /// Runs a file-only, network-isolated Firefox instance with a disposable profile,
+    /// then tests the native AX path without the browser extension or any provider.
     static func nativeFirefoxFixture(model: AppModel) async {
         let existing = NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "org.mozilla.firefox" }
         guard existing == nil else {
@@ -634,70 +634,89 @@ enum SelfTest {
         <body><main><p id="state" role="status">State: ready</p>
         <button type="button" onclick="document.getElementById('state').textContent='State: advanced'">Toggle fixture</button></main></body></html>
         """
-        do { try html.write(to: fixture, atomically: true, encoding: .utf8) }
-        catch {
-            print(#"{"kind":"native Firefox AX fixture","status":"failed","reason":"fixture file could not be created"}"#)
+        do {
+            try html.write(to: fixture, atomically: true, encoding: .utf8)
+            let prefs = """
+            user_pref("toolkit.telemetry.enabled", false);
+            user_pref("datareporting.healthreport.uploadEnabled", false);
+            user_pref("datareporting.policy.dataSubmissionEnabled", false);
+            user_pref("app.update.enabled", false);
+            user_pref("app.update.auto", false);
+            user_pref("extensions.update.enabled", false);
+            user_pref("browser.shell.checkDefaultBrowser", false);
+            user_pref("browser.aboutwelcome.enabled", false);
+            user_pref("network.proxy.type", 1);
+            user_pref("network.proxy.http", "127.0.0.1");
+            user_pref("network.proxy.http_port", 9);
+            user_pref("network.proxy.ssl", "127.0.0.1");
+            user_pref("network.proxy.ssl_port", 9);
+            user_pref("network.proxy.no_proxies_on", "127.0.0.1,localhost");
+            user_pref("network.proxy.allow_hijacking_localhost", false);
+            """
+            try prefs.write(to: profile.appendingPathComponent("user.js"), atomically: true, encoding: .utf8)
+        } catch {
+            print(#"{"kind":"native Firefox AX fixture","status":"failed","reason":"disposable profile could not be created"}"#)
             try? FileManager.default.removeItem(at: root); try? FileManager.default.removeItem(at: model.paths.root); exit(1)
         }
-        let logs = root.appendingPathComponent("firefox-process.log")
-        FileManager.default.createFile(atPath: logs.path, contents: Data(), attributes: [.posixPermissions: 0o600])
+
+        let logURL = root.appendingPathComponent("firefox-process.log")
+        FileManager.default.createFile(atPath: logURL.path, contents: Data(), attributes: [.posixPermissions: 0o600])
+        let logHandle = try? FileHandle(forWritingTo: logURL)
         let process = Process()
         process.executableURL = firefoxApp.appendingPathComponent("Contents/MacOS/firefox")
         process.arguments = ["--no-remote", "--profile", profile.path, fixture.absoluteString]
-        process.standardOutput = try? FileHandle(forWritingTo: logs)
-        process.standardError = process.standardOutput
-        var started = false
-        var report: [String: Any] = ["kind":"native Firefox AX fixture", "app":"Firefox", "provider_requests":0]
+        process.currentDirectoryURL = root
+        process.standardOutput = logHandle; process.standardError = logHandle
+        var report: [String: Any] = ["kind":"native Firefox AX fixture", "provider_requests":0, "profile_isolated":true]
+        var launched = false
         do {
-            try process.run(); started = true
-            var launched: NSRunningApplication?
-            for _ in 0..<120 {
-                if let app = NSRunningApplication(processIdentifier: process.processIdentifier), app.bundleIdentifier == "org.mozilla.firefox" {
-                    launched = app; break
-                }
+            try process.run(); launched = true
+            var ownApp: NSRunningApplication?
+            for _ in 0..<60 {
+                if let candidate = NSRunningApplication(processIdentifier: process.processIdentifier),
+                   candidate.bundleIdentifier == "org.mozilla.firefox" { ownApp = candidate; break }
                 try await Task.sleep(for: .milliseconds(100))
             }
-            guard launched != nil else { throw ObservationError.launchFailed("isolated Firefox profile") }
+            guard ownApp != nil else { throw ObservationError.launchFailed("isolated Firefox process") }
             let ax = AXEnvironment()
             var initial: Observation?
-            for _ in 0..<40 {
-                if let seen = try? await ax.observe(app: "Firefox"), seen.window.contains("Thozha Firefox AX Fixture"),
+            for _ in 0..<24 {
+                if let seen = try? await ax.observe(app: "Firefox"),
+                   seen.window.contains("Thozha Firefox AX Fixture"),
                    seen.elements.contains(where: { $0.role == "button" && $0.label == "Toggle fixture" }) {
                     initial = seen; break
                 }
                 try await Task.sleep(for: .milliseconds(150))
             }
-            guard initial != nil else { throw ObservationError.notReady("isolated Firefox fixture window") }
+            guard let initial else { throw ObservationError.notReady("isolated Firefox fixture window") }
             let step = PlanStep(action: "press", target: "Toggle fixture", expect: "value:State: advanced")
             let engine = ObjectiveEngine(env: ax, planner: FixtureObjectivePlanner(value: Plan(steps: [step], completion: step.expect)))
             let lockID = "native-firefox-fixture-\(UUID().uuidString)"
-            let acquired = await DesktopInputLock.shared.waitAndAcquire(lockID, timeout: 2)
-            guard acquired else { throw NSError(domain: "ThozhaFirefoxFixture", code: 1, userInfo: [NSLocalizedDescriptionKey: DesktopInputLock.busyMessage]) }
-            engine.isCancelled = { !DesktopInputLock.shared.heartbeat(lockID) }
-            let result = await engine.run(objective: "Click Toggle fixture and verify the changed status", app: "Firefox")
-            DesktopInputLock.shared.release(lockID)
-            var independent = false
-            for _ in 0..<20 {
-                if let current = try? await ax.observe(app: "Firefox"), current.has("value:State: advanced") { independent = true; break }
-                try await Task.sleep(for: .milliseconds(100))
+            guard await DesktopInputLock.shared.waitAndAcquire(lockID, timeout: 2) else {
+                throw NSError(domain: "ThozhaFirefoxFixture", code: 1, userInfo: [NSLocalizedDescriptionKey: DesktopInputLock.busyMessage])
             }
+            engine.isCancelled = { !DesktopInputLock.shared.heartbeat(lockID) }
+            let result = await engine.run(objective: "Click Toggle fixture and verify State: advanced", app: "Firefox")
+            DesktopInputLock.shared.release(lockID)
+            let fresh = try? await ax.observe(app: "Firefox")
+            let independent = fresh?.has("value:State: advanced") == true
             let passed = result.status == .verified && independent
             report["status"] = passed ? "passed" : "failed"
-            var state: [String: Any] = ["status": result.status.rawValue, "ax_observation_verified": result.status == .verified,
-                                       "independent_fresh_ax_check": independent, "planner_calls": result.plannerCalls,
-                                       "provider_requests": 0]
-            if !passed { state["reason"] = "native AX objective did not verify the fixture result" }
-            if let initial { state["fixture_window_observed"] = initial.window.contains("Thozha Firefox AX Fixture") }
-            report["result"] = state
+            report["fixture_window_observed"] = initial.window.contains("Thozha Firefox AX Fixture")
+            report["native_ax_objective_verified"] = result.status == .verified
+            report["independent_fresh_ax_check"] = independent
+            report["planner_calls"] = result.plannerCalls
+            if !passed { report["reason"] = result.summary }
         } catch {
             report["status"] = "failed"
-            report["reason"] = String(describing: error).prefix(200)
+            report["reason"] = String(describing: error).prefix(180)
         }
-        if started && process.isRunning {
+        if launched && process.isRunning {
             process.terminate()
             for _ in 0..<30 where process.isRunning { try? await Task.sleep(for: .milliseconds(100)) }
             if process.isRunning { process.interrupt() }
         }
+        try? logHandle?.close()
         try? FileManager.default.removeItem(at: root)
         try? FileManager.default.removeItem(at: model.paths.root)
         if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]),
