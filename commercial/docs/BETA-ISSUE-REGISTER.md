@@ -105,17 +105,13 @@ Focused verification on 15 December: native privacy tests **8/8**, `AgentToolsTe
 - **Dependencies:** Synthetic multilingual fixtures; human microphone access is separate.
 - **Acceptance:** Addressed and ambient English/Tamil/Tanglish fixtures verify tool gate, pause, interruption and no false dispatch; use synthetic audio until a user grants microphone access.
 
-### PRIV-001 — Saved memory may cross conversation boundaries
+### PRIV-001 — Saved memory is intentionally shared unless marked local-only
 
-- **Severity / status:** P2 · Suspected privacy/policy mismatch; not a confirmed defect
-- **Affected capability:** Provider context and conversation isolation
-- **Reproduction:** `MemoryStore` can include nonsensitive global facts/instructions and query-relevant memory from other conversations; this may be intended shared memory.
-- **Expected / actual:** Conversation-scoped facts should not leak into unrelated conversations unless the user made them global or approved sharing. Current selection includes reviewed global memory across conversations.
-- **Root cause:** Store semantics distinguish local-only/global, but do not use `sourceConversation` for every query-selection decision.
-- **Files:** `Memory.swift`, `AppModel.swift`, `ReviewedMemoryTests.swift`.
-- **Correction:** Do not alter until intended global-memory behavior is confirmed by existing product policy; add conversation-scope provenance to provider context if needed.
-- **Dependencies:** Product policy for global versus conversation-local memory.
-- **Acceptance:** Synthetic two-conversation secrets prove local-only facts stay local and only approved/global facts cross context.
+- **Severity / status:** Verified not a defect
+- **Affected capability:** Provider memory context
+- **Source evidence:** The Memory UI says saved context is shared across chats and labels local-only records as excluded from provider memory. `sourceConversation` records provenance; it does not define a hidden per-chat access boundary.
+- **Correction:** No code change. Preserve the explicit local-only/sensitive filter and reviewed edits.
+- **Acceptance:** `ReviewedMemoryTests.testAutomaticSupersedingCannotBroadenLocalOnlyMemory` and `testContextQueryOmitsUnrelatedFactsAndBoundsMemory` verify local-only exclusion and query relevance. Existing global-memory behavior is disclosed in the UI.
 
 ### PRIV-002 — Browser sensitive-domain matching used substrings
 
@@ -208,3 +204,9 @@ Focused verification on 15 December: native privacy tests **8/8**, `AgentToolsTe
 
 - Latest pushed repository HEAD is `2f71aff`; it adds the AX cache interleave regression and reconciled audit evidence. Installed application code remains 255e972 (no app source changes after that build); PID 790 still runs the installed bundle with `--no-auto-listen`, and the 27390ea rollback remains preserved.
 - Full Swift suite: **371/371**. `AgentToolsTests`: **14/14** including fail-closed AX cache interleaving. Browser suite remains **35/35 Node + 4/4 local fixture**. No provider request, microphone capture, desktop action, or unrelated tab read occurred in the latest test batch.
+
+## Repository head — eab1a59
+
+- eab1a59 is a documentation/evidence-only descendant of 2f71aff; installed executable source remains 255e972 (PID 790, --no-auto-listen). Rollback 27390ea remains independently audited.
+- Full Swift suite 371/371, extension 35/35 Node + 4/4 fixture, and Manifest V3 validation pass. No provider request, microphone capture, desktop action, or unrelated tab read occurred in the latest verification.
+- PRIV-001 is closed as intentional shared reviewed memory; local-only records are excluded. AUD-15 is closed for misdirection risk: interleaving returns nil for stale observation IDs, and mutating tasks share the input lock. No live concurrent app operation was attempted.

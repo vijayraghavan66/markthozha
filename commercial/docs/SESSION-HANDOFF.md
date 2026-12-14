@@ -237,3 +237,11 @@ The published handoff was verified against source. The installed Preview remains
 - Commit 2f71aff adds a synthetic AX cache interleave regression to the previously installed 255e972 code checkpoint; the application binary is unchanged, so 255e972 remains the exact installed source build and 27390ea remains rollback.
 - Full Swift suite passed 371/371; AgentToolsTests 14/14. The test confirms stale observation IDs and mismatched process IDs fail closed. It does not simulate concurrent physical applications or dispatch an AX action.
 - Remaining scope is unchanged: INT-001 visual fallback review, paid-safe live Gemini page actions, and human full-duplex voice acceptance. No model generation or microphone capture.
+
+
+## Current repository head — eab1a59 (15 December 2026)
+
+- eab1a59 updates the register/checkpoint after 2f71aff's AX cache interleaving test. Installed app source remains 255e972 (binary unchanged); PID 790 runs it with auto-listening off. Rollback 27390ea is intact and audited.
+- Full Swift suite is 371/371; extension is 35/35 Node + 4/4 fixture; manifest validation passes. No mic, provider generation, live page action, or unrelated tab access occurred in this last test batch.
+- PRIV-001 is explicitly shared global memory per Memory UI; local-only records are excluded and covered by tests. AUD-15 stale references fail closed; concurrent physical interaction was not generated.
+- Continue at the remaining external/human gates: no-charge Gemini inference eligibility, Screen Recording/visual path, and Vijay's full-duplex voice session. No DMG until Developer ID/notarization and functional acceptance close.

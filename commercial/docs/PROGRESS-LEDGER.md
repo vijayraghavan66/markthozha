@@ -115,3 +115,10 @@ Updated: 14 December 2026 (branch `codex/commercial-integration`)
 
 - Added a test using isolated Accessibility reference caches to interleave two observation maps. The stale ID returns nil after replacement; current ID is resolved only for its bound PID. Existing input-lock tests cover exclusive ownership/wait/cancellation. No physical AX event was sent.
 - Full Swift suite is now **371/371**; the browser/manifest suites remain **35/35 Node + 4/4 fixture** and valid. This checkpoint only adds test and audit-state updates; installed app source stays 255e972.
+
+
+## Head refresh — eab1a59
+
+- Repository head eab1a59 contains only evidence/status updates after the 2f71aff test commit; installed executable remains source 255e972. Full Swift suite 371/371, browser 35/35 Node + 4/4 fixture, manifest validation passes.
+- Closed audit classification: PRIV-001's shared memory is an explicit UI setting, with local-only provider exclusion tests; AUD-15 interleaving was simulated and stale IDs fail closed under the existing lock ownership model. No real concurrent app actions were issued.
+- Remaining acceptance is external or requires a scoped authorized fixture: paid-safe Gemini page tasks, visual grounding/Screen Recording, full-duplex human voice, notarization.

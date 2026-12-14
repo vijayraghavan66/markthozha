@@ -436,3 +436,10 @@ Each row reports the highest supported evidence level and the remaining release 
 
 - The one-slot AX reference cache remains unchanged. Its suspected interleaving failure is fail-closed because IDs are observation-scoped and lookups are PID-bound; an isolated interleave test confirms stale IDs return nil rather than another observation's target. Mutating UI tasks retain the shared exclusive input lock. Concurrent real-app operation was not run.
 - Full Swift suite: 371/371. Installed build remains 255e972; 2f71aff is a test/documentation-only descendant.
+
+
+## Repository head eab1a59
+
+- Current installed application source is 255e972, with 27390ea rollback preserved. eab1a59 is a test/documentation-only descendant; Swift 371/371, extension 35/35 Node + 4/4 fixture.
+- Shared reviewed memory across conversations is intentional and disclosed; local-only records remain excluded from provider context.
+- AX reference-cache interleaving returns no stale target; the existing input lock still serializes mutating tasks. Actual concurrent physical desktop operations were not tested.
