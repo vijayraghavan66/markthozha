@@ -102,7 +102,9 @@ public struct AXEnvironment: DesktopEnvironment {
         webLock.lock(); defer { webLock.unlock() }
         guard !webEnabled.contains(key) else { return false }
         webEnabled.insert(key)
-        return AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success
+        let manual = AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success
+        let enhanced = AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue) == .success
+        return manual || enhanced
     }
 
     /// True when the element lives inside rendered web content (AXWebArea ancestor).
@@ -313,6 +315,7 @@ public struct AXEnvironment: DesktopEnvironment {
 
     static func walk(_ e: AXUIElement, depth: Int, into out: inout [UIElement], refs: inout [String: AXUIElement], observationID: String,
                      browser: Bool = false, inWeb: Bool = false,
+                     containerContext: String? = nil,
                      deadline: Date = Date().addingTimeInterval(1.2), truncated: inout Bool) {
         if Date() >= deadline || out.count >= 700 { truncated = true; return }
         let role: String = attr(e, kAXRoleAttribute) ?? ""
@@ -358,13 +361,18 @@ public struct AXEnvironment: DesktopEnvironment {
                     let ph: String = attr(e, kAXPlaceholderValueAttribute), !ph.isEmpty, shown == "text area" { shown = "page field: \(ph)" }
             out.append(UIElement(id: id, role: role.replacingOccurrences(of: "AX", with: "").lowercased(),
                                  label: shown,
-                                 enabled: enabled, selected: sel, frame: frame, value: content))
+                                 enabled: enabled, selected: sel, frame: frame, value: content,
+                                 context: containerContext.flatMap { $0 == shown ? nil : $0 }))
             refs[id] = e
+        }
+        var nextContext = containerContext
+        if ["AXRow", "AXCell", "AXGroup", "AXListItem"].contains(role), !label.isEmpty, label.count <= 80 {
+            nextContext = label
         }
         let kids: [AXUIElement] = attr(e, kAXChildrenAttribute) ?? []
         for k in kids {
             if Date() >= deadline || out.count >= 700 { truncated = true; break }
-            walk(k, depth: depth + 1, into: &out, refs: &refs, observationID: observationID, browser: browser, inWeb: web, deadline: deadline, truncated: &truncated)
+            walk(k, depth: depth + 1, into: &out, refs: &refs, observationID: observationID, browser: browser, inWeb: web, containerContext: nextContext, deadline: deadline, truncated: &truncated)
         }
     }
 

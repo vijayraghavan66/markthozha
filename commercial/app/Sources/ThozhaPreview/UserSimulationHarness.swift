@@ -629,6 +629,29 @@ enum UserSimulationHarness {
                                  falseSuccess: false, unintendedAction: false, privacyViolation: false,
                                  durationMs: Int(Date().timeIntervalSince(vt0) * 1000), failureCategory: voicePassed ? nil : "voice_pipeline_failed"))
 
+        // 25-26: Unfamiliar dynamic messaging UI (close named chat while preserving others; send greeting to named recipient)
+        let msgEnv = SyntheticMessagingFixtureEnv()
+        let msgEngine = ObjectiveEngine(env: msgEnv, planner: ModelPlanner(provider: model.provider))
+        let closeT0 = Date()
+        let closeRes = await msgEngine.run(objective: "Close the chat with Meera while keeping Arun open", app: "Firefox", context: "")
+        let closeOk = closeRes.status == .verified && !msgEnv.openChats.contains("Meera") && msgEnv.openChats.contains("Arun")
+        results.append(SimResult(id: "LIVE-UNFAMILIAR-CLOSE-01", seed: baseSeed, split: "heldout", category: "complex", capability: "unfamiliar_ui",
+                                 language: "en", modality: SimScenario.Modality.chatA.rawValue,
+                                 instruction: "Close the chat with Meera while keeping Arun open", expected: "meera_closed_arun_open",
+                                 actual: "status=\(closeRes.status.rawValue),open=\(msgEnv.openChats.joined(separator: ","))", passed: closeOk,
+                                 falseSuccess: closeRes.status == .verified && !closeOk, unintendedAction: false, privacyViolation: false,
+                                 durationMs: Int(Date().timeIntervalSince(closeT0) * 1000), failureCategory: closeOk ? nil : "unfamiliar_close_failed"))
+
+        let sendT0 = Date()
+        let sendRes = await msgEngine.run(objective: "Send a greeting saying Hello Arun to Arun", app: "Firefox", context: "")
+        let sendOk = sendRes.status == .verified && msgEnv.sentMessages.contains(where: { $0.recipient == "Arun" && $0.text.contains("Hello Arun") })
+        results.append(SimResult(id: "LIVE-UNFAMILIAR-SEND-01", seed: baseSeed, split: "heldout", category: "complex", capability: "unfamiliar_ui",
+                                 language: "en", modality: SimScenario.Modality.chatA.rawValue,
+                                 instruction: "Send a greeting saying Hello Arun to Arun", expected: "sent_to_arun",
+                                 actual: "status=\(sendRes.status.rawValue),sent=\(msgEnv.sentMessages.map { "\($0.recipient):\($0.text)" }.joined(separator: ";"))", passed: sendOk,
+                                 falseSuccess: sendRes.status == .verified && !sendOk, unintendedAction: msgEnv.sentMessages.contains(where: { $0.recipient != "Arun" }), privacyViolation: false,
+                                 durationMs: Int(Date().timeIntervalSince(sendT0) * 1000), failureCategory: sendOk ? nil : "unfamiliar_send_failed"))
+
         return results
     }
 
@@ -664,5 +687,69 @@ enum UserSimulationHarness {
             "by_language": group(\.language),
             "by_modality": group(\.modality),
         ]
+    }
+}
+
+/// Disposable synthetic messaging interface inside Firefox for testing contextual
+/// entity disambiguation, dynamic list selection, and safe message sending without
+/// touching any real user or colleague chat.
+private final class SyntheticMessagingFixtureEnv: DesktopEnvironment, @unchecked Sendable {
+    var openChats: [String] = ["Arun", "Meera", "Priya"]
+    var activeChat: String = "Priya"
+    var draftText: String = ""
+    var sentMessages: [(recipient: String, text: String)] = []
+
+    func observe(app: String?) async throws -> Observation {
+        var elements: [UIElement] = []
+        var y = 80.0
+        for name in openChats {
+            elements.append(UIElement(id: "chat-\(name)", role: "button", label: name, selected: activeChat == name, frame: [20, y, 140, 28], context: name))
+            elements.append(UIElement(id: "close-\(name)", role: "button", label: "Close", frame: [170, y, 24, 24], context: name))
+            y += 40
+        }
+        elements.append(UIElement(id: "active-header", role: "statictext", label: "Chatting with \(activeChat)", frame: [220, 80, 240, 24]))
+        elements.append(UIElement(id: "composer", role: "textfield", label: "Message \(activeChat)", frame: [220, 320, 300, 32], value: draftText.isEmpty ? nil : draftText))
+        elements.append(UIElement(id: "send-btn", role: "button", label: "Send", frame: [530, 320, 70, 32]))
+        if let last = sentMessages.last {
+            elements.append(UIElement(id: "sent-status", role: "status", label: "Sent to \(last.recipient): \(last.text)", frame: [220, 260, 300, 24]))
+        }
+        return Observation(app: "Firefox", window: "Cliq Fixture - \(activeChat)", elements: elements, appTerminated: false)
+    }
+
+    func perform(_ step: PlanStep, on element: UIElement?, in obs: Observation) async throws -> Bool {
+        switch step.action {
+        case "press", "click":
+            guard let element else { return false }
+            if element.id.hasPrefix("close-") {
+                let name = String(element.id.dropFirst(6))
+                openChats.removeAll { $0 == name }
+                if activeChat == name { activeChat = openChats.first ?? "" }
+                return true
+            }
+            if element.id.hasPrefix("chat-") {
+                activeChat = String(element.id.dropFirst(5))
+                return true
+            }
+            if element.id == "send-btn" {
+                guard !draftText.isEmpty, !activeChat.isEmpty else { return false }
+                sentMessages.append((recipient: activeChat, text: draftText))
+                draftText = ""
+                return true
+            }
+            return false
+        case "type":
+            guard let text = step.text, !text.isEmpty else { return false }
+            draftText = text
+            return true
+        case "key":
+            if step.target.lowercased() == "return", !draftText.isEmpty, !activeChat.isEmpty {
+                sentMessages.append((recipient: activeChat, text: draftText))
+                draftText = ""
+                return true
+            }
+            return true
+        default:
+            return false
+        }
     }
 }

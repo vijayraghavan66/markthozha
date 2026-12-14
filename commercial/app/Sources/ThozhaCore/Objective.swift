@@ -13,8 +13,10 @@ public struct UIElement: Codable, Equatable, Sendable, Hashable {
     public var frame: [Double]         // x, y, w, h in global points
     /// Current content of editable text (never secure fields), capped; used only for verification.
     public var value: String?
-    public init(id: String, role: String, label: String, enabled: Bool = true, selected: Bool = false, frame: [Double] = [0, 0, 0, 0], value: String? = nil) {
-        self.id = id; self.role = role; self.label = label; self.enabled = enabled; self.selected = selected; self.frame = frame; self.value = value
+    /// Nearby container/row label (e.g. a person or chat name) for disambiguating repeated controls.
+    public var context: String?
+    public init(id: String, role: String, label: String, enabled: Bool = true, selected: Bool = false, frame: [Double] = [0, 0, 0, 0], value: String? = nil, context: String? = nil) {
+        self.id = id; self.role = role; self.label = label; self.enabled = enabled; self.selected = selected; self.frame = frame; self.value = value; self.context = context
     }
 }
 
@@ -1079,6 +1081,8 @@ extension ObjectiveEngine {
         }
         let bw = b.elements.filter { $0.role == "window" }.count, aw = a.elements.filter { $0.role == "window" }.count
         if aw != bw { return "window count \(bw)→\(aw)" }
+        let bt = b.elements.filter { $0.role == "tab" }.count, at = a.elements.filter { $0.role == "tab" }.count
+        if at != bt { return "tab count \(bt)→\(at)" }
         if step.action != "menu" {
             let t = step.target.lowercased()
             let was = b.elements.first { $0.label.lowercased() == t }, now = a.elements.first { $0.label.lowercased() == t }
@@ -1098,6 +1102,30 @@ extension ObjectiveEngine {
         let t = target.trimmingCharacters(in: .whitespaces)
         guard !t.isEmpty else { return nil }
         let live = obs.elements.filter { $0.enabled && $0.role != "window" }
+        if t.lowercased().hasPrefix("id:") {
+            let wantID = String(t.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+            if let hit = live.first(where: { $0.id == wantID }) { return hit }
+        }
+        // Support context-qualified targets such as: button "Close" near "Sarvesh"
+        if let range = t.range(of: #"\s+(?:near|\[near:)\s*[\"“]?([^\"”\]]+)[\"”\]]?$"#, options: [.regularExpression, .caseInsensitive]) {
+            let baseTarget = String(t[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
+            let ctxToken = String(t[range]).replacingOccurrences(of: #"^\s*(?:near|\[near:)\s*[\"“]?"#, with: "", options: [.regularExpression, .caseInsensitive])
+                .trimmingCharacters(in: CharacterSet(charactersIn: " \"“”]")).lowercased()
+            if !ctxToken.isEmpty {
+                let contextPool = live.filter { el in
+                    if let c = el.context, c.lowercased().contains(ctxToken) { return true }
+                    guard el.frame.count == 4 else { return false }
+                    let ey = el.frame[1] + el.frame[3] / 2
+                    return obs.elements.contains { sib in
+                        sib.id != el.id && sib.label.lowercased().contains(ctxToken) && sib.frame.count == 4
+                            && abs((sib.frame[1] + sib.frame[3] / 2) - ey) <= 48
+                    }
+                }
+                if let hit = resolve(baseTarget, in: Observation(app: obs.app, window: obs.window, elements: contextPool, menus: obs.menus, checkedMenus: obs.checkedMenus)) {
+                    return hit
+                }
+            }
+        }
         let exact = live.filter { $0.label.caseInsensitiveCompare(t) == .orderedSame }
         if exact.count == 1 { return exact[0] }
         if exact.count > 1 { return nil }
@@ -1205,7 +1233,14 @@ public struct ModelPlanner: ObjectivePlanner {
         }
         let ordered = o.elements.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
         let maxShown = 160
-        let elements = ordered.prefix(maxShown).map { "\($0.role) “\($0.label)”\($0.enabled ? "" : " (disabled)")\($0.selected ? " [selected]" : "")" }
+        let shownSlice = Array(ordered.prefix(maxShown))
+        let labelCounts = Dictionary(grouping: shownSlice, by: { $0.label.lowercased() }).mapValues(\.count)
+        let elements = shownSlice.map { el in
+            let dup = (labelCounts[el.label.lowercased()] ?? 0) > 1
+            let ctx = el.context.map { " [near: \"\($0.prefix(40))\"]" } ?? ""
+            let idTag = dup ? " [id:\(el.id)]" : ""
+            return "\(el.role) “\(el.label)”\(ctx)\(idTag)\(el.enabled ? "" : " (disabled)")\(el.selected ? " [selected]" : "")"
+        }
         let omittedCount = max(0, ordered.count - maxShown)
         let omittedNote = (omittedCount > 0 || o.truncated)
             ? "\n(note: \(omittedCount > 0 ? "\(omittedCount) controls omitted" : "tree truncated by budget"); scroll or use a more specific target if a control is missing)"
@@ -1230,7 +1265,7 @@ public struct ModelPlanner: ObjectivePlanner {
         } ?? ""
         let system = """
         You plan authorized interface actions through Thozha's universal tools. The current target can be a native macOS app or a scoped browser tab. Reply with JSON only: {"steps":[{"action":"\(actions)","target":"exact observed label, optionally role-qualified (e.g. button \"Save\"), menu path, app name or URL (empty string for key/done/fail; scroll target may be empty)","text":"","expect":"role:label | selected:label | checked:Menu > Item | menu:Menu > Item | window:title | value:text | app-state:closed"}],"completion":"ONE fact in that exact format proving an action objective is complete","answer":"concise answer for a read-only question, otherwise empty","evidence":["one or more exact visible facts in the same fact format"],"reason":""}
-        Every field must be a string (use "" when not applicable, never null). press/menu require target; click is a real click on a listed control; scroll uses text "up|down|left|right" on a listed scroll area; type requires text for a non-sensitive field; key requires supported key input; open_app requires an application name. Prefer verified direct operations when available.\(browserInstruction) Typed text appears as "value:<text>" only when safely observable. Displayed values appear as "value:<text>" facts. A saved file is proven with "file:<absolute or ~ path>". An observed app process marked not running is a real postcondition; never reopen it merely to verify it.
+        Every field must be a string (use "" when not applicable, never null). press/menu require target; when a label appears multiple times, qualify it with near context (e.g. button "Close" near "Sarvesh") or id:<id>; click is a real click on a listed control; scroll uses text "up|down|left|right" on a listed scroll area; type requires text for a non-sensitive field; key requires supported key input; open_app requires an application name. Prefer verified direct operations when available.\(browserInstruction) Typed text appears as "value:<text>" only when safely observable. Displayed values appear as "value:<text>" facts. A saved file is proven with "file:<absolute or ~ path>". An observed app process marked not running is a real postcondition; never reopen it merely to verify it.
         If a save/write objective includes an open document file fact in the screen, use that exact file fact as completion after saving; the engine checks the file's on-disk modification time independently.
         Save panels opened by your own steps are not in this observation: drive them with keys/type in one batch: key cmd+s (or menu File > Save…), type the file name (replaces the field), key cmd+shift+g, type the folder path, key return, key return. If the requested file type differs from the document's current format (e.g. .txt for a rich-text document), use the app's format-conversion menu first. Do not press panel buttons you cannot see listed. Confirmation sheets raised by your own steps (e.g. format conversion "OK") are answered automatically with their default button, so continue the batch through them: e.g. menu Format > Make Plain Text, then key cmd+s, type the name, etc. Never plan to press Replace/Overwrite/Delete yourself; those require the user's approval.
         Facts are machine-checked strings, not prose. Good completion facts: "checked:View > as List" (a menu item gaining a checkmark), "menu:Format > Make Rich Text" (a menu item that only exists after the change), "window:Untitled 3" (a new window), "selected:Bold".

@@ -312,7 +312,7 @@ extension AppModel {
         run.handedOff = true
         startObjective("Click “\(target)” in \(app). It may be inside a menu, another section or tab, or need scrolling. Stop if ambiguous.",
                        app: app, conversation: conv, continuing: taskID)
-        return finish(.running, "“\(target)” \(reason); continuing the same task with planning (menus, navigation).", ["task_id": taskID])
+        return finish(.running, "Working on “\(target)” in \(app). Tell the user briefly you are working on it and wait for the final verified result announcement before reporting success or failure.", ["task_id": taskID])
     }
 
     /// Target-specific postcondition. Returns evidence, or nil when nothing result-bearing changed.

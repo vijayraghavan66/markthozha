@@ -126,4 +126,30 @@ final class AgentToolsTests: XCTestCase {
         XCTAssertEqual(compIntent.action?["action"], "list_windows")
         XCTAssertEqual(compIntent.action?["app"], "TextEdit")
     }
+
+    func testContextualNearAndIDResolutionAndTabCountEffect() {
+        let obs = Observation(app: "Firefox", window: "Cliq", elements: [
+            UIElement(id: "e1", role: "statictext", label: "Dwarakesh", frame: [10, 100, 100, 20]),
+            UIElement(id: "e2", role: "button", label: "Close", frame: [120, 100, 24, 24], context: "Dwarakesh"),
+            UIElement(id: "e3", role: "statictext", label: "Sarvesh", frame: [10, 160, 100, 20]),
+            UIElement(id: "e4", role: "button", label: "Close", frame: [120, 160, 24, 24], context: "Sarvesh"),
+        ])
+        // Ambiguous without context
+        XCTAssertNil(ObjectiveEngine.resolve("button \"Close\"", in: obs))
+        // Exact with near context
+        XCTAssertEqual(ObjectiveEngine.resolve("button \"Close\" near \"Sarvesh\"", in: obs)?.id, "e4")
+        XCTAssertEqual(ObjectiveEngine.resolve("id:e2", in: obs)?.id, "e2")
+
+        // Tab count drop effect
+        let before = Observation(app: "Safari", window: "Tabs", elements: [
+            UIElement(id: "t1", role: "tab", label: "Tab 1"),
+            UIElement(id: "t2", role: "tab", label: "Tab 2"),
+            UIElement(id: "t3", role: "tab", label: "Tab 3"),
+        ])
+        let after = Observation(app: "Safari", window: "Tabs", elements: [
+            UIElement(id: "t1", role: "tab", label: "Tab 1"),
+        ])
+        let eff = ObjectiveEngine.stepEffect(before: before, after: after, step: PlanStep(action: "menu", target: "Window > Close Other Tabs"))
+        XCTAssertEqual(eff, "tab count 3→1")
+    }
 }
