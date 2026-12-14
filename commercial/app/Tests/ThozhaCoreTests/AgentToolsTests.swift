@@ -202,6 +202,14 @@ final class AgentToolsTests: XCTestCase {
         ])
         XCTAssertEqual(ObjectiveEngine.resolve("button \"Close\" near \"Serviz\"", in: obs)?.id, "e4")
         XCTAssertEqual(ObjectiveEngine.resolve("Close (Sarvesh)", in: obs)?.id, "e4")
+
+        let msgObs = Observation(app: "Firefox", window: "Cliq Fixture - Priya", elements: [
+            UIElement(id: "chat-Arun", role: "button", label: "Arun", selected: false, frame: [20, 80, 140, 28], context: "Arun"),
+            UIElement(id: "close-Arun", role: "button", label: "Close", frame: [170, 80, 24, 24], context: "Arun"),
+            UIElement(id: "chat-Meera", role: "button", label: "Meera", selected: false, frame: [20, 120, 140, 28], context: "Meera"),
+            UIElement(id: "close-Meera", role: "button", label: "Close", frame: [170, 120, 24, 24], context: "Meera"),
+        ])
+        XCTAssertEqual(ObjectiveEngine.resolve("button \"Close\" near \"Meera\"", in: msgObs)?.id, "close-Meera")
         XCTAssertTrue(obs.has("statictext “Sarvesh”"))
         XCTAssertTrue(obs.has("button \"Close\""))
         XCTAssertNoThrow(try PlanValidator.validate(Plan(steps: [PlanStep(action: "wait", target: "", text: "2")])))

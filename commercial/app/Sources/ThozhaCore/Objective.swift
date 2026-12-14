@@ -576,6 +576,26 @@ public final class ObjectiveEngine: @unchecked Sendable {
                                          note: "Text was entered in the input field, but the objective also requires submitting, selecting, playing, or reading the result."))
                             replan = true; break
                         }
+                        let asksClose = objective.range(of: #"\bclose\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+                        let didClose = trace.contains {
+                            $0.outcome != .failed && $0.outcome != .refused &&
+                            ($0.note.contains("removed") || $0.step.target.lowercased().contains("close"))
+                        }
+                        if asksClose, (proof.hasPrefix("selected:") || proof.hasPrefix("window:")), !didClose, plannerCalls < maxPlannerCalls {
+                            record(.init(step: PlanStep(action: "done", target: ""), outcome: .unverified, ms: 0,
+                                         note: "An item was selected, but nothing has been closed yet. Click the Close control for the requested item."))
+                            replan = true; break
+                        }
+                        let asksSend = objective.range(of: #"\b(send|submit)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+                        let didSend = trace.contains { entry in
+                            entry.outcome != .failed && entry.outcome != .refused &&
+                            (["send", "submit"].contains { entry.step.target.lowercased().contains($0) } || (entry.step.action == "key" && (entry.step.text ?? entry.step.target).lowercased() == "return"))
+                        }
+                        if asksSend, (proof.hasPrefix("selected:") || proof.hasPrefix("window:") || proof.hasPrefix("value:")), !didSend, plannerCalls < maxPlannerCalls {
+                            record(.init(step: PlanStep(action: "done", target: ""), outcome: .unverified, ms: 0,
+                                         note: "The target is focused or drafted, but the message/form has not been sent or submitted yet."))
+                            replan = true; break
+                        }
                         // A pre-existing result cannot prove this objective ran.
                         if proven(proof, obs, baseline) {
                             if let ans = plan.answer?.trimmingCharacters(in: .whitespacesAndNewlines), !ans.isEmpty {
@@ -1171,12 +1191,14 @@ extension ObjectiveEngine {
                 .trimmingCharacters(in: CharacterSet(charactersIn: " \"“”]")).lowercased()
             if !ctxToken.isEmpty {
                 let contextPool = live.filter { el in
-                    if let c = el.context, c.lowercased().contains(ctxToken) || EntityResolver.similarity(ctxToken, c) >= 0.78 { return true }
+                    if let c = el.context, !c.isEmpty {
+                        return c.lowercased().contains(ctxToken) || EntityResolver.similarity(ctxToken, c) >= 0.78
+                    }
                     guard el.frame.count == 4 else { return false }
                     let ey = el.frame[1] + el.frame[3] / 2
                     return obs.elements.contains { sib in
                         sib.id != el.id && (sib.label.lowercased().contains(ctxToken) || EntityResolver.similarity(ctxToken, sib.label) >= 0.78)
-                            && sib.frame.count == 4 && abs((sib.frame[1] + sib.frame[3] / 2) - ey) <= 48
+                            && sib.frame.count == 4 && abs((sib.frame[1] + sib.frame[3] / 2) - ey) <= 24
                     }
                 }
                 if let hit = resolve(baseTarget, in: Observation(app: obs.app, window: obs.window, elements: contextPool, menus: obs.menus, checkedMenus: obs.checkedMenus)) {
