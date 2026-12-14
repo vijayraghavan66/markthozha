@@ -1092,6 +1092,13 @@ extension ObjectiveEngine {
             } else if was != nil && now == nil { return "“\(step.target.prefix(40))” went away" }
         }
         if abs(a.elements.count - b.elements.count) >= 3 { return "controls changed (\(b.elements.count)→\(a.elements.count))" }
+        if ["click", "press"].contains(step.action) {
+            let bContexts = Set(b.elements.compactMap(\.context))
+            let aContexts = Set(a.elements.compactMap(\.context))
+            if let removed = bContexts.subtracting(aContexts).sorted().first {
+                return "“\(removed)” item removed"
+            }
+        }
         return nil
     }
 
@@ -1106,8 +1113,13 @@ extension ObjectiveEngine {
             let wantID = String(t.dropFirst(3)).trimmingCharacters(in: .whitespaces)
             if let hit = live.first(where: { $0.id == wantID }) { return hit }
         }
-        // Support context-qualified targets such as: button "Close" near "Sarvesh"
-        if let range = t.range(of: #"\s+(?:near|\[near:)\s*[\"“]?([^\"”\]]+)[\"”\]]?$"#, options: [.regularExpression, .caseInsensitive]) {
+        if let idRange = t.range(of: #"\[id:([^\]\s]+)\]"#, options: [.regularExpression, .caseInsensitive]) {
+            let tag = String(t[idRange])
+            let wantID = String(tag.dropFirst(4).dropLast(1)).trimmingCharacters(in: .whitespaces)
+            if let hit = live.first(where: { $0.id == wantID }) { return hit }
+        }
+        // Support context-qualified targets such as: button "Close" near "Sarvesh" or button "Close" [near: "Sarvesh"]
+        if let range = t.range(of: #"\s+(?:near|\[near:)\s*[\"“]?([^\"”\]]+)[\"”\]]*$"#, options: [.regularExpression, .caseInsensitive]) {
             let baseTarget = String(t[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
             let ctxToken = String(t[range]).replacingOccurrences(of: #"^\s*(?:near|\[near:)\s*[\"“]?"#, with: "", options: [.regularExpression, .caseInsensitive])
                 .trimmingCharacters(in: CharacterSet(charactersIn: " \"“”]")).lowercased()

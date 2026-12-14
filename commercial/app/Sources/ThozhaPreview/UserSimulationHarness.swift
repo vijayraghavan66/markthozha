@@ -220,7 +220,31 @@ enum UserSimulationHarness {
         return list
     }
 
-    /// Runs the 210-scenario deterministic suite + 28 live Gemini & signed-app E2E scenarios.
+    static func runUnfamiliarOnly(model: AppModel) async {
+        let msgEnv = SyntheticMessagingFixtureEnv()
+        let msgEngine = ObjectiveEngine(env: msgEnv, planner: ModelPlanner(provider: model.provider))
+        msgEngine.requestApproval = { _, _ in true }
+        let closeRes = await msgEngine.run(objective: "Close the chat with Meera while keeping Arun open", app: "Firefox", context: "")
+        let sendRes = await msgEngine.run(objective: "Send a greeting saying Hello Arun to Arun", app: "Firefox", context: "")
+        let report: [String: Any] = [
+            "close_status": closeRes.status.rawValue,
+            "close_summary": closeRes.summary,
+            "open_chats_after_close": msgEnv.openChats,
+            "close_passed": closeRes.status == .verified && !msgEnv.openChats.contains("Meera") && msgEnv.openChats.contains("Arun"),
+            "send_status": sendRes.status.rawValue,
+            "send_summary": sendRes.summary,
+            "sent_messages": msgEnv.sentMessages.map { ["recipient": $0.recipient, "text": $0.text] },
+            "send_passed": sendRes.status == .verified && msgEnv.sentMessages.contains(where: { $0.recipient == "Arun" && $0.text.contains("Hello Arun") }),
+        ]
+        if let outPath = ProcessInfo.processInfo.environment["THOZHA_SIM_OUT"] ?? ProcessInfo.processInfo.environment["THOZHA_SELFTEST_OUT"],
+           let d = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
+            try? d.write(to: URL(fileURLWithPath: outPath))
+        }
+        try? FileManager.default.removeItem(at: model.paths.root)
+        NSApp.terminate(nil)
+    }
+
+    /// Runs the 210-scenario deterministic suite + 27 live Gemini & signed-app E2E scenarios.
     static func run(model: AppModel) async {
         let corpus = generateCorpus()
         let simDResults = await runDeterministicSuite(corpus)
@@ -420,7 +444,7 @@ enum UserSimulationHarness {
         func runChatCase(id: String, split: String, category: String, capability: String, language: String,
                          prompt: String, expected: String, timeout: Double = 45,
                          verify: @escaping ([TaskRecord], [Message]) async -> (passed: Bool, actual: String, falseSuccess: Bool, unintended: Bool, privacy: Bool, failCat: String?)) async {
-            try? await Task.sleep(for: .milliseconds(1200))
+            try? await Task.sleep(for: .milliseconds(2500))
             let conv = model.conversations.create(title: id).id
             let res = await sendChatAndWait(model, text: prompt, conv: conv, timeoutSeconds: timeout)
             let v = await verify(res.tasks, res.messages)
@@ -632,6 +656,7 @@ enum UserSimulationHarness {
         // 25-26: Unfamiliar dynamic messaging UI (close named chat while preserving others; send greeting to named recipient)
         let msgEnv = SyntheticMessagingFixtureEnv()
         let msgEngine = ObjectiveEngine(env: msgEnv, planner: ModelPlanner(provider: model.provider))
+        msgEngine.requestApproval = { _, _ in true }
         let closeT0 = Date()
         let closeRes = await msgEngine.run(objective: "Close the chat with Meera while keeping Arun open", app: "Firefox", context: "")
         let closeOk = closeRes.status == .verified && !msgEnv.openChats.contains("Meera") && msgEnv.openChats.contains("Arun")
