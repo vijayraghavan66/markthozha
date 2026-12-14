@@ -39,8 +39,16 @@ public enum IslandLayout {
 
     /// Both indicators share the same symmetric extension, so simultaneous
     /// thinking and agent work does not resize the Island a second time.
-    public static func indicatorExtension(thinking: Bool, working: Bool) -> CGFloat {
-        thinking || working ? wing * 2 : 0
+    public static func indicatorExtension(thinking: Bool, working: Bool, approvalRequired: Bool = false) -> CGFloat {
+        thinking || working || approvalRequired ? wing * 2 : 0
+    }
+
+    /// Combines real mic/playback RMS with an independent task pulse. Activity
+    /// remains visible when the microphone and speaker are silent.
+    public static func glowLevel(audioPeak: Double, activity: Double, pulse: Double, intensity: Double) -> Double {
+        let audio = min(1, sqrt(max(0, audioPeak)) * 2.4)
+        let activityLevel = min(1, max(0, activity)) * (0.70 + 0.30 * min(1, max(0, pulse)))
+        return min(1, max(audio, activityLevel) * min(1, max(0, intensity)))
     }
 
     /// Wing frames flank the physical notch and never overlap it. Extension is
