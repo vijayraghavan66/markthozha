@@ -253,6 +253,8 @@ final class AgentToolsTests: XCTestCase {
 
         XCTAssertTrue(AddressedSpeechGate.isStayQuietCommand("stay quiet"))
         XCTAssertTrue(AddressedSpeechGate.isStayQuietCommand("Thozha stop listening"))
+        XCTAssertFalse(AddressedSpeechGate.isStayQuietCommand("Ravi stay quiet", assistantName: "Thozha"))
+        XCTAssertTrue(AddressedSpeechGate.isStayQuietCommand("hey தோழா அமைதியா இரு", assistantName: "Thozha"))
         XCTAssertFalse(AddressedSpeechGate.isStayQuietCommand("the library was quiet today"))
         XCTAssertEqual(LiveSession.pauseListeningTool["name"] as? String, "pause_listening")
     }
@@ -279,15 +281,81 @@ final class AgentToolsTests: XCTestCase {
         XCTAssertFalse(gate.shouldAuthorizeToolCall(name: "computer", transcript: "open Notes",
                                                     mode: .wakeWord, assistantName: "Thozha",
                                                     pushToTalkActive: false, now: now.addingTimeInterval(1)))
-        XCTAssertTrue(gate.shouldAuthorizeToolCall(name: "pause_listening", transcript: "",
+        XCTAssertFalse(gate.shouldAuthorizeToolCall(name: "pause_listening", transcript: "Ravi stop listening",
+                                                    mode: .wakeWord, assistantName: "Thozha",
+                                                    pushToTalkActive: false, now: now))
+        XCTAssertTrue(gate.shouldAuthorizeToolCall(name: "pause_listening", transcript: "Hey Thozha stop listening",
                                                    mode: .wakeWord, assistantName: "Thozha",
                                                    pushToTalkActive: false, now: now))
+        XCTAssertTrue(gate.shouldPauseListening(transcript: "stop listening", mode: .continuous,
+                                                assistantName: "Thozha", pushToTalkActive: false, now: now))
+        XCTAssertFalse(gate.shouldPauseListening(transcript: "stop listening", mode: .pushToTalk,
+                                                 assistantName: "Thozha", pushToTalkActive: false, now: now))
 
         XCTAssertFalse(gate.shouldAuthorizeToolCall(name: "computer", transcript: "open Calculator",
                                                     mode: .pushToTalk, assistantName: "Thozha",
                                                     pushToTalkActive: false, now: now))
         XCTAssertTrue(gate.shouldAuthorizeToolCall(name: "computer", transcript: "open Calculator",
                                                    mode: .pushToTalk, assistantName: "Thozha",
+                                                   pushToTalkActive: false, pushToTalkTurnAuthorized: true, now: now),
+                      "a captured PTT turn remains authorized after key-up")
+        XCTAssertTrue(gate.shouldAuthorizeToolCall(name: "computer", transcript: "open Calculator",
+                                                   mode: .pushToTalk, assistantName: "Thozha",
                                                    pushToTalkActive: true, now: now))
+    }
+
+    func testPushToTalkTurnAuthorizationSurvivesReleaseAndExpires() {
+        let now = Date(timeIntervalSince1970: 100)
+        var turn = VoiceTurnAuthorization()
+        turn.beginPushToTalk(now: now)
+        turn.appendTranscript("open Calculator")
+        XCTAssertEqual(turn.transcript, "open Calculator")
+        XCTAssertTrue(turn.pushToTalkAuthorized(now: now.addingTimeInterval(3)))
+        turn.interrupt(keepPushToTalk: turn.pushToTalkAuthorized(now: now.addingTimeInterval(3)),
+                       now: now.addingTimeInterval(3))
+        XCTAssertTrue(turn.transcript.isEmpty)
+        XCTAssertTrue(turn.pushToTalkAuthorized(now: now.addingTimeInterval(4)),
+                      "barge-in during the same captured PTT turn must retain authorization")
+        XCTAssertFalse(turn.pushToTalkAuthorized(now: now.addingTimeInterval(94)))
+        turn.finish()
+        XCTAssertFalse(turn.pushToTalkAuthorized(now: now.addingTimeInterval(4)))
+        XCTAssertTrue(turn.transcript.isEmpty)
+    }
+
+    func testWakeWordTranscriptSnapshotSurvivesMultipleToolsUntilTurnComplete() {
+        var turn = VoiceTurnAuthorization()
+        turn.appendTranscript("Hey Thozha open Notes")
+        let capturedTranscript = turn.transcript
+        var gate = AddressedSpeechGate()
+        for tool in ["computer", "files"] {
+            XCTAssertTrue(gate.shouldAuthorizeToolCall(name: tool, transcript: capturedTranscript,
+                                                       mode: .wakeWord, assistantName: "Thozha",
+                                                       pushToTalkActive: false))
+        }
+        turn.finish()
+        XCTAssertFalse(gate.shouldAuthorizeToolCall(name: "computer", transcript: turn.transcript,
+                                                    mode: .wakeWord, assistantName: "Thozha",
+                                                    pushToTalkActive: false))
+    }
+
+    func testComputerTypeRequiresAChangedTargetFieldAndClickFallbackNeverRepeatsAcceptedPress() {
+        let target = UIElement(id: "before", role: "textfield", label: "Title", value: "")
+        let before = Observation(app: "Fixture", window: "Fixture", elements: [
+            target, UIElement(id: "other", role: "textfield", label: "Other", value: "Hello")
+        ])
+        let unchanged = Observation(app: "Fixture", window: "Fixture", elements: [
+            UIElement(id: "after", role: "textfield", label: "Title", value: ""),
+            UIElement(id: "other", role: "textfield", label: "Other", value: "Hello")
+        ])
+        XCTAssertFalse(ComputerToolService.typeTransitionVerified(before: before, after: unchanged, target: target,
+                                                                  focusBefore: nil, focusAfter: nil, text: "Hello"))
+        let changed = Observation(app: "Fixture", window: "Fixture", elements: [
+            UIElement(id: "after", role: "textfield", label: "Title", value: "Hello"),
+            UIElement(id: "other", role: "textfield", label: "Other", value: "Hello")
+        ])
+        XCTAssertTrue(ComputerToolService.typeTransitionVerified(before: before, after: changed, target: target,
+                                                                 focusBefore: nil, focusAfter: nil, text: "Hello"))
+        XCTAssertFalse(ComputerToolService.shouldTryPointerFallback(afterAXPressAccepted: true))
+        XCTAssertTrue(ComputerToolService.shouldTryPointerFallback(afterAXPressAccepted: false))
     }
 }

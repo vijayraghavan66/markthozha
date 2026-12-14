@@ -275,7 +275,13 @@ public struct ComputerToolService: Sendable {
                 return AgentToolResult(status: .ok, summary: "Clicked “\(el.label)” in \(name); independently confirmed: \(effect).",
                                        verified: true, app: name, window: obs.window, data: ["effect": effect, "method": "accessibility"])
             }
-            // AXPress accepted without an effect: diagnose before trying another method.
+            // AXPress accepted without an observed effect: do not dispatch a second
+            // input event to a possibly non-idempotent control.
+            guard Self.shouldTryPointerFallback(afterAXPressAccepted: accepted) else {
+                return AgentToolResult(status: .unverified,
+                                       summary: "Pressed “\(el.label)” in \(name), but no result-bearing change was observed; no second click was sent.",
+                                       app: name, window: obs.window, data: ["accepted": true, "method": "accessibility"])
+            }
             let after = (try? await freshObservation(app: name)) ?? obs
             if let now = after.elements.first(where: { $0.label == el.label && $0.role == el.role }), !now.enabled {
                 return AgentToolResult(status: .failed, summary: "“\(el.label)” is now disabled; something else must happen first.", app: name)
@@ -320,6 +326,7 @@ public struct ComputerToolService: Sendable {
                 case .none: return AgentToolResult(status: .notFound, summary: "No editable target matches “\(target)” in \(name).", app: name)
                 }
             }
+            let focusBefore = Self.focusedControl(obs)
             if let element, let pid = DesktopClick.pid(of: name), let ref = AXRefCache.shared.ref(element.id, appPID: pid) {
                 let sub: String = AXEnvironment.attr(ref, kAXSubroleAttribute) ?? ""
                 guard sub != "AXSecureTextField" else {
@@ -331,10 +338,15 @@ public struct ComputerToolService: Sendable {
                         return AXUIElementIsAttributeSettable(ref, kAXValueAttribute as CFString, &b) == .success && b.boolValue
                     }()
                     if settable, AXUIElementSetAttributeValue(ref, kAXValueAttribute as CFString, text as CFTypeRef) == .success {
-                        if (try? await freshObservation(app: name)).map({ $0.elements.contains { ($0.value ?? "").contains(text) } }) == true {
-                            return AgentToolResult(status: .ok, summary: "Replaced the field “\(element.label)” in \(name); text is visible in a fresh observation.",
-                                                   verified: true, app: name, window: obs.window)
-                        }
+                        let after = (try? await freshObservation(app: name)) ?? obs
+                        let focusAfter = Self.focusedControl(after)
+                        let verified = Self.typeTransitionVerified(before: obs, after: after, target: element,
+                                                                   focusBefore: focusBefore, focusAfter: focusAfter, text: text)
+                        return AgentToolResult(status: verified ? .ok : .unverified,
+                                               summary: verified
+                                                ? "Replaced the field “\(element.label)” in \(name); its changed value is visible."
+                                                : "A replacement was dispatched to “\(element.label)” in \(name), but a target-specific value change was not confirmed; no second typing attempt was sent.",
+                                               verified: verified, app: name, window: after.window)
                     }
                 }
             }
@@ -347,14 +359,12 @@ public struct ComputerToolService: Sendable {
             if isCancelled() { return AgentToolResult(status: .cancelled, summary: "Cancelled before typing.") }
             let ok = try await AXEnvironment().perform(PlanStep(action: "type", target: element?.label ?? "", text: text), on: element, in: obs)
             let after = (try? await freshObservation(app: name)) ?? obs
-            let focusedValue = Self.focusedControl(after)?["value"] as? String
-            let exact = after.elements.contains { el in
-                guard ["textfield", "textarea", "textbox", "statictext"].contains(el.role.lowercased()) else { return false }
-                return (el.value ?? el.label).contains(text) || el.label.contains(text)
-            } || (focusedValue?.contains(text) ?? false)
+            let focusAfter = Self.focusedControl(after)
+            let exact = Self.typeTransitionVerified(before: obs, after: after, target: element,
+                                                    focusBefore: focusBefore, focusAfter: focusAfter, text: text)
             let share = ObservationPolicy.shareDenial(name) == nil
             let summary: String
-            if exact { summary = "Typed \(text.count) characters into \(name); the text is present in a fresh observation." }
+            if exact { summary = "Typed \(text.count) characters into \(name); the target field changed and contains the text." }
             else if ok { summary = "Typed \(text.count) characters into \(name); the field did not expose the text for independent confirmation." }
             else { summary = "Could not type into \(name); no editable focused field accepted the text." }
             return AgentToolResult(status: exact ? .ok : (ok ? .unverified : .failed), summary: summary,
@@ -568,6 +578,36 @@ public struct ComputerToolService: Sendable {
         }
         if sub == "AXSecureTextField" { d["secure"] = true }
         return d
+    }
+
+    static func shouldTryPointerFallback(afterAXPressAccepted accepted: Bool) -> Bool { !accepted }
+
+    static func typeTransitionVerified(before: Observation, after: Observation, target: UIElement?,
+                                       focusBefore: [String: Any]?, focusAfter: [String: Any]?, text: String) -> Bool {
+        guard !text.isEmpty else { return false }
+        let allowed = Set(["textfield", "textarea", "textbox"])
+        let oldValue: String?
+        let newValue: String?
+        if let target {
+            guard allowed.contains(target.role.lowercased()) else { return false }
+            let beforeMatches = before.elements.filter { $0.role == target.role && $0.label == target.label }
+            let afterMatches = after.elements.filter { $0.role == target.role && $0.label == target.label }
+            guard beforeMatches.count == 1, afterMatches.count == 1 else { return false }
+            oldValue = beforeMatches[0].value
+            newValue = afterMatches[0].value
+        } else {
+            guard let focusBefore, let focusAfter,
+                  let oldRole = focusBefore["role"] as? String,
+                  let newRole = focusAfter["role"] as? String, oldRole == newRole,
+                  allowed.contains(oldRole.lowercased()),
+                  let oldLabel = focusBefore["label"] as? String,
+                  let newLabel = focusAfter["label"] as? String, oldLabel == newLabel,
+                  focusBefore["secure"] as? Bool != true, focusAfter["secure"] as? Bool != true else { return false }
+            oldValue = focusBefore["value"] as? String ?? ""
+            newValue = focusAfter["value"] as? String
+        }
+        guard let oldValue, let newValue, oldValue != newValue else { return false }
+        return newValue.contains(text)
     }
 
     static func digest(_ obs: Observation) -> UInt64 {

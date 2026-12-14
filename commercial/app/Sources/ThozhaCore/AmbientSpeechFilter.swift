@@ -62,6 +62,7 @@ public struct AddressedSpeechGate: Sendable {
         let name = assistantName.trimmingCharacters(in: .whitespacesAndNewlines)
         let target = name.isEmpty ? "thozha" : name.lowercased()
         let lower = trimmed.lowercased()
+        if target == "thozha", lower.contains("தோழா") { return true }
         if lower.range(of: #"\b"# + NSRegularExpression.escapedPattern(for: target) + #"\b"#, options: .regularExpression) != nil {
             return true
         }
@@ -73,14 +74,40 @@ public struct AddressedSpeechGate: Sendable {
         return false
     }
 
-    public static func isStayQuietCommand(_ text: String) -> Bool {
+    public static func isStayQuietCommand(_ text: String, assistantName: String = "Thozha") -> Bool {
         let lower = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard lower.count <= 80 else { return false }
-        let patterns = [
-            #"^(?:hey\s+)?[a-z]+\s+(?:stay\s+quiet|be\s+quiet|stop\s+listening|mute(?:\s+yourself)?|go\s+quiet|shut\s+up|pause\s+listening)\.?$"#,
-            #"^(?:please\s+)?(?:stay\s+quiet|be\s+quiet|stop\s+listening|mute\s+yourself|mute\s+mic|pause\s+listening|don'?t\s+listen)\.?$"#,
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".!?。！？"))
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !lower.isEmpty, lower.count <= 100 else { return false }
+        let phrases: Set<String> = [
+            "stay quiet", "be quiet", "stop listening", "mute", "mute yourself", "mute mic",
+            "go quiet", "pause listening", "don't listen", "dont listen", "shut up",
+            "niruthu", "summa iru", "pesatha", "pesadhe", "kekadha", "kekaadhe",
+            "நிறுத்து", "அமைதியா இரு", "அமைதியாக இரு", "கேட்காதே", "பேசாதே"
         ]
-        return patterns.contains { lower.range(of: $0, options: .regularExpression) != nil }
+        func isPhrase(_ value: String) -> Bool {
+            phrases.contains(value) || value.hasPrefix("please ") && phrases.contains(String(value.dropFirst(7)))
+        }
+        if isPhrase(lower) { return true }
+        let words = lower.split(separator: " ")
+        guard words.count >= 2 else { return false }
+        for count in 1...min(3, words.count - 1) {
+            let addressee = words.prefix(count).joined(separator: " ")
+            let command = words.dropFirst(count).joined(separator: " ")
+            if containsWakeWord(addressee, assistantName: assistantName), isPhrase(command) { return true }
+        }
+        return false
+    }
+
+    public func shouldPauseListening(transcript: String, mode: ListeningMode, assistantName: String,
+                                     pushToTalkActive: Bool, pushToTalkTurnAuthorized: Bool = false,
+                                     now: Date = Date()) -> Bool {
+        guard Self.isStayQuietCommand(transcript, assistantName: assistantName) else { return false }
+        switch mode {
+        case .continuous: return true
+        case .wakeWord: return Self.containsWakeWord(transcript, assistantName: assistantName)
+        case .pushToTalk: return pushToTalkActive || pushToTalkTurnAuthorized
+        }
     }
 
     public mutating func shouldAcceptTurn(transcript: String, mode: ListeningMode, assistantName: String, now: Date = Date()) -> Bool {
@@ -106,13 +133,54 @@ public struct AddressedSpeechGate: Sendable {
     /// authorize a later ambient utterance to trigger computer or data access.
     public mutating func shouldAuthorizeToolCall(name: String, transcript: String, mode: ListeningMode,
                                                  assistantName: String, pushToTalkActive: Bool,
+                                                 pushToTalkTurnAuthorized: Bool = false,
                                                  now: Date = Date()) -> Bool {
-        if name == "pause_listening" { return true }
-        if mode == .pushToTalk && !pushToTalkActive { return false }
+        if name == "pause_listening" {
+            return shouldPauseListening(transcript: transcript, mode: mode, assistantName: assistantName,
+                                        pushToTalkActive: pushToTalkActive,
+                                        pushToTalkTurnAuthorized: pushToTalkTurnAuthorized, now: now)
+        }
+        if mode == .pushToTalk && !pushToTalkActive && !pushToTalkTurnAuthorized { return false }
         if mode == .wakeWord {
             guard Self.containsWakeWord(transcript, assistantName: assistantName) else { return false }
             openAttentionWindow(now: now)
         }
         return true
+    }
+}
+
+/// Captures authorization at utterance start so PTT authorization survives key-up
+/// until the corresponding Live turn completes. The short TTL fails closed if a
+/// provider loses the turn-completion event.
+public struct VoiceTurnAuthorization: Sendable {
+    public private(set) var transcript = ""
+    private var pushToTalkDeadline: Date?
+
+    public init() {}
+
+    public mutating func beginPushToTalk(now: Date = Date()) {
+        transcript = ""
+        pushToTalkDeadline = now.addingTimeInterval(90)
+    }
+
+    public mutating func appendTranscript(_ text: String) {
+        guard !text.isEmpty, transcript.utf8.count < 4096 else { return }
+        transcript += String(text.prefix(4096 - transcript.count))
+    }
+
+    public func pushToTalkAuthorized(now: Date = Date()) -> Bool {
+        guard let pushToTalkDeadline else { return false }
+        return now <= pushToTalkDeadline
+    }
+
+    public mutating func interrupt(keepPushToTalk: Bool, now: Date = Date()) {
+        transcript = ""
+        if keepPushToTalk { pushToTalkDeadline = now.addingTimeInterval(90) }
+        else { pushToTalkDeadline = nil }
+    }
+
+    public mutating func finish() {
+        transcript = ""
+        pushToTalkDeadline = nil
     }
 }

@@ -1,5 +1,37 @@
 import Foundation
 
+/// FIFO-bounded identifiers for suppressing duplicate asynchronous tool events.
+/// Evicting the oldest ID keeps long-lived voice sessions bounded without the
+/// duplicate window disappearing wholesale at an arbitrary set size.
+public struct BoundedIdentifierCache: Sendable {
+    private var order: [String] = []
+    private var identifiers: Set<String> = []
+    private let capacity: Int
+
+    public init(capacity: Int = 512) {
+        self.capacity = max(1, capacity)
+    }
+
+    public var count: Int { identifiers.count }
+    public func contains(_ identifier: String) -> Bool { identifiers.contains(identifier) }
+
+    @discardableResult
+    public mutating func insert(_ identifier: String) -> Bool {
+        guard !identifier.isEmpty, identifiers.insert(identifier).inserted else { return false }
+        order.append(identifier)
+        if order.count > capacity {
+            let evicted = order.removeFirst()
+            identifiers.remove(evicted)
+        }
+        return true
+    }
+
+    public mutating func removeAll() {
+        order.removeAll(keepingCapacity: true)
+        identifiers.removeAll(keepingCapacity: true)
+    }
+}
+
 public enum RateLimitKind: String, Codable, Equatable, Sendable {
     case rpm, tpm, daily, unknown
 }
@@ -7,6 +39,7 @@ public enum RateLimitKind: String, Codable, Equatable, Sendable {
 /// Spec F-REL. Provider rate-limit handling, circuit breaking and diagnostics.
 /// Shared by every HTTP provider so retry behaviour is uniform and observable.
 public final class ProviderHealth: @unchecked Sendable {
+    public typealias Availability = (available: Bool, healthyModel: String?, retryAfterSeconds: Int?, kind: RateLimitKind?)
     public struct Snapshot: Codable, Equatable, Sendable {
         public var calls = 0, successes = 0, rateLimited = 0, serverErrors = 0, clientErrors = 0, retries = 0
         public var lastStatus = 0
@@ -68,7 +101,7 @@ public final class ProviderHealth: @unchecked Sendable {
         return "\(provider):\(model)"
     }
 
-    public func availability(provider: String, models: [String], now: Date = Date()) -> (available: Bool, healthyModel: String?, retryAfterSeconds: Int?, kind: RateLimitKind?) {
+    public func availability(provider: String, models: [String], now: Date = Date()) -> Availability {
         lock.lock(); defer { lock.unlock() }
         let candidates = models.isEmpty ? [provider] : models.map { Self.healthKey(provider: provider, model: $0) }
         var earliestRetry: Date?

@@ -79,3 +79,15 @@ Updated: 14 December 2026 (branch `codex/commercial-integration`)
 - `spctl` rejects this local-signed/no-Team-ID package. Notary preparation now requires a Developer ID identity and a preconfigured notary Keychain profile; the workflow has not been executed without credentials. No Gatekeeper bypass or friend distribution is authorized.
 
 - Latest documentation/package checkpoint `08482b2` was built clean with the path-stripping/audit pipeline; DMG is hashed and mounted content scan passed. `spctl` still rejects it, so friends must not install it until Developer ID/notarization and clean-machine acceptance are complete.
+
+
+## Freebuff correction cycle — 15 December 2026 (working tree after 9fcf2dd)
+
+- Implemented turn-scoped PTT authorization that survives key-up, stable wake transcript authorization across multiple tool calls, multilingual/mode-aware pause gating, and corresponding synthetic regressions.
+- Tightened native computer result checks so typing must change the addressed control and accepted AXPress never triggers a second pointer click. Numeric result facts now require exact numeric token boundaries. A wait re-observes and continues the same valid plan batch.
+- Added FIFO-bounded live tool-call deduplication; a duplicate remains suppressed until its ID is evicted rather than clearing the entire set. Failed text routing clears partial streamed UI content.
+- Moved execution-trace writes off the caller thread onto the existing ordered serial queue; preserved eventual persistence and added regression coverage. User-facing task text now uses credential-only redaction while diagnostic exports retain broader sanitization.
+- Rate-limit advice now derives candidate providers/models and fallback behavior from the actual `ModelPlanner`/`TieredPlanner`; text execution and voice delegate preflight share the same provider-aware check. A no-network synthetic test covers configured-model cooldown and fallback off/on.
+- VoiceEngine now prepares the connected output graph before applying configured output/input AudioUnits. The full suite passes after the source-order correction; actual non-default device startup still requires hardware acceptance and was not attempted.
+- Verification: full Swift suite **367/367**; targeted voice/agent/verification/planner tests **66/66**; planner/cooldown **14/14**; execution diagnostics **6/6**. The first attempted suite found a duplicate test declaration and the first trace test had a test-only ISO-8601 decoder issue; both were corrected. Runtime `sim-reliability` **6/6**, zero provider requests and zero desktop actions. No browser code changed in this batch; prior extension evidence is 34/34 Node and 4/4 fixture.
+- The exact Dia host manifest is restored. Real provider page actions remain blocked by the no-paid-use rule and unknown billing tier; microphone and visual acceptance remain human/device gates. No DMG created.

@@ -402,3 +402,14 @@ Each row reports the highest supported evidence level and the remaining release 
 
 - Current candidate package scan and mounted bundle audit pass, including the home-path detector. `spctl --assess` rejects the local-signature/no-Team-ID artifact. Do not distribute it or advise testers to disable Gatekeeper. The new Developer ID build/notary workflow is structurally tested and refuses local identities or missing profiles, but credentials are unavailable.
 - A customer-facing setup/troubleshooting guide exists but is explicitly marked blocked. Fresh-profile onboarding, permission-denied UI, full settings runtime behavior, actual diagnostic export acceptance, live Gemini page actions, and human microphone/visual acceptance remain unverified.
+
+
+## Evidence refresh — 15 December 2026
+
+- **Voice authorization:** synthetic PTT-after-key-up, multi-tool wake-turn, and third-party pause regressions pass. This is code/simulation evidence, not microphone or human spoken acceptance.
+- **Native objective execution:** exact numeric postconditions and wait/reobserve behavior are covered by tests; the suite passes 366/366. Previous disposable TextEdit AX acceptance and Dia openTab/cancel/reconnect evidence remain valid; live provider-driven page actions remain unverified.
+- **Computer tool:** target-specific typing verification and prevention of duplicate accepted-click fallback have focused regression coverage. The full click/type/key/menu/scroll/drag surface has not yet had comprehensive direct tool-level testing.
+- **Diagnostics and deduplication:** trace writes are asynchronous and ordered; bounded ID cache eviction has a regression. User result redaction no longer removes ordinary emails/order numbers, while diagnostic redaction remains broader.
+- **Provider cooldown reporting:** retry status is based on the planner's configured provider/model and actual fallback candidates for both background objectives and voice delegation. The synthetic cooldown test is offline; real quota behavior is still untested.
+- **Audio device setup:** source now prepares the connected playback graph before applying configured output and input devices. This correction has not been tested against a non-default physical device or by starting the microphone; hardware acceptance remains open.
+- **External acceptance:** Gemini generation/quota is unknown and no generation was sent; microphone stays off pending Vijay; Developer ID signing/notarization credentials are unavailable. No claims of real Gemini, voice, visual, or distributable release acceptance are made.

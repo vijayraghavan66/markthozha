@@ -71,10 +71,14 @@ final class VoiceEngine: @unchecked Sendable {
     }
 
     private func buildPlayback() throws {
+        let requestedOutput = try selectedDevice(outputDeviceUID, input: false)
         engine = AVAudioEngine(); player = AVAudioPlayerNode()
-        try setDevice(engine.outputNode.audioUnit, selectedDevice(outputDeviceUID, input: false))
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: outFormat)
+        // Connecting/preparing the graph materializes the output AudioUnit on
+        // some macOS audio configurations; choose the device only afterward.
+        engine.prepare()
+        try setDevice(engine.outputNode.audioUnit, requestedOutput)
     }
 
     /// Full duplex: mic + playback.
@@ -82,7 +86,8 @@ final class VoiceEngine: @unchecked Sendable {
         if running { stop() }
         try buildPlayback()
         let input = engine.inputNode
-        try setDevice(input.audioUnit, selectedDevice(inputDeviceUID, input: true))
+        let requestedInput = try selectedDevice(inputDeviceUID, input: true)
+        try setDevice(input.audioUnit, requestedInput)
         // Never silently run a speaker/microphone session without the echo
         // cancellation and noise suppression expected by the conversation UI.
         try input.setVoiceProcessingEnabled(true)

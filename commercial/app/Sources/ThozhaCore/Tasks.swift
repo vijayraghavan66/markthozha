@@ -128,7 +128,7 @@ public final class TaskStore: @unchecked Sendable {
         update(id) { t in
             // Terminal results are final: a late writer must not contradict them.
             if t.state.isTerminal { t.events.append(.init(at: Date(), kind: "ignored", detail: "late \(s.rawValue) after \(t.state.rawValue)")); return }
-            t.state = s; if let r = result { t.result = Redactor.redact(r) }
+            t.state = s; if let r = result { t.result = Redactor.redactForUser(r) }
             t.events.append(.init(at: Date(), kind: "state", detail: s.rawValue)) }
     }
 

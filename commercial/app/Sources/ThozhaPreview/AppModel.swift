@@ -520,13 +520,16 @@ final class AppModel: ObservableObject {
     private var turnSpeechAt: Date?
     private var meterTimer: Timer?
     private var userUtterance = "", modelUtterance = ""
+    /// Stable authorization snapshot for all tool calls in one Live turn. `flushTurn`
+    /// may persist the visible transcript before parallel tool calls finish.
+    private var voiceTurnAuthorization = VoiceTurnAuthorization()
     private var liveInteractionInProgress = false
     private var liveTurnAwaitingIdle = false
     private var pendingVoiceOutcomes: [String] = []
     private var announcementTask: Task<Void, Never>?
     private var voiceConversation = ""
     private var reconnects = 0
-    private var settledLiveToolIDs = Set<String>()
+    private var settledLiveToolIDs = BoundedIdentifierCache(capacity: 512)
     private var cancelledLiveToolIDs = Set<String>()
     private let liveCancelRegistry = LiveCancelRegistry()
 
@@ -916,7 +919,11 @@ final class AppModel: ObservableObject {
                 lastReplyMs = Int(Date().timeIntervalSince(t0) * 1000)
                 streamingText = nil
                 dispatch(intent, conversation: conv)
-            } catch { lastError = "\(error)"; conversations.append(Message(role: .system, text: "Not sent to a model: \(error)"), to: conv) }
+            } catch {
+                streamingText = nil
+                lastError = "\(error)"
+                conversations.append(Message(role: .system, text: "Not sent to a model: \(error)"), to: conv)
+            }
             busy = false; refresh()
         }
     }
@@ -1865,6 +1872,8 @@ final class AppModel: ObservableObject {
     var listeningMode: ListeningMode { config.listeningMode ?? .continuous }
     func setListeningMode(_ mode: ListeningMode) {
         configure { $0.listeningMode = mode }
+        speechGate.closeAttentionWindow()
+        voiceTurnAuthorization.finish()
         if mode != .pushToTalk { setPushToTalk(false) }
         updateMicGate()
     }
@@ -1872,11 +1881,13 @@ final class AppModel: ObservableObject {
     func setPushToTalk(_ active: Bool) {
         guard pushToTalkActive != active else { return }
         pushToTalkActive = active
+        if active { voiceTurnAuthorization.beginPushToTalk() }
         updateMicGate()
         if !active { live?.endAudioStream() }
     }
     func pauseListening(reason: String) {
         speechGate.closeAttentionWindow()
+        voiceTurnAuthorization.finish()
         stopVoice()
         voiceStatus = "Quiet"
         conversations.append(Message(role: .system, text: "Listening paused (\(reason))."), to: currentID)
@@ -1973,6 +1984,7 @@ final class AppModel: ObservableObject {
     private func removePTTMonitor() {
         if let m = pttMonitor { NSEvent.removeMonitor(m); pttMonitor = nil }
         pushToTalkActive = false
+        voiceTurnAuthorization.finish()
     }
 
     func stopVoice() {
@@ -1991,13 +2003,13 @@ final class AppModel: ObservableObject {
         let conv = voiceConversation.isEmpty ? currentID : voiceConversation
         if case .toolCall(let id, _, _) = e, !id.isEmpty {
             if settledLiveToolIDs.contains(id) || cancelledLiveToolIDs.contains(id) { return }
-            if settledLiveToolIDs.count > 256 { settledLiveToolIDs.removeAll() }
             settledLiveToolIDs.insert(id)
         }
         if case .toolCall(let id, let name, _) = e,
-           !speechGate.shouldAuthorizeToolCall(name: name, transcript: userUtterance,
+           !speechGate.shouldAuthorizeToolCall(name: name, transcript: voiceTurnAuthorization.transcript,
                                                mode: listeningMode, assistantName: assistantName,
-                                               pushToTalkActive: pushToTalkActive) {
+                                               pushToTalkActive: pushToTalkActive,
+                                               pushToTalkTurnAuthorized: voiceTurnAuthorization.pushToTalkAuthorized()) {
             live?.respondTool(id: id, name: name, result: [
                 "status": "ignored_unaddressed_speech",
                 "note": "No tool ran. In wake-word mode, say the assistant name in the same request; in push-to-talk mode, hold the hotkey while speaking."
@@ -2012,7 +2024,10 @@ final class AppModel: ObservableObject {
         case .userText(let t):
             if userUtterance.isEmpty { turnSpeechAt = Date() }
             userUtterance += t
-            if AddressedSpeechGate.isStayQuietCommand(userUtterance) {
+            voiceTurnAuthorization.appendTranscript(t)
+            if speechGate.shouldPauseListening(transcript: voiceTurnAuthorization.transcript, mode: listeningMode,
+                                               assistantName: assistantName, pushToTalkActive: pushToTalkActive,
+                                               pushToTalkTurnAuthorized: voiceTurnAuthorization.pushToTalkAuthorized()) {
                 userUtterance = ""
                 pauseListening(reason: "User asked Thozha to stay quiet")
                 return
@@ -2020,7 +2035,9 @@ final class AppModel: ObservableObject {
         case .modelText(let t):
             modelUtterance += t
             if !t.isEmpty { speechGate.openAttentionWindow() }
-        case .interrupted: voice.interrupt(); voiceStatus = "Listening"; flushTurn(conv)
+        case .interrupted:
+            voice.interrupt(); voiceStatus = "Listening"; flushTurn(conv)
+            voiceTurnAuthorization.interrupt(keepPushToTalk: pushToTalkActive || voiceTurnAuthorization.pushToTalkAuthorized())
         case .turnComplete:
             reconnects = 0
             if liveInteractionInProgress {
@@ -2032,7 +2049,10 @@ final class AppModel: ObservableObject {
             } else if status == "IDLE" {
                 liveInteractionInProgress = false
                 if liveTurnAwaitingIdle { finishLiveTurn(conv) }
-                else if !voice.isSpeaking { voiceStatus = "Listening" }
+                else {
+                    voiceTurnAuthorization.finish()
+                    if !voice.isSpeaking { voiceStatus = "Listening" }
+                }
             }
         case .toolCallCancellation(let ids):
             for id in ids { cancelledLiveToolIDs.insert(id); liveCancelRegistry.cancel(id) }
@@ -2206,11 +2226,8 @@ final class AppModel: ObservableObject {
                 return
             }
             if [.computer, .browser].contains(i.route) {
-                let avail = ProviderHealth.shared.availability(
-                    provider: "Gemini",
-                    models: GeminiProvider.modelCandidates(primary: GeminiProvider.defaultModel, allowFallback: allowGeminiModelFallback)
-                )
-                if !avail.available {
+                let configuredPlanner = makePlanner()
+                if let avail = ObjectiveEngine.providerAvailability(for: configuredPlanner), !avail.available {
                     let waitSecs = avail.retryAfterSeconds ?? 30
                     let kind = avail.kind?.rawValue ?? "unknown"
                     conversations.append(Message(role: .system, text: "Action planner temporarily rate-limited (\(kind); retry in ~\(waitSecs)s)."), to: conv)
@@ -2247,6 +2264,7 @@ final class AppModel: ObservableObject {
             voiceWatchdog?.cancel(); voiceRetry?.cancel(); voiceChange?.cancel(); voiceChange = nil
             voiceGeneration = UUID(); let generation = voiceGeneration
             flushTurn(conv); liveInteractionInProgress = false; liveTurnAwaitingIdle = false
+            voiceTurnAuthorization.finish()
             live?.close(); if let live { lastTransport = live.transportStats }; live = nil; voice.stop(); stopMeters()
             voiceStatus = "Reconnecting: \(why)"
             let delay = ProviderHealth.retryDelay(attempt: attempt, retryAfter: nil)
@@ -2265,6 +2283,7 @@ final class AppModel: ObservableObject {
 
     private func finishLiveTurn(_ conversation: String) {
         liveTurnAwaitingIdle = false; voiceStatus = "Listening"; flushTurn(conversation)
+        voiceTurnAuthorization.finish()
         scheduleVoiceOutcome()
         if voiceChange != nil { restartWithVoicePreferences() }
     }
@@ -2302,7 +2321,7 @@ final class AppModel: ObservableObject {
         guard voiceOn, voiceConversation == conversation else { return }
         // The result is already recorded in its originating chat. Wait for a
         // completed conversation turn rather than injecting into active speech.
-        pendingVoiceOutcomes.append(String(Redactor.redact(outcome).prefix(500)))
+        pendingVoiceOutcomes.append(String(Redactor.redactForUser(outcome).prefix(500)))
         if pendingVoiceOutcomes.count > 5 { pendingVoiceOutcomes.removeFirst() }
         scheduleVoiceOutcome()
     }

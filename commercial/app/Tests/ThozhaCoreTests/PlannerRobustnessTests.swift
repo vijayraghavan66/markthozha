@@ -81,6 +81,38 @@ final class PlannerRobustnessTests: XCTestCase {
         let r = await ObjectiveEngine(env: app, planner: FlakyPlanner(good: good)).run(objective: "x", app: nil)
         XCTAssertEqual(r.status, .verified)
     }
+    func testWaitRefreshesObservationAndContinuesSamePlanBatch() async {
+        let app = FakeApp()
+        let planner = ScriptPlanner(plans: [Plan(steps: [
+            PlanStep(action: "wait", target: "", text: "0.5"),
+            PlanStep(action: "menu", target: "Format > Bold", expect: "checked:format > bold")
+        ], completion: "checked:format > bold")])
+        let engine = ObjectiveEngine(env: app, planner: planner)
+        engine.maxPlannerCalls = 2
+        let result = await engine.run(objective: "Wait for the document, then bold it", app: "Fake")
+        XCTAssertEqual(result.status, .verified, result.summary)
+        XCTAssertEqual(result.plannerCalls, 1)
+        XCTAssertEqual(planner.box.i, 1)
+        XCTAssertEqual(app.presses, ["Format > Bold"])
+    }
+    func testCooldownAdviceUsesConfiguredGeminiModelAndFallbackToggle() {
+        let health = ProviderHealth()
+        let now = Date()
+        let key = ProviderHealth.healthKey(provider: "Gemini", model: "configured-test-model")
+        health.recordRateLimit(key, kind: .daily, retryAfter: 3_600, detail: "synthetic cooldown", latencyMs: 0,
+                              retry: false, now: now)
+        let secrets = MemorySecretStore()
+        let withoutFallback = ModelPlanner(provider: GeminiProvider(secrets: secrets, model: "configured-test-model",
+                                                                     allowModelFallback: false))
+        let blocked = ObjectiveEngine.providerAvailability(for: withoutFallback, health: health, now: now)
+        XCTAssertEqual(blocked?.available, false)
+        XCTAssertEqual(blocked?.kind, .daily)
+        XCTAssertGreaterThan(blocked?.retryAfterSeconds ?? 0, 0)
+
+        let withFallback = ModelPlanner(provider: GeminiProvider(secrets: secrets, model: "configured-test-model",
+                                                                  allowModelFallback: true))
+        XCTAssertEqual(ObjectiveEngine.providerAvailability(for: withFallback, health: health, now: now)?.available, true)
+    }
     func testRepairDoesNotExceedPlannerBudget() async {
         let app = FakeApp()
         let planner = RawPlanner(replies: [#"{"steps":[]}"#])

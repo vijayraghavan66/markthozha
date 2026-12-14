@@ -4,24 +4,48 @@ Updated: 14 December 2026 · Branch `codex/commercial-integration` · Audited ba
 
 This register consolidates the read-only audit and live checks in this session. It distinguishes confirmed source/runtime defects from capability gaps, untested behavior, and external gates. Credential values are never included. The running Preview and the user's data are preserved; the existing development credential file is owner-only and remains untouched.
 
+## Freebuff independent audit reconciliation — 15 December 2026
+
+| Finding | Status | Correction / evidence |
+|---|---|---|
+| AUD-01 PTT authorization lost at key-up | **Verified** | Turn-scoped 90-second PTT latch survives key release; expiry/finish clears it. `AgentToolsTests` covers release, expiration and later unauthorized turns. |
+| AUD-02 wake transcript lost after first tool | **Verified** | Separate per-turn transcript snapshot survives `flushTurn`; reset on completion/interruption. Multi-tool authorization regression passes. |
+| AUD-03 false typing success | **Verified** | `ComputerToolService` requires a changed value on the requested/focused target; tests reject pre-existing text elsewhere. |
+| AUD-04 duplicate click | **Verified** | Pointer fallback is skipped after accepted AXPress; focused regression confirms accepted press cannot trigger fallback. |
+| AUD-05 numeric substring false proof | **Verified** | Numeric verification uses exact token boundaries, including decimals/grouping; `1`/`17` do not match `1702`, while a standalone `408` in surrounding prose still matches. `VerificationTests` 8/8 pass. |
+| AUD-06 wait spends another planner call | **Verified** | Wait refreshes observation and continues the current plan batch; `PlannerRobustnessTests.testWaitRefreshesObservationAndContinuesSamePlanBatch` passes with one planner call. |
+| AUD-07 partial streamed reply survives provider failure | **Implemented, awaiting targeted verification** | Failed text routing clears `streamingText` in `send()` catch. No AppModel-level injected-stream failure test exists yet. |
+| AUD-08 unreachable postcondition branch | **Verified not a defect** | The earlier `!deterministicKeypad` guard intentionally lets the deterministic-keypad terminal branch handle the final miss. No code change needed. |
+| AUD-09 deduplication set clears wholesale | **Verified** | Replaced whole-set reset with a FIFO cache (512 IDs) that evicts only the oldest ID. `VoiceReliabilityTests.testToolCallDeduplicationCacheEvictsOldestWithoutClearingRecentIDs` passes. |
+| AUD-10 rate-limit status uses default model/fallback | **Verified** | `ObjectiveEngine.providerAvailability` now derives provider/model candidates from the actual `ModelPlanner` / `TieredPlanner`, including the selected fallback path. Voice delegate preflight uses the same configured planner. `PlannerRobustnessTests.testCooldownAdviceUsesConfiguredGeminiModelAndFallbackToggle` proves the selected model's synthetic daily cooldown is reported when fallback is off and that enabled fallback reports availability. No network request. |
+| AUD-11 ambient speaker can pause listening | **Verified** | Pause directives are language/mode/assistant-addressed; third-party names cannot pause wake-word mode. `AgentToolsTests` and `sim-reliability` cover synthetic cases. |
+| AUD-12 trace writes block caller on serial queue | **Verified** | Trace mutations enqueue ordered snapshots on the existing serial persistence queue rather than synchronously waiting. Eventual ordered persistence test passes; full suite 367/367. |
+| AUD-13 repeated `Observation.facts` construction | **Partially corrected** | `Observation.has` now constructs facts once per check instead of repeatedly inside that call. It still recomputes across separate observations/checks; no large-tree benchmark yet. |
+| AUD-14 selected audio output may be unavailable before graph starts | **Implemented, awaiting hardware verification** | Playback nodes are attached/connected and the engine graph is prepared before output AudioUnit device selection; input device selection follows graph preparation. The change compiles and the full suite passes 367/367; no test starts the real audio graph. No audio was played unattended. Verify with a selected non-default output device during authorized voice acceptance. |
+| AUD-15 shared AX reference cache | **Deferred; no misdirected action observed** | Failure mode is fail-closed target loss. Desktop mutating tasks use shared input ownership; concurrent-device reproduction remains open. |
+| AUD-16 user-visible results corrupted by diagnostic redaction | **Verified** | User-facing sanitizer preserves ordinary email/order identifiers while diagnostics keep broad redaction. Diagnostics and persistence tests pass. |
+| T-01…T-04 audit test-quality gaps | **Partially verified** | Added negative regressions for PTT, wake multi-tools, type/click, numbers, wait, bounded dedupe, redaction and trace persistence. AppModel stream-failure injection, full `ComputerToolService` surface, configured cooldown-model test, and singleton isolation remain open. |
+
+Focused verification on 15 December: selected Swift suites passed **66/66**; cooldown/planner regressions passed **14/14**; trace diagnostics passed **6/6** after correcting the test decoder to match the store's ISO-8601 format. The integrated Swift suite passed **367/367**. The runtime `sim-reliability` harness passed **6/6**, recording zero provider requests and zero desktop actions.
+
 ## Open implementation issues
 
-### CRED-001 — Existing development Gemini key is not selected by normal Preview
+### CRED-001 — Isolated Preview initially missed the existing development Gemini key
 
-- **Severity / status:** P1 · Confirmed; isolated credential-path and non-overwriting migration fixes implemented, live migration/runtime retest pending
+- **Severity / status:** P1 · Resolved for authorized Preview use; paid-tier inference remains blocked
 - **Affected capability:** Gemini reasoning and Live voice
-- **Reproduction:** Normal Preview starts with the default Keychain backend; diagnostics show `Gemini key: missing`. The protected `credentials.dev.json` contains a `gemini` account, but `CredentialBackend.requested` is false unless `THOZHA_DEV_CREDENTIALS=1` or the explicit bundle preference is set.
-- **Expected / actual:** Preserve existing credentials while making the authorized Gemini account usable. The normal installed Preview ignores the development store and has no Gemini Keychain item available to its session.
-- **Root cause:** `CredentialBackend.make` selects one backend; it does not silently fall back from Keychain to plaintext JSON. This is intentional security behavior, but there is no safe non-overwriting migration route available while Keychain mode is active.
-- **Evidence:** Runtime diagnostics on f76 Preview reported `Gemini key: missing`; `CredentialBackend.requested` was false (`devCredentialStore` unset). The existing file has `credentials.gemini`; only metadata, account names, and permissions were inspected. No value was printed or copied.
+- **Reproduction:** A disposable `THOZHA_PREVIEW_HOME` without a separate development credential directory made the opt-in backend look in the temporary profile and report no key.
+- **Expected / actual:** Preserve the existing authorized credential and use it for isolated Preview acceptance without copying or exposing its value. Commercial/production builds must use Keychain.
+- **Root cause:** The explicit development backend reads `<AppPaths.root>/credentials.dev.json`; the isolated data root separated it from the existing development store. The user's Preview opt-in is persisted; commercial edition still rejects this backend.
+- **Evidence:** The existing file is regular/user-owned mode 0600 under a mode 0700 directory and contains nested `credentials.gemini`; the user-provided settings screenshot showed `Verified` and `Connected — stored in the development credential file`. The current app's saved-key validation returned success via a model-catalog request with no generation. No value was printed or copied.
 - **Files:** `commercial/app/Sources/ThozhaCore/DevelopmentSecretStore.swift`, `Keychain.swift`, `commercial/app/Sources/ThozhaPreview/AppModel.swift`, `SetupViews.swift`.
-- **Correction:** Added `THOZHA_DEV_CREDENTIALS_HOME`, honored only with explicit Preview development-store opt-in, so disposable task data can remain under `/tmp` while the credential is read in place. Added a Keychain migration path that only inserts when the account is absent, never prints values, never enables plaintext runtime by default, and retains the source JSON. Normal and commercial Preview remain Keychain-backed. Added a non-generation “Verify saved key” action for the model catalog endpoint.
+- **Correction:** Added `THOZHA_DEV_CREDENTIALS_HOME`, honored only with explicit Preview development-store opt-in, so disposable task data can remain under `/tmp` while the credential is read in place. Added a non-generation “Verify saved key” action. Default/production remains Keychain-backed; commercial edition refuses development mode. The optional Keychain copy path is non-overwriting and retains the source file.
 - **Dependencies:** Keychain item availability and any macOS access approval.
-- **Acceptance:** Focused credential tests pass. Live migration reports account names only; an absent `gemini` item is added, an existing item is left unchanged, the dev file is retained, and Preview restarts in Keychain mode and reports key present. The “Verify saved key” action uses `models.list` only; no generation occurs until free-tier and no-charge use are established.
+- **Acceptance:** Backend-selection and non-overwrite tests pass. The app validated the saved key via the model catalog; no generation was sent. A non-overwriting copy attempt reported an existing Keychain item and left it unchanged; the source file was retained. Free-tier/billing status remains unknown, so inference is not attempted.
 
 ### CRED-002 — Keychain replacement deletes the old item before adding the new one
 
-- **Severity / status:** P1 · Confirmed; source fix implemented, focused and full regression suites pass
+- **Severity / status:** P1 · Source fix implemented; focused and full regression suites pass
 - **Affected capability:** Credential saves and development-to-Keychain migration
 - **Reproduction:** `KeychainStore.set` calls `delete` then `SecItemAdd`; an add failure leaves no old credential. The migration calls this method unconditionally, so it also replaces a distinct existing Keychain value.
 - **Expected / actual:** A failed save preserves the prior credential; migration refuses to overwrite an existing account. Current implementation can lose or replace the prior item.
@@ -29,11 +53,11 @@ This register consolidates the read-only audit and live checks in this session. 
 - **Files:** `commercial/app/Sources/ThozhaCore/Keychain.swift`, `AppModel.swift`, `CredentialCacheTests.swift`.
 - **Correction:** `KeychainStore.set` now uses `SecItemUpdate` with add-on-not-found for explicit user replacement, plus a separate `insertIfAbsent` operation for migration. The development-to-Keychain action reports existing entries unchanged and retains the source file.
 - **Dependencies:** macOS Keychain authorization for the installed Preview signing identity.
-- **Acceptance:** `CredentialCacheTests.testKeychainInsertIfAbsentDoesNotOverwriteExistingItem` proves duplicate accounts retain their original bytes. Existing round-trip test verifies explicit replacement. Full Swift suite passed 356/356. Injected Keychain failure and live migration remain to verify before closure.
+- **Acceptance:** `CredentialCacheTests.testKeychainInsertIfAbsentDoesNotOverwriteExistingItem` proves duplicate accounts retain their original bytes. Existing round-trip test verifies explicit replacement. Full Swift suite passed 357/357. Live Keychain mode still reports no configured value although migration found an existing item; diagnose without replacing that item.
 
 ### BROW-001 — Dia browser acceptance task currently rejects the no-key local fixture fast path
 
-- **Severity / status:** P1 · Fix implemented in f76aae2; live retest pending
+- **Severity / status:** P1 · Deterministic fixture open/cancel verified live; DOM click/form remains blocked on paid-tier verification
 - **Affected capability:** Paired Dia tasks on the disposable localhost fixture
 - **Reproduction:** `ThozhaAcceptance acceptance-run 'Open http://127.0.0.1:18766/ in a new tab'` returned the generic acceptance-request error while diagnostics showed no Gemini key.
 - **Expected / actual:** An explicitly authorized, exact-origin local fixture tab open should use the deterministic `tabs.create` path without model generation. The acceptance fixture disabled the direct-URL path, then required Gemini before queuing a task.
@@ -41,11 +65,11 @@ This register consolidates the read-only audit and live checks in this session. 
 - **Files:** `commercial/app/Sources/ThozhaPreview/AppModel.swift`, `BrowserExtensionEnvironment.swift`, `ThozhaAcceptance/BrowserAcceptanceClient.swift`.
 - **Correction:** Only allow deterministic new-tab creation for credential-free HTTP on `127.0.0.1:18766`; allow acceptance tasks deliberately paused before their first action without a provider.
 - **Dependencies:** Dia Native Messaging host must point to the same isolated socket as Preview; localhost fixture server must be running.
-- **Acceptance:** On v0.1.6 Dia, create the exact fixture tab, independently verify fixture origin/state, cancel a paused task, verify reconnect, and keep the native host manifest restored afterward. Do not enumerate unrelated tabs.
+- **Acceptance:** Dia v0.1.6 reported paired/connected and polls advanced. An app-originated exact-origin `openTab` task reached `done`; the independent fixture API remained `State: ready`, revision 0. A paused acceptance task reached terminal `cancelled` before any page action. The temporary host wrapper currently points to `/tmp/thozha-live-acceptance-a91c1a1`; restore the original host manifest after fixture checks. Click/form/multi-step actions still require inference and remain unrun under the no-paid-usage constraint.
 
 ### AX-001 — Cold Calculator launch exceeded the old readiness gate
 
-- **Severity / status:** P2 · Fix implemented in f76aae2; live Calculator action skipped safely
+- **Severity / status:** P2 · Cold-launch readiness fix verified; Calculator mutation safely skipped
 - **Affected capability:** Native Accessibility application startup
 - **Reproduction:** `ThozhaAcceptance axfixture` could launch Calculator but reported its window unreadable after the old 8-second gate. A fresh production AX fixture successfully typed, saved, independently verified, and closed a disposable TextEdit document.
 - **Expected / actual:** Wait for the current process's AX window tree; the prior gate trusted a stale `NSRunningApplication.isFinishedLaunching` snapshot.
@@ -53,7 +77,7 @@ This register consolidates the read-only audit and live checks in this session. 
 - **Files:** `commercial/app/Sources/ThozhaAX/AXEnvironment.swift`, `commercial/app/Sources/ThozhaAcceptance/main.swift`.
 - **Correction:** Poll a fresh process object and actual AX windows for up to 15 seconds. The acceptance fixture skips Calculator when its restored display is nonzero and terminates only a test-launched process.
 - **Dependencies:** Calculator currently restores the user's nonzero `24 × 17 = 408` display; the acceptance fixture must not change that shared state.
-- **Acceptance:** Retest AX readiness on a blank Calculator state only when safe; otherwise retain skip evidence and verify native TextEdit typing/saving plus `ObservationPrivacyTests` independently of browser extension tests.
+- **Acceptance:** The updated production AX harness opened and observed Calculator's restored nonzero state, then skipped without modifying it. It typed and saved a disposable TextEdit file, independently verified its bytes, closed the fixture window, and removed the file. Native privacy tests remain a separate gate from browser-extension privacy tests.
 
 ## Audit findings requiring policy or broader acceptance
 

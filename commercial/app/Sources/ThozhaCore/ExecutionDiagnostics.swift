@@ -145,8 +145,8 @@ public final class ExecutionTraceStore: @unchecked Sendable {
         records.removeAll { $0.id == record.id }
         records.append(record); ids.insert(record.id); trimLocked()
         let snapshot = records
+        persistAsynchronously(snapshot)
         lock.unlock()
-        persistImmediately(snapshot)
     }
 
     public func append(_ event: ExecutionTraceRecord.Event, to traceID: String) {
@@ -180,8 +180,8 @@ public final class ExecutionTraceStore: @unchecked Sendable {
         if let targetApplication { records[i].targetApplication = String(targetApplication.prefix(96)) }
         if let targetBundleID { records[i].targetBundleID = String(targetBundleID.prefix(160)) }
         if records[i].capturesContent, let targetWindow { records[i].targetWindow = String(Redactor.redact(targetWindow).prefix(160)) }
-        records[i].updatedAt = Date(); let snapshot = records; lock.unlock()
-        persistImmediately(snapshot)
+        records[i].updatedAt = Date(); let snapshot = records
+        persistAsynchronously(snapshot); lock.unlock()
     }
 
     public func finish(_ traceID: String, outcome: String, failureCategory: String? = nil, at: Date = Date()) {
@@ -192,13 +192,12 @@ public final class ExecutionTraceStore: @unchecked Sendable {
         records[i].outcome = String(outcome.prefix(40))
         records[i].failureCategory = failureCategory.map { String($0.prefix(64)) }
         records[i].durationMs = max(0, Int(at.timeIntervalSince(records[i].startedAt) * 1000))
-        trimLocked(); let snapshot = records; lock.unlock()
-        persistImmediately(snapshot)
+        trimLocked(); let snapshot = records; persistAsynchronously(snapshot); lock.unlock()
     }
 
     public func removeAll() {
-        lock.lock(); records.removeAll(); ids.removeAll(); let snapshot = records; saveScheduled = false; lock.unlock()
-        persistImmediately(snapshot)
+        lock.lock(); records.removeAll(); ids.removeAll(); let snapshot = records; saveScheduled = false
+        persistAsynchronously(snapshot); lock.unlock()
     }
 
     /// Export deliberately omits conversation IDs, app/bundle/window names,
@@ -211,8 +210,7 @@ public final class ExecutionTraceStore: @unchecked Sendable {
     }
 
     private func trimAndSave() {
-        lock.lock(); trimLocked(); let snapshot = records; lock.unlock()
-        persistImmediately(snapshot)
+        lock.lock(); trimLocked(); let snapshot = records; persistAsynchronously(snapshot); lock.unlock()
     }
 
     private func flushScheduled() {
@@ -220,8 +218,10 @@ public final class ExecutionTraceStore: @unchecked Sendable {
         try? store.save(snapshot)
     }
 
-    private func persistImmediately(_ snapshot: [ExecutionTraceRecord]) {
-        persistenceQueue.sync { try? store.save(snapshot) }
+    /// Enqueue while the record lock is held so snapshots reach the serial writer
+    /// in mutation order without making the caller wait for disk I/O.
+    private func persistAsynchronously(_ snapshot: [ExecutionTraceRecord]) {
+        persistenceQueue.async { [store] in try? store.save(snapshot) }
     }
 
     private func trimLocked() {

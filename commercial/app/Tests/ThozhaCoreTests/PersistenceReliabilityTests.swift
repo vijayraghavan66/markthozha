@@ -50,6 +50,18 @@ final class PersistenceReliabilityTests: XCTestCase {
         XCTAssertEqual(TaskStore(paths: paths).get(task.id)?.objective, "Test")
     }
 
+    func testTaskResultsPreserveOrdinaryOrderNumbersAndEmailAddresses() throws {
+        let dir = try temporaryDirectory()
+        let tasks = TaskStore(paths: AppPaths(root: dir))
+        let task = tasks.create(objective: "Read fixture receipt", role: "research", conversation: "fixture")
+        let result = "Receipt 1234567890123 belongs to alex@example.com; key=sk-123456789012345678901234"
+        tasks.setState(task.id, .done, result: result)
+        let saved = try XCTUnwrap(tasks.get(task.id)?.result)
+        XCTAssertTrue(saved.contains("1234567890123"))
+        XCTAssertTrue(saved.contains("alex@example.com"))
+        XCTAssertFalse(saved.contains("sk-123456789012345678901234"))
+    }
+
     func testDurableTaskCreationRefusesCorruptStoreWithoutAddingMemoryRecord() throws {
         let dir = try temporaryDirectory()
         let file = AppPaths(root: dir).file("tasks.json")

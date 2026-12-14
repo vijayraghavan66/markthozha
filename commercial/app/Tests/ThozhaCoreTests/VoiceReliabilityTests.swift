@@ -35,6 +35,18 @@ private final class FakeLiveSocket: LiveSocket, @unchecked Sendable {
 }
 
 final class VoiceReliabilityTests: XCTestCase {
+    func testToolCallDeduplicationCacheEvictsOldestWithoutClearingRecentIDs() {
+        var cache = BoundedIdentifierCache(capacity: 2)
+        XCTAssertTrue(cache.insert("one"))
+        XCTAssertTrue(cache.insert("two"))
+        XCTAssertFalse(cache.insert("two"))
+        XCTAssertTrue(cache.insert("three"))
+        XCTAssertFalse(cache.contains("one"))
+        XCTAssertTrue(cache.contains("two"))
+        XCTAssertTrue(cache.contains("three"))
+        XCTAssertEqual(cache.count, 2)
+    }
+
     func testEndAudioFlushesPartialFrameBeforeEndMarker() throws {
         let socket = FakeLiveSocket()
         let live = LiveSession(config: .init(), socket: socket)

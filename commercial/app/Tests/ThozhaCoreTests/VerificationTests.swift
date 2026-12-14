@@ -28,6 +28,19 @@ final class VerificationTests: XCTestCase {
         XCTAssertTrue(page.has("value: State advanced."))
         XCTAssertFalse(page.has("value: State: ready"))
     }
+    func testShortNumericValueRequiresAnExactDisplayedNumber() {
+        let calc = Observation(app: "Calculator", window: "Calculator", elements: [
+            UIElement(id: "display", role: "statictext", label: "", value: "1702")
+        ])
+        XCTAssertFalse(calc.has("value:1"))
+        XCTAssertFalse(calc.has("value:17"))
+        XCTAssertTrue(calc.has("value:1702"))
+        let decimal = Observation(app: "Calculator", window: "Calculator", elements: [
+            UIElement(id: "display", role: "statictext", label: "", value: "1.234")
+        ])
+        XCTAssertFalse(decimal.has("value:1.23"))
+        XCTAssertTrue(decimal.has("value:1.234"))
+    }
     func testStaleContentIsNotNewProof() {
         // Text already present before the objective began must not verify it (history-style false positive).
         let before = doc("408"), after = doc("408")

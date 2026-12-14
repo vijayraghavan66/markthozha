@@ -117,12 +117,24 @@ enum UserSimulationHarness {
         }
         let ambientFollowupBlocked = !gate.shouldAuthorizeToolCall(name: "computer", transcript: "open Notes", mode: .wakeWord,
                                                                    assistantName: "Thozha", pushToTalkActive: false)
-        let pushToTalkBlocked = !gate.shouldAuthorizeToolCall(name: "computer", transcript: "open Calculator", mode: .pushToTalk,
-                                                              assistantName: "Thozha", pushToTalkActive: false)
-        let muteAllowed = gate.shouldAuthorizeToolCall(name: "pause_listening", transcript: "", mode: .wakeWord,
+        var pttTurn = VoiceTurnAuthorization()
+        pttTurn.beginPushToTalk(now: now)
+        pttTurn.appendTranscript("open Calculator")
+        let pushToTalkAuthorized = gate.shouldAuthorizeToolCall(name: "computer", transcript: pttTurn.transcript,
+                                                                mode: .pushToTalk, assistantName: "Thozha",
+                                                                pushToTalkActive: false,
+                                                                pushToTalkTurnAuthorized: pttTurn.pushToTalkAuthorized(now: now.addingTimeInterval(1)),
+                                                                now: now.addingTimeInterval(1))
+        let pushToTalkAmbientBlocked = !gate.shouldAuthorizeToolCall(name: "computer", transcript: "open Calculator",
+                                                                     mode: .pushToTalk, assistantName: "Thozha",
+                                                                     pushToTalkActive: false, now: now)
+        let muteAllowed = gate.shouldAuthorizeToolCall(name: "pause_listening", transcript: "Hey Thozha stop listening", mode: .wakeWord,
                                                        assistantName: "Thozha", pushToTalkActive: false)
-        add("live-tool-addressing-boundary", ambientBlocked && addressedAllowed && ambientFollowupBlocked && pushToTalkBlocked && muteAllowed,
-            "ambient=\(ambientBlocked),addressed=\(addressedAllowed),ambient_followup=\(ambientFollowupBlocked),ptt_release=\(pushToTalkBlocked),mute=\(muteAllowed)")
+        let ambientPauseBlocked = !gate.shouldAuthorizeToolCall(name: "pause_listening", transcript: "Ravi stop listening", mode: .wakeWord,
+                                                                assistantName: "Thozha", pushToTalkActive: false)
+        add("live-tool-addressing-boundary", ambientBlocked && addressedAllowed && ambientFollowupBlocked
+            && pushToTalkAuthorized && pushToTalkAmbientBlocked && muteAllowed && ambientPauseBlocked,
+            "ambient=\(ambientBlocked),addressed=\(addressedAllowed),ambient_followup=\(ambientFollowupBlocked),ptt_released_turn=\(pushToTalkAuthorized),ptt_ambient=\(pushToTalkAmbientBlocked),mute=\(muteAllowed),third_party_pause_blocked=\(ambientPauseBlocked)")
 
         let pointerSuite = "thozha-pointer-sim-\(UUID().uuidString)"
         if let pointerDefaults = UserDefaults(suiteName: pointerSuite) {

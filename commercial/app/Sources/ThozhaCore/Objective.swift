@@ -96,22 +96,48 @@ public struct Observation: Equatable, Sendable {
         }
         // Displayed values are stored without grouping/direction marks ("1,702" → "1702").
         if f.hasPrefix("value:") { f = "value:" + String(f.dropFirst(6)).filter { !"\u{200E}\u{200F}\u{202A}\u{202C}".contains($0) } }
-        if facts.contains(f) { return true }
+        let currentFacts = facts
+        if currentFacts.contains(f) { return true }
         if f.hasPrefix("value:") {
-            let stripped = "value:" + String(f.dropFirst(6)).filter { $0 != "," }.trimmingCharacters(in: .whitespaces)
-            if facts.contains(stripped) { return true }
-            let expected = Self.normalizedVisibleText(String(f.dropFirst(6)))
+            let expectedText = String(f.dropFirst(6)).trimmingCharacters(in: .whitespaces)
+            let stripped = "value:" + expectedText.filter { $0 != "," }
+            if currentFacts.contains(stripped) { return true }
+            let expected = Self.normalizedVisibleText(expectedText)
             if !expected.isEmpty, elements.contains(where: { element in
                 guard ["statictext", "textfield", "textbox", "textarea", "status"].contains(element.role.lowercased()) else { return false }
                 let visible = (element.value ?? element.label).components(separatedBy: .newlines)
-                return visible.contains { Self.normalizedVisibleText($0).contains(expected) }
+                return visible.contains { Self.visibleValueMatches($0, expectedText: expectedText, expectedNormalized: expected) }
             }) { return true }
         }
-        if facts.contains(f) { return true }
+        if currentFacts.contains(f) { return true }
         guard f.hasPrefix("value:") else { return false }
         let want = String(f.dropFirst(6)).trimmingCharacters(in: .whitespaces)
-        guard want.count >= 2 else { return false }
-        return elements.contains { ($0.value ?? "").lowercased().contains(want) }
+        let normalized = Self.normalizedVisibleText(want)
+        guard !normalized.isEmpty else { return false }
+        return elements.contains {
+            Self.visibleValueMatches($0.value ?? "", expectedText: want, expectedNormalized: normalized)
+        }
+    }
+    private static func visibleValueMatches(_ actual: String, expectedText: String, expectedNormalized: String) -> Bool {
+        func numeric(_ value: String) -> String? {
+            var trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            while let last = trimmed.last, ".!?。！？".contains(last) {
+                let withoutPunctuation = String(trimmed.dropLast())
+                let candidate = withoutPunctuation.filter { !$0.isWhitespace && $0 != "," && !"\u{200E}\u{200F}\u{202A}\u{202C}".contains($0) }
+                if candidate.range(of: #"^[+-]?\d+(?:\.\d+)?$"#, options: .regularExpression) != nil {
+                    trimmed = withoutPunctuation
+                } else { break }
+            }
+            let canonical = trimmed.filter { !$0.isWhitespace && $0 != "," && !"\u{200E}\u{200F}\u{202A}\u{202C}".contains($0) }
+            guard canonical.range(of: #"^[+-]?\d+(?:\.\d+)?$"#, options: .regularExpression) != nil else { return nil }
+            return canonical
+        }
+        if let expectedNumber = numeric(expectedText) {
+            let visible = actual.filter { $0 != "," && !"\u{200E}\u{200F}\u{202A}\u{202C}".contains($0) }
+            let token = NSRegularExpression.escapedPattern(for: expectedNumber)
+            return visible.range(of: #"(?<![0-9.+-])\#(token)(?![0-9.])"#, options: .regularExpression) != nil
+        }
+        return normalizedVisibleText(actual).contains(expectedNormalized)
     }
     private static func normalizedVisibleText(_ text: String) -> String {
         text.lowercased().replacingOccurrences(of: #"[^\p{L}\p{N}]+"#, with: " ", options: .regularExpression)
@@ -308,6 +334,42 @@ public final class ObjectiveEngine: @unchecked Sendable {
     public var requestApproval: (@Sendable (PlanStep, String) async -> Bool)?
 
     public init(env: DesktopEnvironment, planner: ObjectivePlanner) { self.env = env; self.planner = planner }
+
+    /// Cooldown advice follows the exact provider instances and fallback choices
+    /// used by this planner instead of reconstructing Gemini's global defaults.
+    public static func providerAvailability(for planner: ObjectivePlanner,
+                                            health: ProviderHealth = .shared,
+                                            now: Date = Date()) -> ProviderHealth.Availability? {
+        let planners: [ObjectivePlanner]
+        if let tiered = planner as? TieredPlanner {
+            if tiered.config.mode == .off || tiered.fast == nil {
+                planners = [tiered.primary]
+            } else if tiered.config.escalateToPrimary, let fast = tiered.fast {
+                planners = [fast, tiered.primary]
+            } else if let fast = tiered.fast {
+                planners = [fast]
+            } else { planners = [tiered.primary] }
+        } else { planners = [planner] }
+
+        let queries = planners.compactMap { $0 as? ModelPlanner }.flatMap { healthQueries($0.provider) }
+        let reports = queries.map { health.availability(provider: $0.provider, models: $0.models, now: now) }
+        guard !reports.isEmpty else { return nil }
+        if let ready = reports.first(where: { $0.available }) { return ready }
+        return reports.min { ($0.retryAfterSeconds ?? Int.max) < ($1.retryAfterSeconds ?? Int.max) }
+    }
+
+    private static func healthQueries(_ provider: ReasoningProvider) -> [(provider: String, models: [String])] {
+        if let metered = provider as? MeteredProvider { return healthQueries(metered.inner) }
+        if let fallback = provider as? FallbackProvider {
+            return healthQueries(fallback.primary) + healthQueries(fallback.secondary)
+        }
+        if let gemini = provider as? GeminiProvider {
+            return [(gemini.name, GeminiProvider.modelCandidates(primary: gemini.modelIdentifier,
+                                                                  allowFallback: gemini.allowModelFallback))]
+        }
+        // OpenAI/Anthropic health entries are provider-scoped rather than model-scoped.
+        return [(provider.name, [])]
+    }
 
     private func observeTraced(app: String?) async throws -> Observation {
         let started = Date()
@@ -539,13 +601,10 @@ public final class ObjectiveEngine: @unchecked Sendable {
                     onDiagnostic?(.init(stage: "planning", outcome: "failed", failureCategory: category,
                                         retryCount: attempt, detail: String(describing: error)))
                     if category == "provider_rate_limited" {
-                        let avail = ProviderHealth.shared.availability(
-                            provider: "Gemini",
-                            models: GeminiProvider.modelCandidates(primary: GeminiProvider.defaultModel, allowFallback: true)
-                        )
                         var res = finish(.failed, "Planner unavailable: \(error)")
                         res.suspendedByRateLimit = true
-                        res.retryAfterSeconds = avail.retryAfterSeconds
+                        let avail = Self.providerAvailability(for: planner)
+                        res.retryAfterSeconds = avail?.retryAfterSeconds
                         return res
                     }
                     if attempt >= 2 || isCancelled() { return finish(.failed, "Planner unavailable: \(error)") }
@@ -634,7 +693,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
                         if acted { actedObservations.append(fresh) }
                     }
                     record(.init(step: step, outcome: .executed, ms: Int(secs * 1000), note: "waited \(String(format: "%.1f", secs))s for dynamic content"))
-                    replan = true; break
+                    continue
                 }
                 if Date() >= runDeadline { return finish(.budget, "Stopped after reaching the \(Int(maxDuration))s execution time budget") }
                 // Keypad entry legitimately repeats keys ("24 × 24" presses 2 and 4 twice).
