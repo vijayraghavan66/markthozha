@@ -684,21 +684,33 @@ enum SelfTest {
             let command = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             _ = errors.fileHandleForReading.readDataToEndOfFile()
             check.waitUntilExit()
+            report["isolated_profile_argument_present"] = command.contains(profile.path)
+            report["single_isolated_firefox_process"] = hasOnlyIsolatedFirefox()
             guard check.terminationStatus == 0, command.contains(profile.path), hasOnlyIsolatedFirefox() else {
                 throw FirefoxIsolationError()
             }
             let ax = AXEnvironment()
             var initial: Observation?
+            var sawExpectedWindow = false, sawExpectedButton = false, lastObservationError = ""
             for _ in 0..<24 {
                 guard hasOnlyIsolatedFirefox() else { throw FirefoxIsolationError() }
-                if let seen = try? await ax.observe(app: "Firefox"),
-                   seen.window.contains("Thozha Firefox AX Fixture"),
-                   seen.elements.contains(where: { $0.role == "button" && $0.label == "Toggle fixture" }) {
-                    initial = seen; break
+                do {
+                    let seen = try await ax.observe(app: "Firefox")
+                    sawExpectedWindow = seen.window.contains("Thozha Firefox AX Fixture")
+                    sawExpectedButton = seen.elements.contains(where: { $0.role == "button" && $0.label == "Toggle fixture" })
+                    if sawExpectedWindow && sawExpectedButton { initial = seen; break }
+                } catch { lastObservationError = String(describing: error) }
+                if let firefox, firefox.isTerminated {
+                    lastObservationError = "isolated Firefox exited before AX became ready"; break
                 }
                 try await Task.sleep(for: .milliseconds(150))
             }
-            guard let initial else { throw ObservationError.notReady("isolated Firefox fixture window") }
+            guard let initial else {
+                report["saw_fixture_window"] = sawExpectedWindow
+                report["saw_fixture_button"] = sawExpectedButton
+                report["last_ax_error"] = lastObservationError
+                throw ObservationError.notReady("isolated Firefox fixture window")
+            }
             let step = PlanStep(action: "press", target: "Toggle fixture", expect: "value:State: advanced")
             let engine = ObjectiveEngine(env: ax, planner: FixtureObjectivePlanner(value: Plan(steps: [step], completion: step.expect)))
             let lockID = "native-firefox-fixture-\(UUID().uuidString)"
