@@ -22,6 +22,11 @@ final class ApplicationTargetResolverTests: XCTestCase {
         XCTAssertNil(ApplicationTargetResolver.explicitApp(in: "Open the page and click Continue"))
     }
 
+    func testSentenceBreakBeforeAppNameIsNotPartOfTheName() {
+        XCTAssertEqual(ApplicationTargetResolver.explicitApp(in: "Thanks. Calculator open pani 24*24*24 calculate pannu."), "Calculator")
+        XCTAssertEqual(ApplicationTargetResolver.explicitApp(in: "Ok, Calculator open panni 2 into 3"), "Calculator")
+    }
+
     func testClarifiesWhenInstalledAppConflictsWithTheRequestedTask() {
         let message = ApplicationTargetResolver.clarification(
             requested: "Camera", objective: "Open Camera and calculate 24 times 17", installed: installed)

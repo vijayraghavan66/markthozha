@@ -77,9 +77,8 @@ public struct DesktopSnapshot: Sendable {
         if let a = activeApp, ObservationPolicy.isSensitiveApp(a) {
             s.windows = []; s.focus = nil; s.selectedText = nil
             // Say exactly why, so "can you see my VS Code?" gets a truthful answer instead of
-            // looking like a perception failure. IDEs/terminals are excluded by default because
-            // they show source code, credentials and terminal output.
-            s.notes.append("\(a) is open and frontmost, but it is on the privacy exclusion list (IDEs, terminals, password managers, chat and mail are excluded by default), so its window titles and contents are not read or captured. The user can remove it from the exclusions in Settings → Privacy & Memory.")
+            // looking like a perception failure. The user controls this per app.
+            s.notes.append((ObservationPolicy.shareDenial(a) ?? "\(a) content is not shared.") + " Its titles and contents were not read.")
         } else if !broad {
             let wantsWindow = terms.contains { ["window", "screen", "app", "application", "using", "focused", "this", "selected", "selection"].contains($0) }
             if !wantsWindow { s.windows = s.windows.filter(\.focused).map { .init(title: ObservationPolicy.redact($0.title), focused: true) } }
@@ -118,10 +117,56 @@ public struct DesktopSnapshot: Sendable {
 /// exclusions are read from `ObservationPolicy.userExcludedDomains/Apps` (UserDefaults).
 public enum ObservationPolicy {
     static let defaultSensitiveDomains = BrowserPrivacyPolicy.defaultSensitiveDomains
-    static let defaultSensitiveApps = ["1Password", "Keychain Access", "Bitwarden", "LastPass", "Passwords", "Zoho", "Cliq",
-        "Slack", "Microsoft Outlook", "Microsoft Teams", "Terminal", "iTerm2", "Xcode", "Visual Studio Code", "Code", "Zoho Code"]
+    /// Password managers: never observed, controlled or shared. No grant can enable them.
+    public static let alwaysBlockedApps = ["1Password", "Keychain Access", "Bitwarden", "LastPass", "Passwords"]
+    /// Development, chat and mail apps: off until the user grants control and/or sharing per app
+    /// in Settings › Privacy & memory › App permissions.
+    public static let askFirstApps = ["Visual Studio Code", "Code", "Zoho Code", "IntelliJ IDEA", "Cursor", "Xcode",
+        "Terminal", "iTerm2", "Zoho", "Cliq", "Slack", "Microsoft Outlook", "Microsoft Teams"]
     public static var userExcludedDomains: [String] { BrowserPrivacyPolicy.userExcludedDomains }
     public static var userExcludedApps: [String] { UserDefaults.standard.stringArray(forKey: "privacy.excludedApps") ?? [] }
+    /// Per-app grants. `control` = local Accessibility clicks/typing; `share` = app content (text,
+    /// titles, screenshots) sent to Gemini. The two are independent.
+    static let controlGrantKey = "privacy.controlGrantedApps", shareGrantKey = "privacy.shareGrantedApps"
+    public static var controlGrantedApps: [String] { UserDefaults.standard.stringArray(forKey: controlGrantKey) ?? [] }
+    public static var shareGrantedApps: [String] { UserDefaults.standard.stringArray(forKey: shareGrantKey) ?? [] }
+
+    static func same(_ a: String, _ b: String) -> Bool { a.caseInsensitiveCompare(b) == .orderedSame }
+    public static func isAlwaysBlocked(_ name: String) -> Bool {
+        (alwaysBlockedApps + userExcludedApps).contains { same($0, name) }
+    }
+    public static func isAskFirst(_ name: String) -> Bool { askFirstApps.contains { same($0, name) } }
+    public static func controlGranted(_ name: String) -> Bool { controlGrantedApps.contains { same($0, name) } }
+    public static func shareGranted(_ name: String) -> Bool { shareGrantedApps.contains { same($0, name) } }
+    public static func setGrant(_ name: String, control: Bool? = nil, share: Bool? = nil) {
+        let d = UserDefaults.standard
+        if let control {
+            var list = controlGrantedApps.filter { !same($0, name) }
+            if control { list.append(name) }
+            d.set(list, forKey: controlGrantKey)
+        }
+        if let share {
+            var list = shareGrantedApps.filter { !same($0, name) }
+            if share { list.append(name) }
+            d.set(list, forKey: shareGrantKey)
+        }
+    }
+    /// Accessibility control (clicks, typing, menus) of this app is refused. Returns the reason, or nil.
+    public static func controlDenial(_ name: String) -> String? {
+        if isAlwaysBlocked(name) { return "\(name) is always blocked for control (password manager or your own exclusion list)." }
+        if isAskFirst(name), !controlGranted(name) {
+            return "Control of \(name) is off. Turn on Control for \(name) in Settings › Privacy & memory › App permissions, then try again."
+        }
+        return nil
+    }
+    /// Sharing this app's content with Gemini (text, titles, screenshots) is refused. Returns the reason, or nil.
+    public static func shareDenial(_ name: String) -> String? {
+        if isAlwaysBlocked(name) { return "\(name) is always blocked from observation (password manager or your own exclusion list)." }
+        if isAskFirst(name), !shareGranted(name) {
+            return "Sharing \(name) with Gemini is off. Turn on Share for \(name) in Settings › Privacy & memory › App permissions to let Thozha read it."
+        }
+        return nil
+    }
 
     static let stop: Set<String> = ["the", "a", "an", "is", "are", "in", "on", "to", "of", "my", "me", "and", "or", "for", "it",
         "open", "what", "which", "can", "you", "please", "with", "do", "does", "there", "any", "go", "show", "i", "at"]
@@ -145,9 +190,10 @@ public enum ObservationPolicy {
     public static func isSensitive(url: String, title: String) -> Bool {
         BrowserPrivacyPolicy.isSensitive(url: url, title: title)
     }
-    public static func isSensitiveApp(_ name: String) -> Bool {
-        (defaultSensitiveApps + userExcludedApps).contains { $0.caseInsensitiveCompare(name) == .orderedSame }
-    }
+    /// True when the app's content must not be read or sent to a provider (share not permitted).
+    public static func isSensitiveApp(_ name: String) -> Bool { shareDenial(name) != nil }
+    /// True when Accessibility control of the app must be refused (control not permitted).
+    public static func isControlBlocked(_ name: String) -> Bool { controlDenial(name) != nil }
     /// Heuristic secret detector: API keys, tokens, card numbers, private keys, passwords.
     public static func looksSecret(_ s: String) -> Bool {
         let l = s.lowercased()

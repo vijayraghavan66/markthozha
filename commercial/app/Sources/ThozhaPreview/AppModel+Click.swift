@@ -22,8 +22,8 @@ extension AppModel {
         let front = NSWorkspace.shared.runningApplications.first { $0.isActive && $0.processIdentifier != me }?.localizedName
         guard let app = requested.flatMap({ Self.knownApp($0) }) ?? front ?? lastAppByConversation[conv] else {
             return ["status": "failed", "error": "No target app is in front."] }
-        guard !ObservationPolicy.isSensitiveApp(app) else {
-            return ["status": "refused", "error": "\(app) is excluded from observation and control for privacy (Settings › Privacy)."] }
+        if let denial = ObservationPolicy.controlDenial(app) {
+            return ["status": "refused", "error": denial] }
         // Central authorization policy (same as the ObjectiveEngine): forbidden apps/controls are
         // refused; consequential labels need explicit approval, revalidated after the wait.
         let policy = AuthorizationPolicy()

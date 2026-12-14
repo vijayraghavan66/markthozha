@@ -715,6 +715,7 @@ struct SettingsView: View {
         case .privacy:
             Heading(kicker: "PRIVACY & MEMORY", title: "Your data", sub: "Stored only in \(m.paths.root.path). Keys live in the Keychain under \(AppPaths.bundleID).credentials.")
             Text("Memory items: \(m.memory.all.count). Edit them in Memory. Instructions never grant permissions.").font(T.body)
+            AppPermissionsPanel()
             DevelopmentCredentialsPanel()
             Button("Reveal data folder") { NSWorkspace.shared.activateFileViewerSelecting([m.paths.root]) }.buttonStyle(PearlButton())
         case .usage:

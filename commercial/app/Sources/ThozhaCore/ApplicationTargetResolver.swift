@@ -48,11 +48,14 @@ public enum ApplicationTargetResolver {
         }
         // Some English/Tanglish users place the app before the verb: "Calculator
         // open panni...". Accept this form while excluding common sentence starts.
-        let reversed = #"^\s*([\p{L}\p{N}][\p{L}\p{N} .'-]{0,38}?)\s+open\b"#
+        // Only the clause after the last sentence break is the command: "Thanks. Calculator open…"
+        // must yield "Calculator", never "Thanks. Calculator". Punctuation is not part of a name.
+        let clause = objective.replacingOccurrences(of: #"^(?:.*[.!?;,])\s+"#, with: "", options: .regularExpression)
+        let reversed = #"^\s*([\p{L}\p{N}][\p{L}\p{N} '-]{0,38}?)\s+open\b"#
         guard let regex = try? NSRegularExpression(pattern: reversed, options: .caseInsensitive),
-              let match = regex.firstMatch(in: objective, range: NSRange(objective.startIndex..., in: objective)),
-              let range = Range(match.range(at: 1), in: objective) else { return nil }
-        let name = objective[range].trimmingCharacters(in: .whitespacesAndNewlines)
+              let match = regex.firstMatch(in: clause, range: NSRange(clause.startIndex..., in: clause)),
+              let range = Range(match.range(at: 1), in: clause) else { return nil }
+        let name = clause[range].trimmingCharacters(in: .whitespacesAndNewlines)
         let ignored = Set(["please", "can you", "could you", "hey thozha", "thozha"])
         guard !name.isEmpty, !ignored.contains(name.lowercased()) else { return nil }
         return name
