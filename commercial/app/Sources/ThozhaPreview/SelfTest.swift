@@ -44,13 +44,25 @@ enum SelfTest {
         var healthy = window.isVisible && island?.isVisible == true && second != original
             && regularActivation && closeKeepsAppRunning
         var islandExpandCollapse = false
+        var visualSnapshots: [String: String] = [:]
+        let visualRoot = FileManager.default.temporaryDirectory.appendingPathComponent("thozha-island-visual-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: visualRoot, withIntermediateDirectories: true)
+        func capture(_ name: String) {
+            guard let island else { return }
+            let url = visualRoot.appendingPathComponent("\(name).png")
+            if island.captureContentPNG(to: url) { visualSnapshots[name] = url.path }
+        }
         if let island {
             let bleed = island.geo.glowBleed
+            model.levels.update(mic: 0, play: 0)
+            try? await Task.sleep(for: .milliseconds(180))
+            capture("idle-collapsed")
             island.geo.pinned = true
             try? await Task.sleep(for: .milliseconds(300))
             let expanded = island.geo.panelFrame
             let expandedCorrectly = abs(expanded.width - (IslandGeometry.expanded.width + 2 * bleed)) < 1
                 && abs(expanded.height - (IslandGeometry.expanded.height + 2 * bleed)) < 1
+            capture("expanded")
             island.geo.pinned = false
             try? await Task.sleep(for: .milliseconds(300))
             let collapsed = island.geo.panelFrame
@@ -58,6 +70,18 @@ enum SelfTest {
                 && abs(collapsed.height - (island.geo.notch.height + 2 * bleed)) < 1
             islandExpandCollapse = expandedCorrectly && collapsedCorrectly
             healthy = healthy && islandExpandCollapse
+            model.busy = true
+            try? await Task.sleep(for: .milliseconds(350))
+            capture("thinking-collapsed")
+            model.busy = false
+            let task = model.tasks.create(objective: "Visual acceptance fixture", role: "verification",
+                                          conversation: model.currentID)
+            model.tasks.setState(task.id, .running)
+            model.refresh()
+            try? await Task.sleep(for: .milliseconds(350))
+            capture("working-collapsed")
+            model.tasks.setState(task.id, .done, result: "Visual acceptance fixture complete")
+            model.refresh()
         }
         for i in 0..<cycles {
             model.select(i.isMultiple(of: 2) ? original : second)
@@ -106,7 +130,17 @@ enum SelfTest {
         try? await Task.sleep(for: .milliseconds(50))
         let rebuilt = island?.rebuildCount ?? 0
         healthy = healthy && rebuilt == cycles && island?.isVisible == false && model.currentID == second
-        print("UI lifecycle fixture: passed=\(healthy) island_expand_collapse=\(islandExpandCollapse) activation_regular=\(regularActivation) close_kept_island=\(islandSurvivesClose) reopen=\(closeReopened) minimize_restore=\(didMinimize && minimizeRestored) helper_stopped=\(helperStopped) rebuilds=\(rebuilt) level_updates=\(cycles * 4) pointer_arrived=\(arrived) synthetic=true")
+        let reportURL = FileManager.default.temporaryDirectory.appendingPathComponent("thozha-island-visual-report.json")
+        let visualReport: [String: Any] = ["passed": healthy, "expandCollapse": islandExpandCollapse,
+                                           "activationRegular": regularActivation, "closeKeepsIsland": islandSurvivesClose,
+                                           "reopen": closeReopened, "minimizeRestore": didMinimize && minimizeRestored,
+                                           "helperStopped": helperStopped, "rebuilds": rebuilt,
+                                           "snapshots": visualSnapshots, "snapshotDirectory": visualRoot.path]
+        if let data = try? JSONSerialization.data(withJSONObject: visualReport, options: [.sortedKeys]) {
+            try? data.write(to: reportURL, options: .atomic)
+        }
+        let snapshots = visualSnapshots.keys.sorted().map { "\($0)=\(visualSnapshots[$0]!)" }.joined(separator: ",")
+        print("UI lifecycle fixture: passed=\(healthy) island_expand_collapse=\(islandExpandCollapse) activation_regular=\(regularActivation) close_kept_island=\(islandSurvivesClose) reopen=\(closeReopened) minimize_restore=\(didMinimize && minimizeRestored) helper_stopped=\(helperStopped) rebuilds=\(rebuilt) level_updates=\(cycles * 4) pointer_arrived=\(arrived) isolated_panel_snapshots=\(snapshots) synthetic=true")
         try? FileManager.default.removeItem(at: model.paths.root)
         fflush(stdout)
         if !healthy { exit(1) }

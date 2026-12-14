@@ -72,6 +72,19 @@ final class IslandController {
         panel = nil
     }
 
+    /// Captures only the Island's own content view (including transparent overscan),
+    /// never the desktop or windows behind it. Used by the disposable visual smoke.
+    func captureContentPNG(to url: URL) -> Bool {
+        guard let content = panel?.contentView else { return false }
+        let rect = content.bounds
+        guard let bitmap = content.bitmapImageRepForCachingDisplay(in: rect) else { return false }
+        content.displayIfNeeded()
+        content.cacheDisplay(in: rect, to: bitmap)
+        guard let data = bitmap.representation(using: .png, properties: [:]) else { return false }
+        do { try data.write(to: url, options: .atomic); return true }
+        catch { return false }
+    }
+
     func stop() {
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         screenObserver = nil
