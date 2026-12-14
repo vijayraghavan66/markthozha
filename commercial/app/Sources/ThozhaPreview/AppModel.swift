@@ -919,13 +919,18 @@ final class AppModel: ObservableObject {
                 lastReplyMs = Int(Date().timeIntervalSince(t0) * 1000)
                 streamingText = nil
                 dispatch(intent, conversation: conv)
-            } catch {
-                streamingText = nil
-                lastError = "\(error)"
-                conversations.append(Message(role: .system, text: "Not sent to a model: \(error)"), to: conv)
-            }
+            } catch { recordRoutingFailure(error, conversation: conv) }
             busy = false; refresh()
         }
+    }
+
+    /// Clear a partial streamed answer before reporting a failed routing request.
+    /// Kept as one handler so the installed-app failure self-test exercises the
+    /// same cleanup path as a provider failure in `send()`.
+    func recordRoutingFailure(_ error: Error, conversation: String) {
+        streamingText = nil
+        lastError = "\(error)"
+        conversations.append(Message(role: .system, text: "Not sent to a model: \(error)"), to: conversation)
     }
 
     /// Broad observation (all tabs/windows) only when the user explicitly asks for it.

@@ -413,3 +413,12 @@ Each row reports the highest supported evidence level and the remaining release 
 - **Provider cooldown reporting:** retry status is based on the planner's configured provider/model and actual fallback candidates for both background objectives and voice delegation. The synthetic cooldown test is offline; real quota behavior is still untested.
 - **Audio device setup:** source now prepares the connected playback graph before applying configured output and input devices. This correction has not been tested against a non-default physical device or by starting the microphone; hardware acceptance remains open.
 - **External acceptance:** Gemini generation/quota is unknown and no generation was sent; microphone stays off pending Vijay; Developer ID signing/notarization credentials are unavailable. No claims of real Gemini, voice, visual, or distributable release acceptance are made.
+
+
+## Latest evidence update — 15 December 2026
+
+- **Observation verification:** derived facts are cached per immutable value snapshot and reset on mutation; 700-control regression protects copy isolation. Full Swift suite: 370/370.
+- **Browser privacy:** native and extension use parsed host/domain boundaries plus separate title markers. Synthetic lookalikes, user exclusion suffixes and sensitive pre-collection checks pass on both sides. Extension: 35/35 Node + 4/4 local fixture; manifest validation passes.
+- **Stream failure reporting:** actual AppModel cleanup handler was exercised by an isolated app self-test after a partial response; no provider request. Runtime reliability simulation remains synthetic (6/6, zero provider/desktop actions).
+- **Audio:** a real available non-default output was selected in playback-only mode; the prepared graph started/stopped with zero queued audio and no microphone. Full-duplex voice remains unverified and requires Vijay.
+- **Installation:** current installed/running bundle remains 27390ea until the current tested source batch is committed and audited through build-only. Previous rollback remains in place. No distribution claim or DMG.

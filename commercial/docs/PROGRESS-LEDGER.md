@@ -91,3 +91,13 @@ Updated: 14 December 2026 (branch `codex/commercial-integration`)
 - VoiceEngine now prepares the connected output graph before applying configured output/input AudioUnits. The full suite passes after the source-order correction; actual non-default device startup still requires hardware acceptance and was not attempted.
 - Verification: full Swift suite **367/367**; targeted voice/agent/verification/planner tests **66/66**; planner/cooldown **14/14**; execution diagnostics **6/6**. The first attempted suite found a duplicate test declaration and the first trace test had a test-only ISO-8601 decoder issue; both were corrected. Runtime `sim-reliability` **6/6**, zero provider requests and zero desktop actions. No browser code changed in this batch; prior extension evidence is 34/34 Node and 4/4 fixture.
 - The exact Dia host manifest is restored. Real provider page actions remain blocked by the no-paid-use rule and unknown billing tier; microphone and visual acceptance remain human/device gates. No DMG created.
+
+
+## Observation, privacy and acceptance corrections — 15 December 2026 (working tree after 27390ea)
+
+- Observation facts now use a lock-protected per-value cache invalidated on relevant mutations. The new 700-control test verifies one fact-index build across repeated checks and protects the original value after a copied observation mutates.
+- Native and extension browser privacy policies now parse web hosts, separate host rules from title phrases, and apply user exclusions only to exact domains/subdomains. Lookalike host/title cases and sensitive-site pre-collection blocking are tested.
+- Routed stream failure uses a shared AppModel handler; the installed-app self-test injects an artificial 429 after a partial reply and confirms the partial stream is cleared without any request.
+- Audio playback graph preparation is verified on an available non-default output using playback-only, with zero audio buffers and no microphone capture. Full duplex remains a human acceptance gate.
+- Verification after the complete correction batch: Swift 370/370, extension 35/35 Node + 4/4 local fixture, Manifest V3 structural validation. Stream-failure, reliability simulation 6/6, and non-default audio-output injection pass with zero provider requests.
+- Installed app is still 27390ea while this source batch awaits commit/build/install. No DMG or live Gemini generation.

@@ -41,6 +41,21 @@ final class VerificationTests: XCTestCase {
         XCTAssertFalse(decimal.has("value:1.23"))
         XCTAssertTrue(decimal.has("value:1.234"))
     }
+    func testObservationFactsCacheAcrossChecksAndInvalidatesOnlyChangedCopy() {
+        let elements = (0..<700).map { UIElement(id: "e\($0)", role: "button", label: "Button \($0)") }
+        let original = Observation(app: "Browser", window: "Fixture", elements: elements)
+        XCTAssertTrue(original.has("app:browser"))
+        XCTAssertEqual(original.factsBuildCount, 1)
+        XCTAssertTrue(original.has("window:fixture"))
+        XCTAssertEqual(original.factsBuildCount, 1, "repeated checks should reuse the same fact index")
+
+        var changed = original
+        changed.elements[0].label = "Changed target"
+        XCTAssertTrue(changed.has("button:changed target"))
+        XCTAssertEqual(changed.factsBuildCount, 1)
+        XCTAssertFalse(original.has("button:changed target"), "a mutated value copy must not poison the original cache")
+        XCTAssertEqual(original.factsBuildCount, 1)
+    }
     func testStaleContentIsNotNewProof() {
         // Text already present before the objective began must not verify it (history-style false positive).
         let before = doc("408"), after = doc("408")

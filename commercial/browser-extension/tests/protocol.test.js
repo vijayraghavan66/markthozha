@@ -59,6 +59,18 @@ test('sensitive pages are denied before observer collection with exact disposabl
   assert.equal(isSensitivePageWithUserExclusions('http://127.0.0.1:9999/', 'Fixture', [], true), true);
 });
 
+test('sensitive-page checks use host labels, title phrases, and user-domain boundaries', () => {
+  assert.equal(isSensitivePageWithUserExclusions('https://secure.bank.example/', 'Account'), true);
+  assert.equal(isSensitivePageWithUserExclusions('https://mail.google.com/', 'Inbox'), true);
+  assert.equal(isSensitivePageWithUserExclusions('https://github.com/orgs/acme', 'Code'), true);
+  assert.equal(isSensitivePageWithUserExclusions('https://notbank.example/', 'Home'), false);
+  assert.equal(isSensitivePageWithUserExclusions('https://example.com/', 'Banking news'), false);
+  assert.equal(isSensitivePageWithUserExclusions('https://example.com/', 'Bank account'), true);
+  assert.equal(isSensitivePageWithUserExclusions('https://mail.example.com/', '', ['example.com']), true);
+  assert.equal(isSensitivePageWithUserExclusions('https://notexample.com/', '', ['example.com']), false);
+  assert.equal(isSensitivePageWithUserExclusions('https://example.com.attacker.test/', '', ['example.com']), false);
+});
+
 test('tab request scopes distinguish explicit all-tabs from named and adjacent tabs', () => {
   assert.deepEqual(tabQueryScope(''), { kind: 'all' });
   assert.deepEqual(tabQueryScope('List all tabs'), { kind: 'all' });

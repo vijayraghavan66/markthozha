@@ -3,21 +3,45 @@ export const MAX_TEXT = 160;
 export const MAX_RESULTS = 80;
 export const MAX_VISIBLE_TEXT = 12000;
 export const AUTHORIZED_FIXTURE_ORIGIN = 'http://127.0.0.1:18766';
-const SENSITIVE_PAGE_PARTS = [
-  'bank', 'paypal', 'stripe.com/dashboard', '1password', 'bitwarden', 'lastpass', 'okta', 'onelogin',
-  'accounts.google', 'login.', 'signin', 'auth.', 'sso.', 'vault', 'mail.google', 'outlook.office',
-  'zoho', 'slack.com', 'atlassian', 'jira', 'confluence', 'github.com/orgs', 'gitlab', 'sharepoint',
-  'workday', 'health', 'patient', 'localhost', '127.0.0.1', '.internal', '.corp', '.local', 'intranet'
+const SENSITIVE_HOST_PREFIXES = [
+  'bank', 'paypal', 'stripe', '1password', 'bitwarden', 'lastpass', 'okta', 'onelogin', 'login',
+  'signin', 'auth', 'sso', 'vault', 'zoho', 'slack', 'atlassian', 'jira', 'confluence', 'gitlab',
+  'sharepoint', 'workday', 'health', 'patient', 'intranet'
 ];
-const SENSITIVE_TITLE_PARTS = ['password', 'sign in', 'log in', 'bank'];
+const SENSITIVE_HOST_SEQUENCES = ['accounts.google.com', 'mail.google.com', 'outlook.office.com', 'outlook.office365.com'];
+const SENSITIVE_HOST_SUFFIXES = ['internal', 'corp', 'local'];
+const SENSITIVE_TITLE = /\b(?:password|sign\s+in|log\s+in|bank)\b/i;
+
+function normalizedDomainPattern(value) {
+  if (typeof value !== 'string') return '';
+  let candidate = value.trim().toLowerCase().replace(/^\*\./, '').replace(/^\./, '');
+  if (!candidate) return '';
+  try {
+    if (/^https?:\/\//i.test(candidate)) return new URL(candidate).hostname.toLowerCase().replace(/\.$/, '');
+    candidate = candidate.split(/[/?#]/, 1)[0];
+    return new URL(`http://${candidate}`).hostname.toLowerCase().replace(/\.$/, '');
+  } catch { return ''; }
+}
+
+function matchesDomainOrSubdomain(host, domain) {
+  return !!domain && (host === domain || host.endsWith(`.${domain}`));
+}
 
 export function isSensitiveBrowserPage(url, title = '', allowAuthorizedFixture = false) {
-  let normalized = '';
-  try { normalized = new URL(url).href.toLowerCase(); } catch { return true; }
-  if (allowAuthorizedFixture && new URL(normalized).origin === AUTHORIZED_FIXTURE_ORIGIN) return false;
-  const pageTitle = String(title || '').toLowerCase();
-  return SENSITIVE_PAGE_PARTS.some(part => normalized.includes(part)) ||
-    SENSITIVE_TITLE_PARTS.some(part => pageTitle.includes(part));
+  let parsed;
+  try { parsed = new URL(url); } catch { return true; }
+  if (allowAuthorizedFixture && parsed.origin === AUTHORIZED_FIXTURE_ORIGIN) return false;
+  if (!['http:', 'https:'].includes(parsed.protocol)) return true;
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+  const labels = host.split('.');
+  if (labels.some(label => SENSITIVE_HOST_PREFIXES.some(prefix => label.startsWith(prefix)))) return true;
+  if (SENSITIVE_HOST_SEQUENCES.some(domain => matchesDomainOrSubdomain(host, domain))) return true;
+  if (SENSITIVE_HOST_SUFFIXES.some(suffix => host === suffix || host.endsWith(`.${suffix}`))) return true;
+  if (host === 'localhost' || host.endsWith('.localhost') || host === '127.0.0.1') return true;
+  const path = parsed.pathname.toLowerCase();
+  if (host === 'github.com' && (path === '/orgs' || path.startsWith('/orgs/'))) return true;
+  if (SENSITIVE_TITLE.test(String(title || ''))) return true;
+  return false;
 }
 
 export function isSensitivePageWithUserExclusions(url, title = '', excludedDomains = [], allowAuthorizedFixture = false) {
@@ -25,9 +49,10 @@ export function isSensitivePageWithUserExclusions(url, title = '', excludedDomai
     try { if (new URL(url).origin === AUTHORIZED_FIXTURE_ORIGIN) return false; } catch { return true; }
   }
   if (isSensitiveBrowserPage(url, title, allowAuthorizedFixture)) return true;
-  const normalized = String(url || '').toLowerCase();
+  let host = '';
+  try { host = new URL(url).hostname.toLowerCase().replace(/\.$/, ''); } catch { return true; }
   return Array.isArray(excludedDomains) && excludedDomains.slice(0, 64).some(domain =>
-    typeof domain === 'string' && domain.trim().length > 1 && domain.length <= 120 && normalized.includes(domain.toLowerCase().trim()));
+    typeof domain === 'string' && domain.length <= 120 && matchesDomainOrSubdomain(host, normalizedDomainPattern(domain)));
 }
 
 export function makeRequest(method, payload = {}, id = crypto.randomUUID()) {

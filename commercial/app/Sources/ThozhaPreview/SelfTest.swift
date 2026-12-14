@@ -409,6 +409,8 @@ enum SelfTest {
     }
 
     static func run(model: AppModel) async {
+        if CommandLine.arguments.contains("stream-failure") { streamFailure(model: model); return }
+        if CommandLine.arguments.contains("audio-output-setup") { audioOutputSetup(model: model); return }
         if CommandLine.arguments.contains("sim-reliability") { await UserSimulationHarness.runReliabilityOnly(model: model); return }
         if CommandLine.arguments.contains("sim-unfamiliar") { await UserSimulationHarness.runUnfamiliarOnly(model: model); return }
         if CommandLine.arguments.contains("sim") { await UserSimulationHarness.run(model: model); return }
@@ -501,6 +503,50 @@ enum SelfTest {
         try? FileManager.default.removeItem(at: ws)
         write(r, model)
         NSApp.terminate(nil)
+    }
+
+    /// Inject a failed streaming turn after a partial delta without making a provider request.
+    static func streamFailure(model: AppModel) {
+        let conversation = model.currentID
+        model.streamingText = "partial provider response"
+        model.recordRoutingFailure(ProviderError.rateLimited, conversation: conversation)
+        let latest = model.conversations.get(conversation)?.messages.last
+        let passed = model.streamingText == nil && latest?.text.contains("Not sent to a model:") == true
+            && model.lastError?.contains("Rate limited") == true
+        let report: [String: Any] = ["kind": "stream failure cleanup injection", "passed": passed,
+                                     "partial_stream_cleared": model.streamingText == nil,
+                                     "provider_requests": 0]
+        if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]),
+           let line = String(data: data, encoding: .utf8) { print(line) }
+        try? FileManager.default.removeItem(at: model.paths.root)
+        fflush(stdout)
+        exit(passed ? 0 : 1)
+    }
+
+    /// Starts the real playback-only graph on a non-default device when one exists.
+    /// It queues no audio buffers and never opens the microphone or calls a provider.
+    static func audioOutputSetup(model: AppModel) {
+        let defaultID = AudioDevices.defaultID(input: false)
+        let selected = defaultID.flatMap { defaultDevice in AudioDevices.list(input: false).first { $0.id != defaultDevice } }
+        guard let selected else {
+            print(#"{"kind":"audio output setup","status":"skipped","reason":"no distinguishable non-default output device"}"#)
+            try? FileManager.default.removeItem(at: model.paths.root)
+            exit(0)
+        }
+        let engine = VoiceEngine()
+        engine.outputDeviceUID = selected.uid
+        do {
+            try engine.startPlayback()
+            engine.stop()
+            print(#"{"kind":"audio output setup","status":"passed","non_default_device_selected":true,"microphone_opened":false,"audio_buffers_scheduled":0,"provider_requests":0}"#)
+            try? FileManager.default.removeItem(at: model.paths.root)
+            exit(0)
+        } catch {
+            engine.stop()
+            print(#"{"kind":"audio output setup","status":"failed","non_default_device_selected":true,"microphone_opened":false,"provider_requests":0,"error":"selected output setup failed"}"#)
+            try? FileManager.default.removeItem(at: model.paths.root)
+            exit(1)
+        }
     }
 
     /// Signed-app delivery acceptance: runs inside the real signed Thozha Preview.app

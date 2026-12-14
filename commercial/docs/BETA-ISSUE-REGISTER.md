@@ -1,6 +1,6 @@
 # Thozha Commercial beta issue register
 
-Updated: 14 December 2026 · Branch `codex/commercial-integration` · Audited base `f76aae2`
+Updated: 15 December 2026 · Branch `codex/commercial-integration` · Audit baseline `f76aae2`; latest verified commit/runtime recorded below
 
 This register consolidates the read-only audit and live checks in this session. It distinguishes confirmed source/runtime defects from capability gaps, untested behavior, and external gates. Credential values are never included. The running Preview and the user's data are preserved; the existing development credential file is owner-only and remains untouched.
 
@@ -12,21 +12,21 @@ This register consolidates the read-only audit and live checks in this session. 
 | AUD-02 wake transcript lost after first tool | **Verified** | Separate per-turn transcript snapshot survives `flushTurn`; reset on completion/interruption. Multi-tool authorization regression passes. |
 | AUD-03 false typing success | **Verified** | `ComputerToolService` requires a changed value on the requested/focused target; tests reject pre-existing text elsewhere. |
 | AUD-04 duplicate click | **Verified** | Pointer fallback is skipped after accepted AXPress; focused regression confirms accepted press cannot trigger fallback. |
-| AUD-05 numeric substring false proof | **Verified** | Numeric verification uses exact token boundaries, including decimals/grouping; `1`/`17` do not match `1702`, while a standalone `408` in surrounding prose still matches. `VerificationTests` 8/8 pass. |
+| AUD-05 numeric substring false proof | **Verified** | Numeric verification uses exact token boundaries, including decimals/grouping; `1`/`17` do not match `1702`, while a standalone `408` in surrounding prose still matches. `VerificationTests` 9/9 pass. |
 | AUD-06 wait spends another planner call | **Verified** | Wait refreshes observation and continues the current plan batch; `PlannerRobustnessTests.testWaitRefreshesObservationAndContinuesSamePlanBatch` passes with one planner call. |
-| AUD-07 partial streamed reply survives provider failure | **Implemented, awaiting targeted verification** | Failed text routing clears `streamingText` in `send()` catch. No AppModel-level injected-stream failure test exists yet. |
+| AUD-07 partial streamed reply survives provider failure | **Verified** | `send()` now shares `recordRoutingFailure` with the installed-app `--selftest stream-failure` injection. It starts with partial text, routes a synthetic 429 failure, and verifies the partial text is cleared and error is surfaced; provider requests 0. |
 | AUD-08 unreachable postcondition branch | **Verified not a defect** | The earlier `!deterministicKeypad` guard intentionally lets the deterministic-keypad terminal branch handle the final miss. No code change needed. |
 | AUD-09 deduplication set clears wholesale | **Verified** | Replaced whole-set reset with a FIFO cache (512 IDs) that evicts only the oldest ID. `VoiceReliabilityTests.testToolCallDeduplicationCacheEvictsOldestWithoutClearingRecentIDs` passes. |
 | AUD-10 rate-limit status uses default model/fallback | **Verified** | `ObjectiveEngine.providerAvailability` now derives provider/model candidates from the actual `ModelPlanner` / `TieredPlanner`, including the selected fallback path. Voice delegate preflight uses the same configured planner. `PlannerRobustnessTests.testCooldownAdviceUsesConfiguredGeminiModelAndFallbackToggle` proves the selected model's synthetic daily cooldown is reported when fallback is off and that enabled fallback reports availability. No network request. |
 | AUD-11 ambient speaker can pause listening | **Verified** | Pause directives are language/mode/assistant-addressed; third-party names cannot pause wake-word mode. `AgentToolsTests` and `sim-reliability` cover synthetic cases. |
-| AUD-12 trace writes block caller on serial queue | **Verified** | Trace mutations enqueue ordered snapshots on the existing serial persistence queue rather than synchronously waiting. Eventual ordered persistence test passes; full suite 367/367. |
-| AUD-13 repeated `Observation.facts` construction | **Partially corrected** | `Observation.has` now constructs facts once per check instead of repeatedly inside that call. It still recomputes across separate observations/checks; no large-tree benchmark yet. |
-| AUD-14 selected audio output may be unavailable before graph starts | **Implemented, awaiting hardware verification** | Playback nodes are attached/connected and the engine graph is prepared before output AudioUnit device selection; input device selection follows graph preparation. The change compiles and the full suite passes 367/367; no test starts the real audio graph. No audio was played unattended. Verify with a selected non-default output device during authorized voice acceptance. |
+| AUD-12 trace writes block caller on serial queue | **Verified** | Trace mutations enqueue ordered snapshots on the existing serial persistence queue rather than synchronously waiting. Eventual ordered persistence test passes; full suite 370/370. |
+| AUD-13 repeated `Observation.facts` construction | **Verified** | `Observation` now memoizes its fact set behind a thread-safe per-value cache and resets it on relevant property mutation. A 700-control regression proves repeated checks reuse one build and mutating a copy does not poison the original. |
+| AUD-14 selected audio output may be unavailable before graph starts | **Verified for playback-only setup; microphone session remains open** | Playback nodes are attached/connected and the engine graph is prepared before output AudioUnit device selection. The isolated installed-app hardware test selected an available non-default output, started/stopped the playback-only graph, scheduled zero buffers, opened no mic, and made zero provider requests. Full duplex and voice capture still require Vijay. |
 | AUD-15 shared AX reference cache | **Deferred; no misdirected action observed** | Failure mode is fail-closed target loss. Desktop mutating tasks use shared input ownership; concurrent-device reproduction remains open. |
 | AUD-16 user-visible results corrupted by diagnostic redaction | **Verified** | User-facing sanitizer preserves ordinary email/order identifiers while diagnostics keep broad redaction. Diagnostics and persistence tests pass. |
-| T-01…T-04 audit test-quality gaps | **Partially verified** | Added negative regressions for PTT, wake multi-tools, type/click, numbers, wait, bounded dedupe, redaction and trace persistence. AppModel stream-failure injection, full `ComputerToolService` surface, configured cooldown-model test, and singleton isolation remain open. |
+| T-01…T-04 audit test-quality gaps | **Partially verified** | Added negative regressions for PTT, wake multi-tools, type/click, numbers, wait, bounded dedupe, redaction, trace persistence, configured cooldown and cached facts; AppModel stream cleanup has an installed-app injected failure test. Full `ComputerToolService` surface and singleton isolation remain open. |
 
-Focused verification on 15 December: selected Swift suites passed **66/66**; cooldown/planner regressions passed **14/14**; trace diagnostics passed **6/6** after correcting the test decoder to match the store's ISO-8601 format. The integrated Swift suite passed **367/367**. The runtime `sim-reliability` harness passed **6/6**, recording zero provider requests and zero desktop actions.
+Focused verification on 15 December: Swift observation/privacy tests passed **8/8**; cache/planner tests passed **25/25**; the integrated Swift suite passed **370/370**. The browser companion passed **35/35 Node tests + 4/4 local fixture tests** and Manifest V3 validation. Runtime `sim-reliability` passed **6/6**, stream-failure injection passed, and playback-only setup on a non-default output passed; all made zero provider requests, and the first two also made zero desktop actions/microphone access.
 
 ## Open implementation issues
 
@@ -117,17 +117,17 @@ Focused verification on 15 December: selected Swift suites passed **66/66**; coo
 - **Dependencies:** Product policy for global versus conversation-local memory.
 - **Acceptance:** Synthetic two-conversation secrets prove local-only facts stay local and only approved/global facts cross context.
 
-### PRIV-002 — Browser sensitive-domain matching uses substrings
+### PRIV-002 — Browser sensitive-domain matching used substrings
 
-- **Severity / status:** P2 · Confirmed overblocking risk; no disclosure reproduced
+- **Severity / status:** P2 · Verified correction; no disclosure reproduced
 - **Affected capability:** Browser observation availability
 - **Reproduction:** Native `BrowserPrivacyPolicy` tests raw URL/title text with substring matching; an innocent host/title containing a token such as `bank` can be blocked, and user exclusions can match a suffix-like string.
-- **Expected / actual:** Sensitive domains should match parsed host boundaries and explicit title signals; current matching can reject unrelated sites.
-- **Root cause:** Domain rules mix hostnames and title markers in one raw substring list.
+- **Expected / actual:** Sensitive hosts and user exclusions match the exact host or a subdomain boundary; explicit title phrases remain separate rules.
+- **Root cause:** Domain rules and title markers were mixed in raw URL/title substring checks.
 - **Files:** `BrowserPrivacyPolicy.swift`, `commercial/browser-extension/src/protocol.js`, corresponding tests.
-- **Correction:** Split host-boundary rules from title phrases; keep native/extension parity and fail closed on malformed URLs.
+- **Correction:** Native and extension policies now parse HTTP(S) hosts, match host-label/domain boundaries, and treat title phrases separately. Malformed/non-web URLs fail closed; the exact local fixture exception remains.
 - **Dependencies:** None.
-- **Acceptance:** Positive subdomain tests, false-positive lookalike-domain tests, user exclusion boundary tests, and no sensitive-site collection tests pass on both sides.
+- **Acceptance:** Native `ObservationPrivacyTests` 8/8 and extension `npm test` 35/35 Node + 4/4 fixture pass. Tests cover sensitive subdomains, lookalike hosts/title phrases, user-exclusion boundaries, and sensitive-site rejection before observation/injection.
 
 ### DIAG-001 — Regex redaction cannot guarantee removal of arbitrary personal text
 
@@ -189,3 +189,10 @@ Focused verification on 15 December: selected Swift suites passed **66/66**; coo
 - Verified development file metadata: regular user-owned `credentials.dev.json`, mode 0600 under mode 0700 parent; nested account-name list contains `gemini`. No value was printed/read into output, changed, or deleted.
 - Dia is enabled and paired (extension v0.1.6), with the exact-ID host manifest in the previously runtime-confirmed user-scoped NativeMessagingHosts directory. The current acceptance wrapper points only to `/tmp/thozha-live-acceptance-a91c1a1`; restore the original manifest after fixture testing.
 - Existing `commercial/.build/` is untracked and must be preserved. No DMG was built during this audit cycle.
+
+## Current runtime snapshot — 15 December 2026
+
+- Latest pushed commit and installed/running Preview: `27390ea`. Installed bundle audit passed; main SHA-256 `0e47b45dbbf3bf3f92f7633f86bbf08c6f8384224ed5b517bb6efe56d0faa448`; Pointer SHA-256 `af3353953c55206a6c7d1a59f55e9612e162424feb00c8ec7341127499312c6f`. The process runs from `~/Applications/Thozha Preview.app` with `--no-auto-listen`. Rollback `~/Applications/Thozha Preview.rollback-9fcf2dd-before-27390ea.app` independently audits as 9fcf2dd.
+- Newer source changes are currently uncommitted and not yet built/installed. Their integrated tests pass: Swift **370/370**; browser companion **35/35 Node + 4/4 fixture**; Manifest V3 validation passes. The next build must preserve installed 27390ea as rollback.
+- Dia host manifest was restored byte-for-byte to its saved original with the official scripts; the temporary wrapper was removed and the localhost fixture server is stopped. Dia's previous isolated openTab/cancel/reconnect evidence remains from the earlier acceptance batch.
+- Gemini credential status remains model-catalog-verified only; no model generation or paid API request was made. Mic remains off. Local signing only, no Apple Team ID/notarization. No DMG created.

@@ -32,23 +32,49 @@ public struct ModalDialog: Equatable, Sendable {
     }
 }
 
+private final class ObservationFactsCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Set<String>?
+    private var builds = 0
+
+    func getOrBuild(_ build: () -> Set<String>) -> Set<String> {
+        lock.lock(); defer { lock.unlock() }
+        if let value { return value }
+        let result = build()
+        value = result; builds += 1
+        return result
+    }
+
+    var buildCount: Int { lock.lock(); defer { lock.unlock() }; return builds }
+}
+
 public struct Observation: Equatable, Sendable {
-    public var app: String
-    public var window: String
-    public var elements: [UIElement]
-    public var menus: [String: Bool]   // "File > New" : enabled/checked marker
-    public var checkedMenus: Set<String>
+    public var app: String { didSet { factsCache = ObservationFactsCache() } }
+    public var window: String { didSet { factsCache = ObservationFactsCache() } }
+    public var elements: [UIElement] { didSet { factsCache = ObservationFactsCache() } }
+    public var menus: [String: Bool] { didSet { factsCache = ObservationFactsCache() } }   // "File > New" : enabled/checked marker
+    public var checkedMenus: Set<String> { didSet { factsCache = ObservationFactsCache() } }
     public var ownedByAssistant: Bool  // frontmost window belongs to Thozha
     public var dialog: ModalDialog?
     /// `true` only when the target process is absent; nil means the observer cannot determine it.
-    public var appTerminated: Bool?
+    public var appTerminated: Bool? { didSet { factsCache = ObservationFactsCache() } }
     /// Local file URL reported by AX for the focused native document, when available.
-    public var documentPath: String?
+    public var documentPath: String? { didSet { factsCache = ObservationFactsCache() } }
     /// Browser extension generation that produced this exact target map.
     /// Native Accessibility observations leave it nil.
     public var browserObservationToken: String?
     /// True when the observation hit a node/time budget and omitted controls.
     public var truncated: Bool
+    private var factsCache = ObservationFactsCache()
+    var factsBuildCount: Int { factsCache.buildCount }
+
+    public static func == (lhs: Observation, rhs: Observation) -> Bool {
+        lhs.app == rhs.app && lhs.window == rhs.window && lhs.elements == rhs.elements
+            && lhs.menus == rhs.menus && lhs.checkedMenus == rhs.checkedMenus
+            && lhs.ownedByAssistant == rhs.ownedByAssistant && lhs.dialog == rhs.dialog
+            && lhs.appTerminated == rhs.appTerminated && lhs.documentPath == rhs.documentPath
+            && lhs.browserObservationToken == rhs.browserObservationToken && lhs.truncated == rhs.truncated
+    }
     public init(app: String, window: String, elements: [UIElement], menus: [String: Bool] = [:],
                 checkedMenus: Set<String> = [], ownedByAssistant: Bool = false, dialog: ModalDialog? = nil,
                 appTerminated: Bool? = nil, documentPath: String? = nil, browserObservationToken: String? = nil,
@@ -60,25 +86,27 @@ public struct Observation: Equatable, Sendable {
     }
     /// Facts visible for postcondition checks.
     public var facts: Set<String> {
-        var s = Set(elements.map { "\($0.role):\($0.label)".lowercased() })
-        for e in elements where e.selected { s.insert("selected:\(e.label)".lowercased()) }
-        for e in elements where e.role == "statictext" || e.role == "textfield" || e.role == "status" {
-            // AX may return a multi-line static-text block (common on browser pages).
-            // Index bounded lines separately so a postcondition can match the exact
-            // visible line without requiring the whole page summary to match.
-            for line in e.label.components(separatedBy: .newlines).prefix(80) {
-                let v = line.filter { !"\u{200E}\u{200F}\u{202A}\u{202C},".contains($0) }
-                    .trimmingCharacters(in: .whitespaces)
-                if !v.isEmpty { s.insert("value:\(v)".lowercased()) }
+        factsCache.getOrBuild {
+            var s = Set(elements.map { "\($0.role):\($0.label)".lowercased() })
+            for e in elements where e.selected { s.insert("selected:\(e.label)".lowercased()) }
+            for e in elements where e.role == "statictext" || e.role == "textfield" || e.role == "status" {
+                // AX may return a multi-line static-text block (common on browser pages).
+                // Index bounded lines separately so a postcondition can match the exact
+                // visible line without requiring the whole page summary to match.
+                for line in e.label.components(separatedBy: .newlines).prefix(80) {
+                    let v = line.filter { !"\u{200E}\u{200F}\u{202A}\u{202C},".contains($0) }
+                        .trimmingCharacters(in: .whitespaces)
+                    if !v.isEmpty { s.insert("value:\(v)".lowercased()) }
+                }
             }
+            for m in checkedMenus { s.insert("checked:\(m)".lowercased()) }
+            // Menu availability changes are real state (e.g. "Make Plain Text" → "Make Rich Text").
+            for (m, enabled) in menus where enabled { s.insert("menu:\(m)".lowercased()) }
+            if let appTerminated { s.insert(appTerminated ? "app-state:closed" : "app-state:running") }
+            if let documentPath, documentPath.hasPrefix("/") { s.insert("file:\(documentPath)".lowercased()) }
+            s.insert("window:\(window)".lowercased()); s.insert("app:\(app)".lowercased())
+            return s
         }
-        for m in checkedMenus { s.insert("checked:\(m)".lowercased()) }
-        // Menu availability changes are real state (e.g. "Make Plain Text" → "Make Rich Text").
-        for (m, enabled) in menus where enabled { s.insert("menu:\(m)".lowercased()) }
-        if let appTerminated { s.insert(appTerminated ? "app-state:closed" : "app-state:running") }
-        if let documentPath, documentPath.hasPrefix("/") { s.insert("file:\(documentPath)".lowercased()) }
-        s.insert("window:\(window)".lowercased()); s.insert("app:\(app)".lowercased())
-        return s
     }
     /// Fact check that also accepts "value:X" when an editable text element contains X
     /// (documents rarely equal a typed sentence exactly).

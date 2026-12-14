@@ -212,3 +212,13 @@ The published handoff was verified against source. The installed Preview remains
 - Restored the exact saved Dia native-host manifest with the official host scripts and verified byte-for-byte; the temporary localhost fixture server is stopped. Earlier fixture-backed openTab/cancel/reconnect and native TextEdit results remain evidenced in prior entries; no real Gemini generation has been issued.
 - Outstanding: AUD-07 lacks an injected AppModel streaming-failure test; AUD-13 needs a large-tree benchmark; AUD-14/15 remain unconfirmed. Real Gemini page actions need verified no-charge quota, microphone acceptance needs Vijay, and Developer ID/notarization credentials remain unavailable.
 - Current committed HEAD remains 9fcf2dd; this source/test/documentation batch is uncommitted. Preserve commercial/.build/. Exact next action is to close AUD-07/AUD-10, then run the official build-only pipeline for the final verified source checkpoint.
+
+
+## Continued correction pass — 15 December 2026 (working tree after 27390ea)
+
+- Closed AUD-07 with a shared AppModel routing-failure handler and offline installed-app injection: partial streamed text was cleared, a sanitized system failure message was recorded, and provider requests stayed at zero.
+- Closed AUD-13 with a thread-safe per-value Observation fact cache. A 700-control regression verifies reuse across repeated checks and isolation after a value-copy mutation.
+- Corrected native and extension sensitive-site policies to parse HTTP(S) hosts and match domain/subdomain boundaries, preserving separate title checks and the exact localhost fixture exception. Native privacy tests 8/8; browser extension 35/35 Node + 4/4 local fixture; manifest validation passes.
+- AUD-14 playback setup ran on a real non-default output through the isolated self-test: graph start/stop passed, zero buffers scheduled, microphone not opened, provider requests 0. This is playback-only evidence, not full-duplex voice acceptance.
+- Full Swift suite now passes 370/370. Current installed/running app is still 27390ea; source fixes are uncommitted. Next: commit/push, official build-only, audit and install while preserving 27390ea rollback. Do not build a DMG.
+- Still open: live Gemini page actions (quota/billing unknown and no paid calls), full-duplex/human voice, INT-001 visual fallback and AUD-15 concurrent AX cache hypothesis. No unrelated pages/tabs were touched.

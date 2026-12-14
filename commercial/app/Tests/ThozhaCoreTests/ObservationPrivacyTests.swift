@@ -63,6 +63,22 @@ final class ObservationPrivacyTests: XCTestCase {
         XCTAssertFalse(BrowserController.diaCurrentTab.contains("title of tabs"))
         XCTAssertFalse(BrowserController.diaCurrentTab.contains("URL of tabs"))
     }
+
+    func testSensitiveSitePolicyUsesHostAndTitleBoundaries() {
+        XCTAssertTrue(BrowserPrivacyPolicy.isSensitive(url: "https://secure.bank.example/", title: "Account"))
+        XCTAssertTrue(BrowserPrivacyPolicy.isSensitive(url: "https://mail.google.com/", title: "Inbox"))
+        XCTAssertTrue(BrowserPrivacyPolicy.isSensitive(url: "https://github.com/orgs/acme", title: "Code"))
+        XCTAssertFalse(BrowserPrivacyPolicy.isSensitive(url: "https://notbank.example/", title: "Home"))
+        XCTAssertFalse(BrowserPrivacyPolicy.isSensitive(url: "https://example.com/", title: "Banking news"))
+        XCTAssertTrue(BrowserPrivacyPolicy.isSensitive(url: "https://example.com/", title: "Bank account"))
+    }
+
+    func testUserExcludedDomainsMatchOnlyTheirHostOrSubdomains() {
+        XCTAssertTrue(BrowserPrivacyPolicy.isSensitive(url: "https://example.com/", title: "", excludedDomains: ["example.com"]))
+        XCTAssertTrue(BrowserPrivacyPolicy.isSensitive(url: "https://mail.example.com/", title: "", excludedDomains: ["example.com"]))
+        XCTAssertFalse(BrowserPrivacyPolicy.isSensitive(url: "https://notexample.com/", title: "", excludedDomains: ["example.com"]))
+        XCTAssertFalse(BrowserPrivacyPolicy.isSensitive(url: "https://example.com.attacker.test/", title: "", excludedDomains: ["example.com"]))
+    }
 }
 
 /// Provider boundary: URL parameters, secrets and focused values never leave the machine.

@@ -8,6 +8,16 @@ import UserNotifications
 struct AudioDevice: Identifiable, Hashable { let id: AudioDeviceID; let uid: String; let name: String }
 
 enum AudioDevices {
+    static func defaultID(input: Bool) -> AudioDeviceID? {
+        var addr = AudioObjectPropertyAddress(mSelector: input ? kAudioHardwarePropertyDefaultInputDevice : kAudioHardwarePropertyDefaultOutputDevice,
+                                              mScope: kAudioObjectPropertyScopeGlobal,
+                                              mElement: kAudioObjectPropertyElementMain)
+        var id = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        let status = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &id)
+        return status == noErr && id != 0 ? id : nil
+    }
+
     private static func stringProperty(_ obj: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String {
         var addr = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
                                               mElement: kAudioObjectPropertyElementMain)
