@@ -1,5 +1,5 @@
 {
-  "bundle_checkpoint": "1816d9b plus local Island acceptance changes (build-only bundle)",
+  "bundle_checkpoint": "2fddb53",
   "capture": "NSView cache of Thozha Island content only; no desktop/window capture",
   "lifecycle": {
     "activationRegular": true,
@@ -12,7 +12,7 @@
     "rebuilds": 20,
     "reopen": true
   },
-  "source_checkpoint": "1816d9b plus local Island acceptance changes",
+  "source_checkpoint": "2fddb53",
   "states": [
     "approval-collapsed",
     "cancelled-collapsed",
