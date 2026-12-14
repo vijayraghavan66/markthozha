@@ -695,6 +695,7 @@ enum SelfTest {
             var initial: Observation?
             var sawExpectedWindow = false, sawExpectedButton = false, lastObservationError = ""
             var elementCount = 0, roleCounts: [String: Int] = [:], sawFixtureStatus = false
+            var buttonLabels: [String] = [], statusLabels: [String] = []
             for _ in 0..<24 {
                 guard hasOnlyIsolatedFirefox() else { throw FirefoxIsolationError() }
                 do {
@@ -704,6 +705,9 @@ enum SelfTest {
                     elementCount = seen.elements.count
                     roleCounts = Dictionary(grouping: seen.elements.map(\.role), by: { $0 }).mapValues(\.count)
                     sawFixtureStatus = seen.elements.contains(where: { $0.label.contains("State: ready") })
+                    buttonLabels = seen.elements.filter { $0.role == "button" }.map { String($0.label.prefix(60)) }
+                    statusLabels = seen.elements.filter { $0.role == "statictext" || $0.role == "status" }
+                        .map { String($0.label.prefix(60)) }
                     if sawExpectedWindow && sawExpectedButton { initial = seen; break }
                 } catch { lastObservationError = String(describing: error) }
                 if let firefox, firefox.isTerminated {
@@ -717,6 +721,8 @@ enum SelfTest {
                 report["saw_fixture_status_text"] = sawFixtureStatus
                 report["accessibility_element_count"] = elementCount
                 report["accessibility_roles"] = roleCounts
+                report["button_labels"] = buttonLabels
+                report["status_labels"] = statusLabels
                 report["last_ax_error"] = lastObservationError
                 throw ObservationError.notReady("isolated Firefox fixture window")
             }
