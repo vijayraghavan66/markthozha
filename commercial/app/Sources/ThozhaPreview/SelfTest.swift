@@ -9,6 +9,10 @@ private struct FixtureObjectivePlanner: ObjectivePlanner {
     func plan(objective: String, observation: Observation, trace: [TraceEntry], context: String) async throws -> Plan { value }
 }
 
+private struct FirefoxIsolationError: Error, CustomStringConvertible {
+    var description: String { "Firefox did not remain in the isolated disposable profile; no browser window was observed" }
+}
+
 /// Installed-app acceptance (`ThozhaPreview --selftest voice`). Runs inside the
 /// real Preview bundle so it uses Preview's own Keychain credential — the key is
 /// never read by another process, printed or written to the report.
@@ -667,9 +671,26 @@ enum SelfTest {
             configuration.arguments = ["--no-remote", "--profile", profile.path, fixture.absoluteString]
             firefox = try await NSWorkspace.shared.openApplication(at: firefoxApp, configuration: configuration)
             guard firefox?.bundleIdentifier == "org.mozilla.firefox" else { throw ObservationError.launchFailed("isolated Firefox process") }
+            func hasOnlyIsolatedFirefox() -> Bool {
+                let instances = NSWorkspace.shared.runningApplications.filter { $0.bundleIdentifier == "org.mozilla.firefox" }
+                return instances.count == 1 && instances.first?.processIdentifier == firefox?.processIdentifier
+            }
+            let check = Process()
+            check.executableURL = URL(fileURLWithPath: "/bin/ps")
+            check.arguments = ["-p", String(firefox!.processIdentifier), "-o", "command="]
+            let output = Pipe(), errors = Pipe()
+            check.standardOutput = output; check.standardError = errors
+            try check.run()
+            let command = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            _ = errors.fileHandleForReading.readDataToEndOfFile()
+            check.waitUntilExit()
+            guard check.terminationStatus == 0, command.contains(profile.path), hasOnlyIsolatedFirefox() else {
+                throw FirefoxIsolationError()
+            }
             let ax = AXEnvironment()
             var initial: Observation?
             for _ in 0..<24 {
+                guard hasOnlyIsolatedFirefox() else { throw FirefoxIsolationError() }
                 if let seen = try? await ax.observe(app: "Firefox"),
                    seen.window.contains("Thozha Firefox AX Fixture"),
                    seen.elements.contains(where: { $0.role == "button" && $0.label == "Toggle fixture" }) {
@@ -697,7 +718,7 @@ enum SelfTest {
             report["planner_calls"] = result.plannerCalls
             if !passed { report["reason"] = result.summary }
         } catch {
-            report["status"] = "failed"
+            report["status"] = error is FirefoxIsolationError ? "skipped" : "failed"
             report["reason"] = String(describing: error).prefix(180)
         }
         if let firefox, !firefox.isTerminated {
