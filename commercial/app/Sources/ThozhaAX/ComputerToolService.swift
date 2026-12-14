@@ -504,7 +504,22 @@ public struct ComputerToolService: Sendable {
 
     private func wait(seconds: Double) async -> AgentToolResult {
         let s = max(0.2, min(seconds.isFinite ? seconds : 1, 10))
-        try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000))
+        let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(s * 1_000_000_000)
+        while true {
+            if isCancelled() || Task.isCancelled {
+                return AgentToolResult(status: .cancelled, summary: "Cancelled while waiting.")
+            }
+            let now = DispatchTime.now().uptimeNanoseconds
+            if now >= deadline { break }
+            do {
+                try await Task.sleep(nanoseconds: min(deadline - now, 100_000_000))
+            } catch {
+                return AgentToolResult(status: .cancelled, summary: "Cancelled while waiting.")
+            }
+        }
+        if isCancelled() || Task.isCancelled {
+            return AgentToolResult(status: .cancelled, summary: "Cancelled while waiting.")
+        }
         return AgentToolResult(status: .ok, summary: "Waited \(String(format: "%.1f", s)) s.", verified: true)
     }
 

@@ -270,3 +270,10 @@ The published handoff was verified against source. The installed Preview remains
 - Next: diff check; commit/push the coherent source/test and checkpoint updates; official `build_preview.sh --build-only`; audit and run offline/permission/visual-fixture/Firefox checks on that exact candidate. No DMG or install until functional acceptance closes.
 - No-charge Gemini eligibility, human microphone acceptance, Firefox consent/Safari isolation, and Apple Developer ID/notarization remain external/human gates. No model generation, paid request, mic capture, or Gatekeeper bypass was made.
 - Resume from `commercial/docs/OVERNIGHT-CHECKPOINT.md`; no task-tracking automation is configured or permitted by the overnight directive.
+
+
+## Computer wait cancellation fix — source after `84a664b`
+
+- T-02 review found `ComputerToolService.wait` only slept once and could return success after a mid-wait cancel. It now polls at 100 ms, honors both the service cancellation callback and Swift task cancellation, and verifies cancellation before completion.
+- Regression `AgentToolsTests.testComputerWaitStopsPromptlyWhenCancelledAfterStarting` passes in 111 ms. Focused AgentTools **15/15** and full Swift suite **378/378** pass.
+- Official candidate `84a664b` predates this correction. Commit/push the fix with the updated checkpoint, then build/audit exactly once and rerun offline smoke, permission, visual and Firefox fixtures. Do not install/DMG while live Gemini, voice, Firefox-consent/Safari and Apple-signing gates remain open.

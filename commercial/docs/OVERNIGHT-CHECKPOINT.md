@@ -1,25 +1,28 @@
 # Thozha overnight continuation checkpoint
 
-Updated: 15 December 2026, 02:36 Asia/Kolkata
+Updated: 15 December 2026, 02:46 Asia/Kolkata
 Branch: `codex/commercial-integration`
-Latest published source: `187a1ad`
+Latest published source: `84a664b`
 
 ## Current source changes
 
+Already published in `84a664b`:
+
+The Firefox safe-skip harness, diagnostics privacy clarification/export regression, and reconciled issue/checkpoint docs are pushed.
+
 Uncommitted implementation/evidence changes:
 
-- `commercial/app/Sources/ThozhaPreview/SelfTest.swift`: disposable Firefox profile avoids first-run content where possible, verifies the unique isolated process, and reports a human-required Terms of Use dialog as a safe skip.
-- `commercial/app/Sources/ThozhaPreview/Views.swift`: clarifies that opt-in detailed diagnostics stay in the local bounded trace and sanitized exports omit content.
-- `commercial/app/Tests/ThozhaCoreTests/ExecutionDiagnosticsTests.swift`: verifies arbitrary personal text in an explicitly captured trace is omitted from the export.
-- `commercial/docs/BETA-ISSUE-REGISTER.md`: reconciles stale Dia/Firefox/diagnostics status and current evidence.
+- `commercial/app/Sources/ThozhaAX/ComputerToolService.swift`: `computer.wait` now checks both task cancellation and the task cancellation signal at most 100 ms apart.
+- `commercial/app/Tests/ThozhaCoreTests/AgentToolsTests.swift`: directly verifies a running `computer.wait` returns cancelled promptly.
+- `commercial/docs/BETA-ISSUE-REGISTER.md`: adds verified TOOL-001 and updates the test-quality reconciliation; remaining direct action-surface coverage is still partial.
 - Preserve untracked `commercial/.build/`.
 
 ## Verification
 
-- Full Swift suite on this working tree: **377/377 passed**. Focused diagnostic-export tests: **7/7**; planner/visual-recovery suite: **19/19**.
+- Full Swift suite on this working tree: **378/378 passed**. Focused `AgentToolsTests`: **15/15**; diagnostic-export tests: **7/7**; planner/visual-recovery suite: **19/19**.
 - Native Firefox AX fixture: **skipped safely**. Firefox 161 launched only with the disposable profile and exposed the local fixture window, but displayed first-run Terms of Use. The harness did not accept terms or click controls; no provider request was made. No Firefox process remained afterward.
 - Browser companion source is unchanged: latest verified **35/35 Node + 4/4 local fixture**; Manifest V3 validation passes.
-- `git diff --check` and final official Preview build/audit remain pending for the current source changes. Do not use the earlier `187a1ad-dirty` build as final evidence.
+- Official build/audit and offline/permission/visual/Firefox probes passed for `84a664b` before TOOL-001. That candidate does not contain the wait-cancellation fix and is not final evidence. Build the next clean commit once.
 
 ## Installed Preview and rollback
 
@@ -29,10 +32,10 @@ Uncommitted implementation/evidence changes:
 
 ## Current actionable plan
 
-1. Run `git diff --check`, commit and push the verified code/test batch; preserve `.build/`.
-2. Build once with `commercial/tools/build_preview.sh --build-only`; audit that exact app and run offline smoke, permission probe, visual-capture fixture and Firefox fixture. No provider inference, microphone, user-profile browsing or Terms acceptance.
+1. Run `git diff --check`, commit and push TOOL-001 with the updated durable records; preserve `.build/`.
+2. Build that clean commit once with `commercial/tools/build_preview.sh --build-only`; audit it and run offline smoke, permission probe, visual-capture fixture and Firefox fixture. No provider inference, microphone, user-profile browsing or Terms acceptance.
 3. Update `BETA-ISSUE-REGISTER.md`, `SESSION-HANDOFF.md`, `PROGRESS-LEDGER.md`, and `CAPABILITY-OWNERSHIP.md` with exact build/self-test evidence; publish the docs checkpoint.
-4. Resolve remaining test-quality items only where they reveal a concrete defect. Do not claim completion while live Gemini, human voice, consent-gated Firefox/Safari, or Apple signing gates remain open.
+4. Keep the incomplete installed build untouched. Remaining direct `ComputerToolService` action-surface tests are a coverage gap; pursue only if they can reveal a concrete defect without broad refactoring. Do not claim completion while live Gemini, human voice, consent-gated Firefox/Safari, or Apple signing gates remain open.
 
 ## External and human gates
 

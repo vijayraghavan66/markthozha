@@ -24,11 +24,21 @@ This register consolidates the read-only audit and live checks in this session. 
 | AUD-14 selected audio output may be unavailable before graph starts | **Verified for playback-only setup; microphone session remains open** | Playback nodes are attached/connected and the engine graph is prepared before output AudioUnit device selection. The isolated installed-app hardware test selected an available non-default output, started/stopped the playback-only graph, scheduled zero buffers, opened no mic, and made zero provider requests. Full duplex and voice capture still require Vijay. |
 | AUD-15 shared AX reference cache | **Verified fail-closed interleave; no misdirected action** | Observation-scoped IDs and PID checks reject stale targets after a later observation replaces the single slot; `AgentToolsTests.testAXReferenceCacheInterleavingRejectsStaleTargetInsteadOfReturningAnotherObservation` returns nil for the old ID. Mutating tasks use shared `DesktopInputLock` exclusivity/wait/cancellation. No concurrent device interaction was run. |
 | AUD-16 user-visible results corrupted by diagnostic redaction | **Verified** | User-facing sanitizer preserves ordinary email/order identifiers while diagnostics keep broad redaction. Diagnostics and persistence tests pass. |
-| T-01…T-04 audit test-quality gaps | **Partially verified** | Added negative regressions for PTT, wake multi-tools, type/click, numbers, wait, bounded dedupe, AX cache interleaving, redaction, trace persistence, configured cooldown, cached facts and visual recovery safety. AppModel stream cleanup has an installed-app injected failure test. Full `ComputerToolService` surface and singleton isolation remain open. |
+| T-01…T-04 audit test-quality gaps | **Partially verified** | Negative regressions cover PTT, wake multi-tools, type/click, numbers, wait, bounded dedupe, AX cache interleaving, redaction, trace persistence, configured cooldown, cached facts, visual recovery safety, and mid-wait cancellation. AppModel stream cleanup has an installed-app injected failure test. Direct tool-action coverage for click/key/menu/scroll/drag/focus and singleton isolation remain open. |
 
 Focused verification on 15 December: native privacy tests **8/8**, `AgentToolsTests` **14/14**, visual recovery/planner tests **19/19**, and the integrated Swift suite **376/376**. The browser companion passed **35/35 Node + 4/4 local fixture** and Manifest V3 validation. Runtime `sim-reliability` passed **6/6**, stream-failure injection passed, and playback-only setup on a non-default output passed; all made zero provider requests, and these runtime checks made zero desktop actions/microphone access.
 
 ## Open implementation issues
+
+### TOOL-001 — `computer.wait` did not observe cancellation after starting
+
+- **Severity / status:** P2 · Fixed and verified
+- **Affected capability:** Cancellation of long-running native computer objectives
+- **Reproduction:** `ComputerToolService.wait` awaited one bounded sleep then returned success without checking cancellation arriving during that sleep.
+- **Root cause:** The wait action had no cancellation-aware polling loop.
+- **Files:** `commercial/app/Sources/ThozhaAX/ComputerToolService.swift`, `commercial/app/Tests/ThozhaCoreTests/AgentToolsTests.swift`.
+- **Correction:** The wait now sleeps in at most 100 ms intervals, returns `cancelled` on the service cancellation signal or task cancellation, and only reports completion after the deadline and a final cancellation check.
+- **Acceptance:** Direct service-level `AgentToolsTests.testComputerWaitStopsPromptlyWhenCancelledAfterStarting` passes; focused `AgentToolsTests` passes **15/15** and the integrated Swift suite passes **378/378**. A clean official build of the fix is pending.
 
 ### CRED-001 — Isolated Preview initially missed the existing development Gemini key
 
@@ -233,3 +243,10 @@ Focused verification on 15 December: native privacy tests **8/8**, `AgentToolsTe
 - Reconciled DIAG-001: support exports omit detailed instructions, targets, window names and event details through an explicit sanitized schema. A new arbitrary-text regression verifies the export; focused diagnostics tests pass **7/7**, full Swift suite **377/377**. Detailed local capture remains explicit opt-in and regex-redacted; this test does not claim local strings are fully scrubbed.
 - Browser extension source was unchanged: latest verified **35/35 Node + 4/4 local fixture**, Manifest V3 validation pass. Dia fixture acceptance from the previous cycle remains openTab/cancel/reconnect only for provider-driven page actions; original host manifest and server are restored/stopped.
 - Remaining: T-01…T-04 test-quality follow-up for complete `ComputerToolService` surface/singleton isolation; no-charge Gemini inference eligibility; human microphone/voice acceptance; Firefox Terms consent and Safari isolated profile; Developer ID/notarization. Do not build a DMG or replace the installed bundle until functional gates are complete. Focus remaining work on actionable local verification, then publish an exact checkpoint.
+
+
+## Computer wait cancellation correction — working tree after `84a664b`
+
+- T-02 direct service testing exposed TOOL-001: `computer.wait` did not notice cancellation after its initial dispatch and could report success late. The production path now polls in 100 ms slices, honors the service cancellation closure and `Task.isCancelled`, and confirms cancellation once more before success.
+- Direct regression `AgentToolsTests.testComputerWaitStopsPromptlyWhenCancelledAfterStarting` passes within 111 ms; focused `AgentToolsTests` **15/15** and full Swift **378/378** pass. This closes the wait cancellation defect; full direct tool-action coverage for click/key/menu/scroll/drag/focus remains a test gap.
+- Current source has not yet been officially built/audited with TOOL-001. Build-only and exact-candidate smoke/permission/fixture checks are the next action; no installation or DMG is authorized until blocked functional acceptance closes.

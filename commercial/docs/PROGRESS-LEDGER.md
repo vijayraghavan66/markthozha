@@ -145,3 +145,10 @@ Updated: 14 December 2026 (branch `codex/commercial-integration`)
 - The isolated native Firefox fixture on Firefox 161 verified its temporary profile and sole-process boundary but encountered first-run Terms of Use. The harness now safely reports `skipped`, records no user consent, sends no provider request, and cleans the disposable profile.
 - No browser-extension source changed; latest browser evidence remains **35/35 Node + 4/4 local fixture** and Manifest V3 validation.
 - Candidate build/audit after these changes is pending. Installed Preview is `38d07e0` and was not running; no install/DMG was made. Do not distribute the locally signed build.
+
+
+## ComputerToolService wait cancellation — working tree after `84a664b`
+
+- T-02 review exposed a real cancellation defect: native `computer.wait` slept to completion and reported success even if cancellation arrived after start.
+- Fixed the service to poll in bounded 100 ms intervals and stop on the task cancellation signal or Swift task cancellation. A direct `ComputerToolService.execute` regression returns `cancelled` in 111 ms. `AgentToolsTests` **15/15**; full Swift **378/378**.
+- The exact candidate build audited immediately before this fix was `84a664b`; rebuild/audit after committing the correction. Direct click/key/menu/scroll/drag/focus action coverage remains incomplete and is recorded as a non-closed T-02 test gap.

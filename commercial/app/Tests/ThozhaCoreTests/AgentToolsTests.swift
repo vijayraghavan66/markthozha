@@ -3,6 +3,27 @@ import ApplicationServices
 @testable import ThozhaCore
 @testable import ThozhaAX
 
+private final class ToolCancellationLatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    private var checks = 0
+
+    func check() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        checks += 1
+        return cancelled
+    }
+
+    func cancel() {
+        lock.lock(); cancelled = true; lock.unlock()
+    }
+
+    var checkCount: Int {
+        lock.lock(); defer { lock.unlock() }
+        return checks
+    }
+}
+
 final class AgentToolsTests: XCTestCase {
     private var tempRoot: URL!
 
@@ -360,6 +381,23 @@ final class AgentToolsTests: XCTestCase {
                                                                  focusBefore: nil, focusAfter: nil, text: "Hello"))
         XCTAssertFalse(ComputerToolService.shouldTryPointerFallback(afterAXPressAccepted: true))
         XCTAssertTrue(ComputerToolService.shouldTryPointerFallback(afterAXPressAccepted: false))
+    }
+
+    func testComputerWaitStopsPromptlyWhenCancelledAfterStarting() async {
+        let cancellation = ToolCancellationLatch()
+        let service = ComputerToolService(isCancelled: { cancellation.check() })
+        let startedAt = Date()
+        let pending = Task {
+            await service.execute(AgentToolArguments(["action": "wait", "seconds": 5]))
+        }
+        for _ in 0..<50 where cancellation.checkCount < 2 {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertGreaterThanOrEqual(cancellation.checkCount, 2, "wait must enter its cancellable interval loop")
+        cancellation.cancel()
+        let result = await pending.value
+        XCTAssertEqual(result.status, .cancelled)
+        XCTAssertLessThan(Date().timeIntervalSince(startedAt), 1.0)
     }
 
     func testAXReferenceCacheInterleavingRejectsStaleTargetInsteadOfReturningAnotherObservation() {
