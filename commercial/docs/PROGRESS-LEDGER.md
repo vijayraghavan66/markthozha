@@ -159,3 +159,11 @@ Updated: 14 December 2026 (branch `codex/commercial-integration`)
 - Added a disposable no-provider direct-service self-test for launch, window listing/focus, observe, type, key save, menu save, and quit. It refuses pre-existing TextEdit processes and verifies ownership of exactly one filename-bound window before each tool call.
 - The debug harness returned the expected safe skip because TextEdit was already running; it did not read or modify that window. Integrated Swift remains **378/378**. Actual service action results are not claimed; the fixture must be rerun in an idle TextEdit environment.
 - The latest audited Preview is `7e400ea` before the new test code. Run the official build-only pipeline and exact-bundle self-tests after committing this harness; keep installation and DMG blocked by the remaining external acceptance gates.
+
+
+## Candidate verification — `cb5a2ce`
+
+- Official build-only provenance and bundle audit pass. App/Pointer hashes: `bfd7f3803b5f6354fbd0f57b71116491f0b4eb04b9ccdb4601ee162ede61609d` / `1d21b3355129c8b5eac9883ec6dd73a5205f45183dd729e78e3adb97343845af`. Swift **378/378**.
+- On the exact candidate, offline smoke passes; permission probe reports AX/screen capture preflights without capture/provider/mic; local visual capture/OCR passes with no image saved. Firefox safe-skips on first-run Terms; direct TextEdit tool fixture safe-skips because TextEdit is already open.
+- Repeated temporary-path launch diagnostic `sandbox_extension_issue_file_to_process ... Operation not permitted`; candidate is not app-sandboxed and selftests succeed. Cause remains unattributed.
+- Installed bundle remains `38d07e0`; no install/DMG. Live provider inference, human voice, Firefox consent/Safari profile, idle TextEdit runtime actions and Apple signing are still open.

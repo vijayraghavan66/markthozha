@@ -284,3 +284,11 @@ The published handoff was verified against source. The installed Preview remains
 - Added `--selftest computer-tool-textedit`, guarded to run only when TextEdit was not already running and when one process exposes exactly one window with the unique disposable filename token. It calls the production service for open, list/focus/observe, type, Cmd+S, File > Save and quit, then verifies the file bytes and process exit; no Gemini provider is used.
 - The compiled debug harness safely skipped because TextEdit was already running; it left the existing app/windows untouched. The tool sequence is not yet runtime-verified. Full Swift suite **378/378** passes.
 - Run the fixture only after TextEdit is closed and the idle window is authorized. Then perform the clean official build/audit/self-tests; preserve the installed `38d07e0`, do not install or package until blocked live acceptance is resolved.
+
+
+## Exact build and acceptance checkpoint — `cb5a2ce`
+
+- Official build-only provenance passes (144 Swift files; zero third-party packages). Bundle audit passes for `/var/folders/qg/999j8n7s6rg9w4xmdzv1ywx00000gp/T/thozha-preview-build.BgXsL7/Thozha Preview.app`; main/Pointer hashes `bfd7f3803b5f6354fbd0f57b71116491f0b4eb04b9ccdb4601ee162ede61609d` / `1d21b3355129c8b5eac9883ec6dd73a5205f45183dd729e78e3adb97343845af`. Local signature without a Team ID.
+- Full Swift **378/378**. Candidate offline smoke and permission probe pass; visual capture/OCR fixture passes with image_saved=false/provider_requests=0. Firefox and TextEdit direct-service fixtures report safe skips for Terms acceptance and an already-running TextEdit process.
+- `sandbox_extension_issue_file_to_process` stderr warning repeats when executing the temporary candidate. The bundle lacks the App Sandbox entitlement; all self-tests complete successfully. Keep as nonfatal but unattributed diagnostic.
+- Installed Preview remains `38d07e0`; do not replace it or generate a DMG. Remaining gates: no-charge Gemini inference, human mic, Firefox consent/Safari isolation, direct TextEdit action run when idle, and Developer ID/notarization.

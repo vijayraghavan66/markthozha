@@ -257,3 +257,12 @@ Focused verification on 15 December: native privacy tests **8/8**, `AgentToolsTe
 - Added a guarded no-provider TextEdit self-test that exercises the production `ComputerToolService` calls for app launch, window listing/focus, observation, typing, key-based save, menu save and quit. It only proceeds when TextEdit was not already running and Thozha verifies a single process with a single window whose title contains the disposable fixture token before each action.
 - The test compiled, then correctly reported `skipped` because TextEdit was already running; existing process/windows were left untouched. The full Swift suite remains **378/378**. The real tool-action sequence is still unverified pending an idle TextEdit window and the next official build.
 - Latest candidate `7e400ea` was audited before this test harness change; no install or DMG was made. Preserve the installed `38d07e0` bundle and existing rollback.
+
+
+## Official candidate verification — `cb5a2ce` (15 December 2026)
+
+- The official build-only pipeline passes provenance (144 Swift files, zero third-party packages). Bundle audit passes for `/var/folders/qg/999j8n7s6rg9w4xmdzv1ywx00000gp/T/thozha-preview-build.BgXsL7/Thozha Preview.app`; main/Pointer SHA-256 `bfd7f3803b5f6354fbd0f57b71116491f0b4eb04b9ccdb4601ee162ede61609d` / `1d21b3355129c8b5eac9883ec6dd73a5205f45183dd729e78e3adb97343845af`. Local signature, no Team ID.
+- On this exact candidate: offline AppModel/Pointer smoke passes; permission probe reports Accessibility trusted and Screen Recording granted, mic unauthorized, capture false, provider requests 0; disposable Thozha visual capture/OCR passes and leaves no image; native Firefox and direct TextEdit service fixtures safely skip on Terms consent and existing TextEdit respectively. The latter did not exercise direct UI actions.
+- Full Swift **378/378**. Extension evidence remains **35/35 Node + 4/4 fixture** and Manifest V3 valid. No live Gemini generation, microphone, paid request, unrelated tab access, install, or DMG.
+- Direct executable runs reproduce `sandbox_extension_issue_file_to_process ... Operation not permitted`, but every invoked self-test exits successfully. Candidate entitlements contain only Apple Events and audio-input, not App Sandbox; this diagnostic remains unattributed/nonfatal.
+- Installed Preview remains local checkpoint `38d07e0`, not running. Do not replace or package until remaining browser/page, voice, Firefox/Safari, and Apple signing gates are resolved.
