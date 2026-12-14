@@ -454,6 +454,20 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
             "required": ["action"]],
     ]
 
+    /// Structured, language-independent Mac actions. Arguments are executed as given; the
+    /// runtime never re-parses the user's sentence.
+    public static let macActionTool: [String: Any] = [
+        "name": "mac_action",
+        "description": "Perform one direct, verified Mac action with structured arguments (no sentence parsing): open_app (app = exact application name, e.g. Calculator, TextEdit), open_folder (name = exact folder name only, no descriptive words; parent = optional Desktop/Documents/Downloads or an absolute path), calculate (expression = arithmetic using digits and + - * / . ( ) only, performed in the Calculator app and verified). Only call this when the user actually wants the action, not when merely discussing it. For anything else use click_control, browser, observe_computer or delegate.",
+        "parameters": ["type": "OBJECT", "properties": [
+            "action": ["type": "STRING", "enum": ["open_app", "open_folder", "calculate"]],
+            "app": ["type": "STRING"],
+            "name": ["type": "STRING"],
+            "parent": ["type": "STRING"],
+            "expression": ["type": "STRING"]],
+            "required": ["action"]],
+    ]
+
     /// Click (or just highlight) one visible control in the front app, verified.
     public static let clickControlTool: [String: Any] = [
         "name": "click_control",

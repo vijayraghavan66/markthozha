@@ -1061,6 +1061,41 @@ final class AppModel: ObservableObject {
         return true
     }
 
+    /// Executes Gemini's structured arguments directly; the user's sentence is never re-parsed.
+    func macAction(_ o: [String: Any], conversation conv: String) -> [String: Any] {
+        func s(_ k: String) -> String { (o[k] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        func started(_ tid: String) -> [String: Any] {
+            tid.isEmpty ? ["status": "unavailable", "error": "Task storage is unavailable; the action was not started."]
+                : ["status": "running", "task_id": tid, "note": "Executing natively; the verified result will be announced."]
+        }
+        switch s("action") {
+        case "open_app":
+            let app = s("app")
+            guard !app.isEmpty else { return ["status": "rejected", "error": "app required"] }
+            return started(runLocalAction(.openApp(app), text: "Open \(app)", conversation: conv))
+        case "open_folder":
+            var name = s("name")
+            guard !name.isEmpty else { return ["status": "rejected", "error": "name required"] }
+            if name.hasPrefix("/") || name.hasPrefix("~") {
+                return started(runLocalAction(.openFolder((name as NSString).expandingTildeInPath), text: "Open folder \(name)", conversation: conv))
+            }
+            name = name.trimmingCharacters(in: CharacterSet(charactersIn: "\"'“”"))
+            let parent = s("parent")
+            return started(runLocalAction(.openNamedFolder(name: name, parent: parent.isEmpty ? nil : parent), text: "Open folder \(name)", conversation: conv))
+        case "calculate":
+            let e = s("expression")
+            guard !e.isEmpty, e.count <= 200,
+                  e.range(of: #"^[0-9+\-*/×÷xX().,\s%]+$"#, options: .regularExpression) != nil else {
+                return ["status": "rejected", "error": "expression must contain only digits and + - * / ( ) ."]
+            }
+            guard AXEnvironment.trusted else { needAX(conv); return ["status": "unavailable", "error": "Accessibility permission is required to operate Calculator."] }
+            startObjective("Calculate \(e) in Calculator", app: "Calculator", conversation: conv)
+            return ["status": "running", "note": "Calculator is being operated; the verified result will be announced."]
+        default:
+            return ["status": "rejected", "error": "unknown action"]
+        }
+    }
+
     @discardableResult
     func runLocalAction(_ action: LocalAction, text: String, conversation conv: String) -> String {
         guard let t = createDurableTask(objective: text, role: "local", conversation: conv) else { return "" }
@@ -1673,7 +1708,7 @@ final class AppModel: ObservableObject {
         // history when creating a new session, avoiding duplicate conversation.
         let history = resume == nil ? (conversations.get(currentID)?.messages.suffix(10) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n") : ""
         cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. " + VoicePersona.instruction(config) + "\n" + Self.liveContract + "\n" + memory.contextBlock(forAgent: false, query: history) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)") + "\n" + executionHistory.contextBlock(currentID)
-        cfg.tools = [LiveSession.observeComputerTool, LiveSession.browserTool, LiveSession.delegateTool, LiveSession.codingAgentTool, LiveSession.taskControlTool, LiveSession.setVoiceTool, LiveSession.screenStatusTool, LiveSession.lookAtScreenTool, LiveSession.clickControlTool, LiveSession.rememberTool]
+        cfg.tools = [LiveSession.observeComputerTool, LiveSession.browserTool, LiveSession.delegateTool, LiveSession.codingAgentTool, LiveSession.taskControlTool, LiveSession.setVoiceTool, LiveSession.screenStatusTool, LiveSession.lookAtScreenTool, LiveSession.clickControlTool, LiveSession.macActionTool, LiveSession.rememberTool]
         let generation = UUID(); voiceGeneration = generation
         let s = LiveSession(key: key, config: cfg, resume: resume)
         s.onEvent = { [weak self] e in
@@ -1779,6 +1814,10 @@ final class AppModel: ObservableObject {
                 guard self.voiceGeneration == generation else { return }
                 self.live?.respondTool(id: id, name: name, result: r)
             }
+        case .toolCall(let id, let name, let args) where name == "mac_action":
+            flushTurn(conv)
+            let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
+            live?.respondTool(id: id, name: name, result: macAction(o, conversation: conv))
         case .toolCall(let id, let name, let args) where name == "click_control":
             flushTurn(conv)
             let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
@@ -1787,18 +1826,6 @@ final class AppModel: ObservableObject {
                 let target = (o["target"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 // Capability selection by outcome: if the user's own words are a native objective
                 // (open a known folder/app/tab), do that instead of clicking/screenshotting.
-                let utter = self.lastUserUtterance(conv)
-                if (o["show_only"] as? Bool) != true, let action = LocalIntent.parse(utter, knownApp: Self.knownApp) {
-                    let tid = self.runLocalAction(action, text: utter, conversation: conv)
-                    guard self.voiceGeneration == generation else { return }
-                    if tid.isEmpty {
-                        self.live?.respondTool(id: id, name: name, result: ["status": "unavailable", "error": "Task storage is unavailable; the action was not started."])
-                        return
-                    }
-                    self.live?.respondTool(id: id, name: name, result: ["status": "native", "task_id": tid,
-                        "note": "Handled natively (no click or screenshot needed); the verified result will be announced."])
-                    return
-                }
                 let r = target.isEmpty ? ["status": "rejected", "error": "target required"]
                     : await self.clickControl(target, app: o["app"] as? String, showOnly: (o["show_only"] as? Bool) == true, conversation: conv,
                                              userUtterance: self.lastUserUtterance(conv))
