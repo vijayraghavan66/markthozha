@@ -1,5 +1,12 @@
 # Commercial capability ownership ledger
 
+## Functional acceptance update — 14 December 2026 (`7e33748`)
+
+- Fresh-profile customer UI completed in a uniquely identified temporary Preview bundle with an isolated `/tmp` data root and in-memory secrets. Setup and denied-permission guidance were exercised without granting macOS permissions. Core profile, voice, Pointer, glow and routine values were written to isolated stores; the app was restarted to verify onboarding and Pointer value persistence. Diagnostic export produced an empty sanitized trace array. This is local development-build evidence, not signed-app/customer acceptance.
+- Browser tab selection was corrected to request scoped metadata only before a tab switch, with no active-page DOM collection; extension-side and native-side filtering now both reject sensitive/user-excluded tab metadata. Targeted tests pass; the complete Swift suite is 353/353 and extension Node/fixture suites are 34/34 + 4/4. Browser privacy remains **UNIT VERIFIED** until a live paired disposable fixture action is rerun.
+- No DMG was built. The installed f39c7aa Preview, rollback and existing user data remain untouched. Its direct offline smoke passes without reproducing the historical warning; the warning logged from the mounted image remains unattributed. Gatekeeper still rejects local signing.
+- Live Gemini, human microphone/voice tests, Dia app-originated page actions/cancellation, and Firefox/Safari interaction are still open. The current browser package and native registration tooling support Chromium/Chrome/Dia only; direct browser APIs did not expose a Firefox or Safari binding. No employer tabs were enumerated or used. The environment has no disposable provider key configured for live Gemini acceptance.
+
 ## Current takeover status — 14 December 2026 (`08482b2` candidate; `f39c7aa` installed)
 
 - A common Live tool-dispatch gate now checks wake-word mode and PTT state before any tool-specific handler. In wake-word mode each tool-producing utterance must include the assistant name; pause listening remains available as a safe stop.
