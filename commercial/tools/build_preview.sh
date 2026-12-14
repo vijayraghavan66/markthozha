@@ -55,10 +55,12 @@ BIN="$APP_SRC/.build/arm64-apple-macosx/release"
 
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/ThozhaPreview" "$APP/Contents/MacOS/Thozha Preview"
+strip -S "$APP/Contents/MacOS/Thozha Preview"
 cp "$ICON" "$APP/Contents/Resources/Thozha.icns"
 (cd "$HERE/pointer" && swift build -c release --arch arm64)
 mkdir -p "$APP/Contents/Helpers"
 cp "$HERE/pointer/.build/arm64-apple-macosx/release/ThozhaPointer" "$APP/Contents/Helpers/ThozhaPointer"
+strip -S "$APP/Contents/Helpers/ThozhaPointer"
 codesign --force --options runtime --timestamp=none -s "$IDENTITY" "$APP/Contents/Helpers/ThozhaPointer"
 if [ ! -f "$SANDBOX_KEYS/sandbox.pub" ]; then "$BIN/thozha-license" keygen "$SANDBOX_KEYS" >/dev/null; fi
 cp "$SANDBOX_KEYS/sandbox.pub" "$APP/Contents/Resources/license.pub"   # public key only

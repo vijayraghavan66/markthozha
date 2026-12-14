@@ -8,6 +8,15 @@ audit = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(audit)
 
 class MetadataTests(unittest.TestCase):
+    def test_absolute_development_home_paths_are_detected_in_binaries(self):
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'binary'
+            path.write_bytes(b'prefix\0/Users/developer/Projects/Thozha-3.0/source.swift\0suffix')
+            self.assertTrue(audit.has_embedded_development_home_path(path))
+            path.write_bytes(b'prefix\0/System/Library/Frameworks/AppKit.framework\0suffix')
+            self.assertFalse(audit.has_embedded_development_home_path(path))
+
     def test_valid_preview_and_missing_entitlement(self):
         plist = {'CFBundleIdentifier': audit.EXPECTED_ID, 'CFBundleExecutable': 'Thozha Preview', 'CFBundleVersion': 'test-dirty', 'ThozhaEdition': 'preview', 'CFBundleIconFile': 'Thozha', 'LSMultipleInstancesProhibited': True}
         ent = {k: True for k in audit.REQUIRED_ENTITLEMENTS}

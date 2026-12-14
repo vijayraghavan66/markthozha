@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import plistlib
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -19,6 +20,7 @@ from pathlib import Path
 EXPECTED_ID = "com.vijayraghavan.thozha.preview"
 REQUIRED_ENTITLEMENTS = {"com.apple.security.device.audio-input", "com.apple.security.automation.apple-events"}
 FORBIDDEN_NAMES = {"sandbox.key", "private.key", "license.key"}
+DEVELOPMENT_HOME_PATH = re.compile(rb"/(?:Users|home)/[^/\x00\s]+/")
 
 
 def validate_metadata(plist, entitlements):
@@ -49,6 +51,13 @@ def digest(path):
         for block in iter(lambda: f.read(1024 * 1024), b""):
             h.update(block)
     return h.hexdigest()
+
+
+def has_embedded_development_home_path(path):
+    try:
+        return DEVELOPMENT_HOME_PATH.search(path.read_bytes()) is not None
+    except OSError:
+        return True
 
 
 def run(args):
@@ -88,6 +97,9 @@ def audit(app):
                 result["checks"][label + "_sha256"] = digest(path)
             except OSError:
                 failures.append(f"Cannot read {label}")
+    for label, path in (("main", executable), ("pointer", helper)):
+        if path.is_file() and not path.is_symlink() and has_embedded_development_home_path(path):
+            failures.append(f"Absolute user-home development path embedded in {label} executable")
     if icon.is_symlink() or not icon.is_file():
         failures.append("Missing, non-file or symbolic-link Thozha Dock icon")
     else:
