@@ -76,17 +76,39 @@ public func runNativeMatrix() async -> [String: Any] {
     }
 
     var cleanup: [(dir: URL, file: URL, token: String)] = []
+    let textEditWasRunning = NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == "com.apple.TextEdit" }
 
-    /// Close only windows this run created, then delete their scratch directories.
-    func closeFixtures() async {
+    /// Close only windows this run created, then delete their scratch directories. Each window
+    /// is re-listed (not assumed) so a failed close is reported instead of silently leaking a
+    /// scratch document into the user's session.
+    func closeFixtures() async -> [String: Any] {
+        var closed = 0, leaked: [String] = []
         for f in cleanup {
-            if let o = try? await AXEnvironment().observe(app: "TextEdit"), o.window.contains(f.token) {
-                _ = try? await AXEnvironment().perform(PlanStep(action: "key", target: "", text: "cmd+w"), on: nil, in: o)
-                try? await Task.sleep(for: .milliseconds(200))
+            let listing = await run(["action": "list_windows", "app": "TextEdit"])
+            let titles = (listing.data["windows"] as? [[String: Any]] ?? []).compactMap { $0["title"] as? String }
+            if titles.contains(where: { $0.contains(f.token) }) {
+                _ = await focusVerified("TextEdit", title: f.token)
+                _ = await run(["action": "key", "app": "TextEdit", "keys": "cmd+w"])
+                try? await Task.sleep(for: .milliseconds(350))
+                if let o = try? await AXEnvironment().observe(app: "TextEdit"), let d = o.dialog {
+                    let discard = o.elements.first { $0.role == "button" && ["delete", "don't save", "discard"].contains($0.label.lowercased()) }
+                    if let discard { _ = await run(["action": "click", "app": "TextEdit", "target": discard.label]) }
+                    _ = d
+                }
+                try? await Task.sleep(for: .milliseconds(250))
             }
+            let after = await run(["action": "list_windows", "app": "TextEdit"])
+            let remaining = (after.data["windows"] as? [[String: Any]] ?? []).compactMap { $0["title"] as? String }
+            if remaining.contains(where: { $0.contains(f.token) }) { leaked.append(f.token) } else { closed += 1 }
             try? fm.removeItem(at: f.dir)
         }
         cleanup.removeAll()
+        // Leave TextEdit as we found it: a scratch-only session must not keep the app alive,
+        // otherwise the acceptance fixture (which refuses to touch a running TextEdit) skips.
+        if !textEditWasRunning, let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.TextEdit").first {
+            _ = app.terminate()
+        }
+        return ["windows_closed": closed, "leaked_windows": leaked]
     }
 
     // MARK: 1. Exact typing, Unicode, whitespace, multiline, long text, save proof
@@ -303,7 +325,7 @@ public func runNativeMatrix() async -> [String: Any] {
         out["stickies"] = ["error": Redactor.redact(String(describing: error))]
     }
 
-    await closeFixtures()
+    out["cleanup"] = await closeFixtures()
     return out
 }
 
