@@ -141,6 +141,8 @@ public func runNativeMatrix() async -> [String: Any] {
         try await Task.sleep(for: .milliseconds(300))
         let scrollUp = await run(["action": "scroll", "app": "TextEdit", "direction": "up"])
         let scrollDown = await run(["action": "scroll", "app": "TextEdit", "direction": "down"])
+        _ = await run(["action": "key", "app": "TextEdit", "keys": "cmd+up"])
+        try await Task.sleep(for: .milliseconds(300))
         let area = observed.elements.first { $0.role.lowercased() == "textarea" }
         var doubleClick: [String: Any] = ["status": "not attempted"]
         if let area {
@@ -207,7 +209,7 @@ public func runNativeMatrix() async -> [String: Any] {
         out["window_focus"] = [
             "focus_status": refocused.status.rawValue,
             "typed_second": typedSecond.status.rawValue,
-            "typed_first": typedFirst.status.rawValue,
+            "typed_first": typedFirst.status.rawValue, "typed_first_summary": typedFirst.summary,
             "first_has_marker": firstText.contains("FIRST-DOC"),
             "first_leaked_second_marker": firstText.contains("SECOND-DOC"),
             "second_has_marker": secondText.contains("SECOND-DOC"),
@@ -287,6 +289,7 @@ public func runNativeMatrix() async -> [String: Any] {
             "old_gone": !fm.fileExists(atPath: old.path),
             "new_exists": fm.fileExists(atPath: new.path),
             "contents_preserved": (try? String(contentsOf: new, encoding: .utf8)) == "rename payload",
+            "diagnostics": await diagnose("Finder"),
         ]
         if focused { _ = await run(["action": "key", "app": "Finder", "keys": "cmd+w"]) }
         try? fm.removeItem(at: base)
