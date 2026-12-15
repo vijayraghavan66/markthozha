@@ -15,6 +15,15 @@ public func runNativeMatrix() async -> [String: Any] {
         await service.execute(AgentToolArguments(args))
     }
 
+    func diagnose(_ app: String) async -> [String: Any] {
+        let listing = await run(["action": "list_windows", "app": app])
+        let titles = (listing.data["windows"] as? [[String: Any]] ?? []).compactMap { $0["title"] as? String }
+        let obs = try? await AXEnvironment().observe(app: app)
+        let sample = (obs?.elements ?? []).prefix(24).map { "\($0.role):\($0.label.prefix(28))" }
+        return ["windows": titles, "window": obs?.window ?? "", "element_count": obs?.elements.count ?? 0,
+                "sample": Array(sample), "dialog": obs?.dialog?.title ?? ""]
+    }
+
     func fixture(_ name: String) throws -> (dir: URL, file: URL, token: String) {
         let dir = fm.temporaryDirectory.appendingPathComponent("thozha-native-\(UUID().uuidString)")
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -152,7 +161,8 @@ public func runNativeMatrix() async -> [String: Any] {
         let moved = fm.fileExists(atPath: target.appendingPathComponent("dragme.txt").path)
         out["drag"] = ["status": dragged.status.rawValue, "summary": dragged.summary,
                        "moved_on_disk": moved,
-                       "labels_seen": labels.filter { $0.contains("dragme") || $0.contains("target") }]
+                       "labels_seen": labels.filter { $0.contains("dragme") || $0.contains("target") },
+                       "diagnostics": await diagnose("Finder")]
         try? fm.removeItem(at: base)
     } catch {
         out["drag"] = ["error": Redactor.redact(String(describing: error))]
@@ -229,6 +239,7 @@ public func runNativeMatrix() async -> [String: Any] {
             "escape_status": escaped.status.rawValue,
             "recovered_to_document": recovered,
             "document_unchanged_by_cancel": unchanged,
+            "diagnostics": await diagnose("TextEdit"),
         ]
     } catch {
         out["save_as"] = ["error": Redactor.redact(String(describing: error))]
@@ -272,6 +283,7 @@ public func runNativeMatrix() async -> [String: Any] {
             "type_status": typed.status.rawValue,
             "type_summary": typed.summary,
             "body_contains_marker": bodies.contains(marker),
+            "diagnostics": await diagnose("Notes"),
         ]
     } catch {
         out["notes"] = ["error": Redactor.redact(String(describing: error))]
