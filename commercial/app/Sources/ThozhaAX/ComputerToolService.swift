@@ -173,25 +173,32 @@ public struct ComputerToolService: Sendable {
                 return AgentToolResult(status: .notFound, summary: "No \(name) window matches “\(title ?? "")”.", app: name)
             }
             let targetTitle: String = AXEnvironment.attr(win, kAXTitleAttribute) ?? ""
-            if let url = app.bundleURL {
-                let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
-                _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: cfg)
-            }
+            // The process is already running and the requested window is already
+            // resolved. Re-opening its bundle here can race Launch Services and
+            // leave Accessibility reporting the previous focused window.
             app.activate()
-            AXUIElementSetAttributeValue(win, kAXMainAttribute as CFString, kCFBooleanTrue)
-            AXUIElementSetAttributeValue(win, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-            _ = AXUIElementPerformAction(win, kAXRaiseAction as CFString)
+            let mainAccepted = AXUIElementSetAttributeValue(win, kAXMainAttribute as CFString, kCFBooleanTrue) == .success
+            let focusAccepted = AXUIElementSetAttributeValue(win, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success
+            let raiseAccepted = AXUIElementPerformAction(win, kAXRaiseAction as CFString) == .success
             var focusedTitle = ""
             var front = false
-            for _ in 0..<6 {
+            var focusConfirmed = false
+            let deadline = Date().addingTimeInterval(3)
+            while Date() < deadline {
                 try? await Task.sleep(nanoseconds: 180_000_000)
+                guard let currentApp = NSRunningApplication(processIdentifier: pid), !currentApp.isTerminated else { break }
                 let freshRoot = AXUIElementCreateApplication(pid)
                 let focused: AXUIElement? = AXEnvironment.attr(freshRoot, kAXFocusedWindowAttribute) ?? AXEnvironment.attr(freshRoot, kAXMainWindowAttribute)
                 focusedTitle = focused.flatMap { AXEnvironment.attr($0, kAXTitleAttribute) } ?? ""
-                front = AXEnvironment.isFrontmost(app)
-                if front && (wanted.isEmpty || focusedTitle.lowercased().contains(wanted) || focusedTitle == targetTitle) { break }
+                front = AXEnvironment.isFrontmost(currentApp)
+                let titleMatches = wanted.isEmpty || focusedTitle.lowercased().contains(wanted) || focusedTitle == targetTitle
+                let isMain: Bool = AXEnvironment.attr(win, kAXMainAttribute) ?? false
+                let isFocused: Bool = AXEnvironment.attr(win, kAXFocusedAttribute) ?? false
+                focusConfirmed = titleMatches || (wins.count == 1 && (isMain || isFocused || mainAccepted || focusAccepted || raiseAccepted))
+                if front && focusConfirmed { break }
+                if !front { currentApp.activate() }
             }
-            let ok = front && (wanted.isEmpty || focusedTitle.lowercased().contains(wanted) || focusedTitle == targetTitle)
+            let ok = front && focusConfirmed
             let share = ObservationPolicy.shareDenial(name) == nil
             return AgentToolResult(status: ok ? .ok : .unverified,
                                    summary: ok ? "Focused \(share ? "“\(targetTitle)”" : "the requested window") in \(name); frontmost and focused window verified."
