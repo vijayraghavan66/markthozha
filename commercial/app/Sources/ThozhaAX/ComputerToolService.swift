@@ -525,14 +525,20 @@ public struct ComputerToolService: Sendable {
             if let denial = ObservationPolicy.controlDenial(name) {
                 return AgentToolResult(status: .permissionRequired, summary: denial, app: name)
             }
-            guard case .unique(let source) = DesktopClick.match(from, in: obs) else {
-                return AgentToolResult(status: .notFound, summary: "No unique source control matches “\(from)”.", app: name)
-            }
-            guard case .unique(let dest) = DesktopClick.match(to, in: obs) else {
-                return AgentToolResult(status: .notFound, summary: "No unique destination control matches “\(to)”.", app: name)
-            }
-            let a = CGPoint(x: source.frame[0] + source.frame[2] / 2, y: source.frame[1] + source.frame[3] / 2)
-            let b = CGPoint(x: dest.frame[0] + dest.frame[2] / 2, y: dest.frame[1] + dest.frame[3] / 2)
+            // Endpoints may be element labels or explicit "x,y" points. Coordinates are
+            // accepted only when a live hit-test proves both ends belong to this app.
+            var sourceRole = "point"
+            let a: CGPoint
+            if let p = Self.coordinate(from) { a = p }
+            else if case .unique(let source) = DesktopClick.match(from, in: obs) {
+                sourceRole = source.role
+                a = CGPoint(x: source.frame[0] + source.frame[2] / 2, y: source.frame[1] + source.frame[3] / 2)
+            } else { return AgentToolResult(status: .notFound, summary: "No unique source control matches “\(from)”.", app: name) }
+            let b: CGPoint
+            if let p = Self.coordinate(to) { b = p }
+            else if case .unique(let dest) = DesktopClick.match(to, in: obs) {
+                b = CGPoint(x: dest.frame[0] + dest.frame[2] / 2, y: dest.frame[1] + dest.frame[3] / 2)
+            } else { return AgentToolResult(status: .notFound, summary: "No unique destination control matches “\(to)”.", app: name) }
             guard let pid = DesktopClick.pid(of: name), let ha = DesktopClick.hitTest(a), let hb = DesktopClick.hitTest(b),
                   ha.pid == pid, hb.pid == pid else {
                 return AgentToolResult(status: .unverified, summary: "A live hit-test did not confirm both drag endpoints belong to \(name); nothing was dragged.", app: name)
@@ -545,7 +551,11 @@ public struct ComputerToolService: Sendable {
             guard Self.postMouseDrag(from: a, to: b) else {
                 return AgentToolResult(status: .failed, summary: "The drag events could not be created.", app: name)
             }
-            if let effect = await waitForEffect(before, app: name, target: from, role: source.role, timeout: 2.0) {
+            if let selected = await Self.selectedText(app: name, timeout: 1.2) {
+                return AgentToolResult(status: .ok, summary: "Dragged from \(from) to \(to) in \(name); the selection is now “\(selected)”. ",
+                                       verified: true, app: name, data: ["selected_text": selected])
+            }
+            if let effect = await waitForEffect(before, app: name, target: from, role: sourceRole, timeout: 2.0) {
                 return AgentToolResult(status: .ok, summary: "Dragged “\(from)” to “\(to)” in \(name); confirmed: \(effect).", verified: true, app: name, data: ["effect": effect])
             }
             return AgentToolResult(status: .unverified, summary: "Dragged “\(from)” to “\(to)”, but no result-bearing change confirmed the drop.", app: name)
@@ -820,6 +830,15 @@ public struct ComputerToolService: Sendable {
             usleep(40_000)
         }
         return true
+    }
+
+    /// "x,y" in global points, used for drags inside a text area where no two distinct
+    /// labelled elements exist. Values are range-checked; ownership is still hit-tested.
+    static func coordinate(_ raw: String) -> CGPoint? {
+        let parts = raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard parts.count == 2, let x = Double(parts[0]), let y = Double(parts[1]),
+              x.isFinite, y.isFinite, abs(x) < 20_000, abs(y) < 20_000 else { return nil }
+        return CGPoint(x: x, y: y)
     }
 
     /// Selected text in the app's focused editable element, used to confirm double-click

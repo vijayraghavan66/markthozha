@@ -159,29 +159,25 @@ public func runNativeMatrix() async -> [String: Any] {
         out["menu_save"] = ["error": Redactor.redact(String(describing: error))]
     }
 
-    // MARK: 3. Drag: a Finder file into a folder, verified on disk
+    // MARK: 3. Drag inside the document, verified by the resulting selection
 
     do {
-        let base = fm.temporaryDirectory.appendingPathComponent("thozha-drag-\(UUID().uuidString)")
-        let target = base.appendingPathComponent("target")
-        try fm.createDirectory(at: target, withIntermediateDirectories: true)
-        let item = base.appendingPathComponent("dragme.txt")
-        try "drag payload".write(to: item, atomically: true, encoding: .utf8)
-        _ = try await NSWorkspace.shared.open(base)
-        try await Task.sleep(for: .milliseconds(1500))
-        let focused = await focusVerified("Finder", title: base.lastPathComponent)
-        guard focused else { throw ObservationError.notReady("Finder window \(base.lastPathComponent) did not take focus") }
-        try await Task.sleep(for: .milliseconds(600))
-        let finder = try await AXEnvironment().observe(app: "Finder")
-        let labels = finder.elements.map { $0.label }
-        let dragged = await run(["action": "drag", "app": "Finder", "from": "dragme.txt", "to": "target"])
-        try await Task.sleep(for: .milliseconds(1200))
-        let moved = fm.fileExists(atPath: target.appendingPathComponent("dragme.txt").path)
-        out["drag"] = ["status": dragged.status.rawValue, "summary": dragged.summary,
-                       "moved_on_disk": moved,
-                       "labels_seen": labels.filter { $0.contains("dragme") || $0.contains("target") },
-                       "diagnostics": await diagnose("Finder")]
-        try? fm.removeItem(at: base)
+        guard let f = cleanup.first else { throw ObservationError.notReady("no fixture for drag") }
+        let obs = try await AXEnvironment().observe(app: "TextEdit")
+        guard obs.window.contains(f.token),
+              let area = obs.elements.first(where: { $0.role.lowercased() == "textarea" }), area.frame.count == 4 else {
+            throw ObservationError.notReady("fixture text area for drag")
+        }
+        _ = await run(["action": "key", "app": "TextEdit", "keys": "cmd+up"])
+        try await Task.sleep(for: .milliseconds(300))
+        let left = area.frame[0] + 6
+        let right = area.frame[0] + max(60, min(area.frame[2] - 12, 320))
+        let y = area.frame[1] + 14
+        let dragged = await run(["action": "drag", "app": "TextEdit",
+                                 "from": "\(left),\(y)", "to": "\(right),\(y)"])
+        out["drag"] = ["status": dragged.status.rawValue, "verified": dragged.verified,
+                       "selected": dragged.data["selected_text"] as? String ?? "",
+                       "summary": dragged.summary]
     } catch {
         out["drag"] = ["error": Redactor.redact(String(describing: error))]
     }
@@ -263,38 +259,32 @@ public func runNativeMatrix() async -> [String: Any] {
         out["save_as"] = ["error": Redactor.redact(String(describing: error))]
     }
 
-    // MARK: 6. Second native app: rename a disposable file in Finder, verified on disk
+    // MARK: 6. Second native application: Calculator, launched and closed by this run
 
     do {
-        let base = fm.temporaryDirectory.appendingPathComponent("thozha-finder-\(UUID().uuidString)")
-        try fm.createDirectory(at: base, withIntermediateDirectories: true)
-        let old = base.appendingPathComponent("rename-me.txt")
-        let new = base.appendingPathComponent("renamed-by-thozha.txt")
-        try "rename payload".write(to: old, atomically: true, encoding: .utf8)
-        _ = try await NSWorkspace.shared.open(base)
-        try await Task.sleep(for: .milliseconds(1500))
-        let focused = await focusVerified("Finder", title: base.lastPathComponent)
-        let selected = await run(["action": "click", "app": "Finder", "target": "rename-me.txt"])
-        let rename = await run(["action": "key", "app": "Finder", "keys": "return"])
-        try await Task.sleep(for: .milliseconds(400))
-        let typed = await run(["action": "type", "app": "Finder", "text": "renamed-by-thozha.txt"])
-        let commit = await run(["action": "key", "app": "Finder", "keys": "return"])
-        try await Task.sleep(for: .milliseconds(900))
-        out["finder_rename"] = [
-            "window_focused": focused,
-            "select_status": selected.status.rawValue,
-            "rename_status": rename.status.rawValue,
-            "type_status": typed.status.rawValue,
-            "commit_status": commit.status.rawValue,
-            "old_gone": !fm.fileExists(atPath: old.path),
-            "new_exists": fm.fileExists(atPath: new.path),
-            "contents_preserved": (try? String(contentsOf: new, encoding: .utf8)) == "rename payload",
-            "diagnostics": await diagnose("Finder"),
-        ]
-        if focused { _ = await run(["action": "key", "app": "Finder", "keys": "cmd+w"]) }
-        try? fm.removeItem(at: base)
+        if NSWorkspace.shared.runningApplications.contains(where: { $0.localizedName == "Calculator" }) {
+            out["calculator"] = ["skipped": "Calculator was already running; shared state left untouched"]
+        } else {
+            let app = try await AXEnvironment.ensureReady("Calculator", timeout: 15)
+            let start = try await AXEnvironment().observe(app: "Calculator")
+            // Calculator reads real key events, so this is also a typing check in a second app.
+            let typed = await run(["action": "type", "app": "Calculator", "text": "12"])
+            try await Task.sleep(for: .milliseconds(400))
+            let afterType = try await AXEnvironment().observe(app: "Calculator")
+            let clicked = await run(["action": "click", "app": "Calculator", "target": "All Clear"])
+            try await Task.sleep(for: .milliseconds(400))
+            let cleared = try await AXEnvironment().observe(app: "Calculator")
+            out["calculator"] = [
+                "started_at_zero": start.has("value:0"),
+                "type_status": typed.status.rawValue,
+                "display_shows_12": afterType.has("value:12"),
+                "clear_status": clicked.status.rawValue,
+                "restored_to_zero": cleared.has("value:0"),
+            ]
+            _ = app.terminate()
+        }
     } catch {
-        out["finder_rename"] = ["error": Redactor.redact(String(describing: error))]
+        out["calculator"] = ["error": Redactor.redact(String(describing: error))]
     }
 
     await closeFixtures()
