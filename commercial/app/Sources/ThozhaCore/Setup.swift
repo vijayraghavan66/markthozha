@@ -14,6 +14,98 @@ public enum SetupStage: Int, Codable, CaseIterable, Sendable {
     }
 }
 
+/// Optional Thozha capabilities a user wants configured during setup. A nil
+/// value keeps older setup.json files compatible and uses the recommended set.
+public enum SetupCapability: String, Codable, CaseIterable, Identifiable, Sendable {
+    case voice, computerControl, visualHelp, browserIntegration, codingAgent
+
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .voice: "Voice conversation"
+        case .computerControl: "Computer control"
+        case .visualHelp: "Visual help (Screen Recording)"
+        case .browserIntegration: "Browser companion"
+        case .codingAgent: "Coding agent"
+        }
+    }
+    public var explanation: String {
+        switch self {
+        case .voice: "Gemini key, microphone capture and speaker playback."
+        case .computerControl: "Accessibility and app automation when you ask."
+        case .visualHelp: "Optional, app-window-only visual assistance."
+        case .browserIntegration: "Pair the browser companion and check its connection."
+        case .codingAgent: "Verify the selected API or your own CLI sign-in and sandbox."
+        }
+    }
+
+    public static let recommended: Set<SetupCapability> = [.voice, .computerControl, .browserIntegration, .codingAgent]
+}
+
+public enum SetupCheckID: String, Codable, CaseIterable, Identifiable, Sendable {
+    case geminiCredential, geminiInference, microphone, speakerPlayback
+    case accessibility, automation, screenRecording, browserCompanion, codingAgent
+    public var id: String { rawValue }
+}
+
+public enum SetupCheckState: String, Codable, CaseIterable, Sendable {
+    case verified, actionRequired, failed, skipped
+}
+
+public enum SetupPermissionAction: String, Sendable {
+    case none, request, openSettings
+}
+
+public enum SetupPermissionRecovery {
+    /// A denied TCC request cannot be repeated to show the original prompt; recovery must open System Settings.
+    public static func action(granted: Bool, denied: Bool) -> SetupPermissionAction {
+        if granted { return .none }
+        return denied ? .openSettings : .request
+    }
+}
+
+/// A transient functional result. Results are intentionally not persisted as
+/// readiness; each setup run must re-check permissions and device/provider state.
+public struct SetupCheck: Equatable, Sendable, Identifiable {
+    public var id: SetupCheckID
+    public var capability: SetupCapability
+    public var state: SetupCheckState
+    public var detail: String
+    public var actionTitle: String?
+
+    public init(id: SetupCheckID, capability: SetupCapability, state: SetupCheckState,
+                detail: String, actionTitle: String? = nil) {
+        self.id = id; self.capability = capability; self.state = state
+        self.detail = detail; self.actionTitle = actionTitle
+    }
+}
+
+public enum SetupReadiness {
+    /// A user may finish only after every enabled capability has a functional
+    /// result. Skipped capabilities must be removed from the enabled selection.
+    /// Missing results never imply ready.
+    public static func canFinish(enabled: Set<SetupCapability>, checks: [SetupCheck]) -> Bool {
+        guard !enabled.isEmpty else { return false }
+        let byID = checks.reduce(into: [SetupCheckID: SetupCheck]()) { $0[$1.id] = $1 }
+        return enabled.allSatisfy { capability in
+            requiredChecks(for: capability).allSatisfy { id in
+                guard let check = byID[id] else { return false }
+                return check.state == .verified
+            }
+        }
+    }
+
+    public static func requiredChecks(for capability: SetupCapability) -> [SetupCheckID] {
+        switch capability {
+        case .voice: [.geminiCredential, .microphone, .speakerPlayback]
+        case .computerControl: [.accessibility, .automation]
+        case .visualHelp: [.screenRecording]
+        case .browserIntegration: [.browserCompanion]
+        case .codingAgent: [.codingAgent]
+        }
+    }
+}
+
 /// Customer-safe onboarding navigation. Services remain optional at first launch;
 /// users can complete setup and grant permissions before connecting a provider.
 public enum SetupNavigation {
@@ -92,7 +184,13 @@ public struct SetupState: Codable, Equatable, Sendable {
     public var executionTraceLevel: ExecutionTraceLevel?
     /// Raw instructions are stored only when this is explicitly enabled.
     public var captureDiagnosticContent: Bool?
+    /// Backward-compatible capability selection. nil means recommended defaults.
+    public var enabledCapabilities: Set<SetupCapability>?
     public init() {}
+
+    public var selectedCapabilities: Set<SetupCapability> {
+        enabledCapabilities ?? SetupCapability.recommended
+    }
 }
 
 public final class SetupStore: @unchecked Sendable {

@@ -65,6 +65,17 @@ final class Permissions: ObservableObject {
     @Published var notifications = State.unknown
     @Published var screenRecording = State.unknown
     @Published var automation = State.unknown
+    private var screenRecordingRequestAttempted = false
+    private var activationObserver: NSObjectProtocol?
+
+    init() {
+        activationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.refresh() }
+        }
+        refresh()
+    }
 
     func refresh() {
         accessibility = AXIsProcessTrusted() ? .granted : .denied
@@ -73,7 +84,7 @@ final class Permissions: ObservableObject {
         case .notDetermined: microphone = .notDetermined
         default: microphone = .denied
         }
-        screenRecording = CGPreflightScreenCaptureAccess() ? .granted : .notDetermined
+        screenRecording = CGPreflightScreenCaptureAccess() ? .granted : (screenRecordingRequestAttempted ? .denied : .notDetermined)
         automation = Self.automationState(bundleID: "com.apple.finder", ask: false)
         UNUserNotificationCenter.current().getNotificationSettings { s in
             let st: State = switch s.authorizationStatus {
@@ -94,9 +105,17 @@ final class Permissions: ObservableObject {
         }
     }
 
-    func requestMicrophone() { AVCaptureDevice.requestAccess(for: .audio) { _ in Task { @MainActor in self.refresh() } } }
+    func requestMicrophone() {
+        AVCaptureDevice.requestAccess(for: .audio) { granted in Task { @MainActor in
+            self.refresh()
+            if !granted { self.openSettings("Privacy_Microphone") }
+        } }
+    }
     func requestNotifications() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in Task { @MainActor in self.refresh() } }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in Task { @MainActor in
+            self.refresh()
+            if !granted { self.openSettings("Privacy_Notifications") }
+        } }
     }
     func requestAccessibility() {
         let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
@@ -104,9 +123,17 @@ final class Permissions: ObservableObject {
     }
     func requestAutomation() {
         Task.detached { _ = Permissions.automationState(bundleID: "com.apple.finder", ask: true)
-            await MainActor.run { self.refresh() } }
+            await MainActor.run {
+                self.refresh()
+                if self.automation != .granted { self.openSettings("Privacy_Automation") }
+            } }
     }
-    func requestScreenRecording() { _ = CGRequestScreenCaptureAccess(); refresh() }
+    func requestScreenRecording() {
+        screenRecordingRequestAttempted = true
+        let granted = CGRequestScreenCaptureAccess()
+        refresh()
+        if !granted { openSettings("Privacy_ScreenCapture") }
+    }
     func openSettings(_ anchor: String) {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!)
     }

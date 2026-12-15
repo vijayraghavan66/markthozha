@@ -67,6 +67,47 @@ final class SetupTests: XCTestCase {
         XCTAssertFalse(s.state.completed); XCTAssertEqual(s.state.stage, .welcome); XCTAssertEqual(s.state.voice, "Leda")
     }
 
+    func testSetupFinishRequiresFunctionalResultsForEveryEnabledCapability() {
+        let enabled: Set<SetupCapability> = [.voice, .computerControl]
+        let voice = [
+            SetupCheck(id: .geminiCredential, capability: .voice, state: .verified, detail: "Credential endpoint verified."),
+            SetupCheck(id: .microphone, capability: .voice, state: .verified, detail: "Local capture tested."),
+            SetupCheck(id: .speakerPlayback, capability: .voice, state: .verified, detail: "Local output tested.")
+        ]
+        let ax = SetupCheck(id: .accessibility, capability: .computerControl, state: .actionRequired, detail: "Allow Accessibility.")
+        XCTAssertFalse(SetupReadiness.canFinish(enabled: enabled, checks: voice + [ax]))
+        XCTAssertFalse(SetupReadiness.canFinish(enabled: enabled, checks: Array(voice.dropLast())))
+        XCTAssertTrue(SetupReadiness.canFinish(enabled: enabled, checks: voice + [
+            SetupCheck(id: .accessibility, capability: .computerControl, state: .verified, detail: "A control was observed."),
+            SetupCheck(id: .automation, capability: .computerControl, state: .verified, detail: "Finder responded.")
+        ]))
+        XCTAssertFalse(SetupReadiness.canFinish(enabled: enabled, checks: voice + [
+            SetupCheck(id: .accessibility, capability: .computerControl, state: .skipped, detail: "Disabled by user."),
+            SetupCheck(id: .automation, capability: .computerControl, state: .skipped, detail: "Disabled by user.")
+        ]))
+        XCTAssertTrue(SetupReadiness.canFinish(enabled: [.voice], checks: voice + [
+            SetupCheck(id: .accessibility, capability: .computerControl, state: .skipped, detail: "Disabled by user."),
+            SetupCheck(id: .automation, capability: .computerControl, state: .skipped, detail: "Disabled by user.")
+        ]))
+    }
+
+    func testDeniedPermissionRoutesToSettingsInsteadOfRepeatingRequest() {
+        XCTAssertEqual(SetupPermissionRecovery.action(granted: true, denied: false), .none)
+        XCTAssertEqual(SetupPermissionRecovery.action(granted: false, denied: false), .request)
+        XCTAssertEqual(SetupPermissionRecovery.action(granted: false, denied: true), .openSettings)
+    }
+
+    func testCapabilitySelectionDefaultsForFreshAndOlderProfiles() throws {
+        XCTAssertEqual(SetupState().selectedCapabilities, SetupCapability.recommended)
+
+        let encoded = try JSONEncoder().encode(SetupState())
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        object.removeValue(forKey: "enabledCapabilities")
+        let older = try JSONDecoder().decode(SetupState.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertNil(older.enabledCapabilities)
+        XCTAssertEqual(older.selectedCapabilities, SetupCapability.recommended)
+    }
+
     func testUnconfiguredNeverReady() async {
         let secrets = MemorySecretStore()
         var st = SetupState()
