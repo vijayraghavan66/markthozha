@@ -6,10 +6,9 @@ Updated: 15 December 2026, 09:27 Asia/Kolkata
 
 - Repository: `/Users/vijay-25589/Projects/Thozha-3.0`
 - Branch: `codex/commercial-integration`
-- Current source HEAD: `f909e42` (`Model setup readiness and permission recovery`)
+- Current repository HEAD: `5916383` (this handoff checkpoint); latest code integration: `f909e42` (`Model setup readiness and permission recovery`)
 - Remote: `markthozha` → `https://github.com/vijayraghavan66/markthozha.git`
-- The main branch is three commits ahead of its remote and is ready to push after this handoff document is committed.
-- Tracked working tree was clean before this document. Preserve untracked `commercial/.build/`.
+- The main branch is pushed to `markthozha`. Tracked working tree is clean; preserve untracked `commercial/.build/`.
 - A root implementation draft is safely preserved in `stash@{0}` (`cd0fcde832a5a61bcfc4fc6fcb8b027b0dc27c84`); it touches `Setup.swift`, `AppModel.swift`, `VoiceEngine.swift`, and `SetupTests.swift`. It overlaps newer committed work and must be reviewed selectively, not applied wholesale. `stash@{1}` is an older task-event bridge preservation; leave it untouched.
 - Three clean implementation worktrees remain available: audio `b9abb40` at `/private/tmp/thozha-audio-implementation`; onboarding `08efb00` at `/private/tmp/thozha-onboarding-implementation`; credentials `50ea400` at `/private/tmp/thozha-credentials-implementation`. Their equivalent commits are already integrated into main as `433a78c`, `f909e42`, and `bb82d7f`. No subagents remain active.
 
