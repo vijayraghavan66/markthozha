@@ -1,5 +1,42 @@
 import Foundation
 
+/// Provider setup is two separate facts: whether the credential passed a
+/// non-generative authentication check, and whether the user has established
+/// that inference is allowed without an unexpected bill. A models-list response
+/// can validate a credential but never changes `inferenceAllowance` from
+/// `.unknown`.
+public struct ProviderReadiness: Equatable, Sendable {
+    public enum CredentialState: String, Equatable, Sendable {
+        case missing
+        case accessRequired
+        case unverified
+        case validated
+        case rejected
+    }
+
+    public enum InferenceAllowance: String, Equatable, Sendable {
+        case unknown
+        case confirmedNoCharge
+        case paidUsageAuthorized
+    }
+
+    public let credential: CredentialState
+    public let inferenceAllowance: InferenceAllowance
+    /// Safe status text only; never contains the credential or provider response body.
+    public let detail: String?
+
+    public init(credential: CredentialState, inferenceAllowance: InferenceAllowance = .unknown,
+                detail: String? = nil) {
+        self.credential = credential
+        self.inferenceAllowance = inferenceAllowance
+        self.detail = detail
+    }
+
+    public var canAttemptInference: Bool {
+        credential == .validated && inferenceAllowance != .unknown
+    }
+}
+
 /// Spec F-PROV (Gemini). Official Gemini API `generateContent` over URLSession,
 /// customer's own key (BYOK). Original implementation from the public REST docs.
 public struct GeminiProvider: ReasoningProvider {
@@ -166,12 +203,71 @@ public struct GeminiProvider: ReasoningProvider {
     }
 }
 
-public func validateGeminiKey(_ key: String, session: URLSession = .shared) async -> String? {
+/// Checks only that Gemini accepts this credential for the models-list endpoint.
+/// This is not a generation request and does not establish free-tier availability,
+/// quota, billing status, or permission to make a paid inference request.
+public func checkGeminiProviderReadiness(key rawKey: String?, session: URLSession = .shared) async -> ProviderReadiness {
+    guard let key = rawKey?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else {
+        return ProviderReadiness(credential: .missing, detail: "Gemini API key is not configured.")
+    }
     var req = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1")!)
-    req.setValue(key, forHTTPHeaderField: "x-goog-api-key"); req.timeoutInterval = 15
-    guard let (_, resp) = try? await session.data(for: req) else { return "Network unavailable" }
-    let c = (resp as? HTTPURLResponse)?.statusCode ?? 0
-    return c == 200 ? nil : (c == 400 || c == 403 ? "Key rejected by Google" : "Gemini returned HTTP \(c)")
+    req.httpMethod = "GET"
+    req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
+    req.timeoutInterval = 15
+    guard let (_, response) = try? await session.data(for: req),
+          let response = response as? HTTPURLResponse else {
+        return ProviderReadiness(credential: .unverified, detail: "Network unavailable; credential validity was not checked.")
+    }
+    switch response.statusCode {
+    case 200:
+        return ProviderReadiness(credential: .validated,
+                                 detail: "Credential validated; free-tier and inference allowance remain unknown.")
+    case 400, 401:
+        return ProviderReadiness(credential: .rejected, detail: "Gemini rejected the credential.")
+    case 403:
+        // 403 can also mean API/project access is restricted, so don't label the
+        // secret itself invalid and don't infer anything about inference quota.
+        return ProviderReadiness(credential: .unverified,
+                                 detail: "Gemini access was denied; check key and project/API access.")
+    default:
+        return ProviderReadiness(credential: .unverified,
+                                 detail: "Gemini returned HTTP \(response.statusCode); credential validity was not established.")
+    }
+}
+
+/// Resolves Keychain state without exposing the stored value. A cached Keychain
+/// denial is kept distinct from a credential that is simply absent.
+public func checkGeminiProviderReadiness(secrets: SecretStore, session: URLSession = .shared) async -> ProviderReadiness {
+    guard let key = secrets.get("gemini"), !key.isEmpty else {
+        if let status = (secrets as? SecretStoreReadStatusProviding)?.readStatus(for: "gemini"), status == .denied {
+            return ProviderReadiness(credential: .accessRequired, detail: "Allow Thozha to access the Gemini item in Keychain.")
+        }
+        return ProviderReadiness(credential: .missing, detail: "Gemini API key is not configured.")
+    }
+    return await checkGeminiProviderReadiness(key: key, session: session)
+}
+
+/// Source-compatible UI helper. New setup flows should use the typed readiness
+/// API above so a validated key is never confused with free-tier inference access.
+public func validateGeminiKey(_ key: String, session: URLSession = .shared) async -> String? {
+    let readiness = await checkGeminiProviderReadiness(key: key, session: session)
+    switch readiness.credential {
+    case .validated:
+        return nil
+    case .missing:
+        return "Paste a key first."
+    case .accessRequired:
+        return "Allow Thozha to access the Gemini item in Keychain."
+    case .rejected:
+        return "Key rejected by Google"
+    case .unverified:
+        // Keep the older status string stable for existing settings UI/tests.
+        if let detail = readiness.detail, detail.contains("Gemini returned HTTP ") {
+            return String(detail.split(separator: ";", maxSplits: 1).first ?? Substring(detail))
+        }
+        if let detail = readiness.detail, detail.contains("Gemini access was denied") { return "Key rejected by Google" }
+        return readiness.detail ?? "Network unavailable"
+    }
 }
 
 /// Picks the reasoning provider from configured keys: OpenAI preferred for

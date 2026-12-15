@@ -2,6 +2,10 @@ import XCTest
 @testable import ThozhaCore
 
 final class CredentialCacheTests: XCTestCase {
+    func testDefaultKeychainServiceIsScopedToTheCommercialPreviewBundle() {
+        XCTAssertEqual(KeychainStore().service, "\(AppPaths.bundleID).credentials")
+    }
+
     func testKeychainInsertIfAbsentDoesNotOverwriteExistingItem() throws {
         let kc = KeychainStore(service: "com.vijayraghavan.thozha.preview.insert-test.\(UUID().uuidString)")
         defer { kc.delete("gemini") }

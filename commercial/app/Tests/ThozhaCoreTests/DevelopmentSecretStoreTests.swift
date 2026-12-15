@@ -121,6 +121,39 @@ final class DevelopmentSecretStoreTests: XCTestCase {
         XCTAssertTrue(store is CachedSecretStore)
     }
 
+    func testPreviewDefaultsToKeychainEvenWhenADevelopmentFileExists() throws {
+        let credentialDir = dir.appendingPathComponent("existing-development-credentials", isDirectory: true)
+        let source = try DevelopmentSecretStore(directory: credentialDir)
+        try source.set("fixture-only-key", for: "gemini")
+        let dataRoot = dir.appendingPathComponent("fresh-preview-data", isDirectory: true)
+
+        let (store, mode) = CredentialBackend.make(
+            paths: AppPaths(root: dataRoot), edition: "preview", requested: false,
+            env: [CredentialBackend.developmentDirectoryEnvKey: credentialDir.path]
+        )
+
+        XCTAssertEqual(mode, .keychain)
+        XCTAssertTrue(store is CachedSecretStore)
+        XCTAssertEqual(source.accounts(), ["gemini"])
+        XCTAssertEqual(source.get("gemini"), "fixture-only-key", "default Keychain selection must not alter the development source")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(DevelopmentSecretStore.fileName).path))
+    }
+
+    func testNonOverwritingKeychainMigrationRetainsDevelopmentSource() throws {
+        let source = try DevelopmentSecretStore(directory: dir.appendingPathComponent("migration-source", isDirectory: true))
+        try source.set("source-fixture-key", for: "gemini")
+        let keychain = KeychainStore(service: "com.vijayraghavan.thozha.preview.migration-test.\(UUID().uuidString)")
+        defer { keychain.delete("gemini") }
+        try keychain.set("existing-fixture-key", for: "gemini")
+
+        let didInsert = try keychain.insertIfAbsent(try XCTUnwrap(source.get("gemini")), for: "gemini")
+
+        XCTAssertFalse(didInsert)
+        XCTAssertEqual(keychain.get("gemini"), "existing-fixture-key", "migration must not replace an existing Keychain item")
+        XCTAssertEqual(source.get("gemini"), "source-fixture-key")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.fileURL.path))
+    }
+
     func testNotInBackupAllowlist() {
         XCTAssertFalse(BackupArchive.allowedFiles.contains(DevelopmentSecretStore.fileName))
     }

@@ -171,6 +171,16 @@ public final class CachedSecretStore: SecretStore, @unchecked Sendable {
     }
 }
 
+/// Optional read-state surface for setup UIs that need to distinguish an absent
+/// credential from a Keychain access denial without exposing the stored value.
+public protocol SecretStoreReadStatusProviding: SecretStore {
+    func readStatus(for account: String) -> CachedSecretStore.State
+}
+
+extension CachedSecretStore: SecretStoreReadStatusProviding {
+    public func readStatus(for account: String) -> State { status(account) }
+}
+
 public final class MemorySecretStore: SecretStore, @unchecked Sendable {
     private var d: [String: String] = [:]; private let l = NSLock()
     public init() {}
