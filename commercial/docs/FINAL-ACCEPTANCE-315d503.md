@@ -27,6 +27,7 @@ This is a local Preview acceptance record. It does not authorize public sale or 
 - On the installed app, a user-started Gemini Live session handled short English, Tamil and Tanglish speech and an interruption. The local mic meter observed input. The app stopped the previous reply and continued the arithmetic request.
 - Calculator's Accessibility tree did not expose the displayed result as a resolvable control. The user asked Thozha to look at it; the app used its existing authorized front-app visual path, disclosed that the screenshot was sent to Gemini, excluded Terminal, and did not save the image. Thozha reported the displayed result as 4; Vijay confirmed he saw 4. Calculator was then closed and its process exit was independently confirmed.
 - This verifies the real objective and user-observed result, while the initial AX result check was unverified and required visual recovery.
+- The production `ObjectiveEngine` deterministic Calculator path was also exercised against the live Calculator with its model planner deliberately refused: **9/9** expressions, including Tanglish, decimal and chained arithmetic, reached the expected fresh Accessibility display with zero planner calls. Calculator was launched for the test and closed afterward.
 
 ## Dia isolated browser fixture
 
@@ -59,6 +60,6 @@ Reconnect advanced extension polls 188→191 and returned paired/connected. The 
 ## Remaining verification limits
 
 - The comprehensive direct `ComputerToolService` click/key/menu/scroll/drag/focus fixture matrix is not complete. The existing `scrollclick` CLI acceptance hung for 2m30s in its synchronous main-thread semaphore wait; it was terminated and only its exact disposable test directory was removed. Do not repeat TextEdit testing without first confirming the user's current TextEdit state. A pre-existing iCloud TextEdit window surfaced after the disposable fixture was closed; it was left untouched.
-- `calculator_keypad` CLI acceptance with a deliberately refusing planner returned failure because the deterministic test path did not produce a plan; it performed no calculation. The actual installed live objective above succeeded via Gemini planning and visual recovery, and the user confirmed the displayed 4.
+- A first `calculator_keypad` CLI run with no Calculator process returned “model planner not expected”; it had not opened the test app. After explicitly launching the disposable Calculator fixture, the same acceptance passed **9/9** with zero provider calls and fresh Accessibility display checks, then Calculator was closed. This supersedes the initial harness-only failure.
 - Firefox and Safari companions are not packaged; current browser acceptance covers Dia. Long-duration resource soak, Personal 5.5.1 parity benchmarking and a dedicated independent security review remain open.
 - Local signing is not Developer ID signing. Apple notarization and Gatekeeper acceptance remain deferred by the owner. Do not distribute this candidate to other machines or advise bypassing Gatekeeper.
