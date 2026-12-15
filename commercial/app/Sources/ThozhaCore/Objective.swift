@@ -1241,6 +1241,22 @@ extension ObjectiveEngine {
         if asksRename, proof.hasPrefix("window:") || proof.hasPrefix("selected:"), !typedName {
             return "The item has not been renamed yet. Select it, start renaming (press Return in Finder), type the new name and confirm."
         }
+        // A rename is proven by the new name itself, never by a window title or by typing alone.
+        if let (old, new) = Self.requestedRename(objective) {
+            let p = proof.lowercased(), n = new.lowercased(), o = old.lowercased()
+            if p.hasPrefix("file:") {
+                let path = NSString(string: String(proof.dropFirst(5)).trimmingCharacters(in: .whitespaces)).expandingTildeInPath
+                let dir = (path as NSString).deletingLastPathComponent
+                let names = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).map { $0.lowercased() }
+                if (path as NSString).lastPathComponent.lowercased() != n || !names.contains(n) || names.contains(o) {
+                    return "The file is not yet saved under the new name \(new) (or \(old) still exists). Finish the rename and confirm it."
+                }
+            } else if !p.contains(n) || (!p.hasPrefix("row:") && !p.hasPrefix("selected:") && !p.hasPrefix("cell:") && !p.hasPrefix("statictext") && !p.hasPrefix("textfield")) {
+                return "The rename is not proven. Confirm the item is now listed as \(new) and use that listed name as proof."
+            } else if obs.elements.contains(where: { $0.label.lowercased() == o || $0.value?.lowercased() == o }) {
+                return "\(old) is still listed, so the rename has not taken effect. Confirm the new name (press Return) and re-check."
+            }
+        }
         let asksSend = objective.range(of: #"\b(send|submit)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
         let didSend = trace.contains { entry in
             entry.outcome != .failed && entry.outcome != .refused &&
@@ -1264,6 +1280,20 @@ extension ObjectiveEngine {
             .firstMatch(in: objective, range: NSRange(objective.startIndex..., in: objective)) else { return nil }
         for i in 1...2 { if let r = Range(m.range(at: i), in: objective) { return String(objective[r]).trimmingCharacters(in: CharacterSet(charactersIn: ".,")) } }
         return nil
+    }
+
+    /// "rename (the file|folder) A (…) to B" — both names as written (quoted or single token with extension).
+    static func requestedRename(_ objective: String) -> (String, String)? {
+        let name = #"(?:["“]([^"”]{1,120})["”]|([A-Za-z0-9][A-Za-z0-9._-]{0,119}))"#
+        let pattern = #"\brename\s+(?:the\s+)?(?:file|folder|item|document)?\s*"# + name + #".*?\bto\s+"# + name
+        guard let m = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive)
+            .firstMatch(in: objective, range: NSRange(objective.startIndex..., in: objective)) else { return nil }
+        func pick(_ a: Int, _ b: Int) -> String? {
+            for i in [a, b] { if let r = Range(m.range(at: i), in: objective) { return String(objective[r]).trimmingCharacters(in: CharacterSet(charactersIn: ".,").union(.whitespaces)) } }
+            return nil
+        }
+        guard let old = pick(1, 2), let new = pick(3, 4), !old.isEmpty, !new.isEmpty, old.lowercased() != new.lowercased() else { return nil }
+        return (old, new)
     }
 
     /// "replace/swap/change (every occurrence of) (the word) X with/for/to Y".

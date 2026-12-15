@@ -24,7 +24,31 @@ final class UnevaluatedExpressionProofTests: XCTestCase {
         let nav = TraceEntry(step: PlanStep(action: "menu", target: "Go > Recent Folders > box"), outcome: .verified, ms: 1, note: "")
         XCTAssertNotNil(ObjectiveEngine.incompleteObjectiveReason(objective: "Rename the file a.txt to b.txt", proof: "window:box", obs: obs, trace: [nav]))
         let typed = TraceEntry(step: PlanStep(action: "type", target: "textfield", text: "b.txt"), outcome: .executed, ms: 1, note: "")
-        XCTAssertNil(ObjectiveEngine.incompleteObjectiveReason(objective: "Rename the file a.txt to b.txt", proof: "window:box", obs: obs, trace: [nav, typed]))
+        // Typing alone is not proof either: a window title never proves a rename.
+        XCTAssertNotNil(ObjectiveEngine.incompleteObjectiveReason(objective: "Rename the file a.txt to b.txt", proof: "window:box", obs: obs, trace: [nav, typed]))
+    }
+
+    /// Generic outcome check for renames: the new name must be what is listed / on disk, and the old name gone.
+    func testRenameProofRequiresNewNameAndOldNameAbsent() throws {
+        XCTAssertTrue(ObjectiveEngine.requestedRename("Rename the file draft-ab.txt in the box-ab Finder window to final-ab.txt.")! == ("draft-ab.txt", "final-ab.txt"))
+        XCTAssertTrue(ObjectiveEngine.requestedRename("rename \"Old Notes\" to \"New Notes\"")! == ("Old Notes", "New Notes"))
+        XCTAssertNil(ObjectiveEngine.requestedRename("open the rename dialog"))
+
+        let objective = "Rename the file a.txt to b.txt"
+        let typed = TraceEntry(step: PlanStep(action: "type", target: "", text: "b.txt"), outcome: .executed, ms: 1, note: "")
+        let listedNew = Observation(app: "Finder", window: "box", elements: [UIElement(id: "r", role: "row", label: "b.txt")])
+        XCTAssertNil(ObjectiveEngine.incompleteObjectiveReason(objective: objective, proof: "row:b.txt", obs: listedNew, trace: [typed]))
+        let bothListed = Observation(app: "Finder", window: "box", elements: [UIElement(id: "r", role: "row", label: "b.txt"), UIElement(id: "o", role: "row", label: "a.txt")])
+        XCTAssertNotNil(ObjectiveEngine.incompleteObjectiveReason(objective: objective, proof: "row:b.txt", obs: bothListed, trace: [typed]))
+        XCTAssertNotNil(ObjectiveEngine.incompleteObjectiveReason(objective: objective, proof: "row:a.txt", obs: listedNew, trace: [typed]))
+
+        let dir = NSTemporaryDirectory() + "thozha-rename-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        FileManager.default.createFile(atPath: dir + "/a.txt", contents: Data("x".utf8))
+        XCTAssertNotNil(ObjectiveEngine.incompleteObjectiveReason(objective: objective, proof: "file:\(dir)/b.txt", obs: listedNew, trace: [typed]))
+        try FileManager.default.moveItem(atPath: dir + "/a.txt", toPath: dir + "/b.txt")
+        XCTAssertNil(ObjectiveEngine.incompleteObjectiveReason(objective: objective, proof: "file:\(dir)/b.txt", obs: listedNew, trace: [typed]))
     }
 }
 

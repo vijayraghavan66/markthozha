@@ -81,3 +81,10 @@ Files: `heldout-10.json`, `heldout-10-run2.json`, `heldout-10-run3.json`. Run 3 
 
 - Do not commit or transfer: `~/Library/Application Support/Thozha Preview/` (credentials, conversation/task history), `/tmp/thozha-*` outputs, crash reports, screenshots, or any company data.
 - Committed evidence contains only disposable fixture paths and public Amazon URLs; scanned for API key patterns before commit.
+
+## 8. Follow-up (source + unit tests only, company Mac — no runtime testing)
+
+- Calculator regression: the "refused (already performed)" loop in `calculator_share` run 3 is covered by `CalculatorKeypadRegressionTests` (keypad `click` re-entry after All Clear on a non-arithmetic word problem now verifies 12 in the keypad fixture). The current keypad rule already passes this; the run-3 failure predates nothing further — retest live on an authorized Mac.
+- Generic rename proof: `requestedRename` + `incompleteObjectiveReason` now require the new name to be the listed/on-disk name and the old name to be absent. Window titles and typing alone are rejected. Tests: `testRenameProofRequiresNewNameAndOldNameAbsent`.
+- Not done: planner latency/inference reduction, content postcondition for case transformations (`uppercase_line` still relies on the unchanged-bytes and typed-text checks), live browser reliability. All runtime acceptance and the final DMG remain pending on an authorized Mac.
+- Unit level: `swift test` 450/450, browser extension tests pass.
