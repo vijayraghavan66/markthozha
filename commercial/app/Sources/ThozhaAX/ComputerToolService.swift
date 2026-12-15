@@ -35,7 +35,11 @@ public struct ComputerToolService: Sendable {
         case "focus_window": return await focusWindow(app: a.string("app"), title: a.string("title"))
         case "observe": return await observe(app: a.string("app"))
         case "click": return await click(app: a.string("app"), target: a.string("target"), showOnly: a.bool("show_only") ?? false)
-        case "type": return await type(app: a.string("app"), target: a.string("target"), text: a.string("text") ?? "", replace: a.bool("replace") ?? false)
+        case "type":
+            // Preserve exact text: leading/trailing spaces and newlines are meaningful
+            // when typing into documents and code editors. Do not trim it.
+            let exact = (a.raw["text"] as? String) ?? a.string("text") ?? ""
+            return await type(app: a.string("app"), target: a.string("target"), text: exact, replace: a.bool("replace") ?? false)
         case "key": return await key(app: a.string("app"), keys: a.string("keys"))
         case "scroll": return await scroll(app: a.string("app"), direction: a.string("direction") ?? "down", amount: a.int("amount") ?? 3)
         case "menu": return await menu(app: a.string("app"), path: a.string("path"))
@@ -395,12 +399,9 @@ public struct ComputerToolService: Sendable {
             let ok = try await AXEnvironment().perform(PlanStep(action: "key", target: keys), on: nil, in: obs)
             guard ok else { return AgentToolResult(status: .failed, summary: "The key event could not be dispatched to \(name).", app: name) }
             if keys.lowercased() == "cmd+s", let docPath = obs.documentPath {
-                for _ in 0..<12 {
-                    try? await Task.sleep(nanoseconds: 120_000_000)
-                    if let mtime = (try? FileManager.default.attributesOfItem(atPath: docPath)[.modificationDate]) as? Date,
-                       beforeSaveMtime.map({ mtime > $0 }) ?? true {
-                        return AgentToolResult(status: .ok, summary: "Sent \(keys); saved file update verified on disk.", verified: true, app: name, data: ["document_path": docPath])
-                    }
+                if let save = await verifyDiskSave(path: docPath, beforeMtime: beforeSaveMtime,
+                                                   expectedText: Self.documentText(obs), app: name) {
+                    return save
                 }
             }
             if keys.lowercased().contains("cmd+q"), let pid = DesktopClick.pid(of: name) {
@@ -467,15 +468,11 @@ public struct ComputerToolService: Sendable {
                                        app: name)
             }
             if let documentPath {
-                let deadline = Date().addingTimeInterval(1.5)
-                while Date() < deadline {
-                    if isCancelled() { return AgentToolResult(status: .cancelled, summary: "Cancelled while verifying the saved document.", app: name) }
-                    if let mtime = (try? FileManager.default.attributesOfItem(atPath: documentPath)[.modificationDate]) as? Date,
-                       beforeSaveMtime.map({ mtime > $0 }) ?? true {
-                        return AgentToolResult(status: .ok, summary: "Selected \(joined) in \(name); saved file update verified on disk.",
-                                               verified: true, app: name, data: ["document_path": documentPath])
-                    }
-                    try? await Task.sleep(nanoseconds: 120_000_000)
+                if let save = await verifyDiskSave(path: documentPath, beforeMtime: beforeSaveMtime,
+                                                   expectedText: Self.documentText(obs), app: name) {
+                    if save.status == .ok { return save }
+                    return AgentToolResult(status: save.status, summary: "Selected \(joined) in \(name); \(save.summary)",
+                                           verified: save.verified, app: name, data: save.data)
                 }
             }
             if let effect = await waitForEffect(before, app: name, target: joined, role: "", timeout: 1.8) {
@@ -592,6 +589,54 @@ public struct ComputerToolService: Sendable {
     }
 
     enum MatchBox { case unique(UIElement), ambiguous(Int), none }
+
+    /// Longest editable text value observed in the window (the document body).
+    /// Secure fields never expose values, so they cannot enter this set.
+    static func documentText(_ obs: Observation) -> String? {
+        let values = obs.elements.compactMap { e -> String? in
+            guard ["textarea", "textfield"].contains(e.role.lowercased()), let v = e.value, !v.isEmpty else { return nil }
+            return v
+        }
+        return values.max(by: { $0.count < $1.count })
+    }
+
+    /// Compare a saved plain-text file with the observed document body.
+    /// Returns nil when the format is not plain UTF-8 text (e.g. RTF) so the caller
+    /// relies on the independent file-modification check instead.
+    static func savedTextMatches(path: String, expected: String) -> Bool? {
+        let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
+        let plainTextExtensions: Set<String> = ["txt", "text", "md", "markdown", "csv", "tsv", "log", "json",
+            "swift", "py", "js", "ts", "tsx", "jsx", "c", "h", "cpp", "hpp", "rs", "go", "java", "kt",
+            "sh", "yml", "yaml", "toml", "ini", "conf", "sql"]
+        guard plainTextExtensions.contains(ext) else { return nil }
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+              let text = String(data: data, encoding: .utf8) else { return false }
+        return text.trimmingCharacters(in: .newlines) == expected.trimmingCharacters(in: .newlines)
+    }
+
+    /// Independent post-save verification: waits for the document path on disk to be
+    /// rewritten, then (for plain text) checks the saved bytes match the observed body.
+    private func verifyDiskSave(path: String, beforeMtime: Date?, expectedText: String?, app name: String) async -> AgentToolResult? {
+        let deadline = Date().addingTimeInterval(2.0)
+        while Date() < deadline {
+            if isCancelled() { return AgentToolResult(status: .cancelled, summary: "Cancelled while verifying the saved document.", app: name) }
+            if let mtime = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate]) as? Date,
+               beforeMtime.map({ mtime > $0 }) ?? true {
+                if let expectedText, let match = Self.savedTextMatches(path: path, expected: expectedText) {
+                    if match {
+                        return AgentToolResult(status: .ok, summary: "Saved; file contents on disk match the observed document.",
+                                               verified: true, app: name, data: ["document_path": path, "content_verified": true])
+                    }
+                    return AgentToolResult(status: .unverified, summary: "The file was written, but its contents did not match the observed document.",
+                                           verified: false, app: name, data: ["document_path": path, "content_verified": false])
+                }
+                return AgentToolResult(status: .ok, summary: "Saved; file update verified on disk.",
+                                       verified: true, app: name, data: ["document_path": path])
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return nil
+    }
 
     static func isSaveMenuPath(_ item: String) -> Bool {
         let normalized = item.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

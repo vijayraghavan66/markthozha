@@ -356,6 +356,7 @@ func axFixture() async {
         try "Disposable fixture: ".write(to: file, atomically: true, encoding: .utf8)
         guard let url = AXEnvironment.installedURL("TextEdit") else { throw ObservationError.appNotFound("TextEdit") }
         let config = NSWorkspace.OpenConfiguration(); config.activates = true
+        config.arguments = ["-ApplePersistenceIgnoreState", "YES"]
         _ = try await NSWorkspace.shared.open([file], withApplicationAt: url, configuration: config)
         var observation: Observation?
         for _ in 0..<30 {

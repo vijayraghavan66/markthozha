@@ -708,6 +708,9 @@ enum SelfTest {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             try Data().write(to: file, options: .atomic)
             let configuration = NSWorkspace.OpenConfiguration(); configuration.activates = true
+            // Isolated disposable fixture: do not restore or save unrelated TextEdit state
+            // (the user's documents must never be opened by this test).
+            configuration.arguments = ["-ApplePersistenceIgnoreState", "YES"]
             _ = try await NSWorkspace.shared.open([file], withApplicationAt: appURL, configuration: configuration)
             for _ in 0..<50 {
                 let running = apps()
@@ -751,25 +754,27 @@ enum SelfTest {
             report["type_verified"] = typed.status == .ok && typed.verified
             report["type_status"] = typed.status.rawValue
             report["type_summary"] = typed.summary
-            // Some native editors accept keystrokes but omit AXValue, so the tool
-            // must remain unverified. Continue only to the fixture's independent
-            // disk postcondition; never upgrade the direct tool's own status here.
-            guard ownsOnlyFixtureWindow(pid), (typed.status == .ok || typed.status == .unverified) else {
-                throw ObservationError.notReady("target-specific type dispatch")
+            // The target field value must be independently confirmed through AX;
+            // dispatch alone is never enough for this product acceptance.
+            guard ownsOnlyFixtureWindow(pid), typed.status == .ok, typed.verified else {
+                throw ObservationError.notReady("verified target-specific type")
             }
             let saved = await service.execute(AgentToolArguments(["action":"key", "app":"TextEdit", "keys":"cmd+s"]))
             let firstOnDisk = (try? String(contentsOf: file, encoding: .utf8)) == first
             report["key_save_verified"] = saved.status == .ok && saved.verified
+            report["key_save_summary"] = saved.summary
             report["independent_first_save"] = firstOnDisk
-            guard ownsOnlyFixtureWindow(pid), firstOnDisk else { throw ObservationError.notReady("independent first save") }
+            guard ownsOnlyFixtureWindow(pid), saved.status == .ok, saved.verified, firstOnDisk else {
+                throw ObservationError.notReady("verified first save with matching bytes")
+            }
 
             let second = " works"
             let typedAgain = await service.execute(AgentToolArguments(["action":"type", "app":"TextEdit", "target":textAreaLabel, "text":second]))
             report["second_type_verified"] = typedAgain.status == .ok && typedAgain.verified
             report["second_type_status"] = typedAgain.status.rawValue
             report["second_type_summary"] = typedAgain.summary
-            guard ownsOnlyFixtureWindow(pid), (typedAgain.status == .ok || typedAgain.status == .unverified) else {
-                throw ObservationError.notReady("second target-specific type dispatch")
+            guard ownsOnlyFixtureWindow(pid), typedAgain.status == .ok, typedAgain.verified else {
+                throw ObservationError.notReady("verified second target-specific type")
             }
             let menuSave = await service.execute(AgentToolArguments(["action":"menu", "app":"TextEdit", "path":"File > Save"]))
             let expected = first + second
@@ -777,7 +782,9 @@ enum SelfTest {
             report["menu_save_status"] = menuSave.status.rawValue
             report["menu_save_summary"] = menuSave.summary
             report["independent_menu_save"] = menuBytesVerified
-            guard ownsOnlyFixtureWindow(pid), menuBytesVerified else { throw ObservationError.notReady("independent menu save") }
+            guard ownsOnlyFixtureWindow(pid), menuSave.status == .ok, menuSave.verified, menuBytesVerified else {
+                throw ObservationError.notReady("verified menu save with matching bytes")
+            }
 
             let quit = await service.execute(AgentToolArguments(["action":"quit_app", "app":"TextEdit"]))
             let exited = fixtureApp.isTerminated || kill(pid, 0) != 0

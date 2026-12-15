@@ -65,13 +65,14 @@ public struct AXEnvironment: DesktopEnvironment {
         return pid == ra.processIdentifier
     }
 
-    /// Unicode keystrokes, chunked so long text doesn't cost 25 ms per character.
+    /// Unicode keystrokes. Native editors (TextEdit verified) ignore multi-character
+    /// Unicode key events, so the default is one character per key event.
     /// `pid == nil` posts to the HID session tap (the frontmost app, including its panels).
-    static func typeKeystrokes(_ text: String, pid: pid_t?, chunk size: Int = 16) async -> Bool {
+    static func typeKeystrokes(_ text: String, pid: pid_t?, chunk size: Int = 1) async -> Bool {
         let src = CGEventSource(stateID: .hidSystemState)
         // Some apps (Calculator, games, custom views) read key codes and ignore Unicode-only
         // events. Short single-character input made only of mapped ASCII keys is sent as real
-        // key codes; everything else (Unicode, long text) keeps the Unicode path.
+        // key codes; everything else keeps the Unicode path.
         if size == 1, text.count <= 64, let mapped = KeyNames.asciiCodes(text) {
             for (code, shift) in mapped {
                 guard let d = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: true),
@@ -92,7 +93,7 @@ public struct AXEnvironment: DesktopEnvironment {
             d.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
             up.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
             if let pid { d.postToPid(pid); up.postToPid(pid) } else { d.post(tap: .cghidEventTap); up.post(tap: .cghidEventTap) }
-            try? await Task.sleep(nanoseconds: size == 1 ? 8_000_000 : 12_000_000)
+            try? await Task.sleep(nanoseconds: size == 1 ? 10_000_000 : 12_000_000)
         }
         try? await Task.sleep(nanoseconds: 60_000_000)
         return true
@@ -471,30 +472,58 @@ public struct AXEnvironment: DesktopEnvironment {
             guard sub != "AXSecureTextField" else { return false }
             let role: String = Self.attr(ref, kAXRoleAttribute) ?? ""
             guard ["AXTextField", "AXTextArea"].contains(role) || Self.inWebArea(ref) else { return false }
-            AXUIElementSetAttributeValue(ref, kAXFocusedAttribute as CFString, true as CFTypeRef)
             let replacement = step.text ?? ""
-            // Web editors (contenteditable, e.g. chat composers) report AX writes as successful
-            // without changing the DOM. Inside a web area, type real keystrokes into the
-            // focused field and confirm the value actually changed.
-            if Self.inWebArea(ref) {
-                if !Self.isFrontmost(ra) { ra.activate(); try? await Task.sleep(nanoseconds: 200_000_000) }
-                AXUIElementSetAttributeValue(ref, kAXFocusedAttribute as CFString, true as CFTypeRef)
-                let before: String = Self.attr(ref, kAXValueAttribute) ?? ""
-                guard await Self.typeKeystrokes(replacement, pid: Self.isFrontmost(ra) ? nil : ra.processIdentifier) else { return false }
-                // Web editors publish the new value asynchronously; poll briefly.
-                let needle = String(replacement.prefix(24))
-                for _ in 0..<12 {
-                    let after: String = Self.attr(ref, kAXValueAttribute) ?? ""
-                    if after != before && after.contains(needle) { return true }
-                    try? await Task.sleep(nanoseconds: 80_000_000)
-                }
+            // Activate the target app BEFORE setting AX focus: activation can reset the
+            // first-responder status that AXFocusedAttribute just set (observed in TextEdit).
+            if !Self.isFrontmost(ra) {
+                ra.activate()
+                for _ in 0..<20 where !Self.isFrontmost(ra) { try? await Task.sleep(nanoseconds: 50_000_000) }
+            }
+            AXUIElementSetAttributeValue(ref, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            let axRoot = AXUIElementCreateApplication(ra.processIdentifier)
+            func focusedElement() -> AXUIElement? {
+                Self.attr(axRoot, kAXFocusedUIElementAttribute)
+                    ?? (Self.isFrontmost(ra) ? Self.attr(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute) : nil)
+            }
+            // Confirm keyboard focus reached the intended target before sending keystrokes.
+            // A focused element in another field would receive the text instead.
+            func focusIsTarget() -> Bool {
+                guard let f = focusedElement() else { return false }
+                if CFEqual(f, ref) { return true }
+                // Web contenteditable often exposes the inner focused node, not the container.
+                if Self.inWebArea(ref), let r: String = Self.attr(f, kAXRoleAttribute),
+                   ["AXTextField", "AXTextArea", "AXGroup"].contains(r) { return true }
                 return false
             }
-            // Native editor AXValue writes can update visible text without marking a
-            // document dirty. Use real keystrokes so subsequent Save actions persist it.
-            // Save/open panels above keep their measured out-of-process AXValue path.
-            if !Self.isFrontmost(ra) { ra.activate(); try? await Task.sleep(nanoseconds: 150_000_000) }
-            return await Self.typeKeystrokes(replacement, pid: Self.isFrontmost(ra) ? nil : ra.processIdentifier)
+            if !focusIsTarget(), let el = element, el.frame.count == 4 {
+                let pt = CGPoint(x: el.frame[0] + el.frame[2] / 2, y: el.frame[1] + el.frame[3] / 2)
+                _ = await DesktopClick.click(at: pt, app: obs.app)
+                try? await Task.sleep(nanoseconds: 150_000_000)
+            }
+            guard focusIsTarget() else { return false }
+            // Web editors (contenteditable, e.g. chat composers) can report AX writes as
+            // successful without changing the DOM. Type real keystrokes everywhere and let
+            // the caller confirm the value from a fresh observation.
+            let beforeNative: String = Self.attr(ref, kAXValueAttribute) ?? ""
+            // Prefer posting to the target process: system-wide (HID) key events were
+            // observed to drop intermittently for background automation, while direct
+            // process events are reliable. Use the session tap only when keyboard focus
+            // belongs to an out-of-process panel/sheet (save/open panels).
+            var focusPid: pid_t = ra.processIdentifier
+            if let f = focusedElement() { AXUIElementGetPid(f, &focusPid) }
+            let typePid: pid_t? = (focusPid == ra.processIdentifier) ? ra.processIdentifier : nil
+            // Native editors ignore multi-character Unicode key events (verified in TextEdit).
+            guard await Self.typeKeystrokes(replacement, pid: typePid, chunk: 1) else { return false }
+            // Give the app a moment to publish the value. Verification is independent and
+            // belongs to the caller; event dispatch alone is never reported as success.
+            let needle = String(replacement.prefix(24))
+            let polls = Self.inWebArea(ref) ? 12 : 10
+            for _ in 0..<polls {
+                let after: String = Self.attr(ref, kAXValueAttribute) ?? ""
+                if after != beforeNative && after.contains(needle) { break }
+                try? await Task.sleep(nanoseconds: 60_000_000)
+            }
+            return true
         case "menu":
             AXMenuCache.invalidate()
             guard let ra = Self.target(for: obs) else { return false }
@@ -505,9 +534,15 @@ public struct AXEnvironment: DesktopEnvironment {
             if !Self.isFrontmost(ra) { ra.activate(); try? await Task.sleep(nanoseconds: 150_000_000) }
             let text = (step.text?.isEmpty == false ? step.text : step.target) ?? ""
             let src = CGEventSource(stateID: .hidSystemState)
-            // Panels and sheets belong to system services; while the target is frontmost the
-            // session tap reaches them, otherwise post only to the target process.
-            let toHID = Self.isFrontmost(ra)
+            // Panels and sheets belong to system services: while the target is frontmost
+            // and keyboard focus is in another process, the session tap reaches them.
+            // Everything else goes directly to the target process, which is reliable
+            // (session-tap key events were observed to drop intermittently).
+            var focusPid: pid_t = 0
+            if Self.isFrontmost(ra), let f: AXUIElement = Self.attr(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute) {
+                AXUIElementGetPid(f, &focusPid)
+            }
+            let toHID = Self.isFrontmost(ra) && focusPid != 0 && focusPid != ra.processIdentifier
             func post(_ e: CGEvent) { if toHID { e.post(tap: .cghidEventTap) } else { e.postToPid(ra.processIdentifier) } }
             // Named keys and modifier combos ("return", "cmd+o", "cmd+shift+g").
             if let (code, flags) = KeyNames.parse(text) {
