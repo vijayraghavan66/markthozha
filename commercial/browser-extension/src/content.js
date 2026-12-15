@@ -58,7 +58,16 @@
     if (!id) { id = `d${nextId++}`; ids.set(el, id); nodes.set(id, el); }
     return id;
   };
-  const candidates = () => [...document.querySelectorAll('a[href],button,input,textarea,select,[role=button],[role=link],[role=checkbox],[role=radio],[role=option],[role=menuitem],[role=status]')];
+  const CANDIDATE_SELECTOR = 'a[href],button,input,textarea,select,summary,[contenteditable=""],[contenteditable=true],' +
+    '[role=button],[role=link],[role=checkbox],[role=radio],[role=option],[role=menuitem],[role=status],' +
+    '[role=searchbox],[role=textbox],[role=combobox],[role=tab],[role=switch],[role=menuitemcheckbox],[role=treeitem]';
+  const CLICKABLE_SELECTOR = 'a[href],button,summary,input[type=button],input[type=submit],input[type=checkbox],input[type=radio],' +
+    '[role=button],[role=link],[role=checkbox],[role=radio],[role=option],[role=menuitem],[role=tab],[role=switch],' +
+    '[role=menuitemcheckbox],[role=treeitem],[role=combobox]';
+  // Interactive controls in the viewport come first, so the cap keeps what the user can see.
+  const candidates = () => [...document.querySelectorAll(CANDIDATE_SELECTOR)];
+  const isEditableRich = el => el?.isContentEditable === true &&
+    !(el instanceof HTMLInputElement) && !(el instanceof HTMLTextAreaElement);
   function relevantText(query) {
     const lines = String(document.body?.innerText || '').split(/\n+/).map(x => clean(x, 300)).filter(Boolean);
     const bounded = lines.length > 1000 ? lines.slice(0, 1000) : lines;
@@ -127,7 +136,8 @@
   }
 
   function stateFingerprint(el) {
-    return JSON.stringify({ hasValue: 'value' in el ? Boolean(el.value) : null,
+    return JSON.stringify({ hasValue: 'value' in el ? Boolean(el.value) : (el.isContentEditable ? Boolean(el.textContent) : null),
+      expanded: el.getAttribute?.('aria-expanded'),
       checked: 'checked' in el ? Boolean(el.checked) : el.getAttribute('aria-checked'),
       selected: 'selected' in el ? Boolean(el.selected) : el.getAttribute('aria-selected'),
       disabled: Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true') });
@@ -156,13 +166,24 @@
     const beforeScroll = 'scrollTop' in el ? el.scrollTop : undefined;
     switch (action) {
       case 'click':
-        if (!el.matches('a[href],button,input[type=button],input[type=submit],input[type=checkbox],input[type=radio],[role=button],[role=link],[role=checkbox],[role=radio],[role=option],[role=menuitem]')) throw new Error('Target is not an interactive control');
+        if (!el.matches(CLICKABLE_SELECTOR)) throw new Error('Target is not an interactive control');
+        el.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+        el.focus?.({ preventScroll: true });
         el.click(); break;
       case 'fill': {
+        if (typeof value !== 'string' || value.length > 2000) throw new Error('Invalid field value');
+        if (isEditableRich(el)) {
+          // Rich editors (chat boxes, comment fields) are contenteditable, not <input>.
+          el.focus?.({ preventScroll: true });
+          el.textContent = value;
+          el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: value }));
+          break;
+        }
         const fillable = el instanceof HTMLTextAreaElement ||
           el instanceof HTMLInputElement && ['text', 'email', 'search', 'tel', 'url'].includes(String(el.type || '').toLowerCase());
         if (!fillable) throw new Error('Only non-sensitive text fields can be filled');
-        if (typeof value !== 'string' || value.length > 2000) throw new Error('Invalid field value');
+        // Focus first so a following `key` (e.g. Enter) lands in this field.
+        el.focus?.({ preventScroll: true });
         const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')?.set;
         if (!setter) throw new Error('Field cannot be set safely');
         setter.call(el, value); el.dispatchEvent(new Event('input', { bubbles: true, composed: true })); el.dispatchEvent(new Event('change', { bubbles: true }));
@@ -180,10 +201,13 @@
       case 'key': {
         const allowedKeys = new Set(['Enter', 'Escape', 'Tab', 'ArrowDown', 'ArrowUp']);
         if (typeof value !== 'string' || !allowedKeys.has(value)) throw new Error('Unsupported browser key');
-        const opts = { key: value, bubbles: true, cancelable: true };
-        el.dispatchEvent(new KeyboardEvent('keydown', opts));
+        const codes = { Enter: 13, Escape: 27, Tab: 9, ArrowDown: 40, ArrowUp: 38 };
+        const opts = { key: value, code: value, keyCode: codes[value], which: codes[value], bubbles: true, cancelable: true, composed: true };
+        const notCancelled = el.dispatchEvent(new KeyboardEvent('keydown', opts));
+        if (value === 'Enter') el.dispatchEvent(new KeyboardEvent('keypress', opts));
         el.dispatchEvent(new KeyboardEvent('keyup', opts));
-        if (value === 'Enter' && el.form && typeof el.form.requestSubmit === 'function') el.form.requestSubmit();
+        // Only submit natively when the page did not handle Enter itself (avoids double submits).
+        if (value === 'Enter' && notCancelled && el.form && typeof el.form.requestSubmit === 'function') el.form.requestSubmit();
         break;
       }
       default: throw new Error('Unsupported browser action');

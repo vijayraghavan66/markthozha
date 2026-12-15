@@ -1,0 +1,174 @@
+{
+ "connected": true,
+ "diagnostics": [
+  {
+   "action": "",
+   "detail": "",
+   "failure": "",
+   "ms": 411,
+   "outcome": "observed",
+   "stage": "observation"
+  },
+  {
+   "action": "steps:2",
+   "detail": "type searchbox \u201cSearch Amazon.in\u201d; key ",
+   "failure": "",
+   "ms": 18040,
+   "outcome": "accepted",
+   "stage": "planning"
+  },
+  {
+   "action": "type",
+   "detail": "",
+   "failure": "",
+   "ms": 159,
+   "outcome": "accepted",
+   "stage": "dispatch"
+  },
+  {
+   "action": "",
+   "detail": "",
+   "failure": "",
+   "ms": 177,
+   "outcome": "observed",
+   "stage": "observation"
+  },
+  {
+   "action": "type",
+   "detail": "",
+   "failure": "postcondition_unverified",
+   "ms": 159,
+   "outcome": "unverified",
+   "stage": "step"
+  },
+  {
+   "action": "",
+   "detail": "",
+   "failure": "postcondition_unverified",
+   "outcome": "replanned",
+   "stage": "recovery"
+  },
+  {
+   "action": "",
+   "detail": "",
+   "failure": "",
+   "ms": 511,
+   "outcome": "observed",
+   "stage": "observation"
+  },
+  {
+   "action": "",
+   "detail": "step 1 (key) is missing required \u201ctext\u201d",
+   "failure": "invalid_plan",
+   "outcome": "rejected",
+   "stage": "planning"
+  },
+  {
+   "action": "steps:1",
+   "detail": "click button \"stainless steel water bottle 1 litre\"",
+   "failure": "",
+   "ms": 26342,
+   "outcome": "accepted",
+   "stage": "planning"
+  },
+  {
+   "action": "click",
+   "detail": "",
+   "failure": "",
+   "ms": 560,
+   "outcome": "accepted",
+   "stage": "dispatch"
+  },
+  {
+   "action": "",
+   "detail": "",
+   "failure": "",
+   "ms": 61,
+   "outcome": "observed",
+   "stage": "observation"
+  },
+  {
+   "action": "",
+   "detail": "",
+   "failure": "",
+   "ms": 1657,
+   "outcome": "observed",
+   "stage": "observation"
+  },
+  {
+   "action": "click",
+   "detail": "effect: window is now \u201cAmazon.in : stainless steel water bottle 1 litre\u201d",
+   "failure": "",
+   "ms": 560,
+   "outcome": "verified",
+   "stage": "step"
+  },
+  {
+   "action": "",
+   "detail": "",
+   "failure": "",
+   "ms": 545,
+   "outcome": "observed",
+   "stage": "observation"
+  },
+  {
+   "action": "steps:1",
+   "detail": "done ",
+   "failure": "",
+   "ms": 11691,
+   "outcome": "accepted",
+   "stage": "planning"
+  },
+  {
+   "action": "",
+   "detail": "The Amazon website has been searched for a stainless steel water bottle, and the results page is now open.",
+   "failure": "",
+   "ms": 89852,
+   "outcome": "verified",
+   "stage": "task_finish"
+  }
+ ],
+ "duration_ms": 89853,
+ "first_action_ms": 18455,
+ "independent_active_title": "Amazon.in : stainless steel water bottle 1 litre",
+ "independent_active_url": "https://www.amazon.in/s?k=stainless+steel+water+bottle+1+litre&crid=1SUDUP65T26KI&sprefix=stainless+steel+water+bottle%2Caps%2C377&ref=nb_sb_ss_mvt-t11-ranker_ci_hl-bn-left_1_28",
+ "independent_ax_contains_query": true,
+ "independent_ax_contains_results": true,
+ "independent_on_amazon": true,
+ "independent_query_in_url": true,
+ "independent_search_path": true,
+ "independent_title_matches": true,
+ "kind": "live Dia browser companion acceptance (real Gemini planner)",
+ "model": "gemini-3.5-flash-lite",
+ "objective": "Search the Amazon website for a stainless steel water bottle and leave the results page open.",
+ "observations": 6,
+ "paired": true,
+ "passed": true,
+ "planner": "Gemini",
+ "planner_calls": 4,
+ "planner_ms": 85714,
+ "progress_steps": [
+  {
+   "action": "type",
+   "ms": 18803,
+   "note": "",
+   "outcome": "unverified",
+   "target": "searchbox \u201cSearch Amazon.in\u201d"
+  },
+  {
+   "action": "click",
+   "ms": 77605,
+   "note": "effect: window is now \u201cAmazon.in : stainless steel water bottle 1 litre\u201d",
+   "outcome": "verified",
+   "target": "button \"stainless steel water bottle 1 litre\""
+  }
+ ],
+ "started": "2026-12-15T16:19:30Z",
+ "status": "verified",
+ "summary": "The Amazon website has been searched for a stainless steel water bottle, and the results page is now open.",
+ "task_id": "task_5f954fe9479e465d",
+ "trace": [
+  "type target=searchbox \u201cSearch Amazon.in\u201d text=stainless steel water bottle -> unverified ()",
+  "click target=button \"stainless steel water bottle 1 litre\" text= -> verified (effect: window is now \u201cAmazon.in : stainless steel water bottle 1 litre\u201d)"
+ ]
+}

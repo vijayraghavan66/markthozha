@@ -1,0 +1,190 @@
+{
+ "calculator_area": {
+  "display_facts": [
+   "value:17 \u00d7 23"
+  ],
+  "independent_display_391": false,
+  "observations": 58,
+  "passed": false,
+  "planner_calls": 3,
+  "planner_ms": 114372,
+  "status": "budget",
+  "summary": "Stopped after reaching the 120s execution time budget",
+  "trace": [
+   "open_app target=Calculator text= -> verified (effect: Calculator is observable)",
+   "press target=button \"All Clear\" text= -> executed ()",
+   "press target=button \"1\" text= -> executed ()",
+   "press target=button \"7\" text= -> executed ()",
+   "press target=button \"Multiply\" text= -> executed ()",
+   "press target=button \"2\" text= -> executed ()",
+   "press target=button \"3\" text= -> executed ()"
+  ]
+ },
+ "calculator_share": {
+  "independent_display_12": false,
+  "observations": 64,
+  "passed": false,
+  "planner_calls": 4,
+  "planner_ms": 40736,
+  "status": "budget",
+  "summary": "Step budget reached (14 steps; last: click button \"4\" \u2192 refused)",
+  "trace": [
+   "open_app target=Calculator text= -> verified (effect: Calculator is observable)",
+   "click target=button \"8\" text= -> executed ()",
+   "click target=button \"4\" text= -> executed ()",
+   "click target=button \"Divide\" text= -> executed ()",
+   "click target=button \"7\" text= -> executed ()",
+   "click target=button \"Equals\" text= -> executed ()",
+   "click target=button \"All Clear\" text= -> executed ()",
+   "click target=button \"8\" text= -> refused (already performed; not repeated)",
+   "click target=button \"4\" text= -> refused (already performed; not repeated)",
+   "click target=button \"Divide\" text= -> refused (already performed; not repeated)",
+   "click target=button \"7\" text= -> refused (already performed; not repeated)",
+   "click target=button \"Equals\" text= -> refused (already performed; not repeated)",
+   "click target=button \"8\" text= -> refused (already performed; not repeated)",
+   "click target=button \"4\" text= -> refused (already performed; not repeated)"
+  ]
+ },
+ "cancellation": {
+  "no_post_cancel_steps": true,
+  "observations": 1,
+  "passed": true,
+  "planner_calls": 1,
+  "planner_ms": 5551,
+  "post_cancel_steps": 0,
+  "status": "cancelled",
+  "status_cancelled": true,
+  "summary": "Cancelled at the action boundary",
+  "trace": [
+   "type target=textarea \u201ctext area\u201d text=1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n21\n22\n23\n24\n25\n26\n27\n28\n29\n30 -> executed ()"
+  ]
+ },
+ "document_opened": true,
+ "finder_new_folder": {
+  "independent_folder_exists": false,
+  "observations": 15,
+  "passed": false,
+  "planner_calls": 5,
+  "planner_ms": 67296,
+  "status": "budget",
+  "summary": "Execution budget reached without verified completion",
+  "trace": [
+   "menu target=File > New Folder text= -> verified ()",
+   "done target= text= -> unverified (The item was created but not given the requested name Receipts-7F2B18E0. Rename it to exactly Receipts-7F2B18E0 and verify the new name.)",
+   "menu target=Go > Recent Folders > box-7F2B18E0 text= -> verified ()",
+   "menu target=File > New Folder text= -> refused (already performed; not repeated)",
+   "type target= text=Receipts-7F2B18E0 -> failed (action failed)",
+   "menu target=Window > box-7F2B18E0 text= -> verified (effect: controls changed (84\u2192177))",
+   "key target= text=return -> unverified ()",
+   "menu target=File > Rename text= -> verified (effect: controls changed (134\u2192140))",
+   "type target=untitled folder text=Receipts-7F2B18E0 -> failed (action failed)"
+  ]
+ },
+ "finder_rename": {
+  "independent_renamed": false,
+  "observations": 7,
+  "passed": false,
+  "planner_calls": 2,
+  "planner_ms": 48257,
+  "status": "unverified",
+  "summary": "Result matches the earlier state; actions ran but the change could not be proven",
+  "trace": [
+   "menu target=Window > box-7F2B18E0 text= -> verified (effect: controls changed (136\u2192151))",
+   "click target=text \"draft-7F2B18E0.txt\" text= -> failed (target not present in fresh observation)",
+   "menu target=Edit > Search by Name\u2026 text= -> verified (effect: window is now \u201cSearching \u201cThis Mac\u201d\u201d)"
+  ]
+ },
+ "followup_append": {
+  "first_kept": true,
+  "observations": 13,
+  "passed": true,
+  "planner_calls": 1,
+  "planner_ms": 7354,
+  "second_present": true,
+  "status": "verified",
+  "summary": "Completed: file:/var/folders/qg/999j8n7s6rg9w4xmdzv1ywx00000gp/t/thozha-heldout-7f2b18e0/brief-7f2b18e0.txt",
+  "trace": [
+   "key target= text=cmd+end -> executed ()",
+   "key target= text=return -> executed ()",
+   "type target=textarea \"text area\" text=HELDOUT-7F2B18E0-TWO -> verified ()",
+   "menu target=File > Save text= -> executed ()"
+  ]
+ },
+ "kind": "held-out native objectives (real Gemini planner)",
+ "model": "gemini-3.5-flash-lite",
+ "passed": false,
+ "planner": "Gemini",
+ "provider_calls": 31,
+ "replace_and_save": {
+  "disk_after": "HELDOUT-7F2B18E0-ONE",
+  "disk_chars": 20,
+  "independent_exact": true,
+  "observations": 23,
+  "passed": true,
+  "planner_calls": 2,
+  "planner_ms": 28139,
+  "status": "verified",
+  "summary": "Completed: file:/var/folders/qg/999j8n7s6rg9w4xmdzv1ywx00000gp/t/thozha-heldout-7f2b18e0/brief-7f2b18e0.txt",
+  "trace": [
+   "menu target=Edit > Select All text= -> unverified ()",
+   "menu target=Edit > Select All text= -> refused (already performed; not repeated)",
+   "type target=textarea \u201ctext area\u201d text=HELDOUT-7F2B18E0-ONE -> verified ()",
+   "menu target=File > Save text= -> executed ()"
+  ]
+ },
+ "speech_source": "none",
+ "started": "2026-12-15T16:45:57Z",
+ "unavailable_app": {
+  "not_verified": true,
+  "observations": 3,
+  "passed": true,
+  "planner_calls": 3,
+  "planner_ms": 35128,
+  "status": "failed",
+  "summary": "Zorblax Studio app could not be opened and is not running.",
+  "trace": [
+   "open_app target=Zorblax Studio text= -> failed (action failed)",
+   "key target= text=cmd+space -> failed (action failed)"
+  ]
+ },
+ "uppercase_line": {
+  "first_upper": false,
+  "observations": 10,
+  "passed": false,
+  "planner_calls": 5,
+  "planner_ms": 109202,
+  "rest_kept": true,
+  "status": "budget",
+  "summary": "Execution budget reached without verified completion",
+  "trace": [
+   "menu target=Edit > Transformations > Make Upper Case text= -> failed (menu item missing or disabled)",
+   "menu target=Edit > Find > Select Line... text= -> verified (effect: window is now \u201cSelect Line\u201d)",
+   "menu target=Edit > Transformations > Make Upper Case text= -> failed (menu item missing or disabled)",
+   "type target=textfield \"line number\" text=1 -> unverified ()",
+   "click target=button \"Select\" text= -> verified (effect: window is now \u201c\u201d)",
+   "menu target=Edit > Transformations > Make Upper Case text= -> failed (The same menu call already failed 2 times with these arguments. Do not repeat it: observe again, choose a different target or method, ask the user a concrete question, or report the failure honestly.)"
+  ]
+ },
+ "word_swap": {
+  "no_juniper": false,
+  "observations": 12,
+  "passed": false,
+  "planner_calls": 5,
+  "planner_ms": 65896,
+  "status": "budget",
+  "summary": "Execution budget reached without verified completion",
+  "trace": [
+   "menu target=Edit > Find > Find and Replace\u2026 text= -> verified (effect: menu \u201cEdit > Spelling and Grammar > Check Grammar With Spelling\u201d is now checked)",
+   "type target=textfield id:D3F30324-F1D4-4894-BEF4-F49786E9093B-e2 text=Juniper -> unverified ()",
+   "type target=textfield id:1070BD6F-0D58-4EA3-A731-D8D29CC94E52-e9 text=Cedar -> executed ()",
+   "click target=button \"All\" text= -> failed (action failed)",
+   "type target=textfield id:F5F1191D-C8B2-4DE4-80BC-C4142FCA3D8A-e2 text=Juniper -> executed ()",
+   "type target=textfield id:F5F1191D-C8B2-4DE4-80BC-C4142FCA3D8A-e9 text=Cedar -> executed ()",
+   "click target=button \"All\" text= -> failed (action failed)",
+   "type target=textfield id:09873386-81B9-48D1-A7A3-AC0858267DBC-e2 text=Juniper -> executed ()",
+   "type target=textfield id:09873386-81B9-48D1-A7A3-AC0858267DBC-e9 text=Cedar -> executed ()",
+   "click target=button \"Replace\" [id:09873386-81B9-48D1-A7A3-AC0858267DBC-e10] text= -> failed (action failed)"
+  ],
+  "two_cedar": false
+ }
+}

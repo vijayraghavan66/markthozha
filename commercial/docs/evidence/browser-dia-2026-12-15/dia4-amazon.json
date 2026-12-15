@@ -1,0 +1,135 @@
+{
+ "connected": true,
+ "diagnostics": [
+  {
+   "action": "",
+   "detail": "",
+   "failure": "",
+   "ms": 494,
+   "outcome": "observed",
+   "stage": "observation"
+  },
+  {
+   "action": "steps:2",
+   "detail": "type searchbox \u201cSearch Amazon.in\u201d; key ",
+   "failure": "",
+   "ms": 7951,
+   "outcome": "accepted",
+   "stage": "planning"
+  },
+  {
+   "action": "type",
+   "detail": "",
+   "failure": "",
+   "ms": 301,
+   "outcome": "accepted",
+   "stage": "dispatch"
+  },
+  {
+   "action": "type",
+   "detail": "",
+   "failure": "",
+   "ms": 301,
+   "outcome": "executed",
+   "stage": "step"
+  },
+  {
+   "action": "key",
+   "detail": "",
+   "failure": "",
+   "ms": 543,
+   "outcome": "accepted",
+   "stage": "dispatch"
+  },
+  {
+   "action": "",
+   "detail": "",
+   "failure": "",
+   "ms": 29,
+   "outcome": "observed",
+   "stage": "observation"
+  },
+  {
+   "action": "key",
+   "detail": "",
+   "failure": "postcondition_unverified",
+   "ms": 543,
+   "outcome": "unverified",
+   "stage": "step"
+  },
+  {
+   "action": "",
+   "detail": "",
+   "failure": "postcondition_unverified",
+   "outcome": "replanned",
+   "stage": "recovery"
+  },
+  {
+   "action": "",
+   "detail": "",
+   "failure": "",
+   "ms": 1446,
+   "outcome": "observed",
+   "stage": "observation"
+  },
+  {
+   "action": "steps:1",
+   "detail": "done ",
+   "failure": "",
+   "ms": 7985,
+   "outcome": "accepted",
+   "stage": "planning"
+  },
+  {
+   "action": "",
+   "detail": "Completed: window:amazon.in : stainless steel water bottle",
+   "failure": "",
+   "ms": 18783,
+   "outcome": "verified",
+   "stage": "task_finish"
+  }
+ ],
+ "duration_ms": 18783,
+ "first_action_ms": 8447,
+ "independent_active_title": "Amazon.in : stainless steel water bottle",
+ "independent_active_url": "https://www.amazon.in/s?k=stainless+steel+water+bottle&crid=2S7M8F75OVZGJ&sprefix=stainless+steel+water+bottle%2Caps%2C271&ref=nb_sb_noss_2",
+ "independent_ax_contains_query": false,
+ "independent_ax_contains_results": false,
+ "independent_on_amazon": true,
+ "independent_query_in_url": true,
+ "independent_search_path": true,
+ "independent_title_matches": true,
+ "kind": "live Dia browser companion acceptance (real Gemini planner)",
+ "model": "gemini-3.5-flash-lite",
+ "objective": "Search the Amazon website for a stainless steel water bottle and leave the results page open.",
+ "observations": 3,
+ "paired": true,
+ "passed": false,
+ "planner": "Gemini",
+ "planner_calls": 2,
+ "planner_ms": 15936,
+ "progress_steps": [
+  {
+   "action": "type",
+   "ms": 8760,
+   "note": "",
+   "outcome": "executed",
+   "target": "searchbox \u201cSearch Amazon.in\u201d"
+  },
+  {
+   "action": "key",
+   "ms": 9348,
+   "note": "",
+   "outcome": "unverified",
+   "target": ""
+  }
+ ],
+ "started": "2026-12-15T16:17:59Z",
+ "status": "verified",
+ "summary": "Completed: window:amazon.in : stainless steel water bottle",
+ "task_id": "task_4b5ea03f699741fc",
+ "trace": [
+  "type target=searchbox \u201cSearch Amazon.in\u201d text=stainless steel water bottle -> executed ()",
+  "key target= text=return -> unverified ()"
+ ]
+}

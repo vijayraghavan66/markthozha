@@ -455,6 +455,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
         var initialObs: Observation? = nil
         let runStartFile = Date()
         var preRunFileMtimes: [String: Date] = [:]
+        var preRunFileContents: [String: Data] = [:]
         var doneSignatures = Set<String>()
         var executedCounts: [String: Int] = [:]
         var arithmeticEqualsAttempted = false
@@ -469,6 +470,13 @@ public final class ObjectiveEngine: @unchecked Sendable {
             let path = NSString(string: raw).expandingTildeInPath
             let prior = preRunFileMtimes[path.lowercased()]
             guard Self.fileWritten(proof, since: runStartFile, strictlyAfter: prior) else { return false }
+            // A requested substitution must be reflected in the saved text.
+            if let (old, new) = Self.requestedSubstitution(objective),
+               let text = try? String(contentsOfFile: path, encoding: .utf8),
+               text.range(of: old, options: .caseInsensitive) != nil || text.range(of: new, options: .caseInsensitive) == nil { return false }
+            // Saving unchanged bytes proves a save, not the requested edit.
+            if let before = preRunFileContents[path.lowercased()],
+               let after = try? Data(contentsOf: URL(fileURLWithPath: path)), after == before { return false }
             // If the run typed specific text for a save objective, verify the saved text file contains it when readable.
             let typedTexts = trace.filter { $0.step.action == "type" && [.executed, .verified, .unverified].contains($0.outcome) }
                 .compactMap { $0.step.text?.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -587,6 +595,8 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 if let p = obs.documentPath,
                    let m = (try? FileManager.default.attributesOfItem(atPath: p)[.modificationDate]) as? Date {
                     preRunFileMtimes[p.lowercased()] = m
+                    if let size = (try? FileManager.default.attributesOfItem(atPath: p)[.size]) as? Int, size <= 2_000_000,
+                       let data = try? Data(contentsOf: URL(fileURLWithPath: p)) { preRunFileContents[p.lowercased()] = data }
                 }
             }
             let baseline = initialObs   // anchored at objective start, not per replan
@@ -747,7 +757,10 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 }
                 if Date() >= runDeadline { return finish(.budget, "Stopped after reaching the \(Int(maxDuration))s execution time budget") }
                 // Keypad entry legitimately repeats keys ("24 × 24" presses 2 and 4 twice).
-                let keypadEntry = arithmetic != nil && step.action == "press" && Self.isKeypadKey(step.target)
+                // "click" and "press" are both keypad input; word problems ("split 84 between 7")
+                // are not parsed as arithmetic, so a calculator app also qualifies.
+                let calculatorApp = (app ?? obs.app).lowercased().contains("calculator")
+                let keypadEntry = (arithmetic != nil || calculatorApp) && ["press", "click"].contains(step.action) && Self.isKeypadKey(step.target)
                 let stepArgs: [String: Any] = ["target": step.target, "text": step.text ?? "", "app": app ?? obs.app]
                 if !keypadEntry, let stop = stepGuard.check(tool: step.action, arguments: stepArgs) {
                     record(.init(step: step, outcome: .failed, ms: 0, note: stop))
@@ -1217,6 +1230,17 @@ extension ObjectiveEngine {
         if asksClose, (proof.hasPrefix("selected:") || proof.hasPrefix("window:")), !didClose {
             return "An item was selected, but nothing has been closed yet. Click the Close control for the requested item."
         }
+        // "make a folder called X": a generic default name ("untitled folder") is not X.
+        if let wanted = Self.requestedName(objective), !proof.contains(wanted.lowercased()),
+           !trace.contains(where: { $0.step.action == "type" && ($0.step.text ?? "").lowercased().contains(wanted.lowercased()) && $0.outcome != .failed && $0.outcome != .refused }) {
+            return "The item was created but not given the requested name \(wanted). Rename it to exactly \(wanted) and verify the new name."
+        }
+        // Renaming needs a typed name; a window title (e.g. after navigating to the folder) is not proof.
+        let asksRename = objective.range(of: #"\brename\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+        let typedName = trace.contains { $0.step.action == "type" && $0.outcome != .failed && $0.outcome != .refused }
+        if asksRename, proof.hasPrefix("window:") || proof.hasPrefix("selected:"), !typedName {
+            return "The item has not been renamed yet. Select it, start renaming (press Return in Finder), type the new name and confirm."
+        }
         let asksSend = objective.range(of: #"\b(send|submit)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
         let didSend = trace.contains { entry in
             entry.outcome != .failed && entry.outcome != .refused &&
@@ -1231,6 +1255,27 @@ extension ObjectiveEngine {
             return "The search query was entered, but the matching media item has not been selected/played yet."
         }
         return nil
+    }
+
+    /// Name requested with "called X" / "named X" (quoted or a single token).
+    static func requestedName(_ objective: String) -> String? {
+        let pattern = #"\b(?:called|named)\s+(?:["“]([^"”]{2,80})["”]|([A-Za-z0-9][A-Za-z0-9._-]{1,79}))"#
+        guard let m = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive)
+            .firstMatch(in: objective, range: NSRange(objective.startIndex..., in: objective)) else { return nil }
+        for i in 1...2 { if let r = Range(m.range(at: i), in: objective) { return String(objective[r]).trimmingCharacters(in: CharacterSet(charactersIn: ".,")) } }
+        return nil
+    }
+
+    /// "replace/swap/change (every occurrence of) (the word) X with/for/to Y".
+    static func requestedSubstitution(_ objective: String) -> (String, String)? {
+        let pattern = #"\b(?:replace|swap|change)\s+(?:every\s+occurrence\s+of\s+|all\s+(?:occurrences\s+of\s+)?)?(?:the\s+word\s+)?["“]?([A-Za-z][\w-]{1,40})["”]?\s+(?:with|for|to|into)\s+["“]?([A-Za-z][\w-]{1,40})["”]?"#
+        guard let m = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive)
+            .firstMatch(in: objective, range: NSRange(objective.startIndex..., in: objective)),
+              let a = Range(m.range(at: 1), in: objective), let b = Range(m.range(at: 2), in: objective) else { return nil }
+        let old = String(objective[a]), new = String(objective[b])
+        let generic: Set<String> = ["all", "the", "text", "everything", "it", "contents", "content"]
+        guard !generic.contains(old.lowercased()), old.lowercased() != new.lowercased() else { return nil }
+        return (old, new)
     }
 
     static func equivalentProof(_ proof: String, now: Observation, before: Observation?) -> String? {
@@ -1422,8 +1467,10 @@ extension ObjectiveEngine {
         if exact.count > 1 { return nil }
         let prefixes: [(String, Set<String>)] = [
             ("text field", ["textfield", "textbox"]), ("text area", ["textarea", "textbox"]),
+            ("search box", ["searchbox", "textbox", "textfield"]), ("searchbox", ["searchbox", "textbox", "textfield"]),
+            ("search field", ["searchbox", "textbox", "textfield"]), ("searchfield", ["searchbox", "textbox", "textfield"]),
             ("menu item", ["menuitem"]), ("radio button", ["radiobutton"]),
-            ("button", ["button"]), ("textbox", ["textbox", "textfield"]),
+            ("button", ["button"]), ("textbox", ["textbox", "textfield", "searchbox"]),
             ("checkbox", ["checkbox"]), ("combobox", ["combobox"]),
             ("tab", ["tab"]), ("link", ["link"]), ("textfield", ["textfield", "textbox"]),
             ("textarea", ["textarea", "textbox"])

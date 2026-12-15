@@ -15,6 +15,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if CommandLine.arguments.contains("--offline-smoke") || CommandLine.arguments.contains("--ui-lifecycle-smoke") || CommandLine.arguments.contains("--browser-integration") {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("thozha-app-smoke-\(UUID().uuidString)")
             model = AppModel(paths: AppPaths(root: root), secrets: MemorySecretStore(), offlineFixture: true)
+        } else if CommandLine.arguments.contains("--browser-dia-acceptance") {
+            let paths = AppPaths.default()
+            let (store, mode) = CredentialBackend.make(paths: paths)
+            model = AppModel(paths: paths, secrets: store)
+            model.credentialMode = mode
         } else if CommandLine.arguments.contains("--selftest") {
             let realPaths = AppPaths.default()
             let (store, mode) = CredentialBackend.make(paths: realPaths)
@@ -36,6 +41,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = Self.buildMainMenu()
         if CommandLine.arguments.contains("--offline-smoke") {
             SelfTest.offline(model: model); return
+        }
+        if CommandLine.arguments.contains("--browser-dia-acceptance") {
+            let m = model; Task { @MainActor in await SelfTest.browserDiaAcceptance(model: m) }; return
         }
         if CommandLine.arguments.contains("--selftest") {
             let m = model; Task { @MainActor in await SelfTest.run(model: m) }; return

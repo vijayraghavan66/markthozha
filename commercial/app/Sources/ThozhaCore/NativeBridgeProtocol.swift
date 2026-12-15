@@ -185,11 +185,11 @@ public final class NativeBridgeProtocol: @unchecked Sendable {
                   let observationToken = str("observationToken", 80), !observationToken.isEmpty,
                   let action = payload["action"] as? [String: Any],
                   Set(action.keys).isSubset(of: ["action", "targetId", "targetRole", "targetLabel", "value"]),
-                  let verb = action["action"] as? String, ["click", "scroll", "fill", "select"].contains(verb),
+                  let verb = action["action"] as? String, ["click", "scroll", "fill", "select", "key"].contains(verb),
                   let target = action["targetId"] as? String,
                   let targetRole = action["targetRole"] as? String, !targetRole.isEmpty, targetRole.utf8.count <= 40,
                   let targetLabel = action["targetLabel"] as? String, targetLabel.utf8.count <= 180,
-                  (verb == "scroll" && target == "__page__" || target.range(of: #"^d\d{1,5}$"#, options: .regularExpression) != nil),
+                  (verb == "scroll" && target == "__page__" || verb == "key" && target == "__active__" || verb != "key" && target.range(of: #"^d\d{1,5}$"#, options: .regularExpression) != nil),
                   action["value"] == nil || ((action["value"] as? String)?.utf8.count ?? 4097) <= 4096 else { throw bad() }
         case "cancel": guard let t = str("taskId", 128), !t.isEmpty else { throw bad() }
         case "complete":

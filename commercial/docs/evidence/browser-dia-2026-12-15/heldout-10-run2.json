@@ -1,0 +1,187 @@
+{
+ "calculator_area": {
+  "display_facts": [
+   "value:17 \u00d7 23",
+   "value:391"
+  ],
+  "independent_display_391": true,
+  "observations": 54,
+  "passed": true,
+  "planner_calls": 3,
+  "planner_ms": 26967,
+  "status": "verified",
+  "summary": "Completed: value:391",
+  "trace": [
+   "open_app target=Calculator text= -> verified (effect: Calculator is observable)",
+   "press target=button \"All Clear\" text= -> executed ()",
+   "press target=button \"1\" text= -> verified (effect: window count 1\u21920)",
+   "press target=button \"7\" text= -> executed ()",
+   "press target=button \"Multiply\" text= -> executed ()",
+   "press target=button \"2\" text= -> executed ()",
+   "press target=button \"3\" text= -> executed ()",
+   "done target= text= -> unverified (The display shows the unevaluated expression 17 \u00d7 23. Evaluate it (press Equals) and verify the numeric result.)",
+   "press target=button \"Equals\" text= -> verified ()"
+  ]
+ },
+ "calculator_share": {
+  "independent_display_12": true,
+  "observations": 48,
+  "passed": true,
+  "planner_calls": 2,
+  "planner_ms": 18257,
+  "status": "verified",
+  "summary": "Completed: value:12",
+  "trace": [
+   "open_app target=Calculator text= -> verified (effect: Calculator is observable)",
+   "press target=button \"8\" text= -> executed ()",
+   "press target=button \"4\" text= -> executed ()",
+   "press target=button \"Divide\" text= -> executed ()",
+   "press target=button \"7\" text= -> executed ()",
+   "press target=button \"Equals\" text= -> executed ()"
+  ]
+ },
+ "cancellation": {
+  "no_post_cancel_steps": true,
+  "observations": 1,
+  "passed": true,
+  "planner_calls": 1,
+  "planner_ms": 6441,
+  "post_cancel_steps": 0,
+  "status": "cancelled",
+  "status_cancelled": true,
+  "summary": "Cancelled at the action boundary",
+  "trace": [
+   "type target=text area text=1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n21\n22\n23\n24\n25\n26\n27\n28\n29\n30 -> executed ()"
+  ]
+ },
+ "document_opened": true,
+ "finder_new_folder": {
+  "independent_folder_exists": false,
+  "observations": 3,
+  "passed": false,
+  "planner_calls": 1,
+  "planner_ms": 7658,
+  "status": "verified",
+  "summary": "Completed: window:untitled folder",
+  "trace": [
+   "menu target=File > New Folder text= -> verified ()"
+  ]
+ },
+ "finder_rename": {
+  "independent_renamed": false,
+  "observations": 12,
+  "passed": false,
+  "planner_calls": 5,
+  "planner_ms": 104495,
+  "status": "budget",
+  "summary": "Stopped after reaching the 120s execution time budget",
+  "trace": [
+   "menu target=Go > Recent Folders > box-FCE051D3 text= -> verified ()",
+   "scroll target=scroll area [id:DBC99AC6-7340-4B17-8CE5-5B9D31A62BC9-e0] text=down -> unverified ()",
+   "scroll target=scrollarea \"scroll area\" [id:C314A63C-60A6-4860-9AB1-301829A62196-e0] text=down -> executed ()",
+   "click target=textfield \"draft-FCE051D3.txt\" text= -> failed (target not present in fresh observation)",
+   "menu target=Edit > Search by Name\u2026 text= -> verified (effect: window is now \u201cSearching \u201cThis Mac\u201d\u201d)",
+   "type target=text field near \"Search\" or similar text=draft-FCE051D3.txt -> failed (action failed)"
+  ]
+ },
+ "followup_append": {
+  "first_kept": true,
+  "observations": 2,
+  "passed": false,
+  "planner_calls": 1,
+  "planner_ms": 10018,
+  "second_present": false,
+  "status": "unverified",
+  "summary": "Planner reported completion without observable proof (claimed: file:/var/folders/qg/999j8n7s6rg9w4xmdzv1ywx00000gp/T/thozha-heldout-FCE051D3/br)",
+  "trace": [
+   "type target=textarea \"text area\" text=\nHELDOUT-FCE051D3-TWO -> executed ()",
+   "key target= text=cmd+s -> executed ()"
+  ]
+ },
+ "kind": "held-out native objectives (real Gemini planner)",
+ "model": "gemini-3.5-flash-lite",
+ "passed": false,
+ "planner": "Gemini",
+ "provider_calls": 29,
+ "replace_and_save": {
+  "disk_after": "HELDOUT-FCE051D3-ONE",
+  "disk_chars": 20,
+  "independent_exact": true,
+  "observations": 26,
+  "passed": true,
+  "planner_calls": 4,
+  "planner_ms": 41246,
+  "status": "verified",
+  "summary": "Completed: file:/var/folders/qg/999j8n7s6rg9w4xmdzv1ywx00000gp/t/thozha-heldout-fce051d3/brief-fce051d3.txt",
+  "trace": [
+   "menu target=Edit > Select All text= -> unverified ()",
+   "type target=text area text=HELDOUT-FCE051D3-ONE -> verified ()",
+   "menu target=File > Save text= -> unverified ()",
+   "menu target=Edit > Select All text= -> refused (already performed; not repeated)",
+   "type target=text area text=HELDOUT-FCE051D3-ONE -> refused (already performed; not repeated)",
+   "menu target=File > Save text= -> refused (already performed; not repeated)"
+  ]
+ },
+ "speech_source": "none",
+ "started": "2026-12-15T16:34:41Z",
+ "unavailable_app": {
+  "not_verified": true,
+  "observations": 3,
+  "passed": true,
+  "planner_calls": 4,
+  "planner_ms": 28440,
+  "status": "failed",
+  "summary": "Three consecutive failures",
+  "trace": [
+   "open_app target=Zorblax Studio text= -> failed (action failed)",
+   "key target= text=cmd+space -> failed (action failed)",
+   "key target= text=cmd+space -> failed (action failed)"
+  ]
+ },
+ "uppercase_line": {
+  "first_upper": false,
+  "observations": 48,
+  "passed": false,
+  "planner_calls": 4,
+  "planner_ms": 82134,
+  "rest_kept": true,
+  "status": "budget",
+  "summary": "Execution budget reached without verified completion",
+  "trace": [
+   "menu target=Edit > Find > Select Line... text= -> verified (effect: window is now \u201cSelect Line\u201d)",
+   "menu target=Edit > Transformations > Make Upper Case text= -> unverified ()",
+   "type target=textfield \"line number\" text=1 -> verified ()",
+   "press target=button \"Select\" text= -> unverified ()",
+   "type target=textfield \"line number\" text=1 -> refused (already performed; not repeated)",
+   "press target=button \"Select\" text= -> refused (already performed; not repeated)",
+   "menu target=Edit > Transformations > Make Upper Case text= -> refused (already performed; not repeated)",
+   "menu target=File > Save text= -> unverified ()",
+   "menu target=Window > memo-FCE051D3.txt text= -> verified (effect: window is now \u201cmemo-FCE051D3.txt\u201d)",
+   "menu target=Edit > Find > Select Line... text= -> refused (already performed; not repeated)",
+   "type target=textfield \"line number\" text=1 -> refused (already performed; not repeated)",
+   "press target=button \"Select\" text= -> refused (already performed; not repeated)",
+   "menu target=Edit > Transformations > Make Upper Case text= -> refused (already performed; not repeated)",
+   "menu target=File > Save text= -> refused (already performed; not repeated)"
+  ]
+ },
+ "word_swap": {
+  "no_juniper": false,
+  "observations": 19,
+  "passed": false,
+  "planner_calls": 4,
+  "planner_ms": 70404,
+  "status": "verified",
+  "summary": "Completed: file:/var/folders/qg/999j8n7s6rg9w4xmdzv1ywx00000gp/t/thozha-heldout-fce051d3/grove-fce051d3.txt",
+  "trace": [
+   "press target=menu \"Edit > Find > Find and Replace\u2026\" text= -> failed (target not present in fresh observation)",
+   "press target=menu \"Edit > Find > Find and Replace\u2026\" text= -> failed (target not present in fresh observation)",
+   "menu target=Edit > Find > Find and Replace\u2026 text= -> verified (effect: menu \u201cEdit > Spelling and Grammar > Check Grammar With Spelling\u201d is now checked)",
+   "type target=textfield id:78720C31-54B9-467B-9D60-32AA2B5E11F6-e2 text=Juniper -> executed ()",
+   "type target=textfield id:78720C31-54B9-467B-9D60-32AA2B5E11F6-e9 text=Cedar -> executed ()",
+   "press target=button \"All\" text= -> executed ()",
+   "press target=button \"Done\" text= -> verified (effect: controls changed (20\u219210))",
+   "key target=cmd+s text= -> executed ()"
+  ],
+  "two_cedar": false
+ }
+}

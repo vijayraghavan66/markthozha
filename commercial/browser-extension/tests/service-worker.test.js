@@ -29,7 +29,7 @@ test('native poll opens, navigates and refuses a non-active tab through the work
     globalThis.chrome = {
       storage: { local: { async get(){ return {clientID:'1'.repeat(32)} }, async set(){} } },
       runtime: {
-        getManifest(){ return { version:'0.1.6' } },
+        getManifest(){ return { version:'0.1.7' } },
         connectNative(){ return port },
         onStartup:event(), onInstalled:event(), onMessage:event(),
         sendMessage(){ return Promise.resolve() }, lastError:null
@@ -55,11 +55,11 @@ test('native poll opens, navigates and refuses a non-active tab through the work
   assert.deepEqual(result.updates, [{id:17,properties:{url:'https://example.test/next?secret=hidden'}}]);
   assert.deepEqual(result.completions[0], {
     taskId: 'task-1', commandId: 'cmd-1', ok: true,
-    result: { confirmed: true, tabId: 17 }, clientID: '1'.repeat(32), extensionVersion:'0.1.6'
+    result: { confirmed: true, tabId: 17 }, clientID: '1'.repeat(32), extensionVersion:'0.1.7'
   });
   assert.deepEqual(result.completions[1], {
     taskId: 'task-1', commandId: 'cmd-2', ok: true,
-    result: { dispatched:true, confirmed:true, url:'https://example.test/next', tabId:17 }, clientID:'1'.repeat(32), extensionVersion:'0.1.6'
+    result: { dispatched:true, confirmed:true, url:'https://example.test/next', tabId:17 }, clientID:'1'.repeat(32), extensionVersion:'0.1.7'
   });
   assert.equal(result.completions[2].taskId, 'task-1');
   assert.equal(result.completions[2].commandId, 'cmd-3');
@@ -86,7 +86,7 @@ test('service worker reconnects its native port after disconnect', async () => {
     };
     globalThis.chrome={
       storage:{local:{async get(){return {clientID:'2'.repeat(32)}},async set(){}}},
-      runtime:{getManifest(){return{version:'0.1.6'}},connectNative(){return makePort(++connections)},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(){return Promise.resolve()},lastError:null}
+      runtime:{getManifest(){return{version:'0.1.7'}},connectNative(){return makePort(++connections)},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(){return Promise.resolve()},lastError:null}
     };
     import(workerData).catch(error=>parentPort.postMessage({fatal:String(error)}));
   `;
@@ -124,7 +124,7 @@ test('mocked browser APIs gate page observation and correlate a scoped action', 
       }};
       globalThis.chrome={
         storage:{local:{async get(){return{clientID:'3'.repeat(32)}},async set(){}}},
-        runtime:{getManifest(){return{version:'0.1.6'}},connectNative(){return port},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(){return Promise.resolve()},lastError:null},
+        runtime:{getManifest(){return{version:'0.1.7'}},connectNative(){return port},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(){return Promise.resolve()},lastError:null},
         permissions:{async contains(){return true}},
         tabs:{async query(){return[{id:17,active:true,url:'http://127.0.0.1:18766/'}]},async sendMessage(id,message){
           messages.push({id,message});
@@ -179,7 +179,7 @@ test('sensitive and user-excluded sites are blocked before page injection or DOM
       }};
       globalThis.chrome={
         storage:{local:{async get(){return{clientID:'7'.repeat(32)}},async set(){}}},
-        runtime:{getManifest(){return{version:'0.1.6'}},connectNative(){return port},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(){return Promise.resolve()},lastError:null},
+        runtime:{getManifest(){return{version:'0.1.7'}},connectNative(){return port},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(){return Promise.resolve()},lastError:null},
         permissions:{async contains(){return true}},
         tabs:{async query(){return[{id:41,active:true,url:workerData.url,title:workerData.title}]},async sendMessage(){messages++;return{ok:true,result:{text:'PRIVATE DATA'}}}},
         scripting:{async executeScript(){injections++;return[{}]}}
@@ -223,7 +223,7 @@ test('named-tab objectives query metadata only and never observe the unrelated a
     }};
     globalThis.chrome={
       storage:{local:{async get(){return{clientID:'6'.repeat(32)}},async set(){}}},
-      runtime:{getManifest(){return{version:'0.1.6'}},connectNative(){return port},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(){return Promise.resolve()},lastError:null},
+      runtime:{getManifest(){return{version:'0.1.7'}},connectNative(){return port},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(){return Promise.resolve()},lastError:null},
       permissions:{async contains(){return true}},
       tabs:{async query(options){queries.push(options); if(options.active)return[active]; if(options.title==='*invoice*')return[target]; if(options.currentWindow&&!options.title)return[{...active,title:'Current fixture page'},{...target,title:'Invoice dashboard'}, {id:9,title:'Unrelated work tab',url:'https://private.example/'}]; return[];},async sendMessage(_id,message){messages.push(message.type);return message.type==='thozha.observe.v2'?{ok:true,result:{documentToken:'doc',observationToken:'obs',title:active.title,url:active.url,text:'Visible page',elements:[]}}:{ok:true,result:{}}}},
       scripting:{async executeScript(){injections.push(true);return[{}]}}
@@ -262,7 +262,7 @@ test('sensitive tab metadata is filtered before the native boundary', async () =
       setTimeout(()=>port.onMessage.emit({version:1,id:request.id,ok:true,result}),0);
     }};
     globalThis.chrome={storage:{local:{async get(){return{clientID:'7'.repeat(32)}},async set(){}}},
-      runtime:{getManifest(){return{version:'0.1.6'}},connectNative(){return port},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(){return Promise.resolve()},lastError:null},
+      runtime:{getManifest(){return{version:'0.1.7'}},connectNative(){return port},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(){return Promise.resolve()},lastError:null},
       permissions:{async contains(){return true}},
       tabs:{async query(options){if(options.active)return[active];if(options.currentWindow)return[active,{id:2,index:1,title:'Zoho Cliq conversations',url:'https://cliq.zoho.com/client/'},{id:3,index:2,title:'Personal mail',url:'https://mail.google.com/mail/u/0/'},{id:4,index:3,title:'Private case',url:'https://private.example/cases/1'}];return[];},
         async sendMessage(_id,message){return message.type==='thozha.observe.v2'?{ok:true,result:{documentToken:'doc',observationToken:'obs',title:active.title,url:active.url,text:'Visible',elements:[]}}:{ok:true,result:{}}}},
@@ -306,7 +306,7 @@ test('cancellation blocks queued work and separate task IDs keep independent res
     }};
     globalThis.chrome={
       storage:{local:{async get(){return{clientID:'4'.repeat(32)}},async set(){}}},
-      runtime:{getManifest(){return{version:'0.1.6'}},connectNative(){return port},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(){return Promise.resolve()},lastError:null},
+      runtime:{getManifest(){return{version:'0.1.7'}},connectNative(){return port},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(){return Promise.resolve()},lastError:null},
       tabs:{async create(options){created.push(options);return{id:30+created.length,active:true}}}
     };
     import(workerData).catch(error=>parentPort.postMessage({fatal:String(error)}));
@@ -336,7 +336,7 @@ test('native task progress is forwarded without exposing objective or page text'
     }};
     globalThis.chrome={
       storage:{local:{async get(){return{clientID:'5'.repeat(32)}},async set(){}}},
-      runtime:{getManifest(){return{version:'0.1.6'}},connectNative(){return port},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(message){
+      runtime:{getManifest(){return{version:'0.1.7'}},connectNative(){return port},onStartup:event(),onInstalled:event(),onMessage:event(),sendMessage(message){
         if(message?.type==='thozha.task') parentPort.postMessage(message);
         return Promise.resolve();
       },lastError:null}

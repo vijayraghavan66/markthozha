@@ -95,9 +95,9 @@ private func validate(_ request: Request) throws {
               validTabID(p["tabId"]),
               let token = p["documentToken"]?.string, !token.isEmpty, token.utf8.count <= 80,
               case .object(let action)? = p["action"], Set(action.keys).isSubset(of: ["action", "targetId", "value"]),
-              let verb = action["action"]?.string, ["click", "scroll", "fill", "select"].contains(verb),
+              let verb = action["action"]?.string, ["click", "scroll", "fill", "select", "key"].contains(verb),
               let target = action["targetId"]?.string,
-              (verb == "scroll" && target == "__page__" || target.range(of: #"^d\d{1,5}$"#, options: .regularExpression) != nil),
+              (verb == "scroll" && target == "__page__" || verb == "key" && target == "__active__" || verb != "key" && target.range(of: #"^d\d{1,5}$"#, options: .regularExpression) != nil),
               action["value"] == nil || (action["value"]?.string?.utf8.count ?? 4097) <= 4096 else { throw HostError.invalid }
     case "cancel":
         try exact(["clientID", "taskId"])

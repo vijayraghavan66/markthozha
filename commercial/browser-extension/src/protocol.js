@@ -219,12 +219,12 @@ export function validateBrowserCommand(command) {
     typeof command.payload.observationToken === 'string' && command.payload.observationToken.length > 0 && command.payload.observationToken.length <= 80 &&
     command.payload.action && typeof command.payload.action === 'object' &&
     !Array.isArray(command.payload.action) && Object.keys(command.payload.action).every(k => ['action', 'targetId', 'targetRole', 'targetLabel', 'value'].includes(k)) &&
-    ['click', 'fill', 'select', 'scroll'].includes(command.payload.action.action) &&
+    ['click', 'fill', 'select', 'scroll', 'key'].includes(command.payload.action.action) &&
     typeof command.payload.action.targetId === 'string' &&
-    (command.payload.action.action === 'scroll' && command.payload.action.targetId === '__page__' || /^d\d{1,5}$/.test(command.payload.action.targetId)) &&
+    (command.payload.action.action === 'scroll' && command.payload.action.targetId === '__page__' || command.payload.action.action === 'key' && command.payload.action.targetId === '__active__' || command.payload.action.action !== 'key' && /^d\d{1,5}$/.test(command.payload.action.targetId)) &&
     typeof command.payload.action.targetRole === 'string' && command.payload.action.targetRole.length > 0 && command.payload.action.targetRole.length <= 40 &&
     typeof command.payload.action.targetLabel === 'string' && command.payload.action.targetLabel.length <= 180 &&
-    (command.payload.action.targetId === '__page__' ? command.payload.action.targetRole === 'document' && command.payload.action.targetLabel === '' : command.payload.action.targetLabel.length > 0) &&
+    ((command.payload.action.targetId === '__page__' || command.payload.action.targetId === '__active__') ? command.payload.action.targetRole === 'document' && command.payload.action.targetLabel === '' : command.payload.action.targetLabel.length > 0) &&
     (command.payload.action.value === undefined || typeof command.payload.action.value === 'string' && command.payload.action.value.length <= 2000);
   if (command.method === 'navigate') {
     if (!Object.keys(command.payload).every(k => ['tabId', 'url'].includes(k)) ||

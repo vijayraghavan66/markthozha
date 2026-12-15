@@ -1,7 +1,7 @@
 import { makeRequest, parseResponse, cleanText, validateBrowserCommand, enrichNativeRequest, contentActionPayload, extensionClientId, confirmCreatedTab, classifyInjectionError, sanitizeTaskProgress, tabQueryScope, isSensitivePageWithUserExclusions, AUTHORIZED_FIXTURE_ORIGIN } from './protocol.js';
 
 const HOST = 'com.vijayraghavan.thozha';
-const ACTIONS = new Set(['click', 'fill', 'select', 'scroll']);
+const ACTIONS = new Set(['click', 'fill', 'select', 'scroll', 'key']);
 const pending = new Map();
 let port = null;
 let reconnectDelay = 250;
@@ -233,7 +233,7 @@ async function executeBrowserRequest(method, payload, taskId) {
       typeof payload.observationToken !== 'string' || payload.observationToken.length > 80 || !payload.observationToken ||
       !payload.action || typeof payload.action !== 'object' || Array.isArray(payload.action) ||
       !ACTIONS.has(payload.action.action) || typeof payload.action.targetId !== 'string' ||
-      !(payload.action.action === 'scroll' && payload.action.targetId === '__page__' || /^d\d{1,5}$/.test(payload.action.targetId)) ||
+      !(payload.action.action === 'scroll' && payload.action.targetId === '__page__' || payload.action.action === 'key' && payload.action.targetId === '__active__' && ['Enter', 'Escape', 'Tab', 'ArrowDown', 'ArrowUp'].includes(payload.action.value) || payload.action.action !== 'key' && /^d\d{1,5}$/.test(payload.action.targetId)) ||
       typeof payload.action.targetRole !== 'string' || payload.action.targetRole.length > 40 ||
       typeof payload.action.targetLabel !== 'string' || payload.action.targetLabel.length > 180 ||
       (payload.action.value !== undefined && (typeof payload.action.value !== 'string' || payload.action.value.length > 2000))) {

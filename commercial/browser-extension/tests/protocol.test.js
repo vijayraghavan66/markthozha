@@ -42,8 +42,8 @@ test('per-install client identity enriches every RPC without mutating request or
   assert.equal(clientID, '0'.repeat(32));
   assert.match(clientID, /^[0-9a-f]{32}$/);
   const request = makeRequest('pair', { code: '123456' }, 'pair-1');
-  const nativeRequest = enrichNativeRequest(request, clientID, '0.1.6');
-  assert.deepEqual(nativeRequest.payload, { code: '123456', clientID, extensionVersion: '0.1.6' });
+  const nativeRequest = enrichNativeRequest(request, clientID, '0.1.7');
+  assert.deepEqual(nativeRequest.payload, { code: '123456', clientID, extensionVersion: '0.1.7' });
   assert.deepEqual(request.payload, { code: '123456' });
   const pagePayload = contentActionPayload({ action: 'fill', targetId: 'd1', targetRole: 'textbox', targetLabel: 'Disposable note', value: 'hello', clientID: 'leak' }, 'doc', 'obs-1', false, ['private.example']);
   assert.deepEqual(pagePayload, { action: 'fill', targetId: 'd1', targetRole: 'textbox', targetLabel: 'Disposable note', value: 'hello',
@@ -174,4 +174,12 @@ test('form filter excludes authentication, identity and bank fields using labels
 test('manifest declares optional host access exactly once', () => {
   const source = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../manifest.json'), 'utf8');
   assert.equal([...source.matchAll(/"optional_host_permissions"\s*:/g)].length, 1);
+});
+
+test('active-element key commands are valid only for allow-listed keys on __active__', () => {
+  const base = { taskId: 't1', commandId: 'k1', method: 'act', payload: { tabId: 7, documentToken: 'doc', observationToken: 'obs',
+    action: { action: 'key', targetId: '__active__', targetRole: 'document', targetLabel: '', value: 'Enter' } } };
+  assert.equal(validateBrowserCommand(base), true);
+  const wrongTarget = structuredClone(base); wrongTarget.payload.action.targetId = 'd12'; wrongTarget.payload.action.targetLabel = 'x';
+  assert.equal(validateBrowserCommand(wrongTarget), false);
 });

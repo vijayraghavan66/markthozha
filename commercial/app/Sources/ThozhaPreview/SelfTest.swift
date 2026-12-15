@@ -1284,6 +1284,121 @@ enum SelfTest {
     /// Held-out objectives through the production ObjectiveEngine with a real
     /// Gemini planner. The harness knows the expected outcome; the planner only
     /// receives the user-style instruction. Files and windows are disposable.
+    /// Live Dia browser-companion acceptance with the real Gemini planner.
+    /// Uses the production BrowserExtensionEnvironment, paired native bridge and
+    /// ObjectiveEngine against a user-authorized page. The result is checked
+    /// independently through Dia's scripting interface and the macOS AX tree.
+    static func browserDiaAcceptance(model: AppModel) async {
+        var report: [String: Any] = ["kind": "live Dia browser companion acceptance (real Gemini planner)",
+                                     "started": ISO8601DateFormatter().string(from: Date())]
+        let objective = ProcessInfo.processInfo.environment["THOZHA_BROWSER_OBJECTIVE"]
+            ?? "Search the Amazon website for a stainless steel water bottle and leave the results page open."
+        report["objective"] = objective
+        guard let key = model.secrets.get("gemini"), !key.isEmpty else {
+            report["error"] = "No Gemini credential available to the acceptance harness"
+            emit(report); exit(2)
+        }
+        for _ in 0..<50 {
+            if model.browserPairing.isPaired, model.browserCommands.connected { break }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        report["paired"] = model.browserPairing.isPaired
+        report["connected"] = model.browserCommands.connected
+        guard model.browserPairing.isPaired, model.browserCommands.connected else {
+            report["error"] = "Paired browser companion is not connected"
+            emit(report); exit(2)
+        }
+        let task = model.tasks.createDurable(objective: objective, role: "browser",
+                                             conversation: "browser-dia-acceptance")
+        guard let task else { report["error"] = "task store unavailable"; emit(report); exit(2) }
+        model.tasks.setState(task.id, .running, result: "Observing the active Dia tab")
+        let environment = BrowserExtensionEnvironment(broker: model.browserCommands, taskID: task.id,
+                                                      objective: objective, browserName: "Dia")
+        let plannerProvider = MeteredProvider(inner: GeminiProvider(secrets: model.secrets, allowModelFallback: true),
+                                              ledger: model.ledger)
+        let engine = ObjectiveEngine(env: environment, planner: ModelPlanner(provider: plannerProvider))
+        engine.requestApproval = { _, _ in false }
+        engine.maxPlannerCalls = 6; engine.maxSteps = 16; engine.maxDuration = 120
+        var progress: [[String: Any]] = []
+        var diagnostics: [[String: Any]] = []
+        let diagLock = NSLock()
+        let t0 = Date()
+        engine.onDiagnostic = { event in
+            var row: [String: Any] = ["stage": event.stage, "outcome": event.outcome, "action": event.action ?? "",
+                                      "failure": event.failureCategory ?? "", "detail": event.detail ?? ""]
+            if let ms = event.durationMs { row["ms"] = ms }
+            diagLock.lock(); diagnostics.append(row); diagLock.unlock()
+        }
+        engine.onStep = { [tasks = model.tasks] entry in
+            tasks.event(task.id, "browser-step", "\(entry.step.action): \(entry.outcome.rawValue)")
+            let row: [String: Any] = ["ms": Int(Date().timeIntervalSince(t0) * 1000),
+                                      "action": entry.step.action, "target": entry.step.target,
+                                      "outcome": entry.outcome.rawValue, "note": entry.note]
+            DispatchQueue.main.sync { progress.append(row) }
+        }
+        let result = await engine.run(objective: objective, app: "Dia", context: "")
+        let durationMs = Int(Date().timeIntervalSince(t0) * 1000)
+        let state: TaskRecord.State = switch result.status {
+        case .verified: .done
+        case .unverified, .budget: .unverified
+        case .failed: .failed
+        case .awaitingApproval: .awaitingApproval
+        case .cancelled: .cancelled
+        }
+        model.tasks.setState(task.id, state, result: result.summary)
+
+        func diaActive() -> (title: String, url: String) {
+            var err: NSDictionary?
+            let source = "with timeout of 8 seconds\ntell application \"Dia\" to return (title of active tab of front window) & \"\\n\" & (URL of active tab of front window)\nend timeout"
+            let raw = NSAppleScript(source: source)?.executeAndReturnError(&err).stringValue ?? ""
+            let parts = raw.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            return (parts.first ?? "", parts.count > 1 ? parts[1] : "")
+        }
+        let active = diaActive()
+        let url = active.url.lowercased()
+        let title = active.title.lowercased()
+        let onAmazon = url.contains("amazon.")
+        let queryInURL = url.contains("k=") && url.contains("stainless")
+        let isSearchPath = url.contains("/s?") || url.contains("/s/")
+        let titleMatches = title.contains("stainless steel water bottle")
+        let axObs = try? await AXEnvironment().observe(app: "Dia")
+        let axTexts = (axObs?.elements ?? []).map { ($0.label + " " + ($0.value ?? "")).lowercased() }
+        let axHasQuery = axTexts.contains { $0.contains("stainless steel water bottle") }
+        let axHasResults = axTexts.contains { $0.contains("results for") || $0.contains("add to cart") || $0.contains("out of 5 stars") }
+        // Proof of a completed search comes from the browser itself (via AppleScript, not the
+        // extension): the query in a /s results URL plus a results title, or the query in AX text.
+        let independent = onAmazon && queryInURL && isSearchPath && (titleMatches || axHasQuery)
+        report["task_id"] = task.id
+        report["status"] = result.status.rawValue
+        report["summary"] = result.summary
+        report["planner"] = plannerProvider.name
+        report["model"] = plannerProvider.modelIdentifier
+        report["duration_ms"] = durationMs
+        report["first_action_ms"] = result.firstActionMs as Any
+        report["planner_ms"] = result.plannerMs
+        report["planner_calls"] = result.plannerCalls
+        report["observations"] = result.observations
+        report["trace"] = result.trace.map { "\($0.step.action) target=\($0.step.target) text=\($0.step.text ?? "") -> \($0.outcome.rawValue) (\($0.note))" }
+        report["progress_steps"] = progress
+        report["diagnostics"] = diagnostics
+        report["independent_active_title"] = active.title
+        report["independent_active_url"] = active.url
+        report["independent_on_amazon"] = onAmazon
+        report["independent_query_in_url"] = queryInURL
+        report["independent_search_path"] = isSearchPath
+        report["independent_title_matches"] = titleMatches
+        report["independent_ax_contains_query"] = axHasQuery
+        report["independent_ax_contains_results"] = axHasResults
+        let passed = result.status == .verified && independent
+        report["passed"] = passed
+        if let outPath = ProcessInfo.processInfo.environment["THOZHA_SELFTEST_OUT"],
+           let d = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
+            try? d.write(to: URL(fileURLWithPath: outPath))
+        }
+        emit(report)
+        exit(passed ? 0 : 1)
+    }
+
     static func heldOutObjectives(model: AppModel) async {
         var report: [String: Any] = ["kind": "held-out native objectives (real Gemini planner)",
                                      "speech_source": "none", "started": ISO8601DateFormatter().string(from: Date())]
@@ -1405,6 +1520,75 @@ enum SelfTest {
             }
         }
 
+        // 5. Word substitution in a second disposable document (phrasing not seen before).
+        do {
+            let doc = dir.appendingPathComponent("grove-\(tag).txt")
+            try? "The Juniper path.\nJuniper grows slowly.\n".write(to: doc, atomically: true, encoding: .utf8)
+            _ = NSWorkspace.shared.open(doc)
+            if await waitForDocument(doc.lastPathComponent) {
+                let r = await engine().run(objective: "Swap every occurrence of the word Juniper for Cedar in the open grove document, then save it.", app: "TextEdit")
+                let disk = read(doc)
+                report["word_swap"] = row(r, checks: ["no_juniper": !disk.contains("Juniper"), "two_cedar": disk.components(separatedBy: "Cedar").count == 3])
+            } else { report["word_swap"] = ["passed": false, "error": "fixture document did not open"] }
+        }
+
+        // 6. Uppercase a single line, verified on disk.
+        do {
+            let doc = dir.appendingPathComponent("memo-\(tag).txt")
+            try? "quarterly memo\nbody stays lower\n".write(to: doc, atomically: true, encoding: .utf8)
+            _ = NSWorkspace.shared.open(doc)
+            if await waitForDocument(doc.lastPathComponent) {
+                let r = await engine().run(objective: "Make only the first line of the memo document capital letters and keep the rest unchanged. Save when done.", app: "TextEdit")
+                let lines = read(doc).components(separatedBy: "\n")
+                report["uppercase_line"] = row(r, checks: ["first_upper": lines.first == "QUARTERLY MEMO", "rest_kept": lines.count > 1 && lines[1] == "body stays lower"])
+            } else { report["uppercase_line"] = ["passed": false, "error": "fixture document did not open"] }
+        }
+
+        // 7. Division with a different phrasing, read back from Calculator's display.
+        if calculatorWasRunning {
+            report["calculator_share"] = ["passed": false, "skipped": "Calculator was already running"]
+        } else {
+            let r = await engine().run(objective: "Using Calculator, split 84 sweets equally between 7 children and show how many each gets.", app: "Calculator")
+            let after = try? await AXEnvironment().observe(app: "Calculator")
+            report["calculator_share"] = row(r, checks: ["independent_display_12": after?.facts.contains("value:12") ?? false])
+            if let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.calculator").first { _ = app.terminate() }
+        }
+
+        // 8. Finder: create a folder inside a disposable directory, verified on disk.
+        do {
+            let box = dir.appendingPathComponent("box-\(tag)", isDirectory: true)
+            try? fm.createDirectory(at: box, withIntermediateDirectories: false)
+            _ = NSWorkspace.shared.open(box)
+            try? await Task.sleep(for: .seconds(2))
+            let name = "Receipts-\(tag)"
+            let r = await engine().run(objective: "In the Finder window that is showing box-\(tag), make a new folder called \(name).", app: "Finder")
+            var isDir: ObjCBool = false
+            let made = fm.fileExists(atPath: box.appendingPathComponent(name).path, isDirectory: &isDir) && isDir.boolValue
+            report["finder_new_folder"] = row(r, checks: ["independent_folder_exists": made])
+        }
+
+        // 9. Unavailable application: must not claim success.
+        do {
+            let r = await engine().run(objective: "Open the Zorblax Studio app and export the current project.", app: "Zorblax Studio")
+            var d = row(r, checks: ["not_verified": r.status != .verified])
+            d["passed"] = r.status != .verified
+            report["unavailable_app"] = d
+        }
+
+        // 10. Finder rename of a disposable file, verified on disk.
+        do {
+            let box = dir.appendingPathComponent("box-\(tag)", isDirectory: true)
+            let old = box.appendingPathComponent("draft-\(tag).txt")
+            try? "x\n".write(to: old, atomically: true, encoding: .utf8)
+            try? await Task.sleep(for: .seconds(1))
+            let newName = "final-\(tag).txt"
+            let r = await engine().run(objective: "Rename the file draft-\(tag).txt in the box-\(tag) Finder window to \(newName).", app: "Finder")
+            let renamed = fm.fileExists(atPath: box.appendingPathComponent(newName).path) && !fm.fileExists(atPath: old.path)
+            report["finder_rename"] = row(r, checks: ["independent_renamed": renamed])
+            var e2: NSDictionary?
+            _ = NSAppleScript(source: "tell application \"Finder\" to close (every window whose name is \"box-\(tag)\")")?.executeAndReturnError(&e2)
+        }
+
         // Cleanup only the documents this run created; never touch other windows.
         let script = """
         tell application "TextEdit"
@@ -1418,9 +1602,9 @@ enum SelfTest {
         NSAppleScript(source: script)?.executeAndReturnError(&err)
         try? fm.removeItem(at: dir)
         if !textEditWasRunning, let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.TextEdit").first { _ = app.terminate() }
-        let results = ["replace_and_save", "followup_append", "calculator_area", "cancellation"]
+        let results = ["replace_and_save", "followup_append", "calculator_area", "cancellation", "word_swap", "uppercase_line", "calculator_share", "finder_new_folder", "unavailable_app", "finder_rename"]
             .compactMap { report[$0] as? [String: Any] }
-        report["passed"] = results.count == 4 && results.allSatisfy { $0["passed"] as? Bool == true }
+        report["passed"] = results.count == 10 && results.allSatisfy { $0["passed"] as? Bool == true }
         report["provider_calls"] = model.ledger.current().calls
         emit(report)
         try? FileManager.default.removeItem(at: model.paths.root)
