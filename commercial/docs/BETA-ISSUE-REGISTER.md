@@ -266,3 +266,38 @@ Focused verification on 15 December: native privacy tests **8/8**, `AgentToolsTe
 - Full Swift **378/378**. Extension evidence remains **35/35 Node + 4/4 fixture** and Manifest V3 valid. No live Gemini generation, microphone, paid request, unrelated tab access, install, or DMG.
 - Direct executable runs reproduce `sandbox_extension_issue_file_to_process ... Operation not permitted`, but every invoked self-test exits successfully. Candidate entitlements contain only Apple Events and audio-input, not App Sandbox; this diagnostic remains unattributed/nonfatal.
 - Installed Preview remains local checkpoint `38d07e0`, not running. Do not replace or package until remaining browser/page, voice, Firefox/Safari, and Apple signing gates are resolved.
+
+
+## Claude handoff checkpoint — current source `f909e42` (15 December 2026)
+
+### ONBOARD-001 — Setup can report Ready without functional capability checks
+
+- **Severity / status:** P1 · Core readiness model implemented; setup UI/AppModel integration still open
+- **Evidence:** `SetupCapability`, transient `SetupCheckState`, `SetupCheck`, `SetupReadiness.canFinish`, and backward-compatible selected-capability defaults are in `Setup.swift`. Permissions now route denied requests to System Settings and refresh on app activation. `SetupTests` passes 16/16.
+- **Still defective:** `SetupViews`/`AppModel` are not wired to the model. `LiveChecks.onAppear` still issues Gemini/reasoning generations; finish remains ungated; Ready summary equates key presence with voice readiness; Settings has “Run setup again” rather than a targeted Repair Setup path.
+- **Required acceptance:** Fresh isolated profile; missing/invalid key; denied then granted permission and activation/restart recovery; user-confirmed safe mic/speaker, AX, screen recording, browser, automation and coding checks; no saved setting alone yields Verified.
+
+### AUDIO-001 — CoreAudio `-10849` from voice-processing initialization order
+
+- **Severity / status:** P1 · Source fix committed; installed-runtime verification blocked on mic permission
+- **Root cause:** The old `VoiceEngine.buildPlayback()` prepared/materialized the I/O AudioUnit before `input.setVoiceProcessingEnabled(true)`. Apple’s local SDK maps `-10849` to `kAudioUnitErr_Initialized`; microphone denial is a separate `-10847`.
+- **Correction:** `VoiceEngine` now configures voice processing before preparing the graph, reports stage-specific failures, and cleans up taps/engine on failure. `preflightFullDuplex()` and `playLocalTestTone()` are local/no-provider tests. `AudioPreflightTests` passes 3/3.
+- **Still open:** Installed app remains `cb5a2ce`, so the source fix is not installed. Preflight on this machine returned `permission_required`; Vijay has not granted microphone access. No full-duplex capture or tone playback was performed.
+
+### CRED-003 — Keychain exists but the running app process used the development store
+
+- **Severity / status:** P1 · Migration preserved existing Keychain value; Keychain-only runtime verification pending restart
+- **Evidence:** Keychain account `gemini` exists under the Preview service; Settings’ non-overwriting migration reported “existing Keychain entry left unchanged” and retained `credentials.dev.json`. The `devCredentialStore` defaults opt-in was removed and launch environment is off, but the already-running PID 21368 retains its startup store instance and still displays development-file status.
+- **Next:** Restart only after integrated UI/corrected candidate is ready; confirm Settings reports Keychain and run the non-generative “Verify saved key”. Do not print or replace either value.
+
+### EXT-003 — Free-tier inference allowance is unknown
+
+- **Severity / status:** P1 · External/user confirmation required
+- **Evidence:** Provider readiness now distinguishes models-list credential validation from inference allowance. No generation or paid request was made. A models-list 200 leaves inference allowance unknown.
+- **Next:** Vijay must confirm the exact Google AI Studio project has available no-charge quota. Do not run Gemini text/Live inference before that confirmation.
+
+## Current integrated evidence at `f909e42`
+
+- Main branch has three commits over the last pushed checkpoint: `bb82d7f` provider readiness, `433a78c` audio preflight/voice processing order, `f909e42` setup readiness and permission recovery. The source changes are cherry-picks from isolated branches; those worktrees remain clean and preserved.
+- Integrated focused command `swift test --package-path commercial/app --filter 'SetupTests|ProviderReadinessTests|AudioPreflightTests|CredentialCacheTests|DevelopmentSecretStoreTests'`: **41/41 passed**. Full suite has not been rerun after these commits. Last full baseline at `cb5a2ce`: **378/378**.
+- Main working tree contains only this documentation update plus untracked `commercial/.build/`; the earlier lead draft remains safely in `stash@{0}`. Push this handoff checkpoint before Claude takes over.

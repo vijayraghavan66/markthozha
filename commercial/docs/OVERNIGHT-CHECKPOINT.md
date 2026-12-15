@@ -1,5 +1,7 @@
 # Thozha overnight continuation checkpoint
 
+Superseded for current implementation status by [`CLAUDE-HANDOFF.md`](CLAUDE-HANDOFF.md), which records source checkpoint `f909e42` and the verified onboarding/audio/credential worktree commits.
+
 Updated: 15 December 2026, 03:00 Asia/Kolkata
 Branch: `codex/commercial-integration`
 Latest source and published checkpoint: `cb5a2ce`
