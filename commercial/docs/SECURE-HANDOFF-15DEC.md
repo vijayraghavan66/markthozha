@@ -84,7 +84,19 @@ Files: `heldout-10.json`, `heldout-10-run2.json`, `heldout-10-run3.json`. Run 3 
 
 ## 8. Follow-up (source + unit tests only, company Mac — no runtime testing)
 
-- Calculator regression: the "refused (already performed)" loop in `calculator_share` run 3 is covered by `CalculatorKeypadRegressionTests` (keypad `click` re-entry after All Clear on a non-arithmetic word problem now verifies 12 in the keypad fixture). The current keypad rule already passes this; the run-3 failure predates nothing further — retest live on an authorized Mac.
+- Calculator regression: the "refused (already performed)" loop in `calculator_share` run 3 is covered by `CalculatorKeypadRegressionTests` (keypad `click` re-entry after All Clear on a non-arithmetic word problem now verifies 12 in the keypad fixture). The current keypad rule passes this test, so the run-3 refusal appears to be fixed in source; it has not been confirmed on a real Calculator and must be retested live on an authorized Mac.
 - Generic rename proof: `requestedRename` + `incompleteObjectiveReason` now require the new name to be the listed/on-disk name and the old name to be absent. Window titles and typing alone are rejected. Tests: `testRenameProofRequiresNewNameAndOldNameAbsent`.
 - Not done: planner latency/inference reduction, content postcondition for case transformations (`uppercase_line` still relies on the unchanged-bytes and typed-text checks), live browser reliability. All runtime acceptance and the final DMG remain pending on an authorized Mac.
 - Unit level: `swift test` 450/450, browser extension tests pass.
+
+## Follow-up (source-level reliability checkpoint)
+
+Source changes and isolated unit tests only. No runtime testing on the company-managed Mac.
+
+- **Content postconditions** (`ObjectiveEngine.contentPostconditionFailure`): a `file:` proof now also requires the saved text to reflect the requested edit, derived from the request's structure — case conversion of the first/last/numbered line or whole document (other lines unchanged), quoted text appended/added (at the end, original preserved), and requested removal (text absent). No intent → no extra check. This closes the `uppercase_line` false-success class.
+- **Inference efficiency**: the completion-check observation is reused for the next planning round when no action has completed since (≤1.5 s old), saving one Accessibility observation per replan. Planner budget is adaptive: a round with verified progress and no outstanding failures earns one extra call, capped at 2× `maxPlannerCalls`; step, time, failure and cancellation limits are unchanged.
+- **Browser v0.1.7 review**: `keypress` cancellation now counts as page-handled Enter, and Enter never calls `requestSubmit` on multi-line fields (textarea/rich editors), preventing duplicate or unintended submissions.
+- **Tests**: `ContentPostconditionTests` (9), two Enter/submit tests in `content-runtime.test.js`. Swift 459/459; extension 38/38 JS + 4/4 Python.
+- **Not addressed**: planner latency itself (free-tier Gemini 17–45 s per call) remains the main cause of budget exits; only live runs can tune `maxDuration`.
+
+Remaining work requires an authorized Mac: the 10 unseen objectives in consecutive passing runs, unfamiliar-site browser checks, native control, recovery/cancellation/progress, onboarding and voice with Vijay, then `Thozha Final 15thdec.dmg`.

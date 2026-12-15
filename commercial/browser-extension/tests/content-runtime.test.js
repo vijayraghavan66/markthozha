@@ -71,12 +71,13 @@ function loadContent(url = 'http://127.0.0.1:18766/') {
     document: doc, location: { href: url }, performance: { timeOrigin: 1 },
     crypto: { randomUUID: () => `fixture-document-token-${++uuid}` }, URL, innerHeight: 800, innerWidth: 1200,
     Element, HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement,
-    Event: class { constructor(type) { this.type = type; } }, getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
+    Event: class { constructor(type) { this.type = type; } },
+    KeyboardEvent: class { constructor(type, o = {}) { this.type = type; Object.assign(this, o); } }, getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
     chrome: { runtime: { onMessage: { addListener(fn) { listener = fn; } } } }
   };
   const file = path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/content.js');
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), context, { filename: 'content.js' });
-  return { state, note, secret, toggle, status, reads, listener };
+  return { state, note, secret, toggle, status, reads, listener, context };
 }
 
 test('content observer hides one-time code and fills an HTML-default text input', () => {
@@ -159,4 +160,31 @@ test('sensitive-site observation exits before reading body text or querying elem
   assert.equal(Object.hasOwn(reply.result, 'title'), false);
   assert.equal(fixture.reads.bodyText, 0);
   assert.equal(fixture.reads.selectorQueries, 0);
+});
+
+function pressEnter(fixture, { pageHandles }) {
+  let submits = 0;
+  fixture.note.form = { requestSubmit() { submits++; } };
+  if (pageHandles) fixture.note.dispatchEvent = function (e) { this.dispatched.push(e.type); return e.type !== 'keydown'; };
+  let obs;
+  fixture.listener({ type: 'thozha.observe.v2', query: 'Disposable note', allowSensitiveFixture: true }, {}, r => { obs = r.result; });
+  const input = obs.elements.find(e => e.label === 'Disposable note');
+  let reply;
+  fixture.listener({ type: 'thozha.act.v2', payload: {
+    action: 'key', targetId: input.id, targetRole: input.role, targetLabel: input.label, value: 'Enter',
+    documentToken: obs.documentToken, observationToken: obs.observationToken, allowSensitiveFixture: true
+  } }, {}, r => { reply = r; });
+  return { reply, submits };
+}
+
+test('Enter submits a single-line form exactly once when the page does not handle it', () => {
+  const { reply, submits } = pressEnter(loadContent(), { pageHandles: false });
+  assert.equal(reply.ok, true, reply.error);
+  assert.equal(submits, 1);
+});
+
+test('Enter does not double-submit when the page handled keydown itself', () => {
+  const { reply, submits } = pressEnter(loadContent(), { pageHandles: true });
+  assert.equal(reply.ok, true, reply.error);
+  assert.equal(submits, 0);
 });

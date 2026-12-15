@@ -203,11 +203,13 @@
         if (typeof value !== 'string' || !allowedKeys.has(value)) throw new Error('Unsupported browser key');
         const codes = { Enter: 13, Escape: 27, Tab: 9, ArrowDown: 40, ArrowUp: 38 };
         const opts = { key: value, code: value, keyCode: codes[value], which: codes[value], bubbles: true, cancelable: true, composed: true };
-        const notCancelled = el.dispatchEvent(new KeyboardEvent('keydown', opts));
-        if (value === 'Enter') el.dispatchEvent(new KeyboardEvent('keypress', opts));
+        let notCancelled = el.dispatchEvent(new KeyboardEvent('keydown', opts));
+        if (value === 'Enter') notCancelled = el.dispatchEvent(new KeyboardEvent('keypress', opts)) && notCancelled;
         el.dispatchEvent(new KeyboardEvent('keyup', opts));
         // Only submit natively when the page did not handle Enter itself (avoids double submits).
-        if (value === 'Enter' && notCancelled && el.form && typeof el.form.requestSubmit === 'function') el.form.requestSubmit();
+        // Enter in multi-line fields inserts a newline; it never submits the form.
+        const singleLine = el.tagName === 'INPUT';
+        if (value === 'Enter' && notCancelled && singleLine && el.form && typeof el.form.requestSubmit === 'function') el.form.requestSubmit();
         break;
       }
       default: throw new Error('Unsupported browser action');

@@ -477,6 +477,11 @@ public final class ObjectiveEngine: @unchecked Sendable {
             // Saving unchanged bytes proves a save, not the requested edit.
             if let before = preRunFileContents[path.lowercased()],
                let after = try? Data(contentsOf: URL(fileURLWithPath: path)), after == before { return false }
+            // The saved text must reflect the requested change (case, append, removal, quoted content).
+            if let afterText = try? String(contentsOfFile: path, encoding: .utf8),
+               Self.contentPostconditionFailure(objective: objective,
+                                                before: preRunFileContents[path.lowercased()].flatMap { String(data: $0, encoding: .utf8) },
+                                                after: afterText) != nil { return false }
             // If the run typed specific text for a save objective, verify the saved text file contains it when readable.
             let typedTexts = trace.filter { $0.step.action == "type" && [.executed, .verified, .unverified].contains($0.outcome) }
                 .compactMap { $0.step.text?.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -582,13 +587,25 @@ public final class ObjectiveEngine: @unchecked Sendable {
         var deterministicKeypad = false
         let runDeadline = Date().addingTimeInterval(maxDuration)
         let stepGuard = AgentToolCallGuard(maxConsecutiveFailures: 2, maxIdenticalSuccessfulNoProgress: 3)
-        while plannerCalls < maxPlannerCalls && trace.count < stepLimit {
+        var carriedObservation: (obs: Observation, at: Date)? = nil
+        // Adaptive planner budget: rounds that make verified progress earn a bounded extension.
+        // Step, time, failure and cancellation limits are unchanged.
+        var plannerLimit = maxPlannerCalls
+        var verifiedBeforeRound = 0
+        while plannerCalls < plannerLimit && trace.count < stepLimit {
             if isCancelled() { return finish(.cancelled, "Cancelled") }
             if Date() >= runDeadline { return finish(.budget, "Stopped after reaching the \(Int(maxDuration))s execution time budget") }
             var obs: Observation
-            do { obs = try await observeTraced(app: app) }
-            catch { return finish(.failed, "Could not observe the target application: \(error)") }
-            observations += 1
+            // Reuse the completion-check observation when nothing has acted since it was taken.
+            if let carried = carriedObservation, Self.canReuseObservation(takenAt: carried.at, lastActionAt: lastActionEnd) {
+                obs = carried.obs
+                onDiagnostic?(.init(stage: "observation", outcome: "reused"))
+            } else {
+                do { obs = try await observeTraced(app: app) }
+                catch { return finish(.failed, "Could not observe the target application: \(error)") }
+                observations += 1
+            }
+            carriedObservation = nil
             if obs.ownedByAssistant { return finish(.failed, "Thozha's own window is in front of the target; refusing to act") }
             if initialObs == nil {
                 initialObs = obs
@@ -606,7 +623,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
             var feedback = ""
             var attempt = 0
             while true {
-                guard plannerCalls < maxPlannerCalls else {
+                guard plannerCalls < plannerLimit else {
                     return finish(.budget, "Planner call budget reached without verified completion")
                 }
                 attempt += 1
@@ -1004,6 +1021,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
             }
             if !replan, let proof = plan.completion?.lowercased(), let o = try? await observeTraced(app: app) {
                 observations += 1
+                carriedObservation = (o, Date())
                 if let note = Self.incompleteObjectiveReason(objective: objective, proof: proof, obs: o, trace: trace) {
                     record(.init(step: PlanStep(action: "done", target: ""), outcome: .unverified, ms: 0, note: note))
                     replan = true
@@ -1031,6 +1049,12 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 onDiagnostic?(.init(stage: "recovery", outcome: "replanned", failureCategory: category,
                                     retryCount: consecutiveFailures, detail: last?.note))
             }
+            let verifiedNow = trace.filter { $0.outcome == .verified }.count
+            plannerLimit = Self.adaptivePlannerLimit(current: plannerLimit, base: maxPlannerCalls,
+                                                     plannerCalls: plannerCalls,
+                                                     verifiedThisRound: verifiedNow - verifiedBeforeRound,
+                                                     consecutiveFailures: consecutiveFailures)
+            verifiedBeforeRound = verifiedNow
         }
         return finish(.budget, "Execution budget reached without verified completion")
     }
@@ -1294,6 +1318,87 @@ extension ObjectiveEngine {
         }
         guard let old = pick(1, 2), let new = pick(3, 4), !old.isEmpty, !new.isEmpty, old.lowercased() != new.lowercased() else { return nil }
         return (old, new)
+    }
+
+    /// An observation can stand in for a fresh one only if no action has completed since it was taken.
+    static func canReuseObservation(takenAt: Date, lastActionAt: Date?, now: Date = Date(), maxAge: TimeInterval = 1.5) -> Bool {
+        if let lastActionAt, lastActionAt >= takenAt { return false }
+        return now.timeIntervalSince(takenAt) <= maxAge
+    }
+
+    /// Planner calls are extended by one only when the round that just ended verified progress
+    /// with no outstanding failures, capped at twice the configured budget.
+    static func adaptivePlannerLimit(current: Int, base: Int, plannerCalls: Int, verifiedThisRound: Int, consecutiveFailures: Int) -> Int {
+        guard verifiedThisRound > 0, consecutiveFailures == 0, plannerCalls >= current - 1 else { return current }
+        return min(current + 1, base * 2)
+    }
+
+    /// Generic content postcondition for document edits. Returns a reason when the saved text does
+    /// not reflect what the objective asked for; nil when satisfied or when no checkable intent exists.
+    /// Checks are derived from the request's structure (case change, append, removal, quoted text),
+    /// never from specific acceptance objectives.
+    public static func contentPostconditionFailure(objective: String, before: String?, after: String) -> String? {
+        let o = objective.lowercased()
+        func lines(_ s: String) -> [String] { s.components(separatedBy: .newlines) }
+        func firstMatch(_ pattern: String) -> [String]? {
+            guard let m = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive)
+                .firstMatch(in: objective, range: NSRange(objective.startIndex..., in: objective)) else { return nil }
+            return (1..<m.numberOfRanges).map { Range(m.range(at: $0), in: objective).map { String(objective[$0]) } ?? "" }
+        }
+        // Case transforms: "uppercase/capitalize the first line", "make line 2 lowercase", "convert everything to uppercase".
+        let upper = o.range(of: #"\b(upper ?case|uppercase|all caps|capitali[sz]e (every|all) letter)"#, options: .regularExpression) != nil
+        let lower = o.range(of: #"\blower ?case\b"#, options: .regularExpression) != nil
+        if upper != lower {
+            let transform: (String) -> String = upper ? { $0.uppercased() } : { $0.lowercased() }
+            var index: Int? = nil
+            if o.range(of: #"\bfirst line\b"#, options: .regularExpression) != nil { index = 0 }
+            else if o.range(of: #"\blast line\b"#, options: .regularExpression) != nil { index = -1 }
+            else if let g = firstMatch(#"\bline\s+(\d{1,4})\b"#), let n = Int(g[0]), n > 0 { index = n - 1 }
+            let afterLines = lines(after)
+            if let index {
+                let nonEmpty = afterLines.enumerated().filter { !$0.element.trimmingCharacters(in: .whitespaces).isEmpty }
+                let pick = index == -1 ? nonEmpty.last : (index < nonEmpty.count ? nonEmpty[index] : nil)
+                guard let line = pick?.element else { return "The requested line is missing from the saved document." }
+                if line != transform(line) { return "The requested line is not \(upper ? "upper" : "lower")case in the saved document." }
+                // Other lines must not be lost or mangled.
+                if let before {
+                    let bl = lines(before).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+                    if bl.count != nonEmpty.count { return "The edit changed the number of lines; only the requested line should change." }
+                    let target = index == -1 ? bl.count - 1 : index
+                    for (i, b) in bl.enumerated() where i != target && b != nonEmpty[i].element {
+                        return "A line other than the requested one was changed."
+                    }
+                    if target < bl.count, transform(bl[target]) != line { return "The requested line's text changed beyond the case conversion." }
+                }
+            } else if o.range(of: #"\b(everything|all (the )?text|whole (document|file)|entire (document|file))\b"#, options: .regularExpression) != nil {
+                if after != transform(after) { return "The document is not entirely \(upper ? "upper" : "lower")case." }
+                if let before, transform(before) != after { return "The document text changed beyond the case conversion." }
+            }
+        }
+        // Append/add: "add/append/type/write "X" (at the end|to the file)".
+        if let g = firstMatch(#"\b(?:add|append|type|write|insert)\s+(?:the\s+(?:line|text|word)\s+)?["“]([^"”]{1,200})["”]"#) {
+            let text = g[0]
+            if !after.contains(text) { return "The saved document does not contain \"\(text)\"." }
+            if o.contains("at the end") || o.contains("append"),
+               !after.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                return "\"\(text)\" is not at the end of the saved document."
+            }
+            if let before, !before.isEmpty, (o.contains("append") || o.contains("at the end")),
+               !after.contains(before.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                return "The original text was not preserved when appending."
+            }
+        }
+        // Removal: "delete/remove (the word|line) X".
+        if let g = firstMatch(#"\b(?:delete|remove)\s+(?:every\s+occurrence\s+of\s+|all\s+)?(?:the\s+(?:word|line|text)\s+)?["“]?([A-Za-z0-9][^"”]{0,80}?)["”]?(?:\s+(?:from|in)\b|[.,]?$)"#) {
+            let text = g[0].trimmingCharacters(in: .whitespaces)
+            let generic: Set<String> = ["it", "everything", "all", "the file", "the folder", "this", "that"]
+            if !generic.contains(text.lowercased()), after.range(of: text, options: .caseInsensitive) != nil {
+                if before == nil || before!.range(of: text, options: .caseInsensitive) != nil {
+                    return "\"\(text)\" is still present in the saved document."
+                }
+            }
+        }
+        return nil
     }
 
     /// "replace/swap/change (every occurrence of) (the word) X with/for/to Y".
