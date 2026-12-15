@@ -1,0 +1,11 @@
+{
+  "installed_path": "/Users/vijay-25589/Applications/Thozha Preview.app",
+  "build": "7075f58",
+  "version": "0.1.0",
+  "binary_sha256": "9b5161c6cc674e0253fc76a9e1d45dab8885a444f3d42463d3cc4c7955e79635",
+  "signature": "Thozha 3.0 Local Code Signing (no Team ID; not notarized)",
+  "accessibility_trusted": true,
+  "provider_requests_in_evidence": 0,
+  "unit_tests": "419/419",
+  "rollback": "/Users/vijay-25589/Applications/Thozha Preview.rollback-dfc61e1-before-lead-fixes.app"
+}

@@ -1,0 +1,84 @@
+{
+  "cleanup" : {
+    "leaked_windows" : [
+
+    ],
+    "windows_closed" : 2
+  },
+  "double_click" : {
+    "point" : "285.0,138.0",
+    "selected" : "ஒன்று",
+    "status" : "ok",
+    "verified" : true
+  },
+  "drag" : {
+    "selected" : "தமிழ் வரி ஒன்று",
+    "status" : "ok",
+    "summary" : "Dragged from 201.0,138.0 to 515.0,138.0 in TextEdit; the selection is now “தமிழ் வரி ஒன்று”. ",
+    "verified" : true
+  },
+  "menu_save" : {
+    "content_verified" : true,
+    "status" : "ok",
+    "verified" : true
+  },
+  "provider_requests" : 0,
+  "save_as" : {
+    "cancel_status" : "ok",
+    "diagnostics" : {
+      "dialog" : "",
+      "element_count" : 7,
+      "sample" : [
+        "scrollarea:scroll area",
+        "textarea:text area",
+        "button:this button also has an acti",
+        "menubutton:document actions",
+        "statictext:Thozha-Native-45D15078.txt",
+        "window:Thozha-Native-45D15078.txt",
+        "window:Thozha-Second-50366E48.txt"
+      ],
+      "window" : "Thozha-Native-45D15078.txt",
+      "windows" : [
+        "Thozha-Native-45D15078.txt",
+        "Thozha-Second-50366E48.txt"
+      ]
+    },
+    "dialog" : "Where: Save As: Tags: Plain Text Encoding:",
+    "document_unchanged_by_cancel" : true,
+    "menu_status" : "ok",
+    "recovered_to_document" : true,
+    "sheet_detected" : true
+  },
+  "scroll" : {
+    "down" : "ok",
+    "down_summary" : "Scrolled down 3×; the visible content changed.",
+    "up" : "ok",
+    "up_summary" : "Scrolled up 3×; the visible content changed."
+  },
+  "stickies" : {
+    "persisted_in_database" : false,
+    "type_status" : "ok",
+    "type_summary" : "Typed 20 characters into Stickies; the target field changed and contains the text.",
+    "visible_value_contains_marker" : true
+  },
+  "typing" : {
+    "content_verified_claim" : true,
+    "expected_chars" : 133,
+    "independent_file_match" : true,
+    "observed_chars" : 133,
+    "save_status" : "ok",
+    "save_verified" : true,
+    "type_status" : "ok",
+    "type_summary" : "Typed 113 characters into TextEdit; the target field changed and contains the text."
+  },
+  "window_focus" : {
+    "first_has_marker" : true,
+    "first_leaked_second_marker" : false,
+    "focus_status" : "ok",
+    "second_has_marker" : true,
+    "second_leaked_first_marker" : false,
+    "typed_first" : "ok",
+    "typed_first_summary" : "Typed 9 characters into TextEdit; the target field changed and contains the text.",
+    "typed_second" : "ok"
+  }
+}

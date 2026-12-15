@@ -324,3 +324,49 @@ The earlier handoff and runtime snapshots are historical. This section records t
 | Extended soak, Personal parity, independent security review | **OPEN — broader release work** | Full regression and bounded live acceptance passed; long soak, comparable Personal 5.5.1 benchmark, and independent security review are not claimed complete. |
 
 Installed app source checkpoint: **315d503**. Published repository HEAD: **0caee7c** (documentation/evidence-only descendant). Full Swift **396/396**, browser **35/35 Node + 4/4 fixture**, release tooling **12/12**, provenance **PASS** (148 Swift files, zero third-party packages). The local candidate is suitable only for this authorized Mac; do not distribute it to other machines.
+
+## Native control completion — 15 December 2026 (installed `7075f58`)
+
+Lead implementation pass on `codex/commercial-integration`, on top of the preserved checkpoint `7e34509`. All results below come from the installed bundle `~/Applications/Thozha Preview.app` (`7075f58`, local signature, Accessibility granted by the owner). Evidence: `evidence/native-control-2026-12-15/`.
+
+| Item | Finding | Status | Evidence |
+|---|---|---|---|
+| R-01 `axFixture` readiness | Fixture polled for any window instead of the named one and failed after the persistence change | **Corrected** | Readiness now lists windows through the production path, focuses the uniquely named token window and re-observes it; the same path is exercised by the matrix (`list_windows`/`focus_window`, 10/10 runs) |
+| R-02 stale Freebuff branch | Clone is 44 commits behind `3674de4`; a merge would delete accepted work | **Closed by policy** | Work continued on `codex/commercial-integration`; the stale clone was never merged, cherry-picked or copied over |
+| R-03 save false success | `cmd+s`/Save fell back to `waitForEffect`, so unrelated UI changes verified a save | **Fixed** | Save paths never fall back to effect checks; no observed write returns `unverified`; key save and menu save independently verified against file bytes in three consecutive runs |
+| R-04 missing regression coverage | No unit tests for the new helpers | **Fixed** | 21 new tests in `SaveVerificationTests`; integrated suite **419/419** |
+| R-05 document body heuristic | "Longest text value" could target a search field | **Fixed** | `documentText` uses the resolved target, else exactly one non-empty text area; multi-area ambiguity returns `nil` instead of guessing. Unit tests cover both |
+| R-06 per-character penalty | Global default forced 1 char per event for every app | **Corrected** | Native editors stay at 1 grapheme per event; web contenteditable uses 16. Global default retained at 1 for safety; cost measured only qualitatively |
+| R-07 documentation inconsistency | Handoff claimed a commit that did not exist | **Resolved** | Checkpoint `7e34509` and the implementation commits are real and pushed |
+| R-08 unbundled launch trap | `UNUserNotificationCenter.current()` trapped outside a bundle | **Fixed** | Notification access is gated on a real bundle; unit/integrated runs from SwiftPM no longer crash |
+
+Additional corrections in the same pass:
+
+- Typed content is preserved byte-for-byte: `type` reads raw arguments instead of the trimmed helper.
+- Focus must belong to the observed window *and* inside the target element; the permissive "any group in a web area" rule is replaced by an ancestor walk.
+- `click` supports double-click (`clicks: 2`) and explicit hit-tested `x,y` points; the selection is read back as proof.
+- `drag` accepts hit-tested coordinates and verifies the resulting selection.
+- Document reads for verification are limited to regular, non-symlinked files ≤ 4 MB outside credential directories, and never return content to the caller.
+- Rich text (RTF/HTML) is compared after text extraction; unsupported formats report "written but not compared" instead of claiming a content match.
+
+### Verified native matrix (`evidence/native-control-2026-12-15/native-matrix.json`, 0 provider requests)
+
+| Capability | Result |
+|---|---|
+| Exact typing: leading/trailing whitespace, Tamil, multiline, 113-character payload | Typed and **byte-identical on disk**, save content-verified |
+| Menu `File > Save` | Content-verified against file bytes |
+| Scroll down / up | Both changed visible content |
+| Double-click | Selected the Tamil word `ஒன்று` |
+| Drag | Selected `தமிழ் வரி ஒன்று` via coordinate drag |
+| Window focus isolation (two documents) | Marker landed only in the focused document in both directions |
+| Save As sheet | Sheet detected, `Cancel` pressed, recovered to the document, file unchanged |
+| Second application (Stickies) | Typed text visible in the note, then cleared and closed |
+| TextEdit acceptance ×3 | `passed` each run; key save and menu save independently verified |
+| Fixture cleanup | 2 windows closed, **0 leaked**; TextEdit session restored |
+
+### Truthful limitations
+
+- TextEdit's own macOS "double space → period" preference rewrites trailing double spaces; Thozha reports the resulting mismatch as `unverified` rather than claiming success. The matrix avoids that pattern so it tests Thozha, not the OS preference.
+- Finder's AX tree on this host does not expose folder items, so the drag and second-app proofs use the document and Stickies instead. Finder rename/drag remains unverified.
+- Stickies persists note text lazily; the note was confirmed through its visible value, not through its database file.
+- Voice, microphone, browser pairing and signing/notarization gates are unchanged by this pass.

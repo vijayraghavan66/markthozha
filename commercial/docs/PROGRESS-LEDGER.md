@@ -167,3 +167,10 @@ Updated: 14 December 2026 (branch `codex/commercial-integration`)
 - On the exact candidate, offline smoke passes; permission probe reports AX/screen capture preflights without capture/provider/mic; local visual capture/OCR passes with no image saved. Firefox safe-skips on first-run Terms; direct TextEdit tool fixture safe-skips because TextEdit is already open.
 - Repeated temporary-path launch diagnostic `sandbox_extension_issue_file_to_process ... Operation not permitted`; candidate is not app-sandboxed and selftests succeed. Cause remains unattributed.
 - Installed bundle remains `38d07e0`; no install/DMG. Live provider inference, human voice, Firefox consent/Safari profile, idle TextEdit runtime actions and Apple signing are still open.
+
+## Installed candidate — `7075f58` (15 December 2026)
+
+- Native save verification is fail-closed; typing preserves exact content and refuses focus outside the observed window; double-click, coordinate drag, sheet detection and fixture cleanup were added with 21 new unit tests.
+- Installed `~/Applications/Thozha Preview.app` = `7075f58`, version 0.1.0, local signature, Accessibility granted. Binary hash and evidence in `evidence/native-control-2026-12-15/installed-build.json`.
+- Integrated Swift **419/419**. Installed-bundle native matrix passes every step it covers; TextEdit acceptance **3/3**; fixture cleanup closes its windows and restores the TextEdit session.
+- No DMG built in this pass, no signing/notarization, no voice or browser acceptance. Rollback `dfc61e1` bundle preserved.
