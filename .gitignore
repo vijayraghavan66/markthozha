@@ -34,6 +34,7 @@ __pycache__/
 *$py.class
 *.so
 build/
+.build/
 dist/
 *.egg-info/
 .eggs/
