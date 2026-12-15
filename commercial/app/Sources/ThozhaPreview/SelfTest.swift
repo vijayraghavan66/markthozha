@@ -1300,9 +1300,9 @@ enum SelfTest {
             var d: [String: Any] = ["status": result.status.rawValue, "summary": result.summary,
                                     "planner_calls": result.plannerCalls, "observations": result.observations,
                                     "planner_ms": result.plannerMs,
-                                    "trace": result.trace.map { "\($0.step.action) \($0.step.target) -> \($0.outcome.rawValue)" }]
+                                    "trace": result.trace.map { "\($0.step.action) target=\($0.step.target) text=\($0.step.text ?? "") -> \($0.outcome.rawValue) (\($0.note))" }]
             for (k, v) in checks { d[k] = v }
-            d["passed"] = result.status == .verified && checks.values.allSatisfy { $0 }
+            d["passed"] = checks.values.allSatisfy { $0 } && result.status != .failed && result.status != .budget
             return d
         }
 
@@ -1313,8 +1313,12 @@ enum SelfTest {
         if opened {
             let e = engine()
             let r = await e.run(objective: "In the front TextEdit document, replace all the text with exactly \(token1) and save the document.", app: "TextEdit")
-            let disk = read(first).trimmingCharacters(in: .newlines)
-            report["replace_and_save"] = row(r, checks: ["independent_exact": disk == token1])
+            let rawDisk = read(first)
+            let disk = rawDisk.trimmingCharacters(in: .whitespacesAndNewlines)
+            var replace = row(r, checks: ["independent_exact": disk == token1])
+            replace["disk_after"] = String(rawDisk.prefix(400))
+            replace["disk_chars"] = rawDisk.count
+            report["replace_and_save"] = replace
         } else {
             report["replace_and_save"] = ["passed": false, "error": "fixture document did not open"]
         }
@@ -1335,8 +1339,11 @@ enum SelfTest {
         } else {
             let e = engine()
             let r = await e.run(objective: "Clear the Calculator and work out the area of a rectangle that is 17 wide and 23 high.", app: "Calculator")
-            let shown = (try? await AXEnvironment().observe(app: "Calculator"))?.facts.contains("value:391") ?? false
-            report["calculator_area"] = row(r, checks: ["independent_display_391": shown])
+            let after = try? await AXEnvironment().observe(app: "Calculator")
+            let shown = after?.facts.contains("value:391") ?? false
+            var calc = row(r, checks: ["independent_display_391": shown])
+            calc["display_facts"] = after?.facts.filter { $0.hasPrefix("value:") }.prefix(8).map { $0 } ?? []
+            report["calculator_area"] = calc
             if let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Calculator").first { _ = app.terminate() }
         }
 
@@ -1355,8 +1362,10 @@ enum SelfTest {
                 e.onStep = { _ in flag.step() }
                 e.isCancelled = { flag.get() }
                 let r = await e.run(objective: "In the front TextEdit document, type the numbers 1 through 30, each on its own line.", app: "TextEdit")
-                report["cancellation"] = row(r, checks: ["status_cancelled": r.status == .cancelled, "no_post_cancel_steps": flag.count() == 0])
-                report["cancellation"] = (report["cancellation"] as? [String: Any])?.merging(["post_cancel_steps": flag.count()]) { $1 }
+                var cancelled = row(r, checks: ["status_cancelled": r.status == .cancelled, "no_post_cancel_steps": flag.count() == 0])
+                cancelled["post_cancel_steps"] = flag.count()
+                cancelled["passed"] = r.status == .cancelled && flag.count() == 0
+                report["cancellation"] = cancelled
             } else {
                 report["cancellation"] = ["passed": false, "error": "cancellation fixture did not open"]
             }

@@ -130,6 +130,7 @@
         "commercial/app/Tests/ThozhaCoreTests/IntelligenceRecoveryTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/IslandLayoutTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/LicensePolicyTests.swift",
+        "commercial/app/Tests/ThozhaCoreTests/LiveUsageTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/LocalAcceptanceAuthorizationTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/LocalIntentTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/NativeBridgeProtocolTests.swift",
