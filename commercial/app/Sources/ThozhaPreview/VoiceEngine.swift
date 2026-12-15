@@ -139,7 +139,7 @@ final class VoiceEngine: @unchecked Sendable {
         let input = engine.inputNode
         var tapInstalled = false
         var format: AVAudioFormat?
-        converter = nil
+        resetConverter()
         l.withLock { stats = Stats(); filter = AmbientSpeechFilter() }
         do {
             try AudioStartupPipeline.run(
@@ -182,7 +182,7 @@ final class VoiceEngine: @unchecked Sendable {
                 }
             )
         } catch {
-            converter = nil
+            resetConverter()
             throw error
         }
         player.play()
@@ -296,6 +296,7 @@ final class VoiceEngine: @unchecked Sendable {
         if capturing { engine.inputNode.removeTap(onBus: 0) }
         l.withLock { pending = 0; playbackGeneration += 1; micRMS = 0; playbackRMS = 0 }
         player.stop(); engine.stop(); running = false; capturing = false
+        resetConverter()
     }
 
     @MainActor
@@ -366,9 +367,16 @@ final class VoiceEngine: @unchecked Sendable {
         AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false)!
     }
     private func converter(for fmt: AVAudioFormat) -> AVAudioConverter? {
-        if let c = converter, c.inputFormat.sampleRate == fmt.sampleRate, c.inputFormat.channelCount == 1 { return c }
-        converter = AVAudioConverter(from: fmt, to: sendFormat); return converter
+        // Called on the realtime tap thread; `converter` is also reset from the
+        // main thread on start/stop, so every access goes through the lock.
+        l.withLock {
+            if let c = converter, c.inputFormat.sampleRate == fmt.sampleRate, c.inputFormat.channelCount == 1 { return c }
+            let made = AVAudioConverter(from: fmt, to: sendFormat)
+            converter = made
+            return made
+        }
     }
+    private func resetConverter() { l.withLock { converter = nil } }
 
     /// Queue model audio (24 kHz PCM16 little-endian).
     @MainActor
