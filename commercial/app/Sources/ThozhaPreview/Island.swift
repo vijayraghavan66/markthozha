@@ -40,6 +40,8 @@ final class IslandController {
         geo.notch = n.size; geo.notchRect = n
         let frame = IslandLayout.panel(screen: screen.frame, notch: n, size: geo.size, overscan: geo.glowBleed)
         let p = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        // Owned by `panel`; AppKit must not also release it on close().
+        p.isReleasedWhenClosed = false
         p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = false
         p.level = .statusBar; p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         p.becomesKeyOnlyIfNeeded = true; p.ignoresMouseEvents = false

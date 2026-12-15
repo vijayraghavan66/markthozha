@@ -115,6 +115,25 @@ public enum SetupReadiness {
     }
 }
 
+/// Chooses the next automatic onboarding check. Only checks in `safe` whose
+/// state is `actionRequired` *and* have a runnable test (an action title other
+/// than a permission request/pairing step) are picked; each is tried at most
+/// once per run so failures surface instead of looping.
+public enum SetupAutoVerification {
+    /// Only functional tests are automatic; permission prompts, pairing, key
+    /// entry and engine choice always wait for the user.
+    public static func isRunnable(_ check: SetupCheck) -> Bool {
+        guard check.state == .actionRequired, let t = check.actionTitle else { return false }
+        return t.hasPrefix("Test") || t.hasPrefix("Verify coding") || t == "Retry"
+    }
+    public static func next(checks: [SetupCheck], attempted: Set<SetupCheckID>, safe: [SetupCheckID]) -> SetupCheckID? {
+        for id in safe where !attempted.contains(id) {
+            if let c = checks.first(where: { $0.id == id }), isRunnable(c) { return id }
+        }
+        return nil
+    }
+}
+
 /// Customer-safe onboarding navigation. Services remain optional at first launch;
 /// users can complete setup and grant permissions before connecting a provider.
 public enum SetupNavigation {

@@ -539,10 +539,16 @@ struct Onboarding: View {
             Heading(kicker: "THOZHA POINTER", title: "See it point — for real.", sub: "Opens a fresh TextEdit document (a harmless scratch file), finds a real control by Accessibility, and points at it. Nothing is clicked.")
             PointerDemo()
         case .checks:
-            Heading(kicker: "LIVE CHECKS", title: "Let's make sure it all works.", sub: "These verify real functionality on this Mac without billable requests. Every enabled item must be verified, or turned off, to finish.")
+            Heading(kicker: "GETTING READY", title: "Getting everything ready.", sub: "\(m.assistantName) is checking your Mac and connected services. You'll only be asked when something needs you; turn off anything you don't want.")
             LiveChecks()
+                .onChange(of: m.setupCanFinish && !m.autoVerifyRunning) { _, ready in
+                    // All enabled checks verified: move on to the completion screen.
+                    if ready, stage == .checks {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.45)) { go(.done) }
+                    }
+                }
         case .done:
-            Heading(kicker: "READY", title: "\(m.assistantName) is ready.", sub: summary)
+            Heading(kicker: "READY", title: "You're ready. Meet \(m.assistantName).", sub: summary)
             Text("You can change anything later in Settings, or re-run this setup from Settings → Profile.").font(T.caption).foregroundStyle(T.muted)
         }
     }
@@ -643,7 +649,16 @@ struct LiveChecks: View {
     @State private var showGeminiTestConfirmation = false
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Most checks stay on this Mac. Gemini tests use one short request only after you confirm the Free tier and approve the test.").font(T.caption).foregroundStyle(T.muted)
+            HStack(spacing: 10) {
+                if m.autoVerifyRunning { ProgressView().controlSize(.small) }
+                else { Image(systemName: m.setupCanFinish ? "checkmark.seal.fill" : "sparkles").foregroundStyle(m.setupCanFinish ? T.ok : T.pearl) }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(m.autoVerifyRunning ? "Getting everything ready" : (m.setupCanFinish ? "Everything checks out" : "A few things need you"))
+                        .font(.system(size: 14, weight: .semibold))
+                    Text(statusLine).font(T.caption).foregroundStyle(T.muted)
+                }
+            }.animation(.easeInOut(duration: 0.25), value: m.autoVerifyCurrent)
+            Text("Checks stay on this Mac. Gemini tests use one short request only after you confirm the Free tier and approve them.").font(T.caption).foregroundStyle(T.muted)
             ForEach(SetupCapability.allCases) { cap in
                 Toggle(isOn: Binding(get: { m.config.selectedCapabilities.contains(cap) },
                                      set: { on in m.configure { $0.enabledCapabilities = SetupReadiness.enabling(cap, on, in: $0.selectedCapabilities) }; if !running { run() } })) {
@@ -654,7 +669,7 @@ struct LiveChecks: View {
                 GeminiFreeTierConfirmation()
             }
             HStack {
-                Button(running ? "Checking…" : (results.isEmpty ? "Run checks" : "Check again")) { run() }.buttonStyle(PearlButton(prominent: true)).disabled(running)
+                Button(busy ? "Checking…" : "Check again") { run() }.buttonStyle(PearlButton(prominent: true)).disabled(busy)
                 Button(m.speakerTesting ? "Playing…" : "Play speaker tone") { Task { note = await m.playSpeakerTest() } }.buttonStyle(PearlButton()).disabled(m.speakerTesting)
                 if note.hasPrefix("Tone played") {
                     Button("I heard it") { m.confirmSpeakerHeard(true); run() }.buttonStyle(PearlButton())
@@ -664,21 +679,26 @@ struct LiveChecks: View {
             if !note.isEmpty { Text(note).font(T.caption).foregroundStyle(T.muted) }
             ForEach(results) { r in
                 HStack(alignment: .top) {
-                    Image(systemName: icon(r.state)).foregroundStyle(color(r.state))
+                    let checking = m.autoVerifyCurrent == r.id
+                    let queued = !checking && m.autoVerifyRunning && SetupAutoVerification.isRunnable(r) && AppModel.autoVerifiableChecks.contains(r.id)
+                    Group {
+                        if checking { ProgressView().controlSize(.small) }
+                        else { Image(systemName: queued ? "circle.dotted" : icon(r.state)).foregroundStyle(queued ? T.muted : color(r.state)) }
+                    }.frame(width: 18)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("\(r.capability.title) · \(label(r.state))").font(.system(size: 13, weight: .medium))
-                        Text(r.detail).font(T.caption).foregroundStyle(T.muted)
-                        if let a = r.actionTitle, r.state != .verified, r.state != .skipped {
+                        Text("\(r.capability.title) · \(checking ? "Checking" : (queued ? "Queued" : label(r.state)))").font(.system(size: 13, weight: .medium))
+                        Text(checking ? "Checking now…" : r.detail).font(T.caption).foregroundStyle(T.muted)
+                        if !checking, !queued, let a = r.actionTitle, r.state != .verified, r.state != .skipped {
                             Button(r.id == .microphone && m.micTesting ? "Stop microphone test" : a) { act(r) }
-                                .buttonStyle(PearlButton()).disabled(running)
+                                .buttonStyle(PearlButton()).disabled(busy)
                         }
                     }
                 }
             }
         }
-        .onAppear { m.permissions.refresh(); if results.isEmpty { run() } }
-        // Returning from System Settings re-checks automatically.
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in if !running { run() } }
+        .onAppear { m.permissions.refresh(); autoRun() }
+        // Returning from System Settings (a permission grant, pairing, sign-in) resumes automatically.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in autoRun() }
         .onReceive(m.$setupResults) { results = $0 }
         .alert("Confirm Gemini Free Tier", isPresented: $showFreeTierConfirmation) {
             Button("Cancel", role: .cancel) { pendingGeminiTest = nil }
@@ -760,10 +780,26 @@ struct LiveChecks: View {
         default: run()
         }
     }
-    func run() {
-        running = true
-        Task { results = await m.runSetupChecks(); running = false }
+    var busy: Bool { running || m.autoVerifyRunning }
+    var statusLine: String {
+        if let c = m.autoVerifyCurrent {
+            switch c {
+            case .accessibility: return "Confirming Thozha can see on-screen controls…"
+            case .automation: return "Asking Finder a harmless question to confirm app automation…"
+            case .screenRecording: return "Reading a private test window to confirm visual help…"
+            case .codingAgent: return "Checking your coding engine sign-in and sandbox…"
+            case .browserCompanion: return "Waiting for the browser companion to check in…"
+            default: return "Checking…"
+            }
+        }
+        if m.autoVerifyRunning { return "Thozha is checking your Mac and connected services." }
+        if m.setupCanFinish { return "All enabled capabilities are verified." }
+        let pending = results.filter { $0.state == .actionRequired || $0.state == .failed }.count
+        return pending == 0 ? "Thozha is checking your Mac and connected services." : "\(pending) item\(pending == 1 ? "" : "s") below need\(pending == 1 ? "s" : "") your attention. Turn off anything you don't want."
     }
+    /// Starts (or restarts) automatic sequential verification of safe checks.
+    func autoRun() { Task { await m.autoVerifySetup(); results = m.setupResults } }
+    func run() { autoRun() }
 }
 
 // MARK: - Settings

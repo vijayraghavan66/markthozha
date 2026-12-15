@@ -430,6 +430,7 @@ enum SelfTest {
         if CommandLine.arguments.contains("request-microphone") { await requestMicrophone(model: model); return }
         if CommandLine.arguments.contains("microphone-probe") { await microphoneProbe(model: model); return }
         if CommandLine.arguments.contains("request-accessibility") { requestAccessibilityGrant(); return }
+        if CommandLine.arguments.contains("setup-onboarding-checks") { await setupOnboardingChecks(model: model); return }
         if CommandLine.arguments.contains("visual-capture-probe") { await visualCaptureProbe(model: model); return }
         if CommandLine.arguments.contains("computer-tool-textedit") { await computerToolTextEditFixture(model: model); return }
         if CommandLine.arguments.contains("native-matrix") {
@@ -756,6 +757,38 @@ enum SelfTest {
         // Leave the process alive briefly so the prompt is attributed to this bundle.
         Thread.sleep(forTimeInterval: 2.0)
         exit(trusted ? 0 : 3)
+    }
+
+    /// Runs the production onboarding checks (the exact functions behind the
+    /// setup buttons) repeatedly, to reproduce fixture-window lifetime and
+    /// Accessibility failures without manual clicking.
+    static func setupOnboardingChecks(model: AppModel) async {
+        model.permissions.refresh()
+        var runs: [[String: Any]] = []
+        let rounds = Int(ProcessInfo.processInfo.environment["THOZHA_SETUP_ROUNDS"] ?? "3") ?? 3
+        for i in 0..<rounds {
+            let visual = await model.runScreenRecordingSetupTest()
+            let ax = await model.runPointerDemo()
+            let auto = await model.runAutomationSetupTest()
+            runs.append(["round": i, "visual": visual, "accessibility": ax, "automation": auto,
+                         "visual_ok": model.verified["setup.screenRecording"] == "ok",
+                         "ax_ok": model.verified["setup.accessibility"] == "ok"])
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+        // Exercise the automatic coordinator from a cleared state, including a
+        // concurrent duplicate start (must not overlap or crash).
+        model.verified.removeValue(forKey: "setup.accessibility")
+        model.verified.removeValue(forKey: "setup.automation")
+        model.verified.removeValue(forKey: "setup.screenRecording")
+        async let a: Void = model.autoVerifySetup()
+        async let b: Void = model.autoVerifySetup()
+        _ = await (a, b)
+        let checks = model.setupResults.map { ["id": "\($0.id)", "state": "\($0.state)"] }
+        let report: [String: Any] = ["runs": runs, "checks": checks]
+        if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys, .prettyPrinted]),
+           let line = String(data: data, encoding: .utf8) { print(line) }
+        fflush(stdout)
+        exit(0)
     }
 
     /// Capture only a disposable Thozha-owned fixture window and run local OCR;

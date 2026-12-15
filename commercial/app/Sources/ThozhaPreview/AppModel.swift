@@ -673,7 +673,8 @@ final class AppModel: ObservableObject {
         guard AXEnvironment.trusted else { return "Accessibility is required." }
         let bundleID = "com.apple.TextEdit"
         if NSWorkspace.shared.runningApplications.contains(where: { $0.bundleIdentifier == bundleID && !$0.isTerminated }) {
-            return "Skipped safely: TextEdit is already open, so I left all existing windows untouched. Close it before running this disposable Accessibility test."
+            // Never touch the user's TextEdit. Verify with a Thozha-owned fixture instead.
+            return await runOwnedAccessibilityFixture()
         }
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return "TextEdit isn't installed." }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("thozha-setup-ax-\(UUID().uuidString)", isDirectory: true)
@@ -734,6 +735,65 @@ final class AppModel: ObservableObject {
             setupResults = await computeSetupChecks()
             return message
         }
+    }
+
+    /// Accessibility verification that never touches another app's windows:
+    /// shows a disposable Thozha-owned control, finds it through the system-wide
+    /// AX hit-test (which needs the Accessibility grant) and confirms a read-only
+    /// cross-process AX query of Finder's application element.
+    func runOwnedAccessibilityFixture() async -> String {
+        let marker = "Thozha AX \(UUID().uuidString.prefix(8))"
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 120),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.title = "Thozha Setup Fixture"
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 360, height: 120))
+        let button = NSButton(title: marker, target: nil, action: nil)
+        button.frame = NSRect(x: 40, y: 40, width: 280, height: 36)
+        content.addSubview(button)
+        window.contentView = content
+        window.center()
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil); window.close() }
+        func fail(_ why: String) async -> String {
+            verified.removeValue(forKey: "setup.accessibility")
+            let message = "Accessibility test failed safely: \(why)"
+            setupFailures[.accessibility] = message
+            setupResults = await computeSetupChecks()
+            return message
+        }
+        // Cross-process query: succeeds only when the grant is genuinely effective.
+        var crossOK = false
+        if let finder = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.apple.finder" }) {
+            var role: CFTypeRef?
+            crossOK = AXUIElementCopyAttributeValue(AXUIElementCreateApplication(finder.processIdentifier),
+                                                    kAXRoleAttribute as CFString, &role) == .success
+        }
+        guard crossOK else { return await fail("macOS did not allow a read-only Accessibility query. Re-enable Thozha in Accessibility settings.") }
+        var found: CGRect?
+        for _ in 0..<20 {
+            try? await Task.sleep(for: .milliseconds(100))
+            guard let screenTop = NSScreen.screens.first?.frame.maxY else { break }
+            let f = window.convertToScreen(button.frame)
+            let point = CGPoint(x: f.midX, y: screenTop - f.midY)
+            var hit: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success,
+                  let hit else { continue }
+            var pid: pid_t = 0; AXUIElementGetPid(hit, &pid)
+            var title: CFTypeRef?
+            AXUIElementCopyAttributeValue(hit, kAXTitleAttribute as CFString, &title)
+            if pid == ProcessInfo.processInfo.processIdentifier, (title as? String) == marker {
+                found = CGRect(x: f.minX, y: screenTop - f.maxY, width: f.width, height: f.height); break
+            }
+        }
+        guard let frame = found else { return await fail("the disposable Thozha control was not found through Accessibility.") }
+        PointerBridge.shared.point(at: [frame.minX, frame.minY, frame.width, frame.height], mode: .show, text: "Accessibility test control")
+        PointerBridge.shared.hideAfter(2)
+        verified["setup.accessibility"] = "ok"
+        setupFailures.removeValue(forKey: .accessibility)
+        setupResults = await computeSetupChecks()
+        refresh()
+        return "Observed a disposable Thozha control through Accessibility; no other app's windows were touched."
     }
 
     /// Real end-to-end checks. Each result is (name, pass/nil=skipped, detail).
@@ -809,6 +869,67 @@ final class AppModel: ObservableObject {
         setupResults = await computeSetupChecks()
     }
 
+    // MARK: Automatic onboarding verification
+
+    /// The check the coordinator is currently running (drives the "Checking" state).
+    @Published var autoVerifyCurrent: SetupCheckID?
+    @Published var autoVerifyRunning = false
+    private var autoVerifyGeneration = 0
+
+    /// Checks safe to run without asking: local, disposable, no microphone, no
+    /// paid or quota-consuming inference, never touching user documents.
+    static let autoVerifiableChecks: [SetupCheckID] = [.accessibility, .automation, .screenRecording, .codingAgent, .browserCompanion]
+
+    /// Runs every safe, not-yet-verified check sequentially. Re-entrant calls
+    /// supersede the previous run; results from a superseded run are discarded
+    /// by the generation guard. Each check is bounded by a timeout.
+    func autoVerifySetup() async {
+        autoVerifyGeneration += 1
+        var generation = autoVerifyGeneration
+        if autoVerifyRunning { return }   // the running loop restarts its pass instead
+        autoVerifyRunning = true
+        defer { autoVerifyRunning = false; autoVerifyCurrent = nil }
+        permissions.refresh()
+        var attempted: Set<SetupCheckID> = []
+        while true {
+            let checks = await computeSetupChecks()
+            setupResults = checks
+            guard let next = SetupAutoVerification.next(checks: checks, attempted: attempted, safe: Self.autoVerifiableChecks) else { break }
+            attempted.insert(next)
+            autoVerifyCurrent = next
+            let finished = await withTimeout(seconds: 25) { [self] in await runAutoCheck(next) }
+            if !finished {
+                setupFailures[next] = "This check took too long and was stopped. Try again."
+            }
+            // A permission grant / config change during the run requests a fresh pass.
+            if generation != autoVerifyGeneration { attempted.removeAll(); generation = autoVerifyGeneration; permissions.refresh() }
+        }
+        setupResults = await computeSetupChecks()
+    }
+
+    private func runAutoCheck(_ id: SetupCheckID) async {
+        switch id {
+        case .accessibility: _ = await runPointerDemo()
+        case .automation: _ = await runAutomationSetupTest()
+        case .screenRecording: _ = await runScreenRecordingSetupTest()
+        case .codingAgent: _ = await runCodingSetupTest()
+        case .browserCompanion: _ = await runBrowserSetupTest()
+        default: break
+        }
+    }
+
+    /// Returns false when `seconds` elapse first. The operation keeps its own
+    /// internal bounds and cleanup; the coordinator simply stops waiting.
+    private func withTimeout(seconds: Double, _ op: @escaping @MainActor () async -> Void) async -> Bool {
+        await withTaskGroup(of: Bool.self) { group in
+            group.addTask { await op(); return true }
+            group.addTask { try? await Task.sleep(for: .seconds(seconds)); return false }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
+        }
+    }
+
     /// Latest functional results; setup completion is gated on these, never on saved settings.
     @Published var setupResults: [SetupCheck] = []
     /// Failures are transient; setup rechecks on every run and never persists readiness.
@@ -854,7 +975,9 @@ final class AppModel: ObservableObject {
         guard permissions.screenRecording == .granted else {
             return "Screen Recording permission is required. Enable it in System Settings, return here, then run this check again."
         }
-        let marker = "THOZHA SETUP \(UUID().uuidString.prefix(8))"
+        // Random, OCR-unambiguous marker (no 0/O, 1/I/L, 2/Z, 8/B confusions).
+        let alphabet = Array("ACDEFHJKMNPRTUVWXY345679")
+        let marker = "THOZHA SETUP " + String((0..<8).map { _ in alphabet.randomElement()! })
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 140),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -868,14 +991,20 @@ final class AppModel: ObservableObject {
         window.makeKeyAndOrderFront(nil)
         defer { window.close() }
         do {
-            try await Task.sleep(for: .milliseconds(250))
-            let (image, _) = try await ScreenVision.captureWindowIdentified(
-                windowID: CGWindowID(window.windowNumber), ownerPID: ProcessInfo.processInfo.processIdentifier)
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            try VNImageRequestHandler(data: image).perform([request])
-            let recognized = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
-            guard recognized.localizedCaseInsensitiveContains(marker) else {
+            // A freshly ordered window may not be composited yet; retry briefly (bounded).
+            var matched = false
+            for attempt in 0..<4 where !matched {
+                try await Task.sleep(for: .milliseconds(attempt == 0 ? 250 : 400))
+                let (image, _) = try await ScreenVision.captureWindowIdentified(
+                    windowID: CGWindowID(window.windowNumber), ownerPID: ProcessInfo.processInfo.processIdentifier)
+                let request = VNRecognizeTextRequest()
+                request.recognitionLevel = .accurate
+                request.usesLanguageCorrection = false
+                try VNImageRequestHandler(data: image).perform([request])
+                let recognized = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+                matched = recognized.localizedCaseInsensitiveContains(marker)
+            }
+            guard matched else {
                 throw NSError(domain: "ThozhaSetup", code: 1, userInfo: [NSLocalizedDescriptionKey: "Local OCR did not recognize the fixture marker."])
             }
             verified["setup.screenRecording"] = "ok"
