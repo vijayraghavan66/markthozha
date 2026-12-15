@@ -486,13 +486,30 @@ public struct AXEnvironment: DesktopEnvironment {
                     ?? (Self.isFrontmost(ra) ? Self.attr(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute) : nil)
             }
             // Confirm keyboard focus reached the intended target before sending keystrokes.
-            // A focused element in another field would receive the text instead.
+            // A focused element in another field or another window would receive the text.
+            func isWithin(_ candidate: AXUIElement, _ ancestor: AXUIElement) -> Bool {
+                var node: AXUIElement? = candidate
+                for _ in 0..<8 {
+                    guard let current = node else { return false }
+                    if CFEqual(current, ancestor) { return true }
+                    node = Self.attr(current, kAXParentAttribute)
+                }
+                return false
+            }
+            func focusedElementInTargetWindow() -> AXUIElement? {
+                guard let f = focusedElement() else { return nil }
+                if !obs.window.isEmpty, let window: AXUIElement = Self.attr(f, kAXWindowAttribute) {
+                    let title: String = Self.attr(window, kAXTitleAttribute) ?? ""
+                    if !title.isEmpty, !title.contains(obs.window), !obs.window.contains(title) { return nil }
+                }
+                return f
+            }
             func focusIsTarget() -> Bool {
-                guard let f = focusedElement() else { return false }
+                guard let f = focusedElementInTargetWindow() else { return false }
                 if CFEqual(f, ref) { return true }
-                // Web contenteditable often exposes the inner focused node, not the container.
-                if Self.inWebArea(ref), let r: String = Self.attr(f, kAXRoleAttribute),
-                   ["AXTextField", "AXTextArea", "AXGroup"].contains(r) { return true }
+                // Web contenteditable focuses an inner node; it must be inside the target,
+                // never merely any group in the same application.
+                if Self.inWebArea(ref), isWithin(f, ref) { return true }
                 return false
             }
             if !focusIsTarget(), let el = element, el.frame.count == 4 {
@@ -512,8 +529,10 @@ public struct AXEnvironment: DesktopEnvironment {
             var focusPid: pid_t = ra.processIdentifier
             if let f = focusedElement() { AXUIElementGetPid(f, &focusPid) }
             let typePid: pid_t? = (focusPid == ra.processIdentifier) ? ra.processIdentifier : nil
-            // Native editors ignore multi-character Unicode key events (verified in TextEdit).
-            guard await Self.typeKeystrokes(replacement, pid: typePid, chunk: 1) else { return false }
+            // Native editors ignore multi-character Unicode key events (verified in TextEdit),
+            // while web contenteditable fields accept them: chunk only where it is safe.
+            let chunk = Self.inWebArea(ref) ? 16 : 1
+            guard await Self.typeKeystrokes(replacement, pid: typePid, chunk: chunk) else { return false }
             // Give the app a moment to publish the value. Verification is independent and
             // belongs to the caller; event dispatch alone is never reported as success.
             let needle = String(replacement.prefix(24))

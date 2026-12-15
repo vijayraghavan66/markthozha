@@ -68,6 +68,13 @@ final class Permissions: ObservableObject {
     private var screenRecordingRequestAttempted = false
     private var activationObserver: NSObjectProtocol?
 
+    /// UserNotifications needs a real bundle. A bare SwiftPM executable has no bundle
+    /// proxy and `UNUserNotificationCenter.current()` traps, so report "unknown" instead
+    /// of crashing when the same code runs from a build product or a test harness.
+    nonisolated static var notificationsAvailable: Bool {
+        Bundle.main.bundleIdentifier != nil && Bundle.main.bundleURL.pathExtension == "app"
+    }
+
     init() {
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
@@ -86,6 +93,7 @@ final class Permissions: ObservableObject {
         }
         screenRecording = CGPreflightScreenCaptureAccess() ? .granted : (screenRecordingRequestAttempted ? .denied : .notDetermined)
         automation = Self.automationState(bundleID: "com.apple.finder", ask: false)
+        guard Self.notificationsAvailable else { return }
         UNUserNotificationCenter.current().getNotificationSettings { s in
             let st: State = switch s.authorizationStatus {
             case .authorized, .provisional: .granted; case .notDetermined: .notDetermined; default: .denied }
@@ -112,6 +120,7 @@ final class Permissions: ObservableObject {
         } }
     }
     func requestNotifications() {
+        guard Self.notificationsAvailable else { return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in Task { @MainActor in
             self.refresh()
             if !granted { self.openSettings("Privacy_Notifications") }

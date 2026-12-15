@@ -358,14 +358,34 @@ func axFixture() async {
         let config = NSWorkspace.OpenConfiguration(); config.activates = true
         config.arguments = ["-ApplePersistenceIgnoreState", "YES"]
         _ = try await NSWorkspace.shared.open([file], withApplicationAt: url, configuration: config)
+        // Reuse the production window listing/focus path instead of waiting for whatever
+        // window happens to be focused. A restored or unrelated TextEdit window must never
+        // receive this fixture's keystrokes, and a delayed window must not fail the run.
+        let service = ComputerToolService()
         var observation: Observation?
-        for _ in 0..<30 {
-            let o = try await ax.observe(app: "TextEdit")
-            if o.window.contains(windowToken) { observation = o; break }
-            try await Task.sleep(for: .milliseconds(100))
+        var seen: [String] = []
+        var dialog: String?
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline {
+            let listing = await service.execute(AgentToolArguments(["action": "list_windows", "app": "TextEdit"]))
+            let rows = listing.data["windows"] as? [[String: Any]] ?? []
+            seen = rows.compactMap { $0["title"] as? String }
+            let matches = seen.filter { $0.contains(windowToken) }
+            if matches.count == 1 {
+                let focused = await service.execute(AgentToolArguments(["action": "focus_window", "app": "TextEdit", "title": windowToken]))
+                if focused.status == .ok, let o = try? await ax.observe(app: "TextEdit"), o.window.contains(windowToken) {
+                    observation = o
+                    break
+                }
+            }
+            if let o = try? await ax.observe(app: "TextEdit"), let unexpected = o.dialog {
+                dialog = "unexpected dialog: \(unexpected.title)"
+                break
+            }
+            try await Task.sleep(for: .milliseconds(150))
         }
         guard let before = observation else {
-            throw ObservationError.notReady("disposable TextEdit document")
+            throw ObservationError.notReady("disposable TextEdit document (\(dialog ?? "no dialog"); windows: \(seen.prefix(3).joined(separator: " | ")))")
         }
         let marker = "AX integration confirmed"
         let positioned = try await ax.perform(PlanStep(action: "key", target: "", text: "cmd+down"), on: nil, in: before)
@@ -815,6 +835,7 @@ Task {
     if mode == "team-agents" { report["team_agents"] = await teamAgents(provider: provider, paths: tmp) }
     if mode == "axfixture" { await axFixture() }
     if mode == "native-textedit-fixture" { await nativeTextEditFixture() }
+    if mode == "native-matrix" { report["native_matrix"] = await nativeMatrix() }
     if mode == "coding" { report["coding"] = await codingAcceptance(paths: tmp) }
     if mode == "browserfetch" {
         do {

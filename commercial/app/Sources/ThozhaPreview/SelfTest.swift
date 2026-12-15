@@ -427,6 +427,7 @@ enum SelfTest {
         if CommandLine.arguments.contains("audio-full-duplex-preflight") { await audioFullDuplexPreflight(model: model); return }
         if CommandLine.arguments.contains("speaker-test-tone") { await speakerTestTone(model: model); return }
         if CommandLine.arguments.contains("permission-probe") { permissionProbe(model: model); return }
+        if CommandLine.arguments.contains("request-accessibility") { requestAccessibilityGrant(); return }
         if CommandLine.arguments.contains("visual-capture-probe") { await visualCaptureProbe(model: model); return }
         if CommandLine.arguments.contains("computer-tool-textedit") { await computerToolTextEditFixture(model: model); return }
         if CommandLine.arguments.contains("native-firefox-fixture") { await nativeFirefoxFixture(model: model); return }
@@ -631,6 +632,18 @@ enum SelfTest {
         try? FileManager.default.removeItem(at: model.paths.root)
         fflush(stdout)
         exit(0)
+    }
+
+    /// Register this app in System Settings → Accessibility and show the system prompt.
+    /// Only a human can flip the switch; this just surfaces the exact entry.
+    static func requestAccessibilityGrant() {
+        let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        let trusted = AXIsProcessTrustedWithOptions(opts)
+        print("{\"kind\":\"accessibility request\",\"trusted\":\(trusted),\"provider_requests\":0}")
+        fflush(stdout)
+        // Leave the process alive briefly so the prompt is attributed to this bundle.
+        Thread.sleep(forTimeInterval: 2.0)
+        exit(trusted ? 0 : 3)
     }
 
     /// Capture only a disposable Thozha-owned fixture window and run local OCR;

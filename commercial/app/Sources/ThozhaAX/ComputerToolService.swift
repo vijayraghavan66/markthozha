@@ -34,11 +34,11 @@ public struct ComputerToolService: Sendable {
         case "list_windows": return await listWindows(a.string("app"))
         case "focus_window": return await focusWindow(app: a.string("app"), title: a.string("title"))
         case "observe": return await observe(app: a.string("app"))
-        case "click": return await click(app: a.string("app"), target: a.string("target"), showOnly: a.bool("show_only") ?? false)
+        case "click": return await click(app: a.string("app"), target: a.string("target"), showOnly: a.bool("show_only") ?? false, clicks: a.int("clicks") ?? 1)
         case "type":
             // Preserve exact text: leading/trailing spaces and newlines are meaningful
             // when typing into documents and code editors. Do not trim it.
-            let exact = (a.raw["text"] as? String) ?? a.string("text") ?? ""
+            let exact = Self.exactText(a, "text") ?? ""
             return await type(app: a.string("app"), target: a.string("target"), text: exact, replace: a.bool("replace") ?? false)
         case "key": return await key(app: a.string("app"), keys: a.string("keys"))
         case "scroll": return await scroll(app: a.string("app"), direction: a.string("direction") ?? "down", amount: a.int("amount") ?? 3)
@@ -254,7 +254,7 @@ public struct ComputerToolService: Sendable {
 
     // MARK: actions
 
-    private func click(app raw: String?, target rawTarget: String?, showOnly: Bool) async -> AgentToolResult {
+    private func click(app raw: String?, target rawTarget: String?, showOnly: Bool, clicks: Int = 1) async -> AgentToolResult {
         guard AXEnvironment.trusted else { return Self.noAccessibility }
         guard let target = rawTarget, !target.isEmpty else { return AgentToolResult(status: .failed, summary: "click needs a target label.") }
         if let raw, !raw.isEmpty, let denial = ObservationPolicy.controlDenial(raw) {
@@ -280,6 +280,30 @@ public struct ComputerToolService: Sendable {
                 return AgentToolResult(status: .ok, summary: "Highlighted \(shareNote) in \(name); nothing was pressed.", verified: true, app: name, window: obs.window)
             }
             if isCancelled() { return AgentToolResult(status: .cancelled, summary: "Cancelled before clicking.") }
+            if clicks >= 2 {
+                // AX exposes no double-click action: dispatch two click events at a live,
+                // hit-tested point that still belongs to this app, then read the selection.
+                guard let pid = DesktopClick.pid(of: name), el.frame.count == 4 else {
+                    return AgentToolResult(status: .unverified, summary: "“\(el.label)” has no known on-screen position, so a double-click was not sent.", app: name, window: obs.window)
+                }
+                let point = CGPoint(x: el.frame[0] + el.frame[2] / 2, y: el.frame[1] + el.frame[3] / 2)
+                guard let hit = DesktopClick.hitTest(point), hit.pid == pid else {
+                    return AgentToolResult(status: .unverified, summary: "A live hit-test did not confirm “\(el.label)” belongs to \(name); no double-click was sent.", app: name, window: obs.window)
+                }
+                if let ra = AXEnvironment.app(named: name), !AXEnvironment.isFrontmost(ra) {
+                    ra.activate(); try? await Task.sleep(nanoseconds: 150_000_000)
+                }
+                onPoint?(el, false)
+                guard Self.postDoubleClick(at: point) else {
+                    return AgentToolResult(status: .failed, summary: "The double-click events could not be created.", app: name)
+                }
+                let selected = await Self.selectedText(app: name)
+                return AgentToolResult(status: selected == nil ? .unverified : .ok,
+                                       summary: selected.map { "Double-clicked “\(el.label)” in \(name); selected text: “\($0)”." }
+                                           ?? "Double-clicked “\(el.label)” in \(name); the selection could not be read back, so the effect is unverified.",
+                                       verified: selected != nil, app: name, window: obs.window,
+                                       data: ["method": "pointer", "selected_text": selected ?? ""])
+            }
             let before = DesktopClick.state(obs, pid: DesktopClick.pid(of: name))
             let accepted = try await DesktopClick.press(el, in: obs)
             if let effect = await waitForEffect(before, app: name, target: target, role: el.role, timeout: 1.6) {
@@ -398,11 +422,15 @@ public struct ComputerToolService: Sendable {
             if isCancelled() { return AgentToolResult(status: .cancelled, summary: "Cancelled before sending key.") }
             let ok = try await AXEnvironment().perform(PlanStep(action: "key", target: keys), on: nil, in: obs)
             guard ok else { return AgentToolResult(status: .failed, summary: "The key event could not be dispatched to \(name).", app: name) }
-            if keys.lowercased() == "cmd+s", let docPath = obs.documentPath {
-                if let save = await verifyDiskSave(path: docPath, beforeMtime: beforeSaveMtime,
-                                                   expectedText: Self.documentText(obs), app: name) {
-                    return save
+            if keys.lowercased() == "cmd+s" {
+                guard let docPath = obs.documentPath else {
+                    return AgentToolResult(status: .unverified,
+                                           summary: "Sent cmd+s, but \(name) does not expose a document path; the write is not verified.",
+                                           verified: false, app: name)
                 }
+                let expected = Self.focusedDocumentText(app: name, window: obs.window) ?? Self.documentText(obs)
+                return await verifyDiskSave(path: docPath, beforeMtime: beforeSaveMtime,
+                                            expectedText: expected, app: name)
             }
             if keys.lowercased().contains("cmd+q"), let pid = DesktopClick.pid(of: name) {
                 for _ in 0..<20 {
@@ -468,12 +496,16 @@ public struct ComputerToolService: Sendable {
                                        app: name)
             }
             if let documentPath {
-                if let save = await verifyDiskSave(path: documentPath, beforeMtime: beforeSaveMtime,
-                                                   expectedText: Self.documentText(obs), app: name) {
-                    if save.status == .ok { return save }
-                    return AgentToolResult(status: save.status, summary: "Selected \(joined) in \(name); \(save.summary)",
-                                           verified: save.verified, app: name, data: save.data)
-                }
+                let expected = Self.focusedDocumentText(app: name, window: obs.window) ?? Self.documentText(obs)
+                let save = await verifyDiskSave(path: documentPath, beforeMtime: beforeSaveMtime,
+                                                expectedText: expected, app: name)
+                return AgentToolResult(status: save.status, summary: "Selected \(joined) in \(name); \(save.summary)",
+                                       verified: save.verified, app: name, data: save.data)
+            }
+            if Self.isSaveMenuPath(path.last ?? "") {
+                return AgentToolResult(status: .unverified,
+                                       summary: "Selected \(joined) in \(name), but the app does not expose a document path; the save is not verified.",
+                                       verified: false, app: name)
             }
             if let effect = await waitForEffect(before, app: name, target: joined, role: "", timeout: 1.8) {
                 return AgentToolResult(status: .ok, summary: "Selected \(joined) in \(name); confirmed: \(effect).", verified: true, app: name, data: ["effect": effect])
@@ -590,52 +622,161 @@ public struct ComputerToolService: Sendable {
 
     enum MatchBox { case unique(UIElement), ambiguous(Int), none }
 
-    /// Longest editable text value observed in the window (the document body).
-    /// Secure fields never expose values, so they cannot enter this set.
-    static func documentText(_ obs: Observation) -> String? {
-        let values = obs.elements.compactMap { e -> String? in
-            guard ["textarea", "textfield"].contains(e.role.lowercased()), let v = e.value, !v.isEmpty else { return nil }
-            return v
-        }
-        return values.max(by: { $0.count < $1.count })
-    }
+    enum DocumentFormat { case plain, rich, unsupported }
 
-    /// Compare a saved plain-text file with the observed document body.
-    /// Returns nil when the format is not plain UTF-8 text (e.g. RTF) so the caller
-    /// relies on the independent file-modification check instead.
-    static func savedTextMatches(path: String, expected: String) -> Bool? {
+    /// Plain-text formats whose saved bytes can be compared exactly with the document body.
+    static let plainTextExtensions: Set<String> = ["txt", "text", "md", "markdown", "csv", "tsv", "log", "json",
+        "swift", "py", "js", "ts", "tsx", "jsx", "c", "h", "cpp", "hpp", "rs", "go", "java", "kt",
+        "sh", "yml", "yaml", "toml", "ini", "conf", "sql", "applescript"]
+
+    static func documentFormat(_ path: String) -> DocumentFormat {
         let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
-        let plainTextExtensions: Set<String> = ["txt", "text", "md", "markdown", "csv", "tsv", "log", "json",
-            "swift", "py", "js", "ts", "tsx", "jsx", "c", "h", "cpp", "hpp", "rs", "go", "java", "kt",
-            "sh", "yml", "yaml", "toml", "ini", "conf", "sql"]
-        guard plainTextExtensions.contains(ext) else { return nil }
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
-              let text = String(data: data, encoding: .utf8) else { return false }
-        return text.trimmingCharacters(in: .newlines) == expected.trimmingCharacters(in: .newlines)
+        if plainTextExtensions.contains(ext) { return .plain }
+        if ["rtf", "rtfd", "html", "htm", "webarchive"].contains(ext) { return .rich }
+        return .unsupported
     }
 
-    /// Independent post-save verification: waits for the document path on disk to be
-    /// rewritten, then (for plain text) checks the saved bytes match the observed body.
-    private func verifyDiskSave(path: String, beforeMtime: Date?, expectedText: String?, app name: String) async -> AgentToolResult? {
+    /// Document directories that must never be read for verification, even when an app
+    /// reports them as its current document. This bounds file access to ordinary documents.
+    static func isAuthorizedDocumentPath(_ url: URL) -> Bool {
+        let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
+        let denied = ["/System", "/Library", "/private/etc", "/etc", "/private/var/db",
+                      home + "/Library/Keychains", home + "/Library/Cookies", home + "/.ssh",
+                      home + "/.aws", home + "/.gnupg"]
+        let path = url.standardizedFileURL.path
+        return !denied.contains { path == $0 || path.hasPrefix($0 + "/") }
+    }
+
+    /// Read a saved document for content verification. Never returns content to the caller;
+    /// only an in-process comparison result. Regular files <= 4 MB outside protected
+    /// directories only.
+    static func readableDocumentText(atPath path: String) -> String? {
+        let url = URL(fileURLWithPath: path).standardizedFileURL
+        guard isAuthorizedDocumentPath(url) else { return nil }
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true,
+              (values.fileSize ?? 0) <= 4_000_000 else { return nil }
+        switch documentFormat(path) {
+        case .plain:
+            return try? String(contentsOf: url, encoding: .utf8)
+        case .rich:
+            guard let data = try? Data(contentsOf: url), data.count <= 4_000_000 else { return nil }
+            if let text = NSAttributedString(rtf: data, documentAttributes: nil)?.string { return text }
+            if let text = NSAttributedString(html: data, documentAttributes: nil)?.string { return text }
+            return nil
+        case .unsupported:
+            return nil
+        }
+    }
+
+    /// Trailing newlines are added by native editors on save; nothing else is normalized,
+    /// so leading whitespace and internal line breaks must still match exactly.
+    static func normalizedDocumentText(_ text: String) -> String {
+        var value = text.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        while value.hasSuffix("\n") { value.removeLast() }
+        return value
+    }
+
+    static func savedTextMatches(path: String, expected: String) -> Bool? {
+        guard documentFormat(path) == .plain else { return nil }
+        guard let text = readableDocumentText(atPath: path) else { return false }
+        return normalizedDocumentText(text) == normalizedDocumentText(expected)
+    }
+
+    /// The actual document body: the explicitly resolved element when one exists, otherwise
+    /// exactly one non-empty text area. Never "longest value in the window".
+    static func documentText(_ obs: Observation, target: UIElement? = nil) -> String? {
+        if let target {
+            if let exact = obs.elements.first(where: { $0.id == target.id }), let value = exact.value, !value.isEmpty {
+                return value
+            }
+            let matches = obs.elements.filter {
+                $0.role == target.role && $0.label == target.label && !($0.value ?? "").isEmpty
+            }
+            return matches.count == 1 ? matches[0].value : nil
+        }
+        let areas = obs.elements.filter { $0.role.lowercased() == "textarea" && !($0.value ?? "").isEmpty }
+        return areas.count == 1 ? areas[0].value : nil
+    }
+
+    /// Live focused editable value, only when it belongs to the observed document window.
+    static func focusedDocumentText(app: String, window: String) -> String? {
+        guard let pid = DesktopClick.pid(of: app) else { return nil }
+        let root = AXUIElementCreateApplication(pid)
+        guard let focused: AXUIElement = AXEnvironment.attr(root, kAXFocusedUIElementAttribute) else { return nil }
+        let role: String = AXEnvironment.attr(focused, kAXRoleAttribute) ?? ""
+        let sub: String = AXEnvironment.attr(focused, kAXSubroleAttribute) ?? ""
+        guard sub != "AXSecureTextField", ["AXTextField", "AXTextArea"].contains(role) else { return nil }
+        if !window.isEmpty, let win: AXUIElement = AXEnvironment.attr(focused, kAXWindowAttribute) {
+            let title: String = AXEnvironment.attr(win, kAXTitleAttribute) ?? ""
+            if !title.isEmpty, !title.contains(window), !window.contains(title) { return nil }
+        }
+        guard let value: String = AXEnvironment.attr(focused, kAXValueAttribute), !value.isEmpty else { return nil }
+        return value
+    }
+
+    /// Result of verifying a save once the file has been rewritten. Static so the
+    /// plain-text/rich-text/unsupported branches are unit-testable without an app.
+    static func diskSaveResult(path: String, expected: String?, app: String) -> AgentToolResult {
+        let format = documentFormat(path)
+        guard let expected, !expected.isEmpty else {
+            return AgentToolResult(status: .ok,
+                                   summary: "Saved; the file was rewritten on disk, but the document body was unavailable so its contents were not compared.",
+                                   verified: true, app: app,
+                                   data: ["document_path": path, "content_verified": false])
+        }
+        switch format {
+        case .plain, .rich:
+            guard let saved = readableDocumentText(atPath: path) else {
+                return AgentToolResult(status: .unverified,
+                                       summary: "The file was rewritten, but its contents could not be read for comparison; the save is not verified.",
+                                       verified: false, app: app,
+                                       data: ["document_path": path, "content_verified": false])
+            }
+            if normalizedDocumentText(saved) == normalizedDocumentText(expected) {
+                return AgentToolResult(status: .ok, summary: "Saved; the saved document contents match the observed document.",
+                                       verified: true, app: app,
+                                       data: ["document_path": path, "content_verified": true])
+            }
+            return AgentToolResult(status: .unverified,
+                                   summary: "The file was rewritten, but its saved contents did not match the observed document.",
+                                   verified: false, app: app,
+                                   data: ["document_path": path, "content_verified": false])
+        case .unsupported:
+            return AgentToolResult(status: .ok,
+                                   summary: "Saved; the file was rewritten on disk. This document format is not compared byte-for-byte.",
+                                   verified: true, app: app,
+                                   data: ["document_path": path, "content_verified": false])
+        }
+    }
+
+    /// Preserve typed text exactly. `AgentToolArguments.string` trims whitespace, which
+    /// silently removes leading/trailing spaces and newlines from user content.
+    static func exactText(_ arguments: AgentToolArguments, _ key: String) -> String? {
+        if let text = arguments.raw[key] as? String { return text }
+        return arguments.string(key)
+    }
+
+    /// Independent post-save verification: wait for the document path to be rewritten,
+    /// then report truthfully. Returns `unverified` (never success) when no write is seen.
+    private func verifyDiskSave(path: String, beforeMtime: Date?, expectedText: String?, app name: String) async -> AgentToolResult {
         let deadline = Date().addingTimeInterval(2.0)
         while Date() < deadline {
             if isCancelled() { return AgentToolResult(status: .cancelled, summary: "Cancelled while verifying the saved document.", app: name) }
             if let mtime = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate]) as? Date,
                beforeMtime.map({ mtime > $0 }) ?? true {
-                if let expectedText, let match = Self.savedTextMatches(path: path, expected: expectedText) {
-                    if match {
-                        return AgentToolResult(status: .ok, summary: "Saved; file contents on disk match the observed document.",
-                                               verified: true, app: name, data: ["document_path": path, "content_verified": true])
-                    }
-                    return AgentToolResult(status: .unverified, summary: "The file was written, but its contents did not match the observed document.",
-                                           verified: false, app: name, data: ["document_path": path, "content_verified": false])
-                }
-                return AgentToolResult(status: .ok, summary: "Saved; file update verified on disk.",
-                                       verified: true, app: name, data: ["document_path": path])
+                return Self.diskSaveResult(path: path, expected: expectedText, app: name)
             }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
-        return nil
+        return Self.saveTimeoutResult(path: path, app: name)
+    }
+
+    static func saveTimeoutResult(path: String, app: String) -> AgentToolResult {
+        AgentToolResult(status: .unverified,
+                        summary: "Sent the save command, but no file write was observed on disk; the save is not verified.",
+                        verified: false, app: app, data: ["document_path": path, "content_verified": false])
     }
 
     static func isSaveMenuPath(_ item: String) -> Bool {
@@ -664,6 +805,37 @@ public struct ComputerToolService: Sendable {
         }
         if sub == "AXSecureTextField" { d["secure"] = true }
         return d
+    }
+
+    /// Two click events with the click-state field set, so native controls treat them as
+    /// a real double-click rather than two independent clicks.
+    static func postDoubleClick(at p: CGPoint) -> Bool {
+        guard let src = CGEventSource(stateID: .hidSystemState) else { return false }
+        for count in 1...2 {
+            guard let down = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: p, mouseButton: .left),
+                  let up = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left) else { return false }
+            for e in [down, up] { e.setIntegerValueField(.mouseEventClickState, value: Int64(count)) }
+            down.post(tap: .cghidEventTap)
+            up.post(tap: .cghidEventTap)
+            usleep(40_000)
+        }
+        return true
+    }
+
+    /// Selected text in the app's focused editable element, used to confirm double-click
+    /// and drag selections without trusting a screen change.
+    static func selectedText(app: String, timeout: TimeInterval = 1.2) async -> String? {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            if let pid = DesktopClick.pid(of: app) {
+                let root = AXUIElementCreateApplication(pid)
+                if let focused: AXUIElement = AXEnvironment.attr(root, kAXFocusedUIElementAttribute),
+                   let value: String = AXEnvironment.attr(focused, kAXSelectedTextAttribute),
+                   !value.isEmpty { return String(value.prefix(120)) }
+            }
+            try? await Task.sleep(nanoseconds: 150_000_000)
+        }
+        return nil
     }
 
     static func shouldTryPointerFallback(afterAXPressAccepted accepted: Bool) -> Bool { !accepted }

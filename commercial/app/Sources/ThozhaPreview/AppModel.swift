@@ -3026,8 +3026,10 @@ final class AppModel: ObservableObject {
     func tickRoutines() {
         let fired = routines.evaluate(tasks: tasks.all, sensors: SystemSensors())
         for f in fired {
-            let c = UNMutableNotificationContent(); c.title = assistantName; c.body = f.message
-            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: f.routineID + "\(f.at.timeIntervalSince1970)", content: c, trigger: nil))
+            if Permissions.notificationsAvailable {
+                let c = UNMutableNotificationContent(); c.title = assistantName; c.body = f.message
+                UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: f.routineID + "\(f.at.timeIntervalSince1970)", content: c, trigger: nil))
+            }
             conversations.append(Message(role: .system, text: "Routine: \(f.message)"), to: currentID)
         }
         if !fired.isEmpty { refresh() }
