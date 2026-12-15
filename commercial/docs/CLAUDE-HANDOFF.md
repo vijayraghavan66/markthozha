@@ -6,7 +6,7 @@ Updated: 15 December 2026, 09:27 Asia/Kolkata
 
 - Repository: `/Users/vijay-25589/Projects/Thozha-3.0`
 - Branch: `codex/commercial-integration`
-- Current repository HEAD: `5916383` (this handoff checkpoint); latest code integration: `f909e42` (`Model setup readiness and permission recovery`)
+- Latest code integration: `f909e42` (`Model setup readiness and permission recovery`); current branch is synchronized to `markthozha` with this documentation-only handoff descendant.
 - Remote: `markthozha` → `https://github.com/vijayraghavan66/markthozha.git`
 - The main branch is pushed to `markthozha`. Tracked working tree is clean; preserve untracked `commercial/.build/`.
 - A root implementation draft is safely preserved in `stash@{0}` (`cd0fcde832a5a61bcfc4fc6fcb8b027b0dc27c84`); it touches `Setup.swift`, `AppModel.swift`, `VoiceEngine.swift`, and `SetupTests.swift`. It overlaps newer committed work and must be reviewed selectively, not applied wholesale. `stash@{1}` is an older task-event bridge preservation; leave it untouched.
