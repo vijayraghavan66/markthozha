@@ -526,7 +526,7 @@ struct Onboarding: View {
 
     var summary: String {
         var parts: [String] = []
-        parts.append(m.hasGeminiKey ? "Voice: Gemini Live, \(m.config.voice) voice." : "Voice: off (no Gemini key) — text chat only.")
+        parts.append(m.hasGeminiKey ? "Gemini key saved; voice starts only after the microphone check passes (Settings → Repair Setup to recheck)." : "Voice: off (no Gemini key) — text chat only.")
         if let p = m.config.primary { parts.append("Reasoning: \(p.label)\(m.reasoningReady ? "" : " (not connected yet)").") }
         else if m.hasGeminiKey { parts.append("Reasoning: Gemini text model (no separate engine chosen).") }
         else { parts.append("Reasoning: not configured.") }
@@ -612,23 +612,66 @@ struct PointerDemo: View {
 
 struct LiveChecks: View {
     @EnvironmentObject var m: AppModel
-    @State var results: [(String, Bool?, String)] = []
+    @State var results: [SetupCheck] = []
     @State var running = false
+    @State var note = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Button(running ? "Checking…" : (results.isEmpty ? "Run checks" : "Run again")) { run() }.buttonStyle(PearlButton(prominent: true)).disabled(running)
-            ForEach(Array(results.enumerated()), id: \.offset) { _, r in
-                HStack(alignment: .top) {
-                    Image(systemName: r.1 == nil ? "minus.circle" : (r.1! ? "checkmark.circle.fill" : "xmark.circle.fill"))
-                        .foregroundStyle(r.1 == nil ? T.muted : (r.1! ? T.ok : T.danger))
-                    VStack(alignment: .leading, spacing: 1) { Text(r.0).font(.system(size: 13, weight: .medium)); Text(r.2).font(T.caption).foregroundStyle(T.muted) }
+            Text("Choose what to set up. Checks are local or non-generative — no billable request is made.").font(T.caption).foregroundStyle(T.muted)
+            ForEach(SetupCapability.allCases) { cap in
+                Toggle(isOn: Binding(get: { m.config.selectedCapabilities.contains(cap) },
+                                     set: { on in m.configure { $0.enabledCapabilities = SetupReadiness.enabling(cap, on, in: $0.selectedCapabilities) } })) {
+                    VStack(alignment: .leading, spacing: 1) { Text(cap.title).font(.system(size: 13, weight: .medium)); Text(cap.explanation).font(T.caption).foregroundStyle(T.muted) }
+                }.toggleStyle(.checkbox)
+            }
+            HStack {
+                Button(running ? "Checking…" : (results.isEmpty ? "Run checks" : "Check again")) { run() }.buttonStyle(PearlButton(prominent: true)).disabled(running)
+                Button(m.speakerTesting ? "Playing…" : "Play speaker tone") { Task { note = await m.playSpeakerTest() } }.buttonStyle(PearlButton()).disabled(m.speakerTesting)
+                if note.hasPrefix("Tone played") {
+                    Button("I heard it") { m.confirmSpeakerHeard(true); run() }.buttonStyle(PearlButton())
+                    Button("I didn't") { m.confirmSpeakerHeard(false); note = "Check your output device in Voice settings." }.buttonStyle(PearlButton())
                 }
             }
-        }.onAppear { if results.isEmpty { run() } }
+            if !note.isEmpty { Text(note).font(T.caption).foregroundStyle(T.muted) }
+            ForEach(results) { r in
+                HStack(alignment: .top) {
+                    Image(systemName: icon(r.state)).foregroundStyle(color(r.state))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("\(r.capability.title) · \(label(r.state))").font(.system(size: 13, weight: .medium))
+                        Text(r.detail).font(T.caption).foregroundStyle(T.muted)
+                        if let a = r.actionTitle, r.state != .verified, r.state != .skipped {
+                            Button(a) { act(r) }.buttonStyle(PearlButton())
+                        }
+                    }
+                }
+            }
+        }
+        .onAppear { m.permissions.refresh(); if results.isEmpty { run() } }
+        // Returning from System Settings re-checks automatically.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in if !running { run() } }
+    }
+    func label(_ s: SetupCheckState) -> String {
+        switch s { case .verified: "Verified"; case .actionRequired: "Action required"; case .failed: "Failed"; case .skipped: "Skipped" }
+    }
+    func icon(_ s: SetupCheckState) -> String {
+        switch s { case .verified: "checkmark.circle.fill"; case .actionRequired: "exclamationmark.circle"; case .failed: "xmark.circle.fill"; case .skipped: "minus.circle" }
+    }
+    func color(_ s: SetupCheckState) -> Color {
+        switch s { case .verified: T.ok; case .actionRequired: T.amber; case .failed: T.danger; case .skipped: T.muted }
+    }
+    func act(_ r: SetupCheck) {
+        switch r.id {
+        case .microphone: m.permissions.microphone == .denied ? m.permissions.openSettings("Privacy_Microphone") : m.permissions.requestMicrophone()
+        case .accessibility: m.permissions.requestAccessibility(); m.permissions.openSettings("Privacy_Accessibility")
+        case .automation: m.permissions.requestAutomation()
+        case .screenRecording: m.permissions.requestScreenRecording()
+        case .speakerPlayback: Task { note = await m.playSpeakerTest() }
+        default: run()
+        }
     }
     func run() {
         running = true
-        Task { results = await m.runLiveChecks(); running = false }
+        Task { results = await m.runSetupChecks(); running = false }
     }
 }
 
@@ -676,8 +719,11 @@ struct SettingsView: View {
             Heading(kicker: "PROFILE", title: "Identity", sub: "Developed and maintained by Vijay Raghavan P. The underlying models are provided by the engines you connect.")
             LabeledInput(label: "Assistant name", text: Binding(get: { m.config.assistantName }, set: { v in m.configure { $0.assistantName = v } }), prompt: "Thozha")
             LabeledInput(label: "Your name", text: Binding(get: { m.config.userName }, set: { v in m.configure { $0.userName = v } }), prompt: "")
-            Button("Run setup again") { m.restartOnboarding() }.buttonStyle(PearlButton())
-            Text("Keeps your conversations, memory, keys and skills.").font(T.caption).foregroundStyle(T.muted)
+            HStack {
+                Button("Repair Setup") { m.repairSetup() }.buttonStyle(PearlButton(prominent: true))
+                Button("Run setup again") { m.restartOnboarding() }.buttonStyle(PearlButton())
+            }
+            Text("Repair Setup rechecks permissions and devices. Both keep your conversations, memory, keys and skills.").font(T.caption).foregroundStyle(T.muted)
         case .conversation:
             Heading(kicker: "GEMINI", title: "General reasoning & Live voice", sub: "Gemini handles general conversation and computer objectives. The same configured API key also enables Gemini Live voice.")
             GlassCard { CredentialField(title: "Gemini API key", account: "gemini", placeholder: "AIza…", helpURL: "https://aistudio.google.com/apikey") }

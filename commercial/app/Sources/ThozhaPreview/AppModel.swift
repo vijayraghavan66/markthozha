@@ -658,34 +658,88 @@ final class AppModel: ObservableObject {
     }
 
     /// Real end-to-end checks. Each result is (name, pass/nil=skipped, detail).
-    func runLiveChecks() async -> [(String, Bool?, String)] {
-        var out: [(String, Bool?, String)] = []
-        if hasGeminiKey {
-            let t0 = Date()
-            do {
-                let r = try await GeminiProvider(secrets: secrets).complete(system: "Reply with exactly: READY", user: "ping", effort: "minimal")
-                out.append(("Gemini API", r.text.uppercased().contains("READY"), "Answered in \(Int(Date().timeIntervalSince(t0) * 1000)) ms"))
-            } catch { out.append(("Gemini API", false, explainProviderError(error))) }
-            out.append(("Gemini Live audio", verified["voice.preview"] == "ok" ? true : nil,
-                        verified["voice.preview"] == "ok" ? "Real audio received from a Live session" : "Play a voice preview to confirm"))
-        } else { out.append(("Voice (Gemini Live)", nil, "Skipped — text chat only")) }
-        if let p = config.primary {
-            let e = await testReasoning(p)
-            out.append(("Reasoning: \(p.label)", e == nil, e ?? "Real request answered"))
-            if e == nil {
-                do {
-                    let (i, _) = try await IntentRouter(provider: provider).route(history: "user: open a new TextEdit document", identity: Identity.block(name: assistantName),
-                                                                                  runningApps: Self.runningAppNames(), memory: "")
-                    out.append(("Natural-language routing", i.route == .computer, "“open a new TextEdit document” → \(i.route.rawValue)"))
-                } catch { out.append(("Natural-language routing", false, explainProviderError(error))) }
-            }
-        } else { out.append(("Reasoning engine", nil, "Not chosen")) }
+    /// Functional, non-generative setup checks. Never sends an inference request,
+    /// never transmits audio. Skipped capabilities are reported as `.skipped`.
+    func runSetupChecks() async -> [SetupCheck] {
         permissions.refresh()
-        out.append(("Accessibility", permissions.accessibility == .granted, permissions.accessibility.rawValue))
-        out.append(("Microphone", permissions.microphone == .granted ? true : nil, permissions.microphone.rawValue))
-        out.append(("Pointer demo", verified["pointer"] == "ok" ? true : nil, verified["pointer"] == "ok" ? "Pointed at a real control" : "Not run"))
+        let enabled = config.selectedCapabilities
+        var out: [SetupCheck] = []
+        func skipped(_ id: SetupCheckID, _ cap: SetupCapability) { out.append(SetupCheck(id: id, capability: cap, state: .skipped, detail: "Skipped by choice.")) }
+        func perm(_ id: SetupCheckID, _ cap: SetupCapability, _ s: Permissions.State, _ name: String, optional: Bool = false) {
+            switch s {
+            case .granted: out.append(SetupCheck(id: id, capability: cap, state: .verified, detail: "\(name) is granted."))
+            case .denied: out.append(SetupCheck(id: id, capability: cap, state: .actionRequired, detail: "\(name) was denied. Enable Thozha in System Settings, then return here.", actionTitle: "Open System Settings"))
+            default: out.append(SetupCheck(id: id, capability: cap, state: .actionRequired, detail: "\(name) has not been requested.", actionTitle: "Allow"))
+            }
+        }
+        if enabled.contains(.voice) {
+            let r = await checkGeminiProviderReadiness(secrets: secrets)
+            switch r.credential {
+            case .validated: out.append(SetupCheck(id: .geminiCredential, capability: .voice, state: .verified, detail: "Gemini key accepted. Inference quota is not tested."))
+            case .rejected: out.append(SetupCheck(id: .geminiCredential, capability: .voice, state: .failed, detail: r.detail ?? "Gemini check incomplete.", actionTitle: "Replace key"))
+            case .missing, .accessRequired: out.append(SetupCheck(id: .geminiCredential, capability: .voice, state: .actionRequired, detail: r.detail ?? "Gemini check incomplete.", actionTitle: "Add key"))
+            case .unverified: out.append(SetupCheck(id: .geminiCredential, capability: .voice, state: .failed, detail: r.detail ?? "Gemini check incomplete.", actionTitle: "Retry"))
+            }
+            if permissions.microphone != .granted {
+                perm(.microphone, .voice, permissions.microphone, "Microphone")
+            } else {
+                if voiceOn { stopVoice() }
+                stopPreview(); if micTesting { toggleMicTest() }
+                applyAudioPrefs()
+                switch await voice.preflightFullDuplex() {
+                case .ready: out.append(SetupCheck(id: .microphone, capability: .voice, state: .verified, detail: "Microphone input received locally; nothing was sent."))
+                case .permissionRequired: out.append(SetupCheck(id: .microphone, capability: .voice, state: .actionRequired, detail: "Microphone permission is required.", actionTitle: "Allow"))
+                case .failed(let stage, let code, let msg): out.append(SetupCheck(id: .microphone, capability: .voice, state: .failed, detail: "\(stage) (\(code)): \(msg)", actionTitle: "Retry"))
+                }
+            }
+            out.append(speakerHeard
+                ? SetupCheck(id: .speakerPlayback, capability: .voice, state: .verified, detail: "You confirmed you heard the test tone.")
+                : SetupCheck(id: .speakerPlayback, capability: .voice, state: .actionRequired, detail: "Play the test tone and confirm you heard it.", actionTitle: "Play tone"))
+        } else { skipped(.geminiCredential, .voice); skipped(.microphone, .voice); skipped(.speakerPlayback, .voice) }
+        if enabled.contains(.computerControl) {
+            perm(.accessibility, .computerControl, permissions.accessibility, "Accessibility")
+            perm(.automation, .computerControl, permissions.automation, "App automation")
+        } else { skipped(.accessibility, .computerControl); skipped(.automation, .computerControl) }
+        if enabled.contains(.visualHelp) { perm(.screenRecording, .visualHelp, permissions.screenRecording, "Screen Recording") }
+        else { skipped(.screenRecording, .visualHelp) }
+        if enabled.contains(.browserIntegration) {
+            if !browserPairing.isPaired { out.append(SetupCheck(id: .browserCompanion, capability: .browserIntegration, state: .actionRequired, detail: "Pair the browser companion in Settings → Browser companion.", actionTitle: "Pair")) }
+            else if !browserCommands.connected { out.append(SetupCheck(id: .browserCompanion, capability: .browserIntegration, state: .actionRequired, detail: "Paired, but the browser extension is not connected. Open your browser.", actionTitle: "Retry")) }
+            else { out.append(SetupCheck(id: .browserCompanion, capability: .browserIntegration, state: .verified, detail: "Browser companion paired and connected.")) }
+        } else { skipped(.browserCompanion, .browserIntegration) }
+        if enabled.contains(.codingAgent) {
+            if let p = config.primary {
+                if p.method == .cli {
+                    let s = await CLIRunner.status(p.vendor == .openai ? .codex : .claude)
+                    if s.signedIn == true { verified["cli.\(p.vendor.rawValue)"] = "ok"; out.append(SetupCheck(id: .codingAgent, capability: .codingAgent, state: .verified, detail: "\(p.label) is signed in.")) }
+                    else { out.append(SetupCheck(id: .codingAgent, capability: .codingAgent, state: s.signedIn == false ? .actionRequired : .failed, detail: "\(p.label) is not confirmed signed in. Sign in with the CLI's own login.", actionTitle: "Retry")) }
+                } else if (secrets.get(p.keyAccount) ?? "").isEmpty == false {
+                    out.append(SetupCheck(id: .codingAgent, capability: .codingAgent, state: .verified, detail: "\(p.label) key is saved. No billable test was made."))
+                } else { out.append(SetupCheck(id: .codingAgent, capability: .codingAgent, state: .actionRequired, detail: "\(p.label) needs a key.", actionTitle: "Add key")) }
+            } else { out.append(SetupCheck(id: .codingAgent, capability: .codingAgent, state: .actionRequired, detail: "Choose a coding engine in Reasoning.", actionTitle: "Choose")) }
+        } else { skipped(.codingAgent, .codingAgent) }
         return out
     }
+
+    @Published var speakerHeard = false
+    @Published var speakerTesting = false
+    func playSpeakerTest() async -> String {
+        guard !speakerTesting else { return "Already playing." }
+        speakerTesting = true; defer { speakerTesting = false }
+        if voiceOn { stopVoice() }
+        stopPreview(); if micTesting { toggleMicTest() }
+        applyAudioPrefs()
+        speakerHeard = false
+        switch await voice.playLocalTestTone() {
+        case .ready: return "Tone played. Did you hear it?"
+        case .permissionRequired: return "Audio permission required."
+        case .failed(let stage, _, let msg): return "\(stage): \(msg)"
+        }
+    }
+    func confirmSpeakerHeard(_ heard: Bool) { speakerHeard = heard; refresh() }
+
+    /// Repair Setup: reopens at the Permissions stage. Conversations, keys and preferences are untouched.
+    func repairSetup() { stopVoice(); setup.reopen(at: .permissions); onboarded = false; refresh() }
 
     /// Writes measured frame pacing (no user data) to the data folder for performance evidence.
     func dumpFrameStats() {
@@ -1908,7 +1962,16 @@ final class AppModel: ObservableObject {
     /// Called at launch: only starts if the user explicitly enabled it.
     func autoStartVoiceIfEnabled() {
         guard autoListen, setup.state.completed, hasGeminiKey else { return }
-        startVoice()
+        permissions.refresh()
+        guard permissions.microphone == .granted else { voiceStatus = "Microphone permission needed — use Repair Setup."; return }
+        Task { @MainActor in
+            // Never start voice until the local full-duplex preflight passes.
+            switch await voice.preflightFullDuplex() {
+            case .ready: startVoice()
+            case .permissionRequired: voiceStatus = "Microphone permission needed — use Repair Setup."
+            case .failed(let stage, let code, let msg): fail("\(stage) (\(code)): \(msg). Use Repair Setup.")
+            }
+        }
     }
 
     func startVoice() {

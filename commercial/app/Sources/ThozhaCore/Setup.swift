@@ -81,6 +81,15 @@ public struct SetupCheck: Equatable, Sendable, Identifiable {
 }
 
 public enum SetupReadiness {
+    /// Capabilities the user has not explicitly skipped.
+    public static func enabling(_ capability: SetupCapability, _ on: Bool, in current: Set<SetupCapability>) -> Set<SetupCapability> {
+        var s = current; if on { s.insert(capability) } else { s.remove(capability) }; return s
+    }
+    /// Checks of enabled capabilities that are not Verified (drives Repair Setup).
+    public static func outstanding(enabled: Set<SetupCapability>, checks: [SetupCheck]) -> [SetupCheckID] {
+        let byID = checks.reduce(into: [SetupCheckID: SetupCheck]()) { $0[$1.id] = $1 }
+        return enabled.flatMap { requiredChecks(for: $0) }.filter { byID[$0]?.state != .verified }
+    }
     /// A user may finish only after every enabled capability has a functional
     /// result. Skipped capabilities must be removed from the enabled selection.
     /// Missing results never imply ready.
@@ -207,6 +216,8 @@ public final class SetupStore: @unchecked Sendable {
         try? store.save(v)
     }
     public func reopen() { update { $0.completed = false; $0.stage = .welcome } }
+    /// Repair Setup: reopens at a later stage; every other preference is untouched.
+    public func reopen(at stage: SetupStage) { update { $0.completed = false; $0.stage = stage } }
 }
 
 /// Persona/style text sent to the conversational engine. Language rule never
