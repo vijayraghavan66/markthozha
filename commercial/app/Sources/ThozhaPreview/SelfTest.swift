@@ -742,9 +742,12 @@ enum SelfTest {
             let observed = await service.execute(AgentToolArguments(["action":"observe", "app":"TextEdit"]))
             report["observe_status"] = observed.status.rawValue
             guard observed.status == .ok, observed.window?.contains(token) == true else { throw ObservationError.notReady("owned window observation") }
+            let observedControls = observed.data["elements"] as? [[String: Any]] ?? []
+            guard let textAreaLabel = observedControls.first(where: { ($0["role"] as? String) == "textarea" })?["label"] as? String,
+                  !textAreaLabel.isEmpty else { throw ObservationError.notReady("owned editable control label") }
 
             let first = "Thozha computer tool"
-            let typed = await service.execute(AgentToolArguments(["action":"type", "app":"TextEdit", "text":first]))
+            let typed = await service.execute(AgentToolArguments(["action":"type", "app":"TextEdit", "target":textAreaLabel, "text":first]))
             report["type_verified"] = typed.status == .ok && typed.verified
             guard ownsOnlyFixtureWindow(pid), typed.status == .ok, typed.verified else { throw ObservationError.notReady("target-specific type verification") }
             let saved = await service.execute(AgentToolArguments(["action":"key", "app":"TextEdit", "keys":"cmd+s"]))
@@ -754,13 +757,15 @@ enum SelfTest {
             guard ownsOnlyFixtureWindow(pid), saved.status == .ok, firstOnDisk else { throw ObservationError.notReady("independent first save") }
 
             let second = " works"
-            let typedAgain = await service.execute(AgentToolArguments(["action":"type", "app":"TextEdit", "text":second]))
+            let typedAgain = await service.execute(AgentToolArguments(["action":"type", "app":"TextEdit", "target":textAreaLabel, "text":second]))
             report["second_type_verified"] = typedAgain.status == .ok && typedAgain.verified
+            report["second_type_summary"] = typedAgain.summary
             guard ownsOnlyFixtureWindow(pid), typedAgain.status == .ok, typedAgain.verified else { throw ObservationError.notReady("second target-specific type verification") }
             let menuSave = await service.execute(AgentToolArguments(["action":"menu", "app":"TextEdit", "path":"File > Save"]))
             let expected = first + second
             let menuBytesVerified = (try? String(contentsOf: file, encoding: .utf8)) == expected
             report["menu_save_status"] = menuSave.status.rawValue
+            report["menu_save_summary"] = menuSave.summary
             report["independent_menu_save"] = menuBytesVerified
             guard ownsOnlyFixtureWindow(pid), menuBytesVerified else { throw ObservationError.notReady("independent menu save") }
 
