@@ -392,6 +392,14 @@ final class AgentToolsTests: XCTestCase {
         XCTAssertNotEqual(before.values, after.values)
     }
 
+    func testSaveMenuRecognitionIsBoundedToSaveLeafItems() {
+        XCTAssertTrue(ComputerToolService.isSaveMenuPath("Save"))
+        XCTAssertTrue(ComputerToolService.isSaveMenuPath("Save…"))
+        XCTAssertTrue(ComputerToolService.isSaveMenuPath("Save..."))
+        XCTAssertFalse(ComputerToolService.isSaveMenuPath("Save As…"))
+        XCTAssertFalse(ComputerToolService.isSaveMenuPath("Save Link As…"))
+    }
+
     func testComputerWaitStopsPromptlyWhenCancelledAfterStarting() async {
         let cancellation = ToolCancellationLatch()
         let service = ComputerToolService(isCancelled: { cancellation.check() })

@@ -447,16 +447,16 @@ public struct AXEnvironment: DesktopEnvironment {
             // Fallback: the app's currently focused editable element (sheets such as Finder's
             // "Go to Folder" are often not in the observed window tree). Never a coordinate click.
             if element == nil, let ra = Self.target(for: obs) {
-                let root = AXUIElementCreateApplication(ra.processIdentifier)
                 // Save/open panels and sheets are often out-of-process: the app root doesn't expose
                 // their focused field, but the system-wide focus does while the target is frontmost.
                 // Measured: setting AXValue there drives the panel; per-character keystrokes did not.
                 let systemFocus: AXUIElement? = Self.isFrontmost(ra) ? Self.attr(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute) : nil
-                let focused: AXUIElement? = systemFocus ?? Self.attr(root, kAXFocusedUIElementAttribute)
-                if let f = focused {
+                if let f = systemFocus {
                     let sub: String = Self.attr(f, kAXSubroleAttribute) ?? ""
+                    var owner: pid_t = 0
                     var settable = DarwinBoolean(false)
-                    if sub != "AXSecureTextField",
+                    if sub != "AXSecureTextField", AXUIElementGetPid(f, &owner) == .success,
+                       owner != ra.processIdentifier,
                        AXUIElementIsAttributeSettable(f, kAXValueAttribute as CFString, &settable) == .success, settable.boolValue {
                         return AXUIElementSetAttributeValue(f, kAXValueAttribute as CFString, (step.text ?? "") as CFTypeRef) == .success
                     }
@@ -469,6 +469,8 @@ public struct AXEnvironment: DesktopEnvironment {
             guard let ref else { return false }
             let sub: String = Self.attr(ref, kAXSubroleAttribute) ?? ""
             guard sub != "AXSecureTextField" else { return false }
+            let role: String = Self.attr(ref, kAXRoleAttribute) ?? ""
+            guard ["AXTextField", "AXTextArea"].contains(role) || Self.inWebArea(ref) else { return false }
             AXUIElementSetAttributeValue(ref, kAXFocusedAttribute as CFString, true as CFTypeRef)
             let replacement = step.text ?? ""
             // Web editors (contenteditable, e.g. chat composers) report AX writes as successful
@@ -488,19 +490,11 @@ public struct AXEnvironment: DesktopEnvironment {
                 }
                 return false
             }
-            var selectionSettable = DarwinBoolean(false)
-            if AXUIElementIsAttributeSettable(ref, kAXSelectedTextAttribute as CFString, &selectionSettable) == .success,
-               selectionSettable.boolValue,
-               AXUIElementSetAttributeValue(ref, kAXSelectedTextAttribute as CFString, replacement as CFTypeRef) == .success {
-                return true
-            }
-            let cur: String = Self.attr(ref, kAXValueAttribute) ?? ""
-            if let selected: String = Self.attr(ref, kAXSelectedTextAttribute), !selected.isEmpty {
-                // A safe fallback only when the selection is the entire field.
-                guard selected == cur else { return false }
-                return AXUIElementSetAttributeValue(ref, kAXValueAttribute as CFString, replacement as CFTypeRef) == .success
-            }
-            return AXUIElementSetAttributeValue(ref, kAXValueAttribute as CFString, (cur + replacement) as CFTypeRef) == .success
+            // Native editor AXValue writes can update visible text without marking a
+            // document dirty. Use real keystrokes so subsequent Save actions persist it.
+            // Save/open panels above keep their measured out-of-process AXValue path.
+            if !Self.isFrontmost(ra) { ra.activate(); try? await Task.sleep(nanoseconds: 150_000_000) }
+            return await Self.typeKeystrokes(replacement, pid: Self.isFrontmost(ra) ? nil : ra.processIdentifier)
         case "menu":
             AXMenuCache.invalidate()
             guard let ra = Self.target(for: obs) else { return false }

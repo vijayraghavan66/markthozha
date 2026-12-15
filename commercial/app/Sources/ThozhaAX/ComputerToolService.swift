@@ -449,6 +449,8 @@ public struct ComputerToolService: Sendable {
             }
             let joined = path.joined(separator: " > ")
             let before = DesktopClick.state(obs, pid: DesktopClick.pid(of: name))
+            let documentPath = Self.isSaveMenuPath(path.last ?? "") ? obs.documentPath : nil
+            let beforeSaveMtime = documentPath.flatMap { (try? FileManager.default.attributesOfItem(atPath: $0)[.modificationDate]) as? Date }
             if isCancelled() { return AgentToolResult(status: .cancelled, summary: "Cancelled before selecting menu.") }
             let ok = try await AXEnvironment().perform(PlanStep(action: "menu", target: joined), on: nil, in: obs)
             guard ok else {
@@ -456,6 +458,18 @@ public struct ComputerToolService: Sendable {
                 return AgentToolResult(status: enabled ? .unverified : .notFound,
                                        summary: enabled ? "The menu item “\(joined)” exists but could not be pressed." : "No menu item “\(joined)” is available in \(name).",
                                        app: name)
+            }
+            if let documentPath {
+                let deadline = Date().addingTimeInterval(1.5)
+                while Date() < deadline {
+                    if isCancelled() { return AgentToolResult(status: .cancelled, summary: "Cancelled while verifying the saved document.", app: name) }
+                    if let mtime = (try? FileManager.default.attributesOfItem(atPath: documentPath)[.modificationDate]) as? Date,
+                       beforeSaveMtime.map({ mtime > $0 }) ?? true {
+                        return AgentToolResult(status: .ok, summary: "Selected \(joined) in \(name); saved file update verified on disk.",
+                                               verified: true, app: name, data: ["document_path": documentPath])
+                    }
+                    try? await Task.sleep(nanoseconds: 120_000_000)
+                }
             }
             if let effect = await waitForEffect(before, app: name, target: joined, role: "", timeout: 1.8) {
                 return AgentToolResult(status: .ok, summary: "Selected \(joined) in \(name); confirmed: \(effect).", verified: true, app: name, data: ["effect": effect])
@@ -571,6 +585,11 @@ public struct ComputerToolService: Sendable {
     }
 
     enum MatchBox { case unique(UIElement), ambiguous(Int), none }
+
+    static func isSaveMenuPath(_ item: String) -> Bool {
+        let normalized = item.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return ["save", "save…", "save..."].contains(normalized)
+    }
 
     static func match(_ target: String, obs: Observation, share: Bool) -> MatchBox? {
         switch DesktopClick.match(target, in: obs) {
