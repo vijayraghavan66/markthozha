@@ -2424,6 +2424,7 @@ final class AppModel: ObservableObject {
     func startVoice() {
         voiceError = nil
         permissions.refresh()
+        guard !voiceOn, !voiceConnecting else { return }
         guard geminiInferenceAllowed else {
             fail(usingDevelopmentCredentials
                 ? "Disable development credential storage and restart before using Gemini."
@@ -2442,7 +2443,14 @@ final class AppModel: ObservableObject {
         NSLog("Thozha voice: %@", message)
     }
 
+    private var voiceConnecting = false
+
     private func connectVoice(resume: String? = nil) async {
+        guard !voiceConnecting else { return }
+        voiceConnecting = true
+        defer { voiceConnecting = false }
+        let connectToken = UUID()
+        voiceGeneration = connectToken
         guard geminiInferenceAllowed else {
             stopVoice(); fail("Gemini inference is paused until the Keychain key is verified and its Free-tier project is confirmed in Setup."); return
         }
@@ -2452,11 +2460,13 @@ final class AppModel: ObservableObject {
         }
         if verified["key.gemini"] != "ok" {
             let readiness = await checkGeminiProviderReadiness(secrets: secrets)
+            guard voiceGeneration == connectToken, !Task.isCancelled else { return }
             guard readiness.credential == .validated else {
                 stopVoice(); fail(readiness.detail ?? "Gemini Keychain credential is not verified."); return
             }
             verified["key.gemini"] = "ok"
         }
+        guard voiceGeneration == connectToken, !Task.isCancelled else { return }
         guard let key = secrets.get("gemini"), !key.isEmpty else {
             stopVoice()
             fail(keyAccessDenied("gemini") ? "Gemini Keychain access needs approval. Use Allow Keychain access in Settings." : "No Gemini key is configured. Add it in Settings.")
@@ -2465,7 +2475,9 @@ final class AppModel: ObservableObject {
         stopPreview(); if micTesting { toggleMicTest() }
         applyAudioPrefs()
         // Preflight before opening the provider session or capturing user audio.
-        switch await voice.preflightFullDuplex() {
+        let preflight = await voice.preflightFullDuplex()
+        guard voiceGeneration == connectToken, !Task.isCancelled else { return }
+        switch preflight {
         case .ready: break
         case .permissionRequired:
             stopVoice(); fail("Microphone permission is required before voice can start."); return

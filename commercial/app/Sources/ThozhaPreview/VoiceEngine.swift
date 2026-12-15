@@ -94,12 +94,14 @@ final class VoiceEngine: @unchecked Sendable {
         }
     }
 
+    @MainActor
     private func buildGraph() {
         engine = AVAudioEngine(); player = AVAudioPlayerNode()
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: outFormat)
     }
 
+    @MainActor
     private func buildPlayback() throws {
         let requestedOutput: AudioDeviceID?
         do { requestedOutput = try selectedDevice(outputDeviceUID, input: false) }
@@ -113,10 +115,12 @@ final class VoiceEngine: @unchecked Sendable {
     }
 
     /// Full duplex: mic + playback.
+    @MainActor
     func start() throws {
         try start(watchConfiguration: true)
     }
 
+    @MainActor
     private func start(watchConfiguration: Bool) throws {
         if running { stop() }
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
@@ -187,6 +191,7 @@ final class VoiceEngine: @unchecked Sendable {
     }
 
     /// Playback only (voice previews) — the microphone is not opened.
+    @MainActor
     func startPlayback() throws {
         if running { return }
         do {
@@ -201,6 +206,7 @@ final class VoiceEngine: @unchecked Sendable {
     }
 
     /// Mic level only (setup meter) — nothing is sent anywhere.
+    @MainActor
     func startMeter() throws {
         onMic = nil
         try start()
@@ -208,6 +214,7 @@ final class VoiceEngine: @unchecked Sendable {
 
     /// Offline full-duplex readiness probe. It uses the real input path but
     /// detaches the provider callback, stores no audio, and never connects Gemini.
+    @MainActor
     func preflightFullDuplex(timeout: TimeInterval = 1.5) async -> AudioPreflightResult {
         guard !running else {
             return .failed(stage: "Full-duplex preflight", code: Int32(kAudioUnitErr_Initialized), message: "An audio session is already active.")
@@ -225,8 +232,11 @@ final class VoiceEngine: @unchecked Sendable {
         catch { return preflightFailure(error, defaultStage: "Full-duplex startup") }
 
         let deadline = Date().addingTimeInterval(max(0.25, min(timeout.isFinite ? timeout : 1.5, 4)))
-        while snapshot().buffers == 0, running, Date() < deadline {
+        while snapshot().buffers == 0, running, !Task.isCancelled, Date() < deadline {
             try? await Task.sleep(for: .milliseconds(20))
+        }
+        if Task.isCancelled {
+            return preflightFailure(CancellationError(), defaultStage: "Full-duplex preflight")
         }
         guard snapshot().buffers > 0 else {
             return .failed(stage: "Microphone input", code: 0, message: "The audio engine started but no input buffer arrived.")
@@ -236,6 +246,7 @@ final class VoiceEngine: @unchecked Sendable {
 
     /// Local speaker check; playback-only graph, synthetic quiet tone, no mic
     /// capture and no network/provider activity.
+    @MainActor
     func playLocalTestTone(duration: TimeInterval = 0.22, frequency: Double = 440) async -> AudioPreflightResult {
         guard !running else {
             return .failed(stage: "Speaker test", code: 0, message: "Stop the current audio session before testing the speaker.")
@@ -278,6 +289,7 @@ final class VoiceEngine: @unchecked Sendable {
         return data
     }
 
+    @MainActor
     func stop() {
         stopWatchingConfiguration()
         guard running else { return }
@@ -286,6 +298,7 @@ final class VoiceEngine: @unchecked Sendable {
         player.stop(); engine.stop(); running = false; capturing = false
     }
 
+    @MainActor
     private func watchConfiguration() {
         stopWatchingConfiguration()
         let token = l.withLock { recoveryGate.arm() }
@@ -298,6 +311,7 @@ final class VoiceEngine: @unchecked Sendable {
         }
     }
 
+    @MainActor
     private func stopWatchingConfiguration() {
         l.withLock { recoveryGate.disarm() }
         if let observer = configurationObserver {
@@ -357,6 +371,7 @@ final class VoiceEngine: @unchecked Sendable {
     }
 
     /// Queue model audio (24 kHz PCM16 little-endian).
+    @MainActor
     func play(_ pcm: Data) {
         let n = pcm.count / 2
         guard running, n > 0, let buf = AVAudioPCMBuffer(pcmFormat: outFormat, frameCapacity: AVAudioFrameCount(n)) else { return }
@@ -387,6 +402,7 @@ final class VoiceEngine: @unchecked Sendable {
     var isSpeaking: Bool { l.lock(); defer { l.unlock() }; return pending > 0 }
 
     /// Barge-in: drop queued speech immediately.
+    @MainActor
     func interrupt() {
         l.withLock { playbackGeneration += 1; pending = 0; playbackRMS = 0 }
         player.stop()
