@@ -564,6 +564,21 @@ final class AppModel: ObservableObject {
 
     func refresh() { revision += 1 }
 
+    /// Repair Setup and System Settings can change permission while the app stays open.
+    /// Recover without a restart instead of leaving the user on a stale message.
+    func observePermissionRecovery() {
+        NotificationCenter.default.addObserver(forName: .thozhaMicrophoneGranted, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                if self.voiceStatus == "Microphone permission needed — use Repair Setup." {
+                    self.voiceStatus = "Microphone ready"
+                }
+                self.setupResults = await self.computeSetupChecks()
+                self.refresh()
+            }
+        }
+    }
+
     /// Side-effecting tasks must have a durable queued record before they can
     /// start; a persistence failure is surfaced before any tool or input runs.
     func createDurableTask(objective: String, role: String, conversation: String) -> TaskRecord? {

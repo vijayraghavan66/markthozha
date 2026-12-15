@@ -42,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // Deep link for support: reopen the setup flow at Permissions without touching
         // conversations, keys or preferences. Used by Repair Setup documentation and tests.
+        model.observePermissionRecovery()
         if CommandLine.arguments.contains("--repair-setup") { model.repairSetup() }
         if CommandLine.arguments.contains("--browser-acceptance-headless") {
             // Explicit Preview-only local acceptance mode: keep the task/native

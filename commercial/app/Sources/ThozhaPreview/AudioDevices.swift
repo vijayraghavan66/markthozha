@@ -86,10 +86,17 @@ final class Permissions: ObservableObject {
 
     func refresh() {
         accessibility = AXIsProcessTrusted() ? .granted : .denied
+        let previousMicrophone = microphone
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized: microphone = .granted
         case .notDetermined: microphone = .notDetermined
         default: microphone = .denied
+        }
+        // Permission can be granted in System Settings while the app is running (and a
+        // rebuilt bundle may need re-approval). Tell the app so it can clear a stale
+        // "permission needed" message and re-run its setup checks without a restart.
+        if previousMicrophone != .granted, microphone == .granted {
+            NotificationCenter.default.post(name: .thozhaMicrophoneGranted, object: nil)
         }
         screenRecording = CGPreflightScreenCaptureAccess() ? .granted : (screenRecordingRequestAttempted ? .denied : .notDetermined)
         automation = Self.automationState(bundleID: "com.apple.finder", ask: false)
@@ -146,4 +153,10 @@ final class Permissions: ObservableObject {
     func openSettings(_ anchor: String) {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!)
     }
+}
+
+
+extension Notification.Name {
+    /// Posted when microphone access becomes authorized while the app is running.
+    static let thozhaMicrophoneGranted = Notification.Name("thozha.microphone.granted")
 }
