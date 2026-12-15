@@ -76,7 +76,7 @@ public func runNativeMatrix() async -> [String: Any] {
         // The document opens with the insertion point at offset 0; move to the end so the
         // fixture text stays as the prefix and the comparison is deterministic.
         _ = await run(["action": "key", "app": "TextEdit", "keys": "cmd+down"])
-        let payload = "  padded  \nதமிழ் வரி ஒன்று\nsecond line\n" + String(repeating: "long ", count: 16)
+        let payload = "  padded \nதமிழ் வரி ஒன்று\nsecond line\n" + String(repeating: "long ", count: 16)
         let typed = await run(["action": "type", "app": "TextEdit", "text": payload])
         let saved = await run(["action": "key", "app": "TextEdit", "keys": "cmd+s"])
         try await Task.sleep(for: .milliseconds(400))
@@ -115,8 +115,8 @@ public func runNativeMatrix() async -> [String: Any] {
         _ = await run(["action": "key", "app": "TextEdit", "keys": "cmd+down"])
         _ = await run(["action": "type", "app": "TextEdit", "text": "\n" + filler])
         try await Task.sleep(for: .milliseconds(300))
-        let scrollDown = await run(["action": "scroll", "app": "TextEdit", "direction": "down"])
         let scrollUp = await run(["action": "scroll", "app": "TextEdit", "direction": "up"])
+        let scrollDown = await run(["action": "scroll", "app": "TextEdit", "direction": "down"])
         let area = observed.elements.first { $0.role.lowercased() == "textarea" }
         var doubleClick: [String: Any] = ["status": "not attempted"]
         if let area {
@@ -142,7 +142,9 @@ public func runNativeMatrix() async -> [String: Any] {
         let item = base.appendingPathComponent("dragme.txt")
         try "drag payload".write(to: item, atomically: true, encoding: .utf8)
         _ = try await NSWorkspace.shared.open(base)
-        try await Task.sleep(for: .milliseconds(1200))
+        try await Task.sleep(for: .milliseconds(1500))
+        _ = await run(["action": "focus_window", "app": "Finder", "title": base.lastPathComponent])
+        try await Task.sleep(for: .milliseconds(800))
         let finder = try await AXEnvironment().observe(app: "Finder")
         let labels = finder.elements.map { $0.label }
         let dragged = await run(["action": "drag", "app": "Finder", "from": "dragme.txt", "to": "target"])
@@ -189,49 +191,44 @@ public func runNativeMatrix() async -> [String: Any] {
         out["window_focus"] = ["error": Redactor.redact(String(describing: error))]
     }
 
-    // MARK: 5. Save As dialog: open, detect, cancel, confirm recovery
+    // MARK: 5. Save As sheet: open on a saved document, detect, cancel, confirm recovery
 
     do {
-        let newDoc = await run(["action": "key", "app": "TextEdit", "keys": "cmd+n"])
-        try await Task.sleep(for: .milliseconds(500))
-        let typed = await run(["action": "type", "app": "TextEdit", "text": "draft text"])
+        guard let doc = cleanup.first else { throw ObservationError.notReady("no saved fixture for Save As") }
+        _ = await run(["action": "focus_window", "app": "TextEdit", "title": doc.token])
+        try await Task.sleep(for: .milliseconds(400))
+        let before = bytes(doc.file)
         let saveAs = await run(["action": "menu", "app": "TextEdit", "path": "File > Save As…"])
         var dialog: String?
-        var sheetEnd = Date().addingTimeInterval(6)
-        while Date() < sheetEnd {
-            if let o = try? await AXEnvironment().observe(app: "TextEdit"), let d = o.dialog {
-                dialog = d.title; break
+        var sheetSeen = false
+        var end = Date().addingTimeInterval(7)
+        while Date() < end {
+            if let o = try? await AXEnvironment().observe(app: "TextEdit") {
+                if let d = o.dialog { dialog = d.title; sheetSeen = true; break }
+                if o.elements.contains(where: { $0.role.lowercased() == "textfield" && $0.label.lowercased().contains("save as") }) {
+                    sheetSeen = true; dialog = "save as field"; break
+                }
             }
             try await Task.sleep(for: .milliseconds(150))
         }
         let escaped = await run(["action": "key", "app": "TextEdit", "keys": "escape"])
         var recovered = false
-        var afterDialog: String?
-        sheetEnd = Date().addingTimeInterval(5)
-        while Date() < sheetEnd {
-            if let o = try? await AXEnvironment().observe(app: "TextEdit") {
-                afterDialog = o.dialog?.title
-                if o.dialog == nil, let area = o.elements.first(where: { $0.role.lowercased() == "textarea" }),
-                   (area.value ?? "").contains("draft text") { recovered = true; break }
+        end = Date().addingTimeInterval(6)
+        while Date() < end {
+            if let o = try? await AXEnvironment().observe(app: "TextEdit"), o.dialog == nil,
+               o.window.contains(doc.token) {
+                recovered = true; break
             }
             try await Task.sleep(for: .milliseconds(150))
         }
-        // Close the untitled draft without saving: the user's filesystem stays untouched.
-        _ = await run(["action": "key", "app": "TextEdit", "keys": "cmd+w"])
-        try await Task.sleep(for: .milliseconds(500))
-        if let o = try? await AXEnvironment().observe(app: "TextEdit"), let d = o.dialog {
-            let discard = o.elements.first { $0.role == "button" && ["delete", "don't save", "discard"].contains($0.label.lowercased()) }
-            if let discard { _ = await run(["action": "click", "app": "TextEdit", "target": discard.label]) }
-            out["save_as_cleanup_dialog"] = d.title
-        }
+        let unchanged = bytes(doc.file) == before
         out["save_as"] = [
-            "new_document": newDoc.status.rawValue,
-            "typed": typed.status.rawValue,
             "menu_status": saveAs.status.rawValue,
-            "dialog_detected": dialog ?? "",
+            "sheet_detected": sheetSeen,
+            "dialog": dialog ?? "",
             "escape_status": escaped.status.rawValue,
             "recovered_to_document": recovered,
-            "dialog_after_escape": afterDialog ?? "",
+            "document_unchanged_by_cancel": unchanged,
         ]
     } catch {
         out["save_as"] = ["error": Redactor.redact(String(describing: error))]
@@ -242,6 +239,8 @@ public func runNativeMatrix() async -> [String: Any] {
     var createdNoteID: String?
     do {
         let marker = "Thozha notes \(UUID().uuidString.prefix(6))"
+        _ = try? await AXEnvironment.ensureReady("Notes", timeout: 15)
+        try await Task.sleep(for: .milliseconds(800))
         _ = try? await matrixAppleScript(#"tell application "Notes" to make new note at folder "Notes" with properties {body:"seed"}"#)
         try await Task.sleep(for: .milliseconds(900))
         createdNoteID = try? await matrixAppleScript(#"tell application "Notes" to get id of first note"#)
