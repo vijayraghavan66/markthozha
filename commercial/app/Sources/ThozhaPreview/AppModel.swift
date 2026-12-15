@@ -1636,7 +1636,13 @@ final class AppModel: ObservableObject {
             conversations.append(Message(role: .assistant, text: clarification), to: conv)
             refresh(); return
         }
-        let localAction = LocalIntent.parse(intent.objective, knownApp: Self.knownApp)
+        // An explicitly named browser-page request belongs to the scoped browser
+        // planner path. Do not let a deterministic native shortcut (for example
+        // "search the <site> website for ...") claim it; its local operation
+        // name ("search", "open_url", ...) is not a browser-extension command.
+        let localAction = BrowserPageRouting.localAction(for: intent.objective,
+                                                         isExplicitBrowserPageRequest: browserPageTask,
+                                                         knownApp: Self.knownApp)
         let deterministic = localAction != nil
         let reasoningAvailable = intent.route == .coding
             ? (reasoningReady || (config.primary == nil && hasGeminiKey))

@@ -1,0 +1,35 @@
+AXWindow title=Thozha Preview | children=4
+  AXGroup children=29
+    AXStaticText value=THOZHA | enabled=1
+    AXStaticText value=Step 9 of 10: Checks | enabled=1
+    AXStaticText value=GETTING READY | enabled=1
+    AXStaticText value=Getting everything ready. | enabled=1
+    AXStaticText value=Thozha is checking your Mac and connected services. You'll only be asked when something needs you; turn off anything you don't want. | enabled=1
+    AXImage desc=Sparkle | id=sparkles | enabled=1
+    AXStaticText value=Just a few steps | enabled=1
+    AXStaticText value=1 step left. Thozha continues automatically after each one. | enabled=1
+    AXProgressIndicator value=0.5 | enabled=1
+    AXStaticText value=Allow Thozha to work with Finder and other apps, then return here. | enabled=1
+    AXButton desc=Allow | enabled=1
+    AXStaticText value=REQUIRED TO START USING THOZHA | enabled=1
+    AXImage desc=Selected | id=checkmark.circle.fill | enabled=1
+    AXStaticText value=See and use on-screen controls | enabled=1
+    AXStaticText value=Verified | enabled=1
+    AXImage desc=Error | id=exclamationmark.circle | enabled=1
+    AXStaticText value=Work with your apps | enabled=1
+    AXStaticText value=Action required | enabled=1
+    AXStaticText value=OPTIONAL EXTRAS | enabled=1
+    AXImage desc=Circular Selection | id=circle.dashed | enabled=1
+    AXStaticText value=Browser companion | enabled=1
+    AXStaticText value=Set up later | enabled=1
+    AXImage desc=Circular Selection | id=circle.dashed | enabled=1
+    AXStaticText value=Coding agent | enabled=1
+    AXStaticText value=Set up later | enabled=1
+    AXStaticText value=Optional — connect these any time from Settings. They never block setup. | enabled=1
+    AXButton desc=Show details | enabled=1
+    AXButton desc=Back | enabled=1
+    AXButton desc=Continue | enabled=0
+  AXButton enabled=1
+  AXButton help=this button also has an action to zoom the window | enabled=1 | children=1
+    AXGroup 
+  AXButton enabled=1

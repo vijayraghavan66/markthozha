@@ -89,6 +89,73 @@ final class GeminiFallbackTests: XCTestCase {
         XCTAssertEqual(state.calls, 1)
     }
 
+    func testSimulatedServerOverloadFallsBackToCompatibleModel() async throws {
+        let state = LockedQuotaState()
+        GeminiQuotaURLProtocol.install { request in
+            let path = request.url?.path ?? ""
+            state.record(path)
+            if path.contains("sim-overload-primary") {
+                return .init(status: 503, headers: ["Content-Type": "application/json"],
+                             body: Data(#"{"error":{"message":"The model is overloaded. Please try again later."}}"#.utf8))
+            }
+            return .init(status: 200, headers: ["Content-Type": "application/json"],
+                         body: Data(#"{"candidates":[{"content":{"parts":[{"text":"overload fallback reply"}]}}]}"#.utf8))
+        }
+        defer { GeminiQuotaURLProtocol.remove() }
+        let secrets = MemorySecretStore(); try secrets.set("fixture-only-key", for: "gemini")
+        let provider = GeminiProvider(secrets: secrets, model: "sim-overload-primary", session: session(), allowModelFallback: true)
+        let reply = try await provider.complete(system: "system", user: "fixture", effort: "low")
+        XCTAssertEqual(reply.text, "overload fallback reply")
+        let requested = state.paths
+        XCTAssertEqual(requested.count, 3, "overloaded primary is retried once, then the compatible model is tried: \(requested)")
+        XCTAssertTrue(requested[0].contains("sim-overload-primary"))
+        XCTAssertTrue(requested[1].contains("sim-overload-primary"))
+        XCTAssertTrue(requested[2].contains("gemini-3.5-flash-lite"))
+    }
+
+    func testClientErrorDoesNotFallBackOrRetry() async throws {
+        let state = LockedQuotaState()
+        GeminiQuotaURLProtocol.install { request in
+            state.record(request.url?.path ?? "")
+            return .init(status: 400, headers: ["Content-Type": "application/json"],
+                         body: Data(#"{"error":{"message":"API key not valid"}}"#.utf8))
+        }
+        defer { GeminiQuotaURLProtocol.remove() }
+        let secrets = MemorySecretStore(); try secrets.set("fixture-only-key", for: "gemini")
+        let provider = GeminiProvider(secrets: secrets, model: "sim-badrequest-primary", session: session(), allowModelFallback: true)
+        do {
+            _ = try await provider.complete(system: "system", user: "fixture", effort: "low")
+            XCTFail("a 400 must be returned")
+        } catch ProviderError.http(let code, _) {
+            XCTAssertEqual(code, 400)
+        }
+        XCTAssertEqual(state.calls, 1, "a request error is not retried or masked by fallback")
+    }
+
+    func testStreamingServerOverloadRetriesThenFallsBack() async throws {
+        let state = LockedQuotaState()
+        GeminiQuotaURLProtocol.install { request in
+            let path = request.url?.path ?? ""
+            state.record(path)
+            if path.contains("sim-stream-overload") {
+                return .init(status: 503, headers: ["Content-Type": "application/json"],
+                             body: Data(#"{"error":{"message":"The model is overloaded. Please try again later."}}"#.utf8))
+            }
+            let events = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"stream overload fallback\"}]}}]}\n\ndata: [DONE]\n\n"
+            return .init(status: 200, headers: ["Content-Type": "text/event-stream"], body: Data(events.utf8))
+        }
+        defer { GeminiQuotaURLProtocol.remove() }
+        let secrets = MemorySecretStore(); try secrets.set("fixture-only-key", for: "gemini")
+        let provider = GeminiProvider(secrets: secrets, model: "sim-stream-overload", session: session(), allowModelFallback: true)
+        let reply = try await provider.stream(system: "system", user: "fixture", effort: "low", onDelta: { _ in })
+        XCTAssertEqual(reply.text, "stream overload fallback")
+        let paths = state.paths
+        XCTAssertEqual(paths.count, 3, "streamed overload retries once then falls back: \(paths)")
+        XCTAssertTrue(paths[0].contains("sim-stream-overload"))
+        XCTAssertTrue(paths[1].contains("sim-stream-overload"))
+        XCTAssertTrue(paths[2].contains("gemini-3.5-flash-lite"))
+    }
+
     func testStreamingQuotaFallbackUsesCompatibleGeminiModel() async throws {
         let state = LockedQuotaState()
         GeminiQuotaURLProtocol.install { request in

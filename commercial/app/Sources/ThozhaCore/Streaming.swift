@@ -56,6 +56,7 @@ enum SSEClient {
     /// Opens the request, validates status (shared health accounting), then
     /// feeds each `data:` JSON object to `handle`.
     static func run(_ req: URLRequest, provider: String, session: URLSession, health: ProviderHealth = .shared,
+                    maxAttempts: Int = 2,
                     parse: ([String: Any]) -> SSEParse.Event,
                     onDelta: @Sendable (String) -> Void) async throws -> ModelReply {
         if let until = health.blockedUntil(provider) {
@@ -66,37 +67,47 @@ enum SSEClient {
                 throw ProviderError.rateLimited
             }
         }
-        let t0 = Date()
-        let (bytes, resp) = try await session.bytes(for: req)
-        let http = resp as? HTTPURLResponse
-        let code = http?.statusCode ?? 0
-        let ms = Int(Date().timeIntervalSince(t0) * 1000)
-        guard code == 200 else {
-            var body = Data()
-            for try await b in bytes { body.append(b); if body.count > 1024 { break } }
-            if code == 429 {
-                let info = ProviderHealth.classify429(headers: http?.allHeaderFields ?? [:], body: body)
-                health.recordRateLimit(provider, kind: info.kind, retryAfter: info.retryAfter, detail: info.detail, latencyMs: ms, retry: false)
-                throw ProviderError.rateLimited
+        let attempts = max(1, maxAttempts)
+        for attempt in 0..<attempts {
+            let t0 = Date()
+            var req = req
+            let (bytes, resp) = try await session.bytes(for: req)
+            let http = resp as? HTTPURLResponse
+            let code = http?.statusCode ?? 0
+            let ms = Int(Date().timeIntervalSince(t0) * 1000)
+            guard code == 200 else {
+                var body = Data()
+                for try await b in bytes { body.append(b); if body.count > 1024 { break } }
+                if code == 429 {
+                    let info = ProviderHealth.classify429(headers: http?.allHeaderFields ?? [:], body: body)
+                    health.recordRateLimit(provider, kind: info.kind, retryAfter: info.retryAfter, detail: info.detail, latencyMs: ms, retry: attempt > 0)
+                    throw ProviderError.rateLimited
+                }
+                health.record(provider, status: code, latencyMs: ms, retry: attempt > 0)
+                if code >= 500, attempt < attempts - 1 {
+                    // Retry the same model once before letting the caller fall back.
+                    try await Task.sleep(nanoseconds: UInt64(ProviderHealth.retryDelay(attempt: attempt, retryAfter: http?.value(forHTTPHeaderField: "Retry-After")) * 1_000_000_000))
+                    continue
+                }
+                throw ProviderError.http(code, String(decoding: body.prefix(300), as: UTF8.self))
             }
-            health.record(provider, status: code, latencyMs: ms, retry: false)
-            throw ProviderError.http(code, String(decoding: body.prefix(300), as: UTF8.self))
+            health.record(provider, status: code, latencyMs: ms, retry: attempt > 0)
+            var text = "", tin = 0, tout = 0
+            for try await line in bytes.lines {
+                try Task.checkCancellation()
+                guard line.hasPrefix("data:") else { continue }
+                let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                if payload == "[DONE]" { break }
+                guard let obj = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any] else { continue }
+                let e = parse(obj)
+                if !e.delta.isEmpty { text += e.delta; onDelta(e.delta) }
+                if let v = e.tokensIn { tin = v }
+                if let v = e.tokensOut { tout = v }
+            }
+            guard !text.isEmpty else { throw ProviderError.malformed }
+            return ModelReply(text: text, tokensIn: tin, tokensOut: tout)
         }
-        health.record(provider, status: code, latencyMs: ms, retry: false)
-        var text = "", tin = 0, tout = 0
-        for try await line in bytes.lines {
-            try Task.checkCancellation()
-            guard line.hasPrefix("data:") else { continue }
-            let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
-            if payload == "[DONE]" { break }
-            guard let obj = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any] else { continue }
-            let e = parse(obj)
-            if !e.delta.isEmpty { text += e.delta; onDelta(e.delta) }
-            if let v = e.tokensIn { tin = v }
-            if let v = e.tokensOut { tout = v }
-        }
-        guard !text.isEmpty else { throw ProviderError.malformed }
-        return ModelReply(text: text, tokensIn: tin, tokensOut: tout)
+        throw ProviderError.malformed
     }
 }
 
@@ -135,9 +146,16 @@ extension GeminiProvider: StreamingProvider {
                 "contents": [["role": "user", "parts": [["text": user]]]],
                 "generationConfig": ["thinkingConfig": Self.thinkingConfig(model: candidate, effort: effort)]])
             do {
-                return try await SSEClient.run(req, provider: healthKey, session: session, parse: SSEParse.gemini, onDelta: onDelta)
+                return try await SSEClient.run(req, provider: healthKey, session: session, maxAttempts: candidates.count > 1 ? 2 : 3,
+                                              parse: SSEParse.gemini, onDelta: onDelta)
             } catch ProviderError.rateLimited {
                 lastError = ProviderError.rateLimited
+                continue
+            } catch ProviderError.http(let code, let detail) where code >= 500 {
+                lastError = ProviderError.http(code, detail)
+                continue
+            } catch let e as URLError where Self.transientNetworkCodes.contains(e.code) {
+                lastError = e
                 continue
             }
         }

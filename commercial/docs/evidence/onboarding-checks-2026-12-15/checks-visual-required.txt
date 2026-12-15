@@ -1,0 +1,14 @@
+AXWindow title=Thozha Preview | children=4
+  AXGroup children=8
+    AXStaticText value=THOZHA | enabled=1
+    AXStaticText value=Step 10 of 10: Ready | enabled=1
+    AXStaticText value=READY | enabled=1
+    AXStaticText value=You're ready. Meet Thozha. | enabled=1
+    AXStaticText value=Voice: off (no Gemini key) — text chat only. Reasoning: not configured. | enabled=1
+    AXStaticText value=You can change anything later in Settings, or re-run this setup from Settings → Profile. | enabled=1
+    AXButton desc=Back | enabled=1
+    AXButton desc=Open Thozha | enabled=1
+  AXButton enabled=1
+  AXButton help=this button also has an action to zoom the window | enabled=1 | children=1
+    AXGroup 
+  AXButton enabled=1

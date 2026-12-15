@@ -76,3 +76,36 @@ final class ArtifactInspectionTests: XCTestCase {
         XCTAssertEqual(tasks.children(of: parent.id).first?.state, .cancelled)
     }
 }
+
+final class SupervisorFileExtractionTests: XCTestCase {
+    func testStripsMarkdownFencesAndBacktickedNamesButRejectsUnsafeNames() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let out = """
+        Here is the deliverable.
+        FILE: `wordfreq.py`
+        ```python
+        def top_words(text, n):
+            return []
+
+        if __name__ == '__main__':
+            assert top_words('a b a', 1) == [('a', 2)]
+        ```
+        END FILE
+        FILE: .env
+        SECRET=1
+        END FILE
+        FILE: ../escape.txt
+        nope
+        END FILE
+        """
+        let written = try Supervisor.writeFiles(out, into: dir)
+        XCTAssertEqual(written.map { URL(fileURLWithPath: $0).lastPathComponent }, ["wordfreq.py", "escape.txt"])
+        let body = try String(contentsOf: dir.appendingPathComponent("wordfreq.py"), encoding: .utf8)
+        XCTAssertTrue(body.hasPrefix("def top_words"), body)
+        XCTAssertFalse(body.contains("```"), body)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("escape.txt").path), "traversal is flattened into the workspace")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.deletingLastPathComponent().appendingPathComponent("escape.txt").path))
+    }
+}

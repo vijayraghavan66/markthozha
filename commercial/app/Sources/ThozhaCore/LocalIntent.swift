@@ -1,5 +1,16 @@
 import Foundation
 
+public enum BrowserPageRouting {
+    /// An explicitly named browser-page objective is planned inside the scoped
+    /// browser worker (the paired companion when available), never captured by
+    /// a deterministic native shortcut such as a formatted site-search URL.
+    public static func localAction(for objective: String, isExplicitBrowserPageRequest: Bool,
+                                   knownApp: (String) -> String? = { _ in nil }) -> LocalAction? {
+        guard !isExplicitBrowserPageRequest else { return nil }
+        return LocalIntent.parse(objective, knownApp: knownApp)
+    }
+}
+
 /// Spec F-INTENT (local tier). Deterministic understanding of common desktop and
 /// browser objectives so they run without a reasoning call. Anything not
 /// confidently parsed returns nil and goes to the model router unchanged.

@@ -106,10 +106,26 @@ public struct GeminiProvider: ReasoningProvider {
             } catch ProviderError.rateLimited {
                 lastError = ProviderError.rateLimited
                 continue
+            } catch ProviderError.http(let code, let detail) where code >= 500 {
+                // A per-model server overload is not a credential failure: try the
+                // next compatible Gemini model before reporting the provider down.
+                lastError = ProviderError.http(code, detail)
+                continue
+            } catch let e as URLError where Self.transientNetworkCodes.contains(e.code) {
+                lastError = e
+                continue
             }
         }
         throw lastError
     }
+
+    /// Transport failures that are safe to try on another compatible model.
+    /// Cancellation and user-initiated cancellation stay outside this set.
+    static let transientNetworkCodes: Set<URLError.Code> = [
+        .timedOut, .networkConnectionLost, .cannotConnectToHost, .dnsLookupFailed,
+        .notConnectedToInternet, .internationalRoamingOff, .dataNotAllowed,
+        .secureConnectionFailed, .badServerResponse
+    ]
 
     /// One-off visual understanding of an authorized screen capture. The image is sent
     /// inline for this single request and is never written to disk by Thozha.
@@ -139,7 +155,13 @@ public struct GeminiProvider: ReasoningProvider {
             do {
                 return try Self.parse(try await ProviderHTTP.send(req, provider: healthKey, session: session,
                                                                    maxAttempts: candidates.count > 1 ? 2 : 3))
-            } catch ProviderError.rateLimited { lastError = ProviderError.rateLimited; continue }
+            } catch ProviderError.rateLimited {
+                lastError = ProviderError.rateLimited; continue
+            } catch ProviderError.http(let code, let detail) where code >= 500 {
+                lastError = ProviderError.http(code, detail); continue
+            } catch let e as URLError where Self.transientNetworkCodes.contains(e.code) {
+                lastError = e; continue
+            }
         }
         throw lastError
     }

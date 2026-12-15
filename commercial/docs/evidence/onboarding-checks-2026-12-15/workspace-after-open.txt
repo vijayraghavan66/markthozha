@@ -1,0 +1,39 @@
+AXWindow title=Thozha Preview | children=4
+  AXGroup children=27
+    AXStaticText value=New conversation | enabled=1
+    AXStaticText value=Gemini (API key missing) | help=Reasoning engine answering in this chat | enabled=1
+    AXStaticText value=Voice off | enabled=1
+    AXStaticText value=Thozha | enabled=1
+    AXButton desc=Compose | help=New conversation (⌘N) | id=square.and.pencil | enabled=1
+    AXButton desc=Conversations | enabled=1
+    AXButton desc=Activity | enabled=1
+    AXButton desc=Skills | enabled=1
+    AXButton desc=Memory | enabled=1
+    AXButton desc=Routines | enabled=1
+    AXButton desc=Settings | enabled=1
+    AXStaticText value=Hello. | enabled=1
+    AXButton desc=License | enabled=1
+    AXButton desc=Diagnostics | enabled=1
+    AXStaticText value=Talk, type, or ask Thozha to work in your apps. Long tasks run in the background — you can keep talking. | enabled=1
+    AXStaticText value=CONVERSATIONS | enabled=1
+    AXImage desc=Search | id=magnifyingglass | enabled=1
+    AXTextField enabled=1
+    AXOpaqueProviderGroup enabled=1 | children=4
+      AXButton desc=Summarise what's on this web page | enabled=1
+      AXButton desc=Show me how to export this as PDF | enabled=1
+      AXButton desc=In TextEdit, start a note titled Ideas | enabled=1
+      AXButton desc=Research the best way to back up my Mac | enabled=1
+    AXScrollArea children=1
+      AXOpaqueProviderGroup enabled=1 | children=1
+        AXButton desc=New conversation, Empty | enabled=1
+    AXStaticText value=Suggestions fill the composer; nothing runs until you send. | enabled=1
+    AXTextField enabled=1
+    AXButton desc=Send | id=arrow.up | enabled=0
+    AXButton desc=Microphone | help=Off | id=mic | enabled=1
+    AXStaticText value=Return to send · ⇧Return for a new line · mic button to talk | enabled=1
+    AXStaticText value=Listen on launch | enabled=1
+    AXCheckBox value=0 | enabled=1
+  AXButton enabled=1
+  AXButton help=this button also has an action to zoom the window | enabled=1 | children=1
+    AXGroup 
+  AXButton enabled=1
