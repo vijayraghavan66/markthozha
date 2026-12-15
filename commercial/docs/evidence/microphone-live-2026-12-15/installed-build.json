@@ -1,0 +1,15 @@
+{
+  "installed_path": "/Users/vijay-25589/Applications/Thozha Preview.app",
+  "build": "09ce5bf",
+  "version": "0.1.0",
+  "bundle_id": "com.vijayraghavan.thozha.preview",
+  "binary_sha256": "a9a6889c2badee419cd9731e4897ebdc158b9929e331ef885a7136465bad9c12",
+  "signature": "Thozha 3.0 Local Code Signing (no Team ID; not notarized)",
+  "microphone_authorized": true,
+  "microphone_grant": "granted through the system prompt from the Repair Setup path; survived rebuild 1077b2c -> 09ce5bf",
+  "accessibility_trusted": true,
+  "unit_tests": "419/419",
+  "provider_requests_in_native_evidence": 0,
+  "live_quota": "Preview development credential (free tier); one provider probe, one planning call, one Live session",
+  "rollback": "/Users/vijay-25589/Applications/Thozha Preview.rollback-dfc61e1-before-lead-fixes.app"
+}

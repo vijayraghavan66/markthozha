@@ -1,0 +1,21 @@
+{
+  "gemini_plan" : {
+    "actions" : [
+      "click:button \"Toggle fixture\""
+    ],
+    "completion_present" : true,
+    "model" : "gemini-3.5-flash-lite",
+    "ms" : 1171,
+    "provider" : "Gemini",
+    "step_count" : 1,
+    "targets_resolved" : [
+      true
+    ]
+  },
+  "provider" : "Gemini",
+  "usage" : {
+    "calls" : 1,
+    "tokens_in" : 1215,
+    "tokens_out" : 64
+  }
+}

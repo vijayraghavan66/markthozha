@@ -174,3 +174,11 @@ Updated: 14 December 2026 (branch `codex/commercial-integration`)
 - Installed `~/Applications/Thozha Preview.app` = `7075f58`, version 0.1.0, local signature, Accessibility granted. Binary hash and evidence in `evidence/native-control-2026-12-15/installed-build.json`.
 - Integrated Swift **419/419**. Installed-bundle native matrix passes every step it covers; TextEdit acceptance **3/3**; fixture cleanup closes its windows and restores the TextEdit session.
 - No DMG built in this pass, no signing/notarization, no voice or browser acceptance. Rollback `dfc61e1` bundle preserved.
+
+## Microphone granted; live Gemini verified — `09ce5bf` (15 December 2026)
+
+- Bundle identity is unchanged (`com.vijayraghavan.thozha.preview`, local signature, no Team ID); only the CDHash differs from earlier builds, which is why the installed copy had not appeared in the microphone list.
+- Repair Setup triggered the real system request; access is now authorized and survived a rebuild. Real capture verified with audible input; no audio persisted or transmitted.
+- Added in-app recovery when permission changes while running, plus a `--repair-setup` support entry point. Normal launch refreshes setup checks without a restart.
+- Live free-tier acceptance: one planning call resolved its target; a Gemini Live session returned 4.94 s of audio, a valid tool call and a Tamil answer. Evidence in `evidence/microphone-live-2026-12-15/`.
+- Installed build `09ce5bf`, binary SHA-256 `a9a6889c…`, unit suite 419/419. Native-control evidence remains from `7075f58`; both are recorded separately.

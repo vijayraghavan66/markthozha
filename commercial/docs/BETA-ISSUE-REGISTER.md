@@ -370,3 +370,49 @@ Additional corrections in the same pass:
 - Finder's AX tree on this host does not expose folder items, so the drag and second-app proofs use the document and Stickies instead. Finder rename/drag remains unverified.
 - Stickies persists note text lazily; the note was confirmed through its visible value, not through its database file.
 - Voice, microphone, browser pairing and signing/notarization gates are unchanged by this pass.
+
+## Microphone permission and live provider acceptance — 15 December 2026 (`09ce5bf`)
+
+The installed bundle was inspected before any request. Evidence: `evidence/microphone-live-2026-12-15/`.
+
+| Field | Installed `7075f58` | Earlier `pre-ac1b747` |
+|---|---|---|
+| Bundle identifier | `com.vijayraghavan.thozha.preview` | `com.vijayraghavan.thozha.preview` (same) |
+| Signing authority | `Thozha 3.0 Local Code Signing` | same local authority |
+| Team identifier | not set | not set |
+| Designated requirement | stable local requirement | same |
+| CDHash | `d13c65d…` | `0768353…` (expected: different build) |
+| `NSMicrophoneUsageDescription` | present | present |
+
+TCC records access against the app's code identity, not its display name. Rebuilding changes the CDHash, so the installed build had never asked for the microphone and was absent from the Privacy list even though older copies were listed. No permission was reset, no TCC database was edited, and no rollback bundle was touched.
+
+### What changed in the product
+
+- The **Repair Setup microphone row performs the real system request** (`AVCaptureDevice.requestAccess`). If access is already denied, the row opens System Settings instead of silently doing nothing.
+- **Onboarding** already reports the live authorization state and blocks the voice capability until access is granted.
+- A **permission-change observer** now runs on normal launch: when macOS grants access while the app is open (for example from Repair Setup or System Settings), the app refreshes setup checks and clears a stale "permission needed" message without a restart. A denied state keeps the actionable Repair Setup guidance.
+- `--repair-setup` reopens onboarding at the Permissions stage without modifying conversations, keys or preferences; it is the supported support path after an update.
+
+### Verified on the installed bundle
+
+| Check | Result |
+|---|---|
+| Preflight | `microphone_authorized: true`, `accessibility_trusted: true` |
+| Request through the Repair Setup path | `not_determined → authorized`, `granted: true` |
+| Grant after a rebuild | `1077b2c → 09ce5bf` kept `authorized` |
+| Real capture (audible stimulus) | `captured`, peak **0.129** then **0.103/0.070**, 3–9 of 100 samples above threshold |
+| Capture side effects | `audio_persisted: false`, `provider_requests: 0` |
+| Full-duplex preflight | `status: ready`, `provider_requests: 0` |
+
+### Live free-quota acceptance
+
+- **Provider probe:** one Gemini call returned an answer; the acceptance script's strict `== "125"` comparison failed because the model added prose. Reported as not verified rather than adjusted after the fact.
+- **Planning:** `gemini-plan` returned one `click` step, the target resolved in the observation, and a completion criterion was present (1 call).
+- **Gemini Live:** session ready in 317 ms; first audio in 1.22 s; **4.94 s of audio**; correct self-identification; a valid `delegate` tool call for TextEdit; a Tamil/Tanglish answer to a Tamil prompt.
+- Usage came from the Preview development credential on the free tier. No paid API, Claude, Antigravity or extra Codex quota was used. The Live session is not counted by `UsageLedger` (it reports `calls: 0`), which is a metering gap, not a free request.
+
+### Still open
+
+- Speaker playback was not confirmed by a human listener; only the full-duplex preflight and Live audio byte counts are evidence.
+- Wake-word, barge-in and interruption behavior need a live speaking session.
+- Screen Recording, Firefox/Safari pairing, Developer ID signing, notarization and clean-machine install remain open.

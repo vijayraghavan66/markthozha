@@ -1,0 +1,12 @@
+{
+  "audio_persisted" : false,
+  "authorization" : "authorized",
+  "bundle_id" : "com.vijayraghavan.thozha.preview",
+  "captured" : true,
+  "kind" : "microphone capture probe",
+  "peak_level" : 0.069816477596759796,
+  "provider_requests" : 0,
+  "samples" : 100,
+  "samples_above_threshold" : 3,
+  "status" : "captured"
+}

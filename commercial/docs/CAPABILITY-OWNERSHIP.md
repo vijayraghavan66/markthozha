@@ -489,3 +489,13 @@ Each row reports the highest supported evidence level and the remaining release 
 - **Fail-closed behaviour:** a save with no observed disk write, an unreadable or mismatched saved document, or a focus target outside the observed window returns `unverified`; it is never reported as success.
 - **Rollback:** `~/Applications/Thozha Preview.rollback-dfc61e1-before-lead-fixes.app` plus the build script's `.pre-*` bundles are preserved.
 - **Still open (not claimed):** Finder icon drag/rename (AX tree does not expose folder items on this host), Notes editing (AX tree not exposed), voice/microphone acceptance, browser pairing on Firefox/Safari, Developer ID signing, notarization and clean-machine install.
+
+## Microphone and live Gemini — verified 15 December 2026 (installed `09ce5bf`)
+
+- **Owner:** Thozha for permission handling, capture and voice-session transport. **Provider:** Gemini free tier via the user's Preview development credential.
+- **Identity:** `com.vijayraghavan.thozha.preview`, local signature `Thozha 3.0 Local Code Signing`, no Team ID, not notarized. Same identifier and authority as `pre-ac1b747`; a different CDHash is expected for a new build.
+- **Permission:** macOS granted microphone access through the Repair Setup request (`not_determined → authorized`). The grant survived the `1077b2c → 09ce5bf` rebuild. Accessibility remained granted. No TCC reset or database edit was performed.
+- **Capture:** the production meter recorded real input with an audible stimulus (peak 0.129, then 0.103/0.070; 3–9 of 100 samples above threshold). Nothing was written to disk or sent to a provider. Full-duplex preflight: `ready`.
+- **Live:** Gemini Live produced 4.94 s of audio, a correct identity answer, a valid TextEdit `delegate` tool call and a Tamil/Tanglish response. A planning call resolved its target. Evidence: `evidence/microphone-live-2026-12-15/`.
+- **Update behavior:** a permission granted while the app is open refreshes setup checks and clears a stale message without restarting; a denial keeps the actionable Repair Setup/System Settings path. `--repair-setup` reopens Permissions without touching conversations, keys or preferences.
+- **Not claimed:** human-confirmed speaker output, wake-word/barge-in, Screen Recording, browser pairing, signing/notarization.
