@@ -71,7 +71,11 @@
 
   function isSensitivePage(allowSensitiveFixture = false, excludedDomains = []) {
     if (fixtureOriginAllowed(allowSensitiveFixture)) return false;
-    const url = String(location.href || '').toLowerCase();
+    // Match host + path only. Query strings and fragments carry tracking tokens
+    // (e.g. Amazon's `ref_=nav_signin`) that falsely flagged ordinary sites.
+    let url;
+    try { const u = new URL(String(location.href || '')); url = (u.hostname + u.pathname).toLowerCase(); }
+    catch { return true; }
     const title = String(document.title || '').toLowerCase();
     return SENSITIVE_URL_PARTS.some(part => url.includes(part)) || SENSITIVE_TITLE_PARTS.some(part => title.includes(part)) ||
       (Array.isArray(excludedDomains) && excludedDomains.slice(0, 64).some(domain =>

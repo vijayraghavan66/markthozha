@@ -647,55 +647,57 @@ struct LiveChecks: View {
     @State private var pendingGeminiTest: SetupCheckID?
     @State private var showFreeTierConfirmation = false
     @State private var showGeminiTestConfirmation = false
+    @State private var showDetails = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 if m.autoVerifyRunning { ProgressView().controlSize(.small) }
                 else { Image(systemName: m.setupCanFinish ? "checkmark.seal.fill" : "sparkles").foregroundStyle(m.setupCanFinish ? T.ok : T.pearl) }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(m.autoVerifyRunning ? "Getting everything ready" : (m.setupCanFinish ? "Everything checks out" : "A few things need you"))
+                    Text(m.autoVerifyRunning ? (progress < 0.5 ? "Preparing \(m.assistantName)" : "Checking your Mac")
+                         : (m.setupCanFinish ? "You're ready. Meet \(m.assistantName)." : (progress >= 0.6 ? "Almost ready" : "Just a few steps")))
                         .font(.system(size: 14, weight: .semibold))
                     Text(statusLine).font(T.caption).foregroundStyle(T.muted)
                 }
             }.animation(.easeInOut(duration: 0.25), value: m.autoVerifyCurrent)
-            Text("Checks stay on this Mac. Gemini tests use one short request only after you confirm the Free tier and approve them.").font(T.caption).foregroundStyle(T.muted)
-            ForEach(SetupCapability.allCases) { cap in
-                Toggle(isOn: Binding(get: { m.config.selectedCapabilities.contains(cap) },
-                                     set: { on in m.configure { $0.enabledCapabilities = SetupReadiness.enabling(cap, on, in: $0.selectedCapabilities) }; if !running { run() } })) {
-                    VStack(alignment: .leading, spacing: 1) { Text(cap.title).font(.system(size: 13, weight: .medium)); Text(cap.explanation).font(T.caption).foregroundStyle(T.muted) }
-                }.toggleStyle(.checkbox)
-            }
-            if m.config.selectedCapabilities.contains(.voice) {
-                GeminiFreeTierConfirmation()
-            }
-            HStack {
-                Button(busy ? "Checking…" : "Check again") { run() }.buttonStyle(PearlButton(prominent: true)).disabled(busy)
-                Button(m.speakerTesting ? "Playing…" : "Play speaker tone") { Task { note = await m.playSpeakerTest() } }.buttonStyle(PearlButton()).disabled(m.speakerTesting)
-                if note.hasPrefix("Tone played") {
-                    Button("I heard it") { m.confirmSpeakerHeard(true); run() }.buttonStyle(PearlButton())
-                    Button("I didn't") { m.confirmSpeakerHeard(false); note = "Check your output device in Voice settings." }.buttonStyle(PearlButton())
-                }
-            }
-            if !note.isEmpty { Text(note).font(T.caption).foregroundStyle(T.muted) }
-            ForEach(results) { r in
-                HStack(alignment: .top) {
-                    let checking = m.autoVerifyCurrent == r.id
-                    let queued = !checking && m.autoVerifyRunning && SetupAutoVerification.isRunnable(r) && AppModel.autoVerifiableChecks.contains(r.id)
-                    Group {
-                        if checking { ProgressView().controlSize(.small) }
-                        else { Image(systemName: queued ? "circle.dotted" : icon(r.state)).foregroundStyle(queued ? T.muted : color(r.state)) }
-                    }.frame(width: 18)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("\(r.capability.title) · \(checking ? "Checking" : (queued ? "Queued" : label(r.state)))").font(.system(size: 13, weight: .medium))
-                        Text(checking ? "Checking now…" : r.detail).font(T.caption).foregroundStyle(T.muted)
-                        if !checking, !queued, let a = r.actionTitle, r.state != .verified, r.state != .skipped {
-                            Button(r.id == .microphone && m.micTesting ? "Stop microphone test" : a) { act(r) }
-                                .buttonStyle(PearlButton()).disabled(busy)
+            ProgressView(value: progress).tint(T.pearl).animation(.easeInOut(duration: 0.4), value: progress)
+            // One primary step: the first required item that genuinely needs the user.
+            if let r = nextAction {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(instruction(r)).font(.system(size: 13, weight: .medium))
+                    if r.id == .speakerPlayback && note.hasPrefix("Tone played") {
+                        HStack {
+                            Button("I heard it") { m.confirmSpeakerHeard(true); note = ""; run() }.buttonStyle(PearlButton(prominent: true))
+                            Button("I didn't hear it") { m.confirmSpeakerHeard(false); note = "Check your output device in Voice settings, then play it again." }.buttonStyle(PearlButton())
                         }
+                    } else {
+                        Button(primaryTitle(r)) { act(r) }.buttonStyle(PearlButton(prominent: true)).disabled(busy)
                     }
+                    if r.id == .geminiInference || r.id == .geminiLive { GeminiFreeTierConfirmation() }
                 }
+                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                .background(T.graphite2.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                .id(r.id)
+            }
+            if !note.isEmpty && !note.hasPrefix("Tone played") { Text(note).font(T.caption).foregroundStyle(T.muted) }
+            section("Required to start using \(m.assistantName)", required)
+            section("Optional extras", optional, optional: true)
+            Button(showDetails ? "Hide details" : "Show details") { withAnimation { showDetails.toggle() } }
+                .buttonStyle(.plain).font(T.caption).foregroundStyle(T.muted)
+            if showDetails {
+                Text("Checks stay on this Mac. Gemini tests use one short request only after you confirm the Free tier and approve them.").font(T.caption).foregroundStyle(T.muted)
+                ForEach(SetupCapability.allCases) { cap in
+                    Toggle(isOn: Binding(get: { m.config.selectedCapabilities.contains(cap) },
+                                         set: { on in m.configure { $0.enabledCapabilities = SetupReadiness.enabling(cap, on, in: $0.selectedCapabilities) }; if !running { run() } })) {
+                        Text(cap.title + (cap.isOptional ? " (optional)" : "")).font(T.caption)
+                    }.toggleStyle(.checkbox)
+                }
+                Button(busy ? "Checking…" : "Check everything again") { run() }.buttonStyle(PearlButton()).disabled(busy)
             }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: nextAction?.id)
         .onAppear { m.permissions.refresh(); autoRun() }
         // Returning from System Settings (a permission grant, pairing, sign-in) resumes automatically.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in autoRun() }
@@ -781,6 +783,84 @@ struct LiveChecks: View {
         }
     }
     var busy: Bool { running || m.autoVerifyRunning }
+    var required: [SetupCheck] { results.filter { !$0.capability.isOptional && $0.state != .skipped } }
+    var optional: [SetupCheck] { results.filter { $0.capability.isOptional } }
+    var progress: Double {
+        let r = required; guard !r.isEmpty else { return 0 }
+        return Double(r.filter { $0.state == .verified }.count) / Double(r.count)
+    }
+    /// The first required item that needs the user, in a natural order.
+    var nextAction: SetupCheck? {
+        guard !m.autoVerifyRunning else { return nil }
+        let order: [SetupCheckID] = [.accessibility, .automation, .screenRecording, .microphone, .speakerPlayback,
+                                     .geminiCredential, .geminiInference, .geminiLive]
+        return order.lazy.compactMap { id in self.required.first { $0.id == id && ($0.state == .actionRequired || $0.state == .failed) } }.first
+    }
+    func instruction(_ r: SetupCheck) -> String {
+        let granted: Bool
+        switch r.id {
+        case .accessibility: granted = m.permissions.accessibility == .granted
+        case .automation: granted = m.permissions.automation == .granted
+        case .screenRecording: granted = m.permissions.screenRecording == .granted
+        case .microphone: granted = m.permissions.microphone == .granted
+        default: granted = true
+        }
+        if r.state == .failed { return r.detail }
+        switch r.id {
+        case .accessibility where !granted: return "Grant Accessibility in System Settings, then return here. \(m.assistantName) will continue on its own."
+        case .automation where !granted: return "Allow \(m.assistantName) to work with Finder and other apps, then return here."
+        case .screenRecording where !granted: return "Grant Screen Recording in System Settings, then return here. You may need to reopen \(m.assistantName)."
+        case .microphone where !granted: return "Allow microphone access so you can talk to \(m.assistantName)."
+        case .microphone: return "Speak a short sentence to test your microphone. Nothing is recorded or sent."
+        case .speakerPlayback: return "Play the speaker tone and confirm you heard it."
+        case .geminiCredential: return "Add your Gemini API key in the Conversation step so \(m.assistantName) can think and talk."
+        case .geminiInference, .geminiLive: return "Confirm your Gemini Free tier and run one short test request."
+        default: return r.detail
+        }
+    }
+    func primaryTitle(_ r: SetupCheck) -> String {
+        if r.id == .microphone && m.micTesting { return "Stop microphone test" }
+        if r.id == .speakerPlayback { return m.speakerTesting ? "Playing…" : "Play speaker tone" }
+        return r.state == .failed ? "Try again" : (r.actionTitle ?? "Continue")
+    }
+    @ViewBuilder func section(_ title: String, _ rows: [SetupCheck], optional: Bool = false) -> some View {
+        if !rows.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title.uppercased()).font(.system(size: 10, weight: .semibold)).kerning(1.2).foregroundStyle(T.muted)
+                ForEach(rows) { r in
+                    let checking = m.autoVerifyCurrent == r.id
+                    HStack(spacing: 8) {
+                        Group {
+                            if checking { ProgressView().controlSize(.mini) }
+                            else { Image(systemName: optional && r.state != .verified ? "circle.dashed" : icon(r.state))
+                                    .foregroundStyle(optional && r.state != .verified ? T.muted : color(r.state)) }
+                        }.frame(width: 16)
+                        Text(rowTitle(r)).font(.system(size: 12, weight: .medium))
+                        Spacer()
+                        Text(checking ? "Checking…" : rowStatus(r, optional: optional)).font(T.caption).foregroundStyle(T.muted)
+                        if optional, !checking, r.state != .verified, r.state != .skipped, showDetails, let a = r.actionTitle {
+                            Button(a) { act(r) }.buttonStyle(.plain).font(T.caption).foregroundStyle(T.pearl).disabled(busy)
+                        }
+                    }
+                    if showDetails && !checking { Text(r.detail).font(T.caption).foregroundStyle(T.muted).padding(.leading, 24) }
+                }
+                if optional { Text("Optional — connect these any time from Settings. They never block setup.").font(T.caption).foregroundStyle(T.muted) }
+            }.transition(.opacity)
+        }
+    }
+    func rowTitle(_ r: SetupCheck) -> String {
+        switch r.id {
+        case .geminiCredential: "Gemini key"; case .geminiInference: "Gemini reasoning"; case .geminiLive: "Live voice"
+        case .microphone: "Microphone"; case .speakerPlayback: "Speaker"; case .accessibility: "See and use on-screen controls"
+        case .automation: "Work with your apps"; case .screenRecording: "Visual help"
+        case .browserCompanion: "Browser companion"; case .codingAgent: "Coding agent"
+        }
+    }
+    func rowStatus(_ r: SetupCheck, optional: Bool) -> String {
+        if optional && r.state != .verified { return r.state == .skipped ? "Skipped" : "Set up later" }
+        if m.autoVerifyRunning && SetupAutoVerification.isRunnable(r) && AppModel.autoVerifiableChecks.contains(r.id) { return "Queued" }
+        return label(r.state)
+    }
     var statusLine: String {
         if let c = m.autoVerifyCurrent {
             switch c {
@@ -793,9 +873,9 @@ struct LiveChecks: View {
             }
         }
         if m.autoVerifyRunning { return "Thozha is checking your Mac and connected services." }
-        if m.setupCanFinish { return "All enabled capabilities are verified." }
-        let pending = results.filter { $0.state == .actionRequired || $0.state == .failed }.count
-        return pending == 0 ? "Thozha is checking your Mac and connected services." : "\(pending) item\(pending == 1 ? "" : "s") below need\(pending == 1 ? "s" : "") your attention. Turn off anything you don't want."
+        if m.setupCanFinish { return "Everything \(m.assistantName) needs is verified. Optional extras can wait." }
+        let pending = required.filter { $0.state == .actionRequired || $0.state == .failed }.count
+        return pending == 0 ? "\(m.assistantName) is checking your Mac and connected services." : "\(pending) step\(pending == 1 ? "" : "s") left. \(m.assistantName) continues automatically after each one."
     }
     /// Starts (or restarts) automatic sequential verification of safe checks.
     func autoRun() { Task { await m.autoVerifySetup(); results = m.setupResults } }

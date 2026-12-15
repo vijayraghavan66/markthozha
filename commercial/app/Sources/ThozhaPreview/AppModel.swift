@@ -1944,7 +1944,17 @@ final class AppModel: ObservableObject {
                     case .found(let p):
                         (state, msg) = try await openFolderVerified(p); lastFolderByConversation[conv] = p
                     case .missing(let searched):
-                        throw LocalError.msg("I couldn't find a folder named “\(name)” in \(searched.joined(separator: ", ")). I only check those locations directly, not your whole disk.")
+                        // Not a direct child of a standard folder: ask Spotlight (name-only,
+                        // home-scoped, folders only) before giving up. Unique match opens.
+                        let hits = (try? await off { Self.spotlightFolders(named: name) }) ?? []
+                        if hits.count == 1 {
+                            (state, msg) = try await openFolderVerified(hits[0]); lastFolderByConversation[conv] = hits[0]
+                        } else if hits.count > 1 {
+                            state = .failed
+                            msg = "There are several folders named “\(name)”: " + hits.prefix(5).map { ($0 as NSString).abbreviatingWithTildeInPath }.joined(separator: "; ") + ". Which one?"
+                        } else {
+                            throw LocalError.msg("I couldn't find a folder named “\(name)” in \(searched.joined(separator: ", ")) or anywhere Spotlight indexes in your home folder.")
+                        }
                     case .ambiguous(let ps):
                         state = .failed
                         msg = "There are several folders named “\(name)”: " + ps.map { ($0 as NSString).abbreviatingWithTildeInPath }.joined(separator: "; ") + ". Which one?"
@@ -2097,6 +2107,26 @@ final class AppModel: ObservableObject {
         return (.unverified, "Sent navigation to \(host) in \(bc.app), but the active tab did not confirm the destination.")
     }
 
+    /// Exact-name folder lookup through Spotlight, limited to the home folder,
+    /// excluding Library and hidden paths. Bounded to 3 s; returns at most 10 paths.
+    nonisolated static func spotlightFolders(named name: String) -> [String] {
+        let safe = name.replacingOccurrences(of: "\"", with: "").replacingOccurrences(of: "\\", with: "")
+        guard !safe.isEmpty else { return [] }
+        let p = Process(); let out = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/mdfind")
+        p.arguments = ["-onlyin", NSHomeDirectory(), "kMDItemFSName == \"\(safe)\"c && kMDItemContentType == \"public.folder\""]
+        p.standardOutput = out; p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return [] }
+        let deadline = Date().addingTimeInterval(3)
+        while p.isRunning && Date() < deadline { usleep(50_000) }
+        if p.isRunning { p.terminate(); return [] }
+        let text = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        let lib = NSHomeDirectory() + "/Library/"
+        return text.split(separator: "\n").map(String.init)
+            .filter { !$0.hasPrefix(lib) && !$0.split(separator: "/").contains { $0.hasPrefix(".") || $0.hasSuffix(".app") || $0.hasSuffix(".noindex") } }
+            .prefix(10).map { $0 }
+    }
+
     // MARK: browser
 
     func startBrowser(_ i: RoutedIntent, conversation conv: String) {
@@ -2145,7 +2175,17 @@ final class AppModel: ObservableObject {
                     let r = try await BrowserReader.answer(objective: i.objective, page: page, provider: p)
                     text = r.text
                 } catch { text = "Couldn't read the page: \(error)"; state = .failed }
-            } else { text = "No URL to work with — tell me which site."; state = .failed }
+            } else {
+                // No full URL: this is an interactive objective on a live page (search a site,
+                // fill a field). Hand it to the observed planning executor on the browser
+                // instead of dead-ending; it observes, plans, acts and verifies.
+                let named = i.app ?? LocalIntent.browsers.first { o.contains($0.key) }?.value
+                let app = await MainActor.run { AppModel.browser(named: named).app }
+                tasks.event(t.id, "replan", "no URL; handed to the planning executor in \(app)")
+                tasks.setState(t.id, .done, result: "Handed to the planning executor in \(app).")
+                await MainActor.run { self.startObjective(i.objective, app: app, conversation: conv) }
+                return
+            }
             tasks.setState(t.id, state, result: text)
             conversations.append(Message(role: .task, text: text, taskID: t.id), to: conv)
             await MainActor.run { self.refresh() }

@@ -40,6 +40,9 @@ public enum SetupCapability: String, Codable, CaseIterable, Identifiable, Sendab
     }
 
     public static let recommended: Set<SetupCapability> = [.voice, .computerControl, .browserIntegration, .codingAgent]
+
+    /// Optional extras never block onboarding; they remain configurable in Settings.
+    public var isOptional: Bool { self == .browserIntegration || self == .codingAgent }
 }
 
 public enum SetupCheckID: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -94,9 +97,10 @@ public enum SetupReadiness {
     /// result. Skipped capabilities must be removed from the enabled selection.
     /// Missing results never imply ready.
     public static func canFinish(enabled: Set<SetupCapability>, checks: [SetupCheck]) -> Bool {
-        guard !enabled.isEmpty else { return false }
+        let required = enabled.filter { !$0.isOptional }
+        guard !required.isEmpty else { return false }
         let byID = checks.reduce(into: [SetupCheckID: SetupCheck]()) { $0[$1.id] = $1 }
-        return enabled.allSatisfy { capability in
+        return required.allSatisfy { capability in
             requiredChecks(for: capability).allSatisfy { id in
                 guard let check = byID[id] else { return false }
                 return check.state == .verified
