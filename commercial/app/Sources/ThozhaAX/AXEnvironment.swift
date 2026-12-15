@@ -214,6 +214,16 @@ public struct AXEnvironment: DesktopEnvironment {
         // when an assistive client asks for it. This is the documented opt-in, not a bypass.
         if Self.enableWebAccessibility(root, pid: ra.processIdentifier) { try? await Task.sleep(nanoseconds: 350_000_000) }
         var win: AXUIElement? = Self.attr(root, kAXFocusedWindowAttribute) ?? Self.attr(root, kAXMainWindowAttribute)
+        // A Save/Open sheet can hold focus; walk up to its document window so the
+        // observation keeps a real window identity and the sheet is reported as a dialog.
+        if let focused = win, (Self.attr(focused, kAXRoleAttribute) as String?) == "AXSheet" {
+            var node: AXUIElement? = focused
+            for _ in 0..<4 {
+                guard let current = node, let parent: AXUIElement = Self.attr(current, kAXParentAttribute) else { break }
+                if (Self.attr(parent, kAXRoleAttribute) as String?) == "AXWindow" { win = parent; break }
+                node = parent
+            }
+        }
         if win == nil {
             for _ in 0..<8 {
                 try? await Task.sleep(nanoseconds: 150_000_000)
@@ -310,7 +320,9 @@ public struct AXEnvironment: DesktopEnvironment {
                             observationID: String) -> ModalDialog? {
         var candidate: AXUIElement? = nil
         let kids: [AXUIElement] = attr(win, kAXChildrenAttribute) ?? []
-        if let sheet = kids.first(where: { (attr($0, kAXRoleAttribute) as String?) == "AXSheet" }) { candidate = sheet }
+        let sheets: [AXUIElement] = attr(win, "AXSheets") ?? []
+        if let sheet = sheets.first ?? kids.first(where: { (attr($0, kAXRoleAttribute) as String?) == "AXSheet" }) { candidate = sheet }
+        else if (attr(win, kAXRoleAttribute) as String?) == "AXSheet" { candidate = win }
         else if let sub: String = attr(win, kAXSubroleAttribute), sub == "AXDialog" || sub == "AXSystemDialog" { candidate = win }
         guard let d = candidate else { return nil }
         var buttons: [String] = [], texts: [String] = [], hasInput = false
@@ -355,7 +367,8 @@ public struct AXEnvironment: DesktopEnvironment {
            ident.range(of: "record|history", options: [.caseInsensitive, .regularExpression]) != nil { return }
         // Static text exposes its visible content via AXValue (e.g. Calculator's display).
         let value: String? = role == "AXStaticText" ? attr(e, kAXValueAttribute) : nil
-        let label = [value, attr(e, kAXTitleAttribute) as String?, attr(e, kAXDescriptionAttribute), attr(e, kAXHelpAttribute)]
+        let label = [value, attr(e, kAXTitleAttribute) as String?, attr(e, kAXDescriptionAttribute), attr(e, kAXHelpAttribute),
+                     attr(e, kAXFilenameAttribute) as String?]
             .compactMap { $0 }.first { !$0.isEmpty } ?? ""
         let interesting: Set<String> = ["AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton",
                                         "AXTextField", "AXTextArea", "AXLink", "AXTab", "AXCell", "AXStaticText", "AXRow", "AXScrollArea"]

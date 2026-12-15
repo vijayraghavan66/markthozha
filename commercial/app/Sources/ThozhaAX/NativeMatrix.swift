@@ -273,6 +273,12 @@ public func runNativeMatrix() async -> [String: Any] {
         var typed = AgentToolResult(status: .notFound, summary: "no editable body in Notes")
         if let area {
             typed = await run(["action": "type", "app": "Notes", "target": area.label, "text": marker])
+        } else {
+            // Notes sometimes exposes its editor only to the focused element; the keystrokes
+            // still go to the newly created note, and the body is checked independently below.
+            _ = try? await matrixAppleScript(#"tell application "Notes" to activate"#)
+            try await Task.sleep(for: .milliseconds(500))
+            typed = await run(["action": "type", "app": "Notes", "text": marker])
         }
         try await Task.sleep(for: .milliseconds(600))
         let bodies = (try? await matrixAppleScript(#"tell application "Notes" to get body of every note"#)) ?? ""
