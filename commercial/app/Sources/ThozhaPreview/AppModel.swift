@@ -621,6 +621,7 @@ final class AppModel: ObservableObject {
     func newConversation() { select(conversations.create().id) }
 
     func finishOnboarding() {
+        guard setupCanFinish else { return }
         try? FileManager.default.createDirectory(at: paths.root, withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: paths.file("onboarded").path, contents: Data())
         configure { $0.completed = true; $0.stage = .done }
@@ -661,6 +662,15 @@ final class AppModel: ObservableObject {
     /// Functional, non-generative setup checks. Never sends an inference request,
     /// never transmits audio. Skipped capabilities are reported as `.skipped`.
     func runSetupChecks() async -> [SetupCheck] {
+        let r = await computeSetupChecks()
+        setupResults = r
+        return r
+    }
+    /// Latest functional results; setup completion is gated on these, never on saved settings.
+    @Published var setupResults: [SetupCheck] = []
+    var setupCanFinish: Bool { SetupReadiness.canFinish(enabled: config.selectedCapabilities, checks: setupResults) }
+
+    private func computeSetupChecks() async -> [SetupCheck] {
         permissions.refresh()
         let enabled = config.selectedCapabilities
         var out: [SetupCheck] = []

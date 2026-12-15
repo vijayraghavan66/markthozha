@@ -451,6 +451,7 @@ struct Onboarding: View {
         case .conversation: m.hasGeminiKey
         case .reasoning: m.hasGeminiKey
         case .authentication: m.reasoningReady || m.hasGeminiKey
+        case .checks, .done: m.setupCanFinish
         default: true
         }
     }
@@ -516,7 +517,7 @@ struct Onboarding: View {
             Heading(kicker: "THOZHA POINTER", title: "See it point — for real.", sub: "Opens a fresh TextEdit document (a harmless scratch file), finds a real control by Accessibility, and points at it. Nothing is clicked.")
             PointerDemo()
         case .checks:
-            Heading(kicker: "LIVE CHECKS", title: "Let's make sure it all works.", sub: "These run real requests against your providers and this Mac.")
+            Heading(kicker: "LIVE CHECKS", title: "Let's make sure it all works.", sub: "These verify real functionality on this Mac without billable requests. Every enabled item must be verified, or turned off, to finish.")
             LiveChecks()
         case .done:
             Heading(kicker: "READY", title: "\(m.assistantName) is ready.", sub: summary)
@@ -620,7 +621,7 @@ struct LiveChecks: View {
             Text("Choose what to set up. Checks are local or non-generative — no billable request is made.").font(T.caption).foregroundStyle(T.muted)
             ForEach(SetupCapability.allCases) { cap in
                 Toggle(isOn: Binding(get: { m.config.selectedCapabilities.contains(cap) },
-                                     set: { on in m.configure { $0.enabledCapabilities = SetupReadiness.enabling(cap, on, in: $0.selectedCapabilities) } })) {
+                                     set: { on in m.configure { $0.enabledCapabilities = SetupReadiness.enabling(cap, on, in: $0.selectedCapabilities) }; if !running { run() } })) {
                     VStack(alignment: .leading, spacing: 1) { Text(cap.title).font(.system(size: 13, weight: .medium)); Text(cap.explanation).font(T.caption).foregroundStyle(T.muted) }
                 }.toggleStyle(.checkbox)
             }
