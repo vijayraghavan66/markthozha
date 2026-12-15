@@ -857,6 +857,7 @@ final class AppModel: ObservableObject {
         let marker = "THOZHA SETUP \(UUID().uuidString.prefix(8))"
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 140),
                               styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
         window.title = "Thozha Setup Fixture"
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 140))
         let label = NSTextField(labelWithString: marker)

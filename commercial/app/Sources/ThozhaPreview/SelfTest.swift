@@ -763,6 +763,7 @@ enum SelfTest {
     static func visualCaptureProbe(model: AppModel) async {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 180),
                               styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
         window.title = "Thozha Visual Capture Fixture"
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 520, height: 180))
         content.wantsLayer = true; content.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
