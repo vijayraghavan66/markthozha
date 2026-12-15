@@ -1,0 +1,20 @@
+== main scan ==
+\b(sk|pk|rk|ghp|gho|xox[abp]|AIza)[-_A-Za-z0-9]{16,}
+AIza[0-9A-Za-z_\-]{30,}
+conversations.json
+credentials.dev.json
+THOZHA_DEV_CREDENTIALS
+THOZHA_DEV_CREDENTIALS_HOME
+.credentials.dev.json.
+, a personal macOS assistant developed and maintained by Vijay Raghavan P. Conversation and voice run on Google Gemini; delegated reasoning runs on OpenAI or Gemini models through the user's own API keys. Be concise.
+\b(sk|pk|rk|ghp|gho|ghs|xox[abp]|AIza)[-_A-Za-z0-9]{16,}
+Developed and maintained by Vijay Raghavan P. The underlying models are provided by the engines you connect.
+== pointer scan ==
+AIza[0-9A-Za-z_\-]{30,}
+conversations.json
+credentials.dev.json
+THOZHA_DEV_CREDENTIALS
+THOZHA_DEV_CREDENTIALS_HOME
+.credentials.dev.json.
+, a personal macOS assistant developed and maintained by Vijay Raghavan P. Conversation and voice run on Google Gemini; delegated reasoning runs on OpenAI or Gemini models through the user's own API keys. Be concise.
+\b(sk|pk|rk|ghp|gho|ghs|xox[abp]|AIza)[-_A-Za-z0-9]{16,}

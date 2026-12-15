@@ -1,0 +1,37 @@
+--SPCTL APP--
+/tmp/thz-evid.UqHA9k/Thozha Preview.app: rejected
+--SPCTL DMG--
+commercial/release/beta1-63b2dd1/Thozha-Preview-0.1.0-beta1-63b2dd1.dmg: rejected
+source=no usable signature
+--STAPLER--
+Processing: /Users/vijay-25589/Projects/Thozha-3.0/commercial/release/beta1-63b2dd1/Thozha-Preview-0.1.0-beta1-63b2dd1.dmg
+Thozha-Preview-0.1.0-beta1-63b2dd1.dmg does not have a ticket stapled to it.
+--CODESIGN--
+Executable=/private/tmp/thz-evid.UqHA9k/Thozha Preview.app/Contents/MacOS/Thozha Preview
+Identifier=com.vijayraghavan.thozha.preview
+Format=app bundle with Mach-O thin (arm64)
+CodeDirectory v=20500 size=20897 flags=0x10000(runtime) hashes=642+7 location=embedded
+VersionPlatform=1
+VersionMin=917504
+VersionSDK=1705216
+Hash type=sha256 size=32
+CandidateCDHash sha256=3610bfbd80939c3cd20eac2b5b202b617220859e
+CandidateCDHashFull sha256=3610bfbd80939c3cd20eac2b5b202b617220859ee703157e602d86b8df2db39c
+Hash choices=sha256
+CMSDigest=3610bfbd80939c3cd20eac2b5b202b617220859ee703157e602d86b8df2db39c
+CMSDigestType=2
+Executable Segment base=0
+Executable Segment limit=5619712
+Executable Segment flags=0x1
+Page size=16384
+CDHash=3610bfbd80939c3cd20eac2b5b202b617220859e
+Signature size=2221
+Authority=Thozha 3.0 Local Code Signing
+Signed Time=15 Dec 2026 at 5:39:43 PM
+Info.plist entries=16
+TeamIdentifier=not set
+Runtime Version=26.5.0
+Sealed Resources version=2 rules=13 files=3
+Internal requirements count=1 size=108
+Total signatures=1
+Chosen signature=1

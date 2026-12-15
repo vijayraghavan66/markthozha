@@ -1,0 +1,12 @@
+/Thozha Preview.app
+/Thozha Preview.app/Contents
+/Thozha Preview.app/Contents/_CodeSignature
+/Thozha Preview.app/Contents/_CodeSignature/CodeResources
+/Thozha Preview.app/Contents/Helpers
+/Thozha Preview.app/Contents/Helpers/ThozhaPointer
+/Thozha Preview.app/Contents/Info.plist
+/Thozha Preview.app/Contents/MacOS
+/Thozha Preview.app/Contents/MacOS/Thozha Preview
+/Thozha Preview.app/Contents/Resources
+/Thozha Preview.app/Contents/Resources/license.pub
+/Thozha Preview.app/Contents/Resources/Thozha.icns

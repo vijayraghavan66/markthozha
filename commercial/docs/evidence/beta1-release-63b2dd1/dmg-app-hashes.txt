@@ -1,0 +1,2 @@
+9ea23b80c3033cc1653a06925d1f390d96d4aef48362ac6719efc613471e07a6  /tmp/thz-evid.UqHA9k/Thozha Preview.app/Contents/MacOS/Thozha Preview
+00a9d564665f4ff31a3ee13b31fe15a8ef08ba8417fceda1c05cd79c131efd09  /tmp/thz-evid.UqHA9k/Thozha Preview.app/Contents/Helpers/ThozhaPointer
