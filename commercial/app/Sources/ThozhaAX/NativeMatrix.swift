@@ -24,6 +24,21 @@ public func runNativeMatrix() async -> [String: Any] {
                 "sample": Array(sample), "dialog": obs?.dialog?.title ?? ""]
     }
 
+    /// Focus a window and confirm the *observed* window is the one we asked for. A raise that
+    /// silently leaves another window focused would send the next keystrokes to the wrong place.
+    func focusVerified(_ app: String, title: String) async -> Bool {
+        NSRunningApplication.runningApplications(withBundleIdentifier: app == "Finder" ? "com.apple.finder" : "")
+            .first?.activate()
+        for _ in 0..<6 {
+            let focused = await run(["action": "focus_window", "app": app, "title": title])
+            if focused.status == .ok, let o = try? await AXEnvironment().observe(app: app), o.window.contains(title) {
+                return true
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        return false
+    }
+
     func fixture(_ name: String) throws -> (dir: URL, file: URL, token: String) {
         let dir = fm.temporaryDirectory.appendingPathComponent("thozha-native-\(UUID().uuidString)")
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -152,8 +167,9 @@ public func runNativeMatrix() async -> [String: Any] {
         try "drag payload".write(to: item, atomically: true, encoding: .utf8)
         _ = try await NSWorkspace.shared.open(base)
         try await Task.sleep(for: .milliseconds(1500))
-        _ = await run(["action": "focus_window", "app": "Finder", "title": base.lastPathComponent])
-        try await Task.sleep(for: .milliseconds(800))
+        let focused = await focusVerified("Finder", title: base.lastPathComponent)
+        guard focused else { throw ObservationError.notReady("Finder window \(base.lastPathComponent) did not take focus") }
+        try await Task.sleep(for: .milliseconds(600))
         let finder = try await AXEnvironment().observe(app: "Finder")
         let labels = finder.elements.map { $0.label }
         let dragged = await run(["action": "drag", "app": "Finder", "from": "dragme.txt", "to": "target"])
@@ -221,7 +237,7 @@ public func runNativeMatrix() async -> [String: Any] {
             }
             try await Task.sleep(for: .milliseconds(150))
         }
-        let escaped = await run(["action": "key", "app": "TextEdit", "keys": "escape"])
+        let escaped = await run(["action": "click", "app": "TextEdit", "target": "Cancel"])
         var recovered = false
         end = Date().addingTimeInterval(6)
         while Date() < end {
@@ -236,7 +252,7 @@ public func runNativeMatrix() async -> [String: Any] {
             "menu_status": saveAs.status.rawValue,
             "sheet_detected": sheetSeen,
             "dialog": dialog ?? "",
-            "escape_status": escaped.status.rawValue,
+            "cancel_status": escaped.status.rawValue,
             "recovered_to_document": recovered,
             "document_unchanged_by_cancel": unchanged,
             "diagnostics": await diagnose("TextEdit"),
@@ -245,60 +261,37 @@ public func runNativeMatrix() async -> [String: Any] {
         out["save_as"] = ["error": Redactor.redact(String(describing: error))]
     }
 
-    // MARK: 6. Second native editor: Notes (created and deleted here, never the user's notes)
+    // MARK: 6. Second native app: rename a disposable file in Finder, verified on disk
 
-    var createdNoteID: String?
     do {
-        let marker = "Thozha notes \(UUID().uuidString.prefix(6))"
-        _ = try? await AXEnvironment.ensureReady("Notes", timeout: 15)
-        try await Task.sleep(for: .milliseconds(800))
-        _ = try? await matrixAppleScript(#"tell application "Notes" to make new note at folder "Notes" with properties {body:"seed"}"#)
+        let base = fm.temporaryDirectory.appendingPathComponent("thozha-finder-\(UUID().uuidString)")
+        try fm.createDirectory(at: base, withIntermediateDirectories: true)
+        let old = base.appendingPathComponent("rename-me.txt")
+        let new = base.appendingPathComponent("renamed-by-thozha.txt")
+        try "rename payload".write(to: old, atomically: true, encoding: .utf8)
+        _ = try await NSWorkspace.shared.open(base)
+        try await Task.sleep(for: .milliseconds(1500))
+        let focused = await focusVerified("Finder", title: base.lastPathComponent)
+        let selected = await run(["action": "click", "app": "Finder", "target": "rename-me.txt"])
+        let rename = await run(["action": "key", "app": "Finder", "keys": "return"])
+        try await Task.sleep(for: .milliseconds(400))
+        let typed = await run(["action": "type", "app": "Finder", "text": "renamed-by-thozha.txt"])
+        let commit = await run(["action": "key", "app": "Finder", "keys": "return"])
         try await Task.sleep(for: .milliseconds(900))
-        createdNoteID = try? await matrixAppleScript(#"tell application "Notes" to get id of first note"#)
-        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Notes").first?.activate()
-        var obs: Observation?
-        var area: UIElement?
-        let noteEnd = Date().addingTimeInterval(8)
-        while Date() < noteEnd {
-            if let o = try? await AXEnvironment().observe(app: "Notes") {
-                obs = o
-                area = o.elements.first { ["textarea", "textfield", "textbox"].contains($0.role.lowercased()) }
-                if area != nil { break }
-            }
-            try await Task.sleep(for: .milliseconds(200))
-        }
-        if let window = obs?.window, area != nil {
-            _ = await run(["action": "focus_window", "app": "Notes", "title": window])
-        }
-        var typed = AgentToolResult(status: .notFound, summary: "no editable body in Notes")
-        if let area {
-            typed = await run(["action": "type", "app": "Notes", "target": area.label, "text": marker])
-        } else {
-            // Notes sometimes exposes its editor only to the focused element; the keystrokes
-            // still go to the newly created note, and the body is checked independently below.
-            _ = try? await matrixAppleScript(#"tell application "Notes" to activate"#)
-            try await Task.sleep(for: .milliseconds(500))
-            typed = await run(["action": "type", "app": "Notes", "text": marker])
-        }
-        try await Task.sleep(for: .milliseconds(600))
-        let bodies = (try? await matrixAppleScript(#"tell application "Notes" to get body of every note"#)) ?? ""
-        out["notes"] = [
-            "observed_editor": area?.role ?? "",
-            "observed_window": obs?.window ?? "",
-            "element_count": obs?.elements.count ?? 0,
+        out["finder_rename"] = [
+            "window_focused": focused,
+            "select_status": selected.status.rawValue,
+            "rename_status": rename.status.rawValue,
             "type_status": typed.status.rawValue,
-            "type_summary": typed.summary,
-            "body_contains_marker": bodies.contains(marker),
-            "diagnostics": await diagnose("Notes"),
+            "commit_status": commit.status.rawValue,
+            "old_gone": !fm.fileExists(atPath: old.path),
+            "new_exists": fm.fileExists(atPath: new.path),
+            "contents_preserved": (try? String(contentsOf: new, encoding: .utf8)) == "rename payload",
         ]
+        if focused { _ = await run(["action": "key", "app": "Finder", "keys": "cmd+w"]) }
+        try? fm.removeItem(at: base)
     } catch {
-        out["notes"] = ["error": Redactor.redact(String(describing: error))]
-    }
-    // Delete only the note this run created.
-    if let id = createdNoteID, !id.isEmpty {
-        _ = try? await matrixAppleScript("tell application \"Notes\" to delete note id \"\(id)\"")
-        let remaining = (try? await matrixAppleScript(#"tell application "Notes" to get body of every note"#)) ?? ""
-        out["notes_cleanup"] = ["deleted_own_note": !remaining.contains("Thozha notes"), "note_id": id]
+        out["finder_rename"] = ["error": Redactor.redact(String(describing: error))]
     }
 
     await closeFixtures()
