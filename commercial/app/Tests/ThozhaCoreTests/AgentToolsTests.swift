@@ -381,6 +381,17 @@ final class AgentToolsTests: XCTestCase {
                                                                  focusBefore: nil, focusAfter: nil, text: "Hello"))
         XCTAssertFalse(ComputerToolService.shouldTryPointerFallback(afterAXPressAccepted: true))
         XCTAssertTrue(ComputerToolService.shouldTryPointerFallback(afterAXPressAccepted: false))
+
+        let blankNativeField = Observation(app: "Fixture", window: "Fixture", elements: [
+            UIElement(id: "blank-before", role: "textarea", label: "Note", value: nil)
+        ])
+        let filledNativeField = Observation(app: "Fixture", window: "Fixture", elements: [
+            UIElement(id: "blank-after", role: "textarea", label: "Note", value: "New text")
+        ])
+        let blankTarget = blankNativeField.elements[0]
+        XCTAssertTrue(ComputerToolService.typeTransitionVerified(before: blankNativeField, after: filledNativeField,
+                                                                 target: blankTarget, focusBefore: nil, focusAfter: nil,
+                                                                 text: "New text"), "nil AXValue for a blank field must be treated as empty")
     }
 
     func testClickOutcomeFingerprintDetectsLocalEditFieldDisplayChange() {

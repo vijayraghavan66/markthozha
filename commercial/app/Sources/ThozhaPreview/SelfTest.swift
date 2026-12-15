@@ -749,6 +749,8 @@ enum SelfTest {
             let first = "Thozha computer tool"
             let typed = await service.execute(AgentToolArguments(["action":"type", "app":"TextEdit", "target":textAreaLabel, "text":first]))
             report["type_verified"] = typed.status == .ok && typed.verified
+            report["type_status"] = typed.status.rawValue
+            report["type_summary"] = typed.summary
             guard ownsOnlyFixtureWindow(pid), typed.status == .ok, typed.verified else { throw ObservationError.notReady("target-specific type verification") }
             let saved = await service.execute(AgentToolArguments(["action":"key", "app":"TextEdit", "keys":"cmd+s"]))
             let firstOnDisk = (try? String(contentsOf: file, encoding: .utf8)) == first
@@ -759,6 +761,7 @@ enum SelfTest {
             let second = " works"
             let typedAgain = await service.execute(AgentToolArguments(["action":"type", "app":"TextEdit", "target":textAreaLabel, "text":second]))
             report["second_type_verified"] = typedAgain.status == .ok && typedAgain.verified
+            report["second_type_status"] = typedAgain.status.rawValue
             report["second_type_summary"] = typedAgain.summary
             guard ownsOnlyFixtureWindow(pid), typedAgain.status == .ok, typedAgain.verified else { throw ObservationError.notReady("second target-specific type verification") }
             let menuSave = await service.execute(AgentToolArguments(["action":"menu", "app":"TextEdit", "path":"File > Save"]))

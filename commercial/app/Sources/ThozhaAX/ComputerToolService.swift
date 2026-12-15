@@ -634,7 +634,10 @@ public struct ComputerToolService: Sendable {
             let beforeMatches = before.elements.filter { $0.role == target.role && $0.label == target.label }
             let afterMatches = after.elements.filter { $0.role == target.role && $0.label == target.label }
             guard beforeMatches.count == 1, afterMatches.count == 1 else { return false }
-            oldValue = beforeMatches[0].value
+            // A blank native text control can report AXValue as nil instead of "".
+            // Treat that as an empty starting value, but still require a fresh
+            // non-empty value change before reporting typing as verified.
+            oldValue = beforeMatches[0].value ?? ""
             newValue = afterMatches[0].value
         } else {
             guard let focusBefore, let focusAfter,
