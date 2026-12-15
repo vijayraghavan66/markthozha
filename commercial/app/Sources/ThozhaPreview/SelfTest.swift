@@ -427,6 +427,8 @@ enum SelfTest {
         if CommandLine.arguments.contains("audio-full-duplex-preflight") { await audioFullDuplexPreflight(model: model); return }
         if CommandLine.arguments.contains("speaker-test-tone") { await speakerTestTone(model: model); return }
         if CommandLine.arguments.contains("permission-probe") { permissionProbe(model: model); return }
+        if CommandLine.arguments.contains("request-microphone") { await requestMicrophone(model: model); return }
+        if CommandLine.arguments.contains("microphone-probe") { await microphoneProbe(model: model); return }
         if CommandLine.arguments.contains("request-accessibility") { requestAccessibilityGrant(); return }
         if CommandLine.arguments.contains("visual-capture-probe") { await visualCaptureProbe(model: model); return }
         if CommandLine.arguments.contains("computer-tool-textedit") { await computerToolTextEditFixture(model: model); return }
@@ -640,6 +642,91 @@ enum SelfTest {
         try? FileManager.default.removeItem(at: model.paths.root)
         fflush(stdout)
         exit(0)
+    }
+
+    /// The same microphone request the Repair Setup row performs, exposed for verification.
+    /// macOS shows the system prompt; if access was denied earlier it returns immediately and
+    /// the caller must enable the app in System Settings.
+    static func requestMicrophone(model: AppModel) async {
+        func label(_ s: AVAuthorizationStatus) -> String {
+            switch s {
+            case .authorized: "authorized"
+            case .denied: "denied"
+            case .restricted: "restricted"
+            case .notDetermined: "not_determined"
+            @unknown default: "unknown"
+            }
+        }
+        let before = AVCaptureDevice.authorizationStatus(for: .audio)
+        let granted: Bool = await withCheckedContinuation { c in
+            AVCaptureDevice.requestAccess(for: .audio) { c.resume(returning: $0) }
+        }
+        let after = AVCaptureDevice.authorizationStatus(for: .audio)
+        let report: [String: Any] = ["kind": "microphone permission request", "before": label(before),
+                                     "after": label(after), "granted": granted,
+                                     "bundle_id": Bundle.main.bundleIdentifier ?? "",
+                                     "provider_requests": 0]
+        if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]),
+           let line = String(data: data, encoding: .utf8) { print(line) }
+        try? FileManager.default.removeItem(at: model.paths.root)
+        fflush(stdout)
+        exit(granted ? 0 : 3)
+    }
+
+    /// Records from the real input device for a few seconds through the production meter
+    /// (the same path Repair Setup uses). Nothing is transmitted, saved or sent to a provider.
+    static func microphoneProbe(model: AppModel) async {
+        func label(_ s: AVAuthorizationStatus) -> String {
+            switch s {
+            case .authorized: "authorized"
+            case .denied: "denied"
+            case .restricted: "restricted"
+            case .notDetermined: "not_determined"
+            @unknown default: "unknown"
+            }
+        }
+        var report: [String: Any] = ["kind": "microphone capture probe", "provider_requests": 0,
+                                     "audio_persisted": false, "bundle_id": Bundle.main.bundleIdentifier ?? ""]
+        let status = AVCaptureDevice.authorizationStatus(for: .audio)
+        report["authorization"] = label(status)
+        guard status == .authorized else {
+            report["status"] = "permission_required"
+            Self.emit(report)
+            try? FileManager.default.removeItem(at: model.paths.root)
+            exit(2)
+        }
+        model.applyAudioPrefs()
+        do { try model.voice.startMeter() }
+        catch {
+            report["status"] = "failed"
+            report["message"] = Redactor.redact(error.localizedDescription)
+            Self.emit(report)
+            try? FileManager.default.removeItem(at: model.paths.root)
+            exit(1)
+        }
+        var peak: Float = 0, above = 0, samples = 0
+        for _ in 0..<100 {
+            try? await Task.sleep(for: .milliseconds(100))
+            let level = model.voice.micLevel
+            samples += 1
+            peak = max(peak, level)
+            if level >= 0.02 { above += 1 }
+        }
+        model.voice.stop()
+        report["samples"] = samples
+        report["samples_above_threshold"] = above
+        report["peak_level"] = Double(peak)
+        report["captured"] = above >= 3
+        report["status"] = above >= 3 ? "captured" : "silent"
+        Self.emit(report)
+        try? FileManager.default.removeItem(at: model.paths.root)
+        exit(above >= 3 ? 0 : 4)
+    }
+
+    static func emit(_ report: [String: Any]) {
+        if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys, .prettyPrinted]),
+           let text = String(data: data, encoding: .utf8) { print(text) }
+        fflush(stdout)
     }
 
     /// Register this app in System Settings → Accessibility and show the system prompt.

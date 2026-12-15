@@ -40,6 +40,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if CommandLine.arguments.contains("--selftest") {
             let m = model; Task { @MainActor in await SelfTest.run(model: m) }; return
         }
+        // Deep link for support: reopen the setup flow at Permissions without touching
+        // conversations, keys or preferences. Used by Repair Setup documentation and tests.
+        if CommandLine.arguments.contains("--repair-setup") { model.repairSetup() }
         if CommandLine.arguments.contains("--browser-acceptance-headless") {
             // Explicit Preview-only local acceptance mode: keep the task/native
             // bridge alive without opening a window, activating another app,
