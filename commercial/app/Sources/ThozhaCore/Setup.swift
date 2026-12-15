@@ -43,7 +43,7 @@ public enum SetupCapability: String, Codable, CaseIterable, Identifiable, Sendab
 }
 
 public enum SetupCheckID: String, Codable, CaseIterable, Identifiable, Sendable {
-    case geminiCredential, geminiInference, microphone, speakerPlayback
+    case geminiCredential, geminiInference, geminiLive, microphone, speakerPlayback
     case accessibility, automation, screenRecording, browserCompanion, codingAgent
     public var id: String { rawValue }
 }
@@ -106,7 +106,7 @@ public enum SetupReadiness {
 
     public static func requiredChecks(for capability: SetupCapability) -> [SetupCheckID] {
         switch capability {
-        case .voice: [.geminiCredential, .microphone, .speakerPlayback]
+        case .voice: [.geminiCredential, .geminiInference, .geminiLive, .microphone, .speakerPlayback]
         case .computerControl: [.accessibility, .automation]
         case .visualHelp: [.screenRecording]
         case .browserIntegration: [.browserCompanion]
@@ -174,6 +174,10 @@ public struct SetupState: Codable, Equatable, Sendable {
     public var language: SpeechLanguage = .auto
     public var liveModel = "models/gemini-3.1-flash-live-preview"
     public var conversationSkipped = false
+    /// User assertion that this key's project currently has no-charge Free Tier
+    /// access. It is not a quota measurement; generation still requires an
+    /// explicit test action and the provider may reject exhausted quotas.
+    public var geminiFreeTierConfirmed: Bool?
     public var primary: ReasoningChoice?
     public var secondary: ReasoningChoice?
     /// Only when the user explicitly allows it is the secondary used after a primary failure.

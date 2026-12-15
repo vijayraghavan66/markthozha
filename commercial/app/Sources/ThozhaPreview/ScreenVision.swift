@@ -102,6 +102,28 @@ enum ScreenVision {
         guard let data = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.75]) else { throw VisionError.encode }
         return (data, w.frame, w.windowID, w.owningApplication?.processID ?? 0)
     }
+
+    /// Captures exactly one caller-owned fixture window. This path never chooses
+    /// the frontmost app or captures another app's content.
+    static func captureWindowIdentified(windowID: CGWindowID, ownerPID: pid_t) async throws -> (Data, bounds: CGRect) {
+        guard CGPreflightScreenCaptureAccess() else { throw VisionError.permission }
+        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        guard let window = content.windows.first(where: { $0.windowID == windowID }),
+              window.owningApplication?.processID == ownerPID,
+              ownerPID == ProcessInfo.processInfo.processIdentifier,
+              window.windowLayer == 0, window.frame.width > 20, window.frame.height > 20 else {
+            throw VisionError.noWindow("Thozha setup fixture")
+        }
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        let cfg = SCStreamConfiguration()
+        cfg.width = max(1, Int(window.frame.width * 2)); cfg.height = max(1, Int(window.frame.height * 2))
+        cfg.showsCursor = false
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
+        guard let data = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.8]) else {
+            throw VisionError.encode
+        }
+        return (data, window.frame)
+    }
 }
 
 extension ScreenVision {

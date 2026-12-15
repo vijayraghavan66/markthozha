@@ -1,6 +1,7 @@
 import SwiftUI
 import CryptoKit
 import UserNotifications
+import Vision
 import ThozhaCore
 import ThozhaAX
 
@@ -420,6 +421,11 @@ final class AppModel: ObservableObject {
     var hasGeminiKey: Bool { (secrets.get("gemini") ?? "").isEmpty == false }
     var hasAnthropicKey: Bool { (secrets.get("anthropic") ?? "").isEmpty == false }
     var hasAnyKey: Bool { reasoningReady || hasGeminiKey }
+    /// Gemini generation is disabled until the user confirms the key's project
+    /// is on the no-charge tier. This is a user assertion, not a quota guarantee.
+    var geminiInferenceAllowed: Bool {
+        hasGeminiKey && !usingDevelopmentCredentials && config.geminiFreeTierConfirmed == true
+    }
     var current: Conversation? { _ = revision; return conversations.get(currentID) }
 
     // Island rim glow (configurable, persisted; defaults: pearl, 0.7, 12 pt, 0.6).
@@ -465,7 +471,7 @@ final class AppModel: ObservableObject {
     /// The selected engine remains available to dedicated coding tasks.
     var selectedProvider: ReasoningProvider {
         var inner = ReasoningFactory.make(config, secrets: secrets, cliAllowed: Self.cliAllowed)
-        if inner is UnconfiguredProvider, config.primary == nil, hasGeminiKey { inner = GeminiProvider(secrets: secrets) }
+        if inner is UnconfiguredProvider, config.primary == nil, geminiInferenceAllowed { inner = GeminiProvider(secrets: secrets) }
         return MeteredProvider(inner: inner, ledger: ledger)
     }
 
@@ -473,18 +479,32 @@ final class AppModel: ObservableObject {
     /// and browser planning. Another reasoning engine is only a fallback after
     /// the user explicitly enables fallback and configures an API secondary.
     var provider: ReasoningProvider {
-        let gemini: ReasoningProvider? = hasGeminiKey ? GeminiProvider(secrets: secrets, allowModelFallback: allowGeminiModelFallback) : nil
+        let gemini: ReasoningProvider? = geminiInferenceAllowed
+            ? GeminiProvider(secrets: secrets, allowModelFallback: allowGeminiModelFallback) : nil
         let fallback: ReasoningProvider?
         if config.allowFallback, let choice = config.secondary, choice.method == .api {
             let candidate = ReasoningFactory.make(choice, secrets: secrets, cliAllowed: Self.cliAllowed)
             fallback = candidate is UnconfiguredProvider ? nil : candidate
         } else { fallback = nil }
+        // Acceptance runs are strictly no-charge: never fall through to a
+        // separately configured API vendor if Gemini is rate-limited.
+        let fallbackAllowed = !CommandLine.arguments.contains("--browser-acceptance") && config.allowFallback
         let selected = AssistantProviderPolicy.general(gemini: gemini, fallback: fallback,
-                                                       allowFallback: config.allowFallback)
+                                                       allowFallback: fallbackAllowed)
+        if !geminiInferenceAllowed {
+            return UnconfiguredProvider(reason: usingDevelopmentCredentials
+                ? "Disable development credential storage and restart before using Gemini."
+                : (hasGeminiKey ? "Confirm this Gemini project is on the Free tier in Setup before running inference." : "Gemini API key is not configured."))
+        }
         if selected is UnconfiguredProvider { return selected }
         return MeteredProvider(inner: selected, ledger: ledger)
     }
-    var providerName: String { hasGeminiKey ? "Gemini" : "Gemini (API key missing)" }
+    var providerName: String {
+        if !hasGeminiKey { return "Gemini (API key missing)" }
+        if usingDevelopmentCredentials { return "Gemini (development store; Keychain required)" }
+        if config.geminiFreeTierConfirmed != true { return "Gemini (Free-tier confirmation required)" }
+        return "Gemini"
+    }
 
     /// Shared across tasks so the daily cap is global.
     lazy var fastPlannerBudget = FastPlannerBudget(url: paths.file("fast-planner-budget.json"))
@@ -494,7 +514,7 @@ final class AppModel: ObservableObject {
     /// safety policy and verification either way.
     func makePlanner() -> TieredPlanner {
         let cfg = fastPlannerConfig
-        let fast: ObjectivePlanner? = (cfg.mode == .gemini && hasGeminiKey)
+        let fast: ObjectivePlanner? = (cfg.mode == .gemini && geminiInferenceAllowed)
             ? ModelPlanner(provider: MeteredProvider(inner: GeminiProvider(secrets: secrets, model: cfg.model, allowModelFallback: allowGeminiModelFallback), ledger: ledger)) : nil
         return TieredPlanner(fast: fast, primary: ModelPlanner(provider: provider), config: cfg, budget: fastPlannerBudget)
     }
@@ -632,30 +652,69 @@ final class AppModel: ObservableObject {
     /// and points at it. Nothing is clicked.
     func runPointerDemo() async -> String {
         guard AXEnvironment.trusted else { return "Accessibility is required." }
-        // No Apple Events (they can block on a consent prompt): launch via
-        // NSWorkspace, then use TextEdit's own File > New menu through Accessibility.
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit") else { return "TextEdit isn't installed." }
-        let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
-        _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: cfg)
-        for _ in 0..<20 {
-            try? await Task.sleep(nanoseconds: 150_000_000)
-            if let obs = try? await AXEnvironment().observe(app: "TextEdit"), obs.menus["File > New"] == true {
-                _ = try? await AXEnvironment().perform(PlanStep(action: "menu", target: "File > New"), on: nil, in: obs); break
-            }
+        let bundleID = "com.apple.TextEdit"
+        if NSWorkspace.shared.runningApplications.contains(where: { $0.bundleIdentifier == bundleID && !$0.isTerminated }) {
+            return "Skipped safely: TextEdit is already open, so I left all existing windows untouched. Close it before running this disposable Accessibility test."
         }
-        for _ in 0..<20 {
-            try? await Task.sleep(nanoseconds: 150_000_000)
-            if let obs = try? await AXEnvironment().observe(app: "TextEdit"),
-               let el = obs.elements.first(where: { $0.role == "textarea" && $0.frame.count == 4 && $0.frame[2] > 0 && $0.frame[3] > 0 })
-                ?? obs.elements.first(where: { $0.role == "button" && $0.frame.count == 4 && $0.frame[2] > 0 && $0.frame[3] > 0 }) {
-                PointerBridge.shared.point(at: el.frame, mode: .show, text: "This is where you type.")
-                PointerBridge.shared.hideAfter(5)
-                verified.removeValue(forKey: "pointer"); refresh()
-                NSApp.activate(ignoringOtherApps: true)
-                return "Found “\(el.label.isEmpty ? el.role : el.label)” in TextEdit\(PointerBridge.shared.available ? " and sent a Pointer command" : "; the Pointer helper is unavailable"). Visual confirmation is still needed. You can close the scratch document."
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return "TextEdit isn't installed." }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("thozha-setup-ax-\(UUID().uuidString)", isDirectory: true)
+        let file = root.appendingPathComponent("Thozha-AX-\(UUID().uuidString).txt")
+        let token = file.deletingPathExtension().lastPathComponent
+        do {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            try Data().write(to: file, options: .atomic)
+            let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
+            _ = try await NSWorkspace.shared.open([file], withApplicationAt: url, configuration: cfg)
+
+            func ownsOnlyFixtureWindow(_ pid: pid_t) -> Bool {
+                let processes = NSWorkspace.shared.runningApplications.filter { $0.bundleIdentifier == bundleID && !$0.isTerminated }
+                guard processes.count == 1, processes[0].processIdentifier == pid else { return false }
+                var rawWindows: CFTypeRef?
+                let application = AXUIElementCreateApplication(pid)
+                guard AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &rawWindows) == .success,
+                      let windows = rawWindows as? [AXUIElement], windows.count == 1 else { return false }
+                var rawTitle: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(windows[0], kAXTitleAttribute as CFString, &rawTitle) == .success,
+                      let title = rawTitle as? String else { return false }
+                return title.contains(token)
             }
+
+            var fixtureApp: NSRunningApplication?
+            for _ in 0..<40 {
+                let processes = NSWorkspace.shared.runningApplications.filter { $0.bundleIdentifier == bundleID && !$0.isTerminated }
+                guard processes.count <= 1 else { throw ObservationError.notReady("unique TextEdit test process") }
+                if let process = processes.first, ownsOnlyFixtureWindow(process.processIdentifier) { fixtureApp = process; break }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            guard let fixtureApp, ownsOnlyFixtureWindow(fixtureApp.processIdentifier) else {
+                throw ObservationError.notReady("unique disposable TextEdit window")
+            }
+            let observation = try await AXEnvironment().observe(app: "TextEdit")
+            guard observation.window.contains(token), ownsOnlyFixtureWindow(fixtureApp.processIdentifier) else {
+                throw ObservationError.notReady("fixture window identity changed")
+            }
+            guard let element = observation.elements.first(where: { $0.role == "textarea" && $0.frame.count == 4 && $0.frame[2] > 0 && $0.frame[3] > 0 })
+                ?? observation.elements.first(where: { $0.role == "button" && $0.frame.count == 4 && $0.frame[2] > 0 && $0.frame[3] > 0 }) else {
+                throw ObservationError.notReady("fixture control not found")
+            }
+            PointerBridge.shared.point(at: element.frame, mode: .show, text: "Accessibility test control")
+            PointerBridge.shared.hideAfter(3)
+            verified["setup.accessibility"] = "ok"
+            setupFailures.removeValue(forKey: .accessibility)
+            refresh()
+            _ = try? await AXEnvironment().perform(PlanStep(action: "key", target: "cmd+w"), on: nil, in: observation)
+            for _ in 0..<20 where ownsOnlyFixtureWindow(fixtureApp.processIdentifier) { try? await Task.sleep(for: .milliseconds(100)) }
+            let closed = !ownsOnlyFixtureWindow(fixtureApp.processIdentifier)
+            if closed { try? FileManager.default.removeItem(at: root) }
+            NSApp.activate(ignoringOtherApps: true)
+            return "Observed a unique disposable TextEdit control with Accessibility. The fixture window \(closed ? "was closed" : "remains open for you to close"); no existing TextEdit window was touched."
+        } catch {
+            try? FileManager.default.removeItem(at: root)
+            let message = "Accessibility test failed safely: \(Redactor.redact(String(describing: error)))"
+            setupFailures[.accessibility] = message
+            setupResults = await computeSetupChecks()
+            return message
         }
-        return "TextEdit opened but no control was found."
     }
 
     /// Real end-to-end checks. Each result is (name, pass/nil=skipped, detail).
@@ -666,9 +725,213 @@ final class AppModel: ObservableObject {
         setupResults = r
         return r
     }
+
+    /// One explicit, minimal text inference. It is never called by the automatic
+    /// setup scan and uses no fallback model or user conversation context.
+    func runGeminiInferenceSetupTest() async {
+        guard config.geminiFreeTierConfirmed == true, !usingDevelopmentCredentials else {
+            setupFailures[.geminiInference] = "Confirm the Free-tier project and use the Keychain before testing inference."
+            setupResults = await computeSetupChecks(); return
+        }
+        let readiness = await checkGeminiProviderReadiness(secrets: secrets)
+        let allowance = ProviderReadiness(credential: readiness.credential,
+                                          inferenceAllowance: .confirmedNoCharge,
+                                          detail: readiness.detail)
+        guard allowance.canAttemptInference else {
+            setupFailures[.geminiInference] = readiness.detail ?? "The Keychain credential is not ready."
+            setupResults = await computeSetupChecks(); return
+        }
+        do {
+            let provider = GeminiProvider(secrets: secrets, model: GeminiProvider.defaultModel,
+                                          allowModelFallback: false)
+            let reply = try await provider.complete(system: "Reply with exactly READY and nothing else.",
+                                                    user: "Reply READY.", effort: "minimal")
+            guard reply.text.trimmingCharacters(in: .whitespacesAndNewlines).uppercased().contains("READY") else {
+                verified["setup.gemini.inference"] = "failed"
+                setupFailures[.geminiInference] = "The response did not contain the expected READY result."
+                setupResults = await computeSetupChecks(); return
+            }
+            verified["setup.gemini.inference"] = "ok"
+            setupFailures.removeValue(forKey: .geminiInference)
+        } catch {
+            verified["setup.gemini.inference"] = "failed"
+            setupFailures[.geminiInference] = explainProviderError(error)
+        }
+        setupResults = await computeSetupChecks()
+    }
+
+    /// One user-started Gemini Live output test. It sends no microphone audio and
+    /// verifies the actual Live WebSocket/output path rather than key presence.
+    func runGeminiLiveSetupTest() async {
+        guard geminiInferenceAllowed else {
+            setupFailures[.geminiLive] = "Confirm the Free-tier project and verify the Keychain key before a Live test."
+            setupResults = await computeSetupChecks(); return
+        }
+        let readiness = await checkGeminiProviderReadiness(secrets: secrets)
+        guard readiness.credential == .validated else {
+            setupFailures[.geminiLive] = readiness.detail ?? "The Keychain credential could not be verified."
+            setupResults = await computeSetupChecks(); return
+        }
+        verified["key.gemini"] = "ok"
+        verified.removeValue(forKey: "setup.gemini.live")
+        verified.removeValue(forKey: "voice.preview")
+        preview(voice: config.voice)
+        let deadline = Date().addingTimeInterval(14)
+        while Date() < deadline, verified["setup.gemini.live"] != "ok", previewing != nil {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        stopPreview()
+        if verified["setup.gemini.live"] != "ok" {
+            verified["setup.gemini.live"] = "failed"
+            setupFailures[.geminiLive] = voiceStatus.hasPrefix("Preview failed")
+                ? voiceStatus : "Gemini Live did not return audio before the test timed out."
+        } else { setupFailures.removeValue(forKey: .geminiLive) }
+        setupResults = await computeSetupChecks()
+    }
+
     /// Latest functional results; setup completion is gated on these, never on saved settings.
     @Published var setupResults: [SetupCheck] = []
+    /// Failures are transient; setup rechecks on every run and never persists readiness.
+    @Published var setupFailures: [SetupCheckID: String] = [:]
     var setupCanFinish: Bool { SetupReadiness.canFinish(enabled: config.selectedCapabilities, checks: setupResults) }
+
+    func setGeminiFreeTierConfirmed(_ confirmed: Bool) {
+        configure { $0.geminiFreeTierConfirmed = confirmed }
+        if !confirmed {
+            verified.removeValue(forKey: "setup.gemini.inference")
+            verified.removeValue(forKey: "setup.gemini.live")
+            setupFailures.removeValue(forKey: .geminiInference)
+            setupFailures.removeValue(forKey: .geminiLive)
+        }
+    }
+
+    /// Read-only Finder Apple Event used to verify the Automation permission.
+    /// It requests only the target application's name and never opens or changes files.
+    func runAutomationSetupTest() async -> String {
+        let response: String? = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                var error: NSDictionary?
+                let script = NSAppleScript(source: "tell application id \"com.apple.finder\" to get name")
+                let result = script?.executeAndReturnError(&error).stringValue
+                continuation.resume(returning: result)
+            }
+        }
+        guard response == "Finder" else {
+            verified.removeValue(forKey: "setup.automation")
+            setupFailures[.automation] = "Finder did not answer the harmless name-only Apple Event. Check Automation permission in System Settings."
+            refresh()
+            return setupFailures[.automation]!
+        }
+        verified["setup.automation"] = "ok"
+        setupFailures.removeValue(forKey: .automation)
+        refresh()
+        return "Finder answered the name-only Automation check; no windows or files were accessed."
+    }
+
+    /// Captures a one-off Thozha-owned fixture window and confirms its random
+    /// marker with local OCR. The image never leaves memory or reaches a provider.
+    func runScreenRecordingSetupTest() async -> String {
+        guard permissions.screenRecording == .granted else {
+            return "Screen Recording permission is required. Enable it in System Settings, return here, then run this check again."
+        }
+        let marker = "THOZHA SETUP \(UUID().uuidString.prefix(8))"
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 140),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.title = "Thozha Setup Fixture"
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 140))
+        let label = NSTextField(labelWithString: marker)
+        label.frame = NSRect(x: 24, y: 52, width: 372, height: 32)
+        content.addSubview(label)
+        window.contentView = content
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        do {
+            try await Task.sleep(for: .milliseconds(250))
+            let (image, _) = try await ScreenVision.captureWindowIdentified(
+                windowID: CGWindowID(window.windowNumber), ownerPID: ProcessInfo.processInfo.processIdentifier)
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            try VNImageRequestHandler(data: image).perform([request])
+            let recognized = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+            guard recognized.localizedCaseInsensitiveContains(marker) else {
+                throw NSError(domain: "ThozhaSetup", code: 1, userInfo: [NSLocalizedDescriptionKey: "Local OCR did not recognize the fixture marker."])
+            }
+            verified["setup.screenRecording"] = "ok"
+            setupFailures.removeValue(forKey: .screenRecording)
+            setupResults = await computeSetupChecks()
+            refresh()
+            return "Captured only Thozha's disposable setup window and recognized its random marker locally; no image was saved or sent."
+        } catch {
+            verified.removeValue(forKey: "setup.screenRecording")
+            setupFailures[.screenRecording] = "The app-only capture check failed: \(Redactor.redact(error.localizedDescription))"
+            setupResults = await computeSetupChecks()
+            refresh()
+            return setupFailures[.screenRecording]!
+        }
+    }
+
+    /// Confirms that the paired extension is currently polling this app. Setup
+    /// deliberately does not inspect whichever page the user happens to have open.
+    func runBrowserSetupTest() async -> String {
+        guard browserPairing.isPaired else { return "Pair the browser companion first." }
+        let initialPoll = browserCommands.pollsReceived
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
+            if browserCommands.connected, browserCommands.pollsReceived > initialPoll {
+                verified["setup.browser"] = "ok"
+                setupFailures.removeValue(forKey: .browserCompanion)
+                refresh()
+                return "The paired extension completed a fresh native-bridge check. No tabs or page contents were accessed."
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        verified.removeValue(forKey: "setup.browser")
+        setupFailures[.browserCompanion] = "No fresh extension check-in arrived. Open the paired browser and retry."
+        refresh()
+        return setupFailures[.browserCompanion]!
+    }
+
+    /// Verifies the selected coding credential without generation, then runs the
+    /// deny-network/outside-write sandbox self-check in a disposable temp folder.
+    func runCodingSetupTest() async -> String {
+        guard let choice = config.primary else { return "Choose a coding engine first." }
+        if choice.method == .cli {
+            let status = await CLIRunner.status(choice.vendor == .openai ? .codex : .claude)
+            guard status.signedIn == true else {
+                verified.removeValue(forKey: "cli.\(choice.vendor.rawValue)")
+                setupFailures[.codingAgent] = "The selected CLI is not confirmed signed in. Complete its own sign-in, then retry."
+                setupResults = await computeSetupChecks()
+                return setupFailures[.codingAgent]!
+            }
+            verified["cli.\(choice.vendor.rawValue)"] = "ok"
+        } else {
+            guard !(secrets.get(choice.keyAccount) ?? "").isEmpty else { return "Add the selected coding provider's key first." }
+            if let error = await validateStoredKey(choice.keyAccount) {
+                verified.removeValue(forKey: "setup.coding.api.\(choice.keyAccount)")
+                setupFailures[.codingAgent] = error
+                setupResults = await computeSetupChecks()
+                return error
+            }
+            verified["setup.coding.api.\(choice.keyAccount)"] = "ok"
+        }
+
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("thozha-coding-setup-\(UUID().uuidString)", isDirectory: true)
+        do { try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true) }
+        catch { return "Couldn't create the disposable sandbox probe folder." }
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        if let unavailable = await CodingSandbox.selfCheck(scratchRoot: scratch) {
+            verified.removeValue(forKey: "setup.coding.sandbox")
+            setupFailures[.codingAgent] = "Coding isolation check failed: \(unavailable.description). Coding execution remains unavailable."
+            setupResults = await computeSetupChecks()
+            return setupFailures[.codingAgent]!
+        }
+        verified["setup.coding.sandbox"] = "ok"
+        setupFailures.removeValue(forKey: .codingAgent)
+        setupResults = await computeSetupChecks()
+        refresh()
+        return "The selected coding backend is authenticated and the disposable execution sandbox blocked network access and writes outside its stage. No coding task or model generation was run."
+    }
 
     private func computeSetupChecks() async -> [SetupCheck] {
         permissions.refresh()
@@ -683,48 +946,148 @@ final class AppModel: ObservableObject {
             }
         }
         if enabled.contains(.voice) {
-            let r = await checkGeminiProviderReadiness(secrets: secrets)
-            switch r.credential {
-            case .validated: out.append(SetupCheck(id: .geminiCredential, capability: .voice, state: .verified, detail: "Gemini key accepted. Inference quota is not tested."))
+            let r = usingDevelopmentCredentials
+                ? ProviderReadiness(credential: .accessRequired, detail: "Disable development credential storage and restart to use the Keychain.")
+                : await checkGeminiProviderReadiness(secrets: secrets)
+            if usingDevelopmentCredentials {
+                out.append(SetupCheck(id: .geminiCredential, capability: .voice, state: .actionRequired,
+                                      detail: "Development file storage is active. Disable it and restart to use Keychain.", actionTitle: "Repair Keychain"))
+            } else { switch r.credential {
+            case .validated:
+                verified["key.gemini"] = "ok"
+                out.append(SetupCheck(id: .geminiCredential, capability: .voice, state: .verified, detail: "Keychain credential validated with the models list; no generation was sent."))
             case .rejected: out.append(SetupCheck(id: .geminiCredential, capability: .voice, state: .failed, detail: r.detail ?? "Gemini check incomplete.", actionTitle: "Replace key"))
             case .missing, .accessRequired: out.append(SetupCheck(id: .geminiCredential, capability: .voice, state: .actionRequired, detail: r.detail ?? "Gemini check incomplete.", actionTitle: "Add key"))
             case .unverified: out.append(SetupCheck(id: .geminiCredential, capability: .voice, state: .failed, detail: r.detail ?? "Gemini check incomplete.", actionTitle: "Retry"))
+            } }
+            let noChargeConfirmed = config.geminiFreeTierConfirmed == true
+            if r.credential != .validated {
+                out.append(SetupCheck(id: .geminiInference, capability: .voice, state: .actionRequired,
+                                      detail: "Verify a Keychain Gemini credential before an inference test.", actionTitle: "Verify key"))
+                out.append(SetupCheck(id: .geminiLive, capability: .voice, state: .actionRequired,
+                                      detail: "Verify a Keychain Gemini credential before a Live test.", actionTitle: "Verify key"))
+            } else if !noChargeConfirmed {
+                out.append(SetupCheck(id: .geminiInference, capability: .voice, state: .actionRequired,
+                                      detail: "No Gemini generation was sent. Confirm this project's Free tier in AI Studio before testing inference.",
+                                      actionTitle: "Confirm Free tier"))
+                out.append(SetupCheck(id: .geminiLive, capability: .voice, state: .actionRequired,
+                                      detail: "Live voice has not been tested. Confirm Free tier before using one Live request.",
+                                      actionTitle: "Confirm Free tier"))
+            } else {
+                let inferenceState: SetupCheckState = switch verified["setup.gemini.inference"] {
+                case "ok": .verified
+                case "failed": .failed
+                default: .actionRequired
+                }
+                let inferenceDetail = setupFailures[.geminiInference]
+                    ?? (inferenceState == .verified ? "One minimal Gemini response was verified under the user-confirmed Free tier." : "A text inference has not been tested; one request will use Free-tier quota.")
+                out.append(SetupCheck(id: .geminiInference, capability: .voice, state: inferenceState,
+                                      detail: inferenceDetail, actionTitle: inferenceState == .verified ? nil : "Test one request"))
+                let liveState: SetupCheckState = switch verified["setup.gemini.live"] ?? verified["voice.preview"] {
+                case "ok": .verified
+                case "failed": .failed
+                default: .actionRequired
+                }
+                let liveDetail = setupFailures[.geminiLive]
+                    ?? (liveState == .verified ? "Gemini Live returned audio through the local speaker." : "A Live response has not been tested; one request will use Free-tier quota.")
+                out.append(SetupCheck(id: .geminiLive, capability: .voice, state: liveState,
+                                      detail: liveDetail, actionTitle: liveState == .verified ? nil : "Test Live voice"))
             }
             if permissions.microphone != .granted {
                 perm(.microphone, .voice, permissions.microphone, "Microphone")
+            } else if verified["setup.microphone"] == "ok" {
+                out.append(SetupCheck(id: .microphone, capability: .voice, state: .verified,
+                                      detail: "A user-started local mic test received input; no audio was sent."))
+            } else if let failure = setupFailures[.microphone] {
+                out.append(SetupCheck(id: .microphone, capability: .voice, state: .failed, detail: failure, actionTitle: "Retry microphone test"))
             } else {
-                if voiceOn { stopVoice() }
-                stopPreview(); if micTesting { toggleMicTest() }
-                applyAudioPrefs()
-                switch await voice.preflightFullDuplex() {
-                case .ready: out.append(SetupCheck(id: .microphone, capability: .voice, state: .verified, detail: "Microphone input received locally; nothing was sent."))
-                case .permissionRequired: out.append(SetupCheck(id: .microphone, capability: .voice, state: .actionRequired, detail: "Microphone permission is required.", actionTitle: "Allow"))
-                case .failed(let stage, let code, let msg): out.append(SetupCheck(id: .microphone, capability: .voice, state: .failed, detail: "\(stage) (\(code)): \(msg)", actionTitle: "Retry"))
-                }
+                out.append(SetupCheck(id: .microphone, capability: .voice, state: .actionRequired,
+                                      detail: "Microphone permission is granted; run the local mic test and speak briefly to verify input.", actionTitle: "Test microphone"))
             }
-            out.append(speakerHeard
-                ? SetupCheck(id: .speakerPlayback, capability: .voice, state: .verified, detail: "You confirmed you heard the test tone.")
-                : SetupCheck(id: .speakerPlayback, capability: .voice, state: .actionRequired, detail: "Play the test tone and confirm you heard it.", actionTitle: "Play tone"))
-        } else { skipped(.geminiCredential, .voice); skipped(.microphone, .voice); skipped(.speakerPlayback, .voice) }
+            if speakerHeard {
+                out.append(SetupCheck(id: .speakerPlayback, capability: .voice, state: .verified, detail: "You confirmed you heard the test tone."))
+            } else if let failure = setupFailures[.speakerPlayback] {
+                out.append(SetupCheck(id: .speakerPlayback, capability: .voice, state: .failed, detail: failure, actionTitle: "Retry speaker test"))
+            } else {
+                out.append(SetupCheck(id: .speakerPlayback, capability: .voice, state: .actionRequired, detail: "Play the test tone and confirm you heard it.", actionTitle: "Play tone"))
+            }
+        } else {
+            skipped(.geminiCredential, .voice); skipped(.geminiInference, .voice); skipped(.geminiLive, .voice)
+            skipped(.microphone, .voice); skipped(.speakerPlayback, .voice)
+        }
         if enabled.contains(.computerControl) {
-            perm(.accessibility, .computerControl, permissions.accessibility, "Accessibility")
-            perm(.automation, .computerControl, permissions.automation, "App automation")
+            if permissions.accessibility != .granted {
+                perm(.accessibility, .computerControl, permissions.accessibility, "Accessibility")
+            } else if verified["setup.accessibility"] == "ok" {
+                out.append(SetupCheck(id: .accessibility, capability: .computerControl, state: .verified,
+                                      detail: "A unique disposable control was observed through Accessibility."))
+            } else if let failure = setupFailures[.accessibility] {
+                out.append(SetupCheck(id: .accessibility, capability: .computerControl, state: .failed, detail: failure, actionTitle: "Retry Accessibility test"))
+            } else {
+                out.append(SetupCheck(id: .accessibility, capability: .computerControl, state: .actionRequired,
+                                      detail: "Accessibility is granted, but the safe control-observation test has not run.", actionTitle: "Test Accessibility"))
+            }
+            if permissions.automation != .granted {
+                perm(.automation, .computerControl, permissions.automation, "App automation")
+            } else if verified["setup.automation"] == "ok" {
+                out.append(SetupCheck(id: .automation, capability: .computerControl, state: .verified,
+                                      detail: "Finder responded to a name-only automation check."))
+            } else if let failure = setupFailures[.automation] {
+                out.append(SetupCheck(id: .automation, capability: .computerControl, state: .failed, detail: failure, actionTitle: "Retry Automation test"))
+            } else {
+                out.append(SetupCheck(id: .automation, capability: .computerControl, state: .actionRequired,
+                                      detail: "Automation permission is granted, but a harmless Finder test has not run.", actionTitle: "Test automation"))
+            }
         } else { skipped(.accessibility, .computerControl); skipped(.automation, .computerControl) }
-        if enabled.contains(.visualHelp) { perm(.screenRecording, .visualHelp, permissions.screenRecording, "Screen Recording") }
-        else { skipped(.screenRecording, .visualHelp) }
+        if enabled.contains(.visualHelp) {
+            if permissions.screenRecording != .granted {
+                perm(.screenRecording, .visualHelp, permissions.screenRecording, "Screen Recording")
+            } else if verified["setup.screenRecording"] == "ok" {
+                out.append(SetupCheck(id: .screenRecording, capability: .visualHelp, state: .verified,
+                                      detail: "Local OCR recognized the disposable Thozha test window; no image was saved or sent."))
+            } else if let failure = setupFailures[.screenRecording] {
+                out.append(SetupCheck(id: .screenRecording, capability: .visualHelp, state: .failed, detail: failure, actionTitle: "Retry visual test"))
+            } else {
+                out.append(SetupCheck(id: .screenRecording, capability: .visualHelp, state: .actionRequired,
+                                      detail: "Screen Recording is granted, but the app-window-only local OCR check has not run.", actionTitle: "Test visual help"))
+            }
+        } else { skipped(.screenRecording, .visualHelp) }
         if enabled.contains(.browserIntegration) {
             if !browserPairing.isPaired { out.append(SetupCheck(id: .browserCompanion, capability: .browserIntegration, state: .actionRequired, detail: "Pair the browser companion in Settings → Browser companion.", actionTitle: "Pair")) }
             else if !browserCommands.connected { out.append(SetupCheck(id: .browserCompanion, capability: .browserIntegration, state: .actionRequired, detail: "Paired, but the browser extension is not connected. Open your browser.", actionTitle: "Retry")) }
-            else { out.append(SetupCheck(id: .browserCompanion, capability: .browserIntegration, state: .verified, detail: "Browser companion paired and connected.")) }
+            else if verified["setup.browser"] == "ok" { out.append(SetupCheck(id: .browserCompanion, capability: .browserIntegration, state: .verified, detail: "The paired extension completed a fresh native-bridge check; page contents were not accessed.")) }
+            else if let failure = setupFailures[.browserCompanion] { out.append(SetupCheck(id: .browserCompanion, capability: .browserIntegration, state: .failed, detail: failure, actionTitle: "Retry connection test")) }
+            else { out.append(SetupCheck(id: .browserCompanion, capability: .browserIntegration, state: .actionRequired, detail: "Browser companion is connected; verify a fresh native-bridge check without reading the active page.", actionTitle: "Test connection")) }
         } else { skipped(.browserCompanion, .browserIntegration) }
         if enabled.contains(.codingAgent) {
             if let p = config.primary {
                 if p.method == .cli {
                     let s = await CLIRunner.status(p.vendor == .openai ? .codex : .claude)
-                    if s.signedIn == true { verified["cli.\(p.vendor.rawValue)"] = "ok"; out.append(SetupCheck(id: .codingAgent, capability: .codingAgent, state: .verified, detail: "\(p.label) is signed in.")) }
+                    if s.signedIn == true {
+                        verified["cli.\(p.vendor.rawValue)"] = "ok"
+                        if verified["setup.coding.sandbox"] == "ok" {
+                            out.append(SetupCheck(id: .codingAgent, capability: .codingAgent, state: .verified,
+                                                  detail: "\(p.label) is signed in and the isolated filesystem/network sandbox self-check passed."))
+                        } else if let failure = setupFailures[.codingAgent] {
+                            out.append(SetupCheck(id: .codingAgent, capability: .codingAgent, state: .failed,
+                                                  detail: failure, actionTitle: "Retry coding setup"))
+                        } else {
+                            out.append(SetupCheck(id: .codingAgent, capability: .codingAgent, state: .actionRequired,
+                                                  detail: "\(p.label) is signed in; the local sandbox boundary test has not run.", actionTitle: "Test coding sandbox"))
+                        }
+                    }
                     else { out.append(SetupCheck(id: .codingAgent, capability: .codingAgent, state: s.signedIn == false ? .actionRequired : .failed, detail: "\(p.label) is not confirmed signed in. Sign in with the CLI's own login.", actionTitle: "Retry")) }
                 } else if (secrets.get(p.keyAccount) ?? "").isEmpty == false {
-                    out.append(SetupCheck(id: .codingAgent, capability: .codingAgent, state: .verified, detail: "\(p.label) key is saved. No billable test was made."))
+                    if verified["setup.coding.api.\(p.keyAccount)"] == "ok", verified["setup.coding.sandbox"] == "ok" {
+                        out.append(SetupCheck(id: .codingAgent, capability: .codingAgent, state: .verified,
+                                              detail: "\(p.label) credential passed non-generative validation and the isolated coding sandbox check passed."))
+                    } else if let failure = setupFailures[.codingAgent] {
+                        out.append(SetupCheck(id: .codingAgent, capability: .codingAgent, state: .failed,
+                                              detail: failure, actionTitle: "Retry coding setup"))
+                    } else {
+                        out.append(SetupCheck(id: .codingAgent, capability: .codingAgent, state: .actionRequired,
+                                              detail: "\(p.label) needs non-generative credential validation and a deny-network sandbox check. No coding inference is run.", actionTitle: "Verify coding setup"))
+                    }
                 } else { out.append(SetupCheck(id: .codingAgent, capability: .codingAgent, state: .actionRequired, detail: "\(p.label) needs a key.", actionTitle: "Add key")) }
             } else { out.append(SetupCheck(id: .codingAgent, capability: .codingAgent, state: .actionRequired, detail: "Choose a coding engine in Reasoning.", actionTitle: "Choose")) }
         } else { skipped(.codingAgent, .codingAgent) }
@@ -741,12 +1104,25 @@ final class AppModel: ObservableObject {
         applyAudioPrefs()
         speakerHeard = false
         switch await voice.playLocalTestTone() {
-        case .ready: return "Tone played. Did you hear it?"
-        case .permissionRequired: return "Audio permission required."
-        case .failed(let stage, _, let msg): return "\(stage): \(msg)"
+        case .ready:
+            setupFailures.removeValue(forKey: .speakerPlayback)
+            return "Tone played. Did you hear it?"
+        case .permissionRequired:
+            setupFailures[.speakerPlayback] = "Audio input permission is required to initialize the selected device. Check Microphone permission and retry."
+            setupResults = await computeSetupChecks()
+            return setupFailures[.speakerPlayback]!
+        case .failed(let stage, let code, let msg):
+            let failure = "\(stage) (\(code)): \(msg)"
+            setupFailures[.speakerPlayback] = failure
+            setupResults = await computeSetupChecks()
+            return failure
         }
     }
-    func confirmSpeakerHeard(_ heard: Bool) { speakerHeard = heard; refresh() }
+    func confirmSpeakerHeard(_ heard: Bool) {
+        speakerHeard = heard
+        if heard { setupFailures.removeValue(forKey: .speakerPlayback) }
+        Task { @MainActor in self.setupResults = await self.computeSetupChecks(); self.refresh() }
+    }
 
     /// Repair Setup: reopens at the Permissions stage. Conversations, keys and preferences are untouched.
     func repairSetup() { stopVoice(); setup.reopen(at: .permissions); onboarded = false; refresh() }
@@ -766,6 +1142,7 @@ final class AppModel: ObservableObject {
     func saveKey(_ raw: String, account: String) async -> String? {
         let k = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !k.isEmpty else { return "Paste a key first." }
+        let previous = secrets.get(account)
         let err: String? = switch account {
         case "gemini": await validateGeminiKey(k)
         case "openai": await validateOpenAIKey(k)
@@ -774,6 +1151,13 @@ final class AppModel: ObservableObject {
         }
         if let err { return err }
         do { try secrets.set(k, for: account) } catch { return "Couldn't save to the \(credentialStoreName)." }
+        if account == "gemini", previous != k {
+            configure { $0.geminiFreeTierConfirmed = false }
+            verified.removeValue(forKey: "setup.gemini.inference")
+            verified.removeValue(forKey: "setup.gemini.live")
+            setupFailures.removeValue(forKey: .geminiInference)
+            setupFailures.removeValue(forKey: .geminiLive)
+        }
         verified["key.\(account)"] = "ok"; refresh(); return nil
     }
     /// Checks an already-saved key using the provider's non-generation credential
@@ -791,7 +1175,19 @@ final class AppModel: ObservableObject {
         if error == nil { verified["key.\(account)"] = "ok"; refresh() }
         return error
     }
-    func deleteKey(_ account: String) { secrets.delete(account); verified["key.\(account)"] = nil; verified["infer.\(account)"] = nil; refresh() }
+    func deleteKey(_ account: String) {
+        secrets.delete(account); verified["key.\(account)"] = nil; verified["infer.\(account)"] = nil
+        if account == "gemini" {
+            configure { $0.geminiFreeTierConfirmed = false }
+            setupFailures.removeValue(forKey: .geminiCredential)
+            verified.removeValue(forKey: "setup.gemini.inference")
+            verified.removeValue(forKey: "setup.gemini.live")
+            setupFailures.removeValue(forKey: .geminiCredential)
+            setupFailures.removeValue(forKey: .geminiInference)
+            setupFailures.removeValue(forKey: .geminiLive)
+        }
+        refresh()
+    }
 
     /// A genuine minimal inference against the chosen engine.
     func testReasoning(_ c: ReasoningChoice) async -> String? {
@@ -814,6 +1210,13 @@ final class AppModel: ObservableObject {
     private var previewTimer: Timer?
 
     func preview(voice: String) {
+        guard geminiInferenceAllowed else {
+            previewing = nil
+            voiceStatus = usingDevelopmentCredentials
+                ? "Disable development credential storage and restart before using Gemini."
+                : "Confirm the project’s Free tier in Setup before sending a Gemini Live request."
+            return
+        }
         guard let key = secrets.get("gemini"), !key.isEmpty else { previewing = nil; voiceStatus = "Add your Gemini key to hear voices."; return }
         stopPreview()
         if voiceOn { stopVoice() }
@@ -837,7 +1240,7 @@ final class AppModel: ObservableObject {
         guard session === previewSession else { return }
         switch e {
         case .ready: session.sendText("Introduce yourself.")
-        case .audio(let d): voice.play(d); verified["voice.preview"] = "ok"
+        case .audio(let d): voice.play(d); verified["voice.preview"] = "ok"; verified["setup.gemini.live"] = "ok"
         case .turnComplete:
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in if self?.previewSession === session { self?.stopPreview() } }
         case .closed(let why): if previewing != nil && verified["voice.preview"] == nil { voiceStatus = "Preview failed: \(why)" }; stopPreview()
@@ -854,15 +1257,27 @@ final class AppModel: ObservableObject {
 
     // MARK: microphone test (local only, nothing transmitted)
     @Published var micTesting = false
+    private var micTestInputSamples = 0
     func toggleMicTest() {
-        if micTesting { voice.stop(); stopMeters(); micTesting = false; return }
+        if micTesting { voice.stop(); stopMeters(); micTesting = false; micTestInputSamples = 0; refresh(); return }
         // The meter owns the same audio engine as the live session. Stop the
         // session first so a local test cannot silently disconnect its input.
         if voiceOn { stopVoice() }
         stopPreview()
         applyAudioPrefs()
-        do { try voice.startMeter(); micTesting = true; startMeters(); verified["mic"] = "ok" }
-        catch { voiceStatus = "Microphone unavailable: \(error.localizedDescription)" }
+        verified.removeValue(forKey: "setup.microphone")
+        micTestInputSamples = 0
+        do {
+            try voice.startMeter(); micTesting = true; startMeters(); verified["mic"] = "ok"
+            Task { @MainActor in self.setupResults = await self.computeSetupChecks(); self.refresh() }
+        }
+        catch {
+            micTesting = false
+            let failure = "Microphone capture failed to initialize: \(Redactor.redact(error.localizedDescription))"
+            voiceStatus = failure
+            setupFailures[.microphone] = failure
+            Task { @MainActor in self.setupResults = await self.computeSetupChecks(); self.refresh() }
+        }
     }
     func applyAudioPrefs() {
         let s = config
@@ -875,7 +1290,16 @@ final class AppModel: ObservableObject {
         meterTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
             Task { @MainActor in guard let self else { return }
                 self.levels.update(mic: self.levels.mic * 0.6 + self.voice.micLevel * 0.4,
-                                   play: self.levels.play * 0.6 + self.voice.playLevel * 0.4) }
+                                   play: self.levels.play * 0.6 + self.voice.playLevel * 0.4)
+                guard self.micTesting else { return }
+                let threshold = max(self.voice.gateLevel * 0.45, 0.025)
+                self.micTestInputSamples = self.voice.micLevel >= threshold ? self.micTestInputSamples + 1 : 0
+                if self.micTestInputSamples >= 4, self.verified["setup.microphone"] != "ok" {
+                    self.verified["setup.microphone"] = "ok"
+                    self.setupFailures.removeValue(forKey: .microphone)
+                    Task { @MainActor in self.setupResults = await self.computeSetupChecks(); self.refresh() }
+                }
+            }
         }
     }
     private func stopMeters() { meterTimer?.invalidate(); meterTimer = nil; levels.update(mic: 0, play: 0) }
@@ -945,7 +1369,7 @@ final class AppModel: ObservableObject {
         // Gemini-first: when a model is configured it interprets the raw request and selects the
         // route. The regex tier runs only as an offline fallback, so it cannot override Gemini's
         // reading of the sentence (e.g. "Thanks. Calculator open ..." was misread locally).
-        if !hasGeminiKey, !reasoningReady, runLocal(text, conversation: conv) { return }
+        if !geminiInferenceAllowed, !reasoningReady, runLocal(text, conversation: conv) { return }
         busy = true
         let history = (conversations.get(conv)?.messages.suffix(16) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n")
         let namedBrowser = DesktopAwareness.namedBrowser(in: text)
@@ -1971,27 +2395,26 @@ final class AppModel: ObservableObject {
 
     /// Called at launch: only starts if the user explicitly enabled it.
     func autoStartVoiceIfEnabled() {
-        guard autoListen, setup.state.completed, hasGeminiKey else { return }
+        guard autoListen, setup.state.completed, geminiInferenceAllowed else { return }
         permissions.refresh()
         guard permissions.microphone == .granted else { voiceStatus = "Microphone permission needed — use Repair Setup."; return }
-        Task { @MainActor in
-            // Never start voice until the local full-duplex preflight passes.
-            switch await voice.preflightFullDuplex() {
-            case .ready: startVoice()
-            case .permissionRequired: voiceStatus = "Microphone permission needed — use Repair Setup."
-            case .failed(let stage, let code, let msg): fail("\(stage) (\(code)): \(msg). Use Repair Setup.")
-            }
-        }
+        startVoice()
     }
 
     func startVoice() {
         voiceError = nil
         permissions.refresh()
+        guard geminiInferenceAllowed else {
+            fail(usingDevelopmentCredentials
+                ? "Disable development credential storage and restart before using Gemini."
+                : "Verify the Keychain key and confirm its Free-tier project in Setup before starting voice.")
+            return
+        }
         guard permissions.microphone == .granted else {
             fail("Microphone access is not granted. Enable it in System Settings › Privacy & Security › Microphone, then start voice again.")
             return
         }
-        connectVoice()
+        Task { @MainActor in await connectVoice() }
     }
 
     private func fail(_ message: String) {
@@ -1999,7 +2422,21 @@ final class AppModel: ObservableObject {
         NSLog("Thozha voice: %@", message)
     }
 
-    private func connectVoice(resume: String? = nil) {
+    private func connectVoice(resume: String? = nil) async {
+        guard geminiInferenceAllowed else {
+            stopVoice(); fail("Gemini inference is paused until the Keychain key is verified and its Free-tier project is confirmed in Setup."); return
+        }
+        permissions.refresh()
+        guard permissions.microphone == .granted else {
+            stopVoice(); fail("Microphone access is not granted. Enable it in System Settings › Privacy & Security › Microphone, then start voice again."); return
+        }
+        if verified["key.gemini"] != "ok" {
+            let readiness = await checkGeminiProviderReadiness(secrets: secrets)
+            guard readiness.credential == .validated else {
+                stopVoice(); fail(readiness.detail ?? "Gemini Keychain credential is not verified."); return
+            }
+            verified["key.gemini"] = "ok"
+        }
         guard let key = secrets.get("gemini"), !key.isEmpty else {
             stopVoice()
             fail(keyAccessDenied("gemini") ? "Gemini Keychain access needs approval. Use Allow Keychain access in Settings." : "No Gemini key is configured. Add it in Settings.")
@@ -2007,6 +2444,14 @@ final class AppModel: ObservableObject {
         }
         stopPreview(); if micTesting { toggleMicTest() }
         applyAudioPrefs()
+        // Preflight before opening the provider session or capturing user audio.
+        switch await voice.preflightFullDuplex() {
+        case .ready: break
+        case .permissionRequired:
+            stopVoice(); fail("Microphone permission is required before voice can start."); return
+        case .failed(let stage, let code, let message):
+            stopVoice(); fail("\(stage) (\(code)): \(message)"); return
+        }
         voiceConversation = currentID
         var cfg = LiveSession.Config()
         cfg.voice = config.voice; cfg.model = config.liveModel
@@ -2355,7 +2800,7 @@ final class AppModel: ObservableObject {
             voiceRetry = Task { [weak self] in
                 do { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) } catch { return }
                 guard let self, self.voiceOn, self.voiceGeneration == generation, self.currentID == conv else { return }
-                self.voiceRecoveries += 1; self.connectVoice(resume: resume)
+                self.voiceRecoveries += 1; await self.connectVoice(resume: resume)
             }
         }
     }

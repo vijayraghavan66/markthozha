@@ -137,7 +137,8 @@ struct VoicePicker: View {
                             Button { m.previewing == v.id ? m.stopPreview() : m.preview(voice: v.id) } label: {
                                 Image(systemName: m.previewing == v.id ? "stop.fill" : "play.fill").font(.system(size: 10))
                                     .frame(width: 22, height: 22).background(T.graphite2, in: Circle())
-                            }.buttonStyle(.plain).disabled(!m.hasGeminiKey).help(m.hasGeminiKey ? "Hear \(v.id)" : "Add a Gemini key to preview")
+                            }.buttonStyle(.plain).disabled(!m.geminiInferenceAllowed)
+                                .help(m.geminiInferenceAllowed ? "Hear \(v.id)" : "Verify the Keychain key and confirm Free-tier quota before a Gemini request")
                                 .accessibilityLabel("Preview \(v.id)")
                         }
                         .padding(.horizontal, 10).padding(.vertical, 8)
@@ -192,6 +193,23 @@ struct AudioPanel: View {
             Toggle("Compatible Gemini model fallback (same quota)", isOn: Binding(get: { cfg.allowGeminiModelFallback ?? true }, set: { v in m.configure { $0.allowGeminiModelFallback = v } }))
             Text("The microphone test stops an active voice session and stays on this Mac — no audio is sent. Echo cancellation uses macOS voice processing; say “stay quiet” or “stop listening” anytime to pause.")
                 .font(T.caption).foregroundStyle(T.muted)
+        }
+    }
+}
+
+/// A user assertion for quota gating; this never reads billing details or
+/// performs inference. Setup separately requires an explicit test action.
+struct GeminiFreeTierConfirmation: View {
+    @EnvironmentObject var m: AppModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Toggle("I confirmed this project is on the Free tier in Google AI Studio",
+                   isOn: Binding(get: { m.config.geminiFreeTierConfirmed == true },
+                                 set: { m.setGeminiFreeTierConfirmed($0) }))
+            Text("This is your confirmation, not a live quota measurement. Thozha sends no inference request until you run a test; an exhausted free quota should fail with a rate-limit error, without paid fallback.")
+                .font(T.caption).foregroundStyle(T.muted)
+            Link("View AI Studio rate limits", destination: URL(string: "https://aistudio.google.com/rate-limit?timeRange=last-28-days")!)
+                .font(T.caption)
         }
     }
 }
@@ -442,13 +460,16 @@ struct Onboarding: View {
     }
 
     var skipLabel: String? {
-        SetupNavigation.skipLabel(stage: stage, hasGeminiKey: m.hasGeminiKey,
-                                  hasPrimary: m.config.primary != nil, reasoningReady: m.reasoningReady)
+        if stage == .conversation && !(m.verified["key.gemini"] == "ok" && m.config.geminiFreeTierConfirmed == true) {
+            return "Set up Gemini later"
+        }
+        return SetupNavigation.skipLabel(stage: stage, hasGeminiKey: m.hasGeminiKey,
+                                         hasPrimary: m.config.primary != nil, reasoningReady: m.reasoningReady)
     }
     var canContinue: Bool {
         switch stage {
         case .personalize: !m.config.assistantName.trimmingCharacters(in: .whitespaces).isEmpty
-        case .conversation: m.hasGeminiKey
+        case .conversation: m.config.conversationSkipped || (m.verified["key.gemini"] == "ok" && m.config.geminiFreeTierConfirmed == true)
         case .reasoning: m.hasGeminiKey
         case .authentication: m.reasoningReady || m.hasGeminiKey
         case .checks, .done: m.setupCanFinish
@@ -491,6 +512,7 @@ struct Onboarding: View {
         case .conversation:
             Heading(kicker: "CONVERSATION ENGINE", title: "Connect Gemini Live.", sub: "Gemini Live powers real-time voice conversation and interruptions. It's separate from the reasoning engine you choose next.")
             GlassCard { CredentialField(title: "Gemini API key", account: "gemini", placeholder: "AIza…", helpURL: "https://aistudio.google.com/apikey") }
+            GeminiFreeTierConfirmation()
             Picker("Live model", selection: Binding(get: { m.config.liveModel }, set: { v in m.configure { $0.liveModel = v } })) {
                 Text("Gemini 4 Live (current)").tag("models/gemini-4-live")
                 Text("Gemini 3.8 Live").tag("models/gemini-3.8-live")
@@ -616,14 +638,20 @@ struct LiveChecks: View {
     @State var results: [SetupCheck] = []
     @State var running = false
     @State var note = ""
+    @State private var pendingGeminiTest: SetupCheckID?
+    @State private var showFreeTierConfirmation = false
+    @State private var showGeminiTestConfirmation = false
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Choose what to set up. Checks are local or non-generative — no billable request is made.").font(T.caption).foregroundStyle(T.muted)
+            Text("Most checks stay on this Mac. Gemini tests use one short request only after you confirm the Free tier and approve the test.").font(T.caption).foregroundStyle(T.muted)
             ForEach(SetupCapability.allCases) { cap in
                 Toggle(isOn: Binding(get: { m.config.selectedCapabilities.contains(cap) },
                                      set: { on in m.configure { $0.enabledCapabilities = SetupReadiness.enabling(cap, on, in: $0.selectedCapabilities) }; if !running { run() } })) {
                     VStack(alignment: .leading, spacing: 1) { Text(cap.title).font(.system(size: 13, weight: .medium)); Text(cap.explanation).font(T.caption).foregroundStyle(T.muted) }
                 }.toggleStyle(.checkbox)
+            }
+            if m.config.selectedCapabilities.contains(.voice) {
+                GeminiFreeTierConfirmation()
             }
             HStack {
                 Button(running ? "Checking…" : (results.isEmpty ? "Run checks" : "Check again")) { run() }.buttonStyle(PearlButton(prominent: true)).disabled(running)
@@ -641,7 +669,8 @@ struct LiveChecks: View {
                         Text("\(r.capability.title) · \(label(r.state))").font(.system(size: 13, weight: .medium))
                         Text(r.detail).font(T.caption).foregroundStyle(T.muted)
                         if let a = r.actionTitle, r.state != .verified, r.state != .skipped {
-                            Button(a) { act(r) }.buttonStyle(PearlButton())
+                            Button(r.id == .microphone && m.micTesting ? "Stop microphone test" : a) { act(r) }
+                                .buttonStyle(PearlButton()).disabled(running)
                         }
                     }
                 }
@@ -650,6 +679,34 @@ struct LiveChecks: View {
         .onAppear { m.permissions.refresh(); if results.isEmpty { run() } }
         // Returning from System Settings re-checks automatically.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in if !running { run() } }
+        .onReceive(m.$setupResults) { results = $0 }
+        .alert("Confirm Gemini Free Tier", isPresented: $showFreeTierConfirmation) {
+            Button("Cancel", role: .cancel) { pendingGeminiTest = nil }
+            Button("I checked this project") {
+                m.setGeminiFreeTierConfirmed(true)
+                run()
+            }
+        } message: {
+            Text("Confirm in Google AI Studio that this key's project is on the Free tier. This records your confirmation only; quotas can still be exhausted, and Thozha will not enable paid fallback.")
+        }
+        .alert("Run one Gemini test request?", isPresented: $showGeminiTestConfirmation) {
+            Button("Cancel", role: .cancel) { pendingGeminiTest = nil }
+            Button("Run one Free-tier test") {
+                guard let check = pendingGeminiTest else { return }
+                running = true
+                Task {
+                    if check == .geminiInference { await m.runGeminiInferenceSetupTest() }
+                    else if check == .geminiLive { await m.runGeminiLiveSetupTest() }
+                    results = m.setupResults
+                    running = false
+                    pendingGeminiTest = nil
+                }
+            }
+        } message: {
+            Text(pendingGeminiTest == .geminiInference
+                 ? "This sends one short READY request to Gemini. It uses this project's Free-tier quota and contains no personal content."
+                 : "This starts one short Gemini Live session, sends a fixed introduction prompt (no microphone audio), and plays its response. It uses this project's Free-tier quota.")
+        }
     }
     func label(_ s: SetupCheckState) -> String {
         switch s { case .verified: "Verified"; case .actionRequired: "Action required"; case .failed: "Failed"; case .skipped: "Skipped" }
@@ -662,11 +719,44 @@ struct LiveChecks: View {
     }
     func act(_ r: SetupCheck) {
         switch r.id {
-        case .microphone: m.permissions.microphone == .denied ? m.permissions.openSettings("Privacy_Microphone") : m.permissions.requestMicrophone()
-        case .accessibility: m.permissions.requestAccessibility(); m.permissions.openSettings("Privacy_Accessibility")
-        case .automation: m.permissions.requestAutomation()
-        case .screenRecording: m.permissions.requestScreenRecording()
+        case .microphone:
+            if m.permissions.microphone != .granted {
+                if m.permissions.microphone == .denied { m.permissions.openSettings("Privacy_Microphone") }
+                else { m.permissions.requestMicrophone() }
+            } else {
+                m.toggleMicTest()
+                results = m.setupResults
+            }
+        case .accessibility:
+            if m.permissions.accessibility != .granted {
+                m.permissions.requestAccessibility(); m.permissions.openSettings("Privacy_Accessibility")
+            } else {
+                running = true
+                Task { note = await m.runPointerDemo(); results = await m.runSetupChecks(); running = false }
+            }
+        case .automation:
+            if m.permissions.automation != .granted { m.permissions.requestAutomation() }
+            else {
+                running = true
+                Task { note = await m.runAutomationSetupTest(); results = await m.runSetupChecks(); running = false }
+            }
+        case .screenRecording:
+            if m.permissions.screenRecording != .granted { m.permissions.requestScreenRecording() }
+            else {
+                running = true
+                Task { note = await m.runScreenRecordingSetupTest(); results = await m.runSetupChecks(); running = false }
+            }
         case .speakerPlayback: Task { note = await m.playSpeakerTest() }
+        case .codingAgent:
+            running = true
+            Task { note = await m.runCodingSetupTest(); results = await m.runSetupChecks(); running = false }
+        case .browserCompanion:
+            running = true
+            Task { note = await m.runBrowserSetupTest(); results = await m.runSetupChecks(); running = false }
+        case .geminiInference, .geminiLive:
+            pendingGeminiTest = r.id
+            if m.config.geminiFreeTierConfirmed == true { showGeminiTestConfirmation = true }
+            else { showFreeTierConfirmation = true }
         default: run()
         }
     }
@@ -728,6 +818,7 @@ struct SettingsView: View {
         case .conversation:
             Heading(kicker: "GEMINI", title: "General reasoning & Live voice", sub: "Gemini handles general conversation and computer objectives. The same configured API key also enables Gemini Live voice.")
             GlassCard { CredentialField(title: "Gemini API key", account: "gemini", placeholder: "AIza…", helpURL: "https://aistudio.google.com/apikey") }
+            GeminiFreeTierConfirmation()
             Picker("Live model", selection: Binding(get: { m.config.liveModel }, set: { v in m.configure { $0.liveModel = v } })) {
                 Text("Gemini 4 Live (current)").tag("models/gemini-4-live")
                 Text("Gemini 3.8 Live").tag("models/gemini-3.8-live")

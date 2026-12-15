@@ -71,21 +71,28 @@ final class SetupTests: XCTestCase {
         let enabled: Set<SetupCapability> = [.voice, .computerControl]
         let voice = [
             SetupCheck(id: .geminiCredential, capability: .voice, state: .verified, detail: "Credential endpoint verified."),
+            SetupCheck(id: .geminiInference, capability: .voice, state: .actionRequired, detail: "Quota not confirmed; inference not run."),
+            SetupCheck(id: .geminiLive, capability: .voice, state: .actionRequired, detail: "Live model not tested."),
             SetupCheck(id: .microphone, capability: .voice, state: .verified, detail: "Local capture tested."),
             SetupCheck(id: .speakerPlayback, capability: .voice, state: .verified, detail: "Local output tested.")
         ]
         let ax = SetupCheck(id: .accessibility, capability: .computerControl, state: .actionRequired, detail: "Allow Accessibility.")
         XCTAssertFalse(SetupReadiness.canFinish(enabled: enabled, checks: voice + [ax]))
-        XCTAssertFalse(SetupReadiness.canFinish(enabled: enabled, checks: Array(voice.dropLast())))
-        XCTAssertTrue(SetupReadiness.canFinish(enabled: enabled, checks: voice + [
+        let verifiedVoice = voice.map { check in
+            (check.id == .geminiInference || check.id == .geminiLive)
+                ? SetupCheck(id: check.id, capability: check.capability, state: .verified, detail: "Tested")
+                : check
+        }
+        XCTAssertTrue(SetupReadiness.canFinish(enabled: enabled, checks: verifiedVoice + [
             SetupCheck(id: .accessibility, capability: .computerControl, state: .verified, detail: "A control was observed."),
             SetupCheck(id: .automation, capability: .computerControl, state: .verified, detail: "Finder responded.")
         ]))
+        XCTAssertFalse(SetupReadiness.canFinish(enabled: enabled, checks: Array(verifiedVoice.dropLast())))
         XCTAssertFalse(SetupReadiness.canFinish(enabled: enabled, checks: voice + [
             SetupCheck(id: .accessibility, capability: .computerControl, state: .skipped, detail: "Disabled by user."),
             SetupCheck(id: .automation, capability: .computerControl, state: .skipped, detail: "Disabled by user.")
         ]))
-        XCTAssertTrue(SetupReadiness.canFinish(enabled: [.voice], checks: voice + [
+        XCTAssertTrue(SetupReadiness.canFinish(enabled: [.voice], checks: verifiedVoice + [
             SetupCheck(id: .accessibility, capability: .computerControl, state: .skipped, detail: "Disabled by user."),
             SetupCheck(id: .automation, capability: .computerControl, state: .skipped, detail: "Disabled by user.")
         ]))
