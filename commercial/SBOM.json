@@ -147,6 +147,7 @@
         "commercial/app/Tests/ThozhaCoreTests/ReviewedMemoryTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/SaveVerificationTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/SelfHealingSecurityTests.swift",
+        "commercial/app/Tests/ThozhaCoreTests/SetupAutoVerificationTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/SetupTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/StabilizationRecoveryTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/StabilizationReviewTests.swift",
