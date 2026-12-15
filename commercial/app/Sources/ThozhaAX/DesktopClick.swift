@@ -56,6 +56,11 @@ public enum DesktopClick {
         return x.diff(b)
     }
 
+    /// Local-only fingerprint. Callers retain only the digest, never raw display text.
+    static func valueDigest(_ values: [String]) -> Int {
+        values.joined(separator: "\u{0}").hashValue
+    }
+
     /// Content fingerprint of the window (roles, labels, rounded frames). Detects content that
     /// changed inside an unchanged window between a screenshot and the click.
     public static func contentSignature(_ obs: Observation) -> Int {
@@ -95,7 +100,21 @@ public enum DesktopClick {
         s.windows = obs.elements.filter { $0.role == "window" }.count
         s.selected = obs.elements.filter(\.selected).map { "\($0.role):\($0.label)" }.sorted()
         s.dialog = obs.dialog?.title ?? ""
-        s.values = obs.elements.compactMap(\.value).joined().hashValue
+        var valueFacts = obs.elements.compactMap(\.value)
+        // Some native result displays (notably macOS Calculator) expose their
+        // changing value as an AXScrollArea labelled "Edit field". AXEnvironment
+        // intentionally doesn't put that value into provider-facing observations;
+        // hash it locally so a direct click can still be verified without sending
+        // or persisting the text. Never read scroll-area values from browsers or
+        // apps excluded by the native observation policy.
+        if let pid, !BrowserController.supported.contains(obs.app), !ObservationPolicy.isSensitiveApp(obs.app) {
+            for element in obs.elements where element.role == "scrollarea" && Self.norm(element.label) == "edit field" {
+                guard let ref = AXRefCache.shared.ref(element.id, appPID: pid),
+                      let raw = AXEnvironment.attr(ref, kAXValueAttribute) as String? else { continue }
+                valueFacts.append(String(raw.prefix(256)))
+            }
+        }
+        s.values = Self.valueDigest(valueFacts)
         s.elements = obs.elements.count
         if let pid {
             let root = AXUIElementCreateApplication(pid)

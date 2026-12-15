@@ -383,6 +383,15 @@ final class AgentToolsTests: XCTestCase {
         XCTAssertTrue(ComputerToolService.shouldTryPointerFallback(afterAXPressAccepted: false))
     }
 
+    func testClickOutcomeFingerprintDetectsLocalEditFieldDisplayChange() {
+        var before = DesktopClick.State()
+        before.values = DesktopClick.valueDigest(["edit field\u{0}684"])
+        var after = DesktopClick.State()
+        after.values = DesktopClick.valueDigest(["edit field\u{0}0"])
+        XCTAssertEqual(DesktopClick.effect(before, after), "content changed")
+        XCTAssertNotEqual(before.values, after.values)
+    }
+
     func testComputerWaitStopsPromptlyWhenCancelledAfterStarting() async {
         let cancellation = ToolCancellationLatch()
         let service = ComputerToolService(isCancelled: { cancellation.check() })
