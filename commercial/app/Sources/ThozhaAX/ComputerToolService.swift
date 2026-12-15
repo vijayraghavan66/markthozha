@@ -267,6 +267,25 @@ public struct ComputerToolService: Sendable {
                 return AgentToolResult(status: .permissionRequired, summary: denial, app: name)
             }
             let share = ObservationPolicy.shareDenial(name) == nil
+            // A double-click at an explicit point (inside a text view, where individual words
+            // are not separate elements). Ownership is still proven by a live hit-test.
+            if clicks >= 2, let point = Self.coordinate(target), !showOnly {
+                guard let pid = DesktopClick.pid(of: name), let hit = DesktopClick.hitTest(point), hit.pid == pid else {
+                    return AgentToolResult(status: .unverified, summary: "A live hit-test did not confirm the point belongs to \(name); no double-click was sent.", app: name, window: obs.window)
+                }
+                if let ra = AXEnvironment.app(named: name), !AXEnvironment.isFrontmost(ra) {
+                    ra.activate(); try? await Task.sleep(nanoseconds: 150_000_000)
+                }
+                guard Self.postDoubleClick(at: point) else {
+                    return AgentToolResult(status: .failed, summary: "The double-click events could not be created.", app: name)
+                }
+                let selected = await Self.selectedText(app: name)
+                return AgentToolResult(status: selected == nil ? .unverified : .ok,
+                                       summary: selected.map { "Double-clicked at \(point) in \(name); selected text: “\($0)”." }
+                                           ?? "Double-clicked at \(point) in \(name); the selection could not be read back.",
+                                       verified: selected != nil, app: name, window: obs.window,
+                                       data: ["method": "pointer", "selected_text": selected ?? ""])
+            }
             guard let match = Self.match(target, obs: obs, share: share) else {
                 return AgentToolResult(status: .notFound, summary: "No visible enabled control matches “\(target)” in \(name).", app: name, window: obs.window)
             }

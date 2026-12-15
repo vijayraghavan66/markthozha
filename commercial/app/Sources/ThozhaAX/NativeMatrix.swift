@@ -145,10 +145,11 @@ public func runNativeMatrix() async -> [String: Any] {
         try await Task.sleep(for: .milliseconds(300))
         let area = observed.elements.first { $0.role.lowercased() == "textarea" }
         var doubleClick: [String: Any] = ["status": "not attempted"]
-        if let area {
-            let clicked = await run(["action": "click", "app": "TextEdit", "target": area.label, "clicks": 2])
+        if let area, area.frame.count == 4 {
+            let point = "\(area.frame[0] + 90),\(area.frame[1] + 14)"
+            let clicked = await run(["action": "click", "app": "TextEdit", "target": point, "clicks": 2])
             doubleClick = ["status": clicked.status.rawValue, "verified": clicked.verified,
-                           "selected": clicked.data["selected_text"] as? String ?? ""]
+                           "selected": clicked.data["selected_text"] as? String ?? "", "point": point]
         }
         out["menu_save"] = ["status": menu.status.rawValue, "verified": menu.verified,
                             "content_verified": menu.data["content_verified"] as? Bool ?? false]
@@ -259,32 +260,47 @@ public func runNativeMatrix() async -> [String: Any] {
         out["save_as"] = ["error": Redactor.redact(String(describing: error))]
     }
 
-    // MARK: 6. Second native application: Calculator, launched and closed by this run
+    // MARK: 6. Second native application: Stickies, created and cleared by this run
 
     do {
-        if NSWorkspace.shared.runningApplications.contains(where: { $0.localizedName == "Calculator" }) {
-            out["calculator"] = ["skipped": "Calculator was already running; shared state left untouched"]
+        if NSWorkspace.shared.runningApplications.contains(where: { $0.localizedName == "Stickies" }) {
+            out["stickies"] = ["skipped": "Stickies was already running; its notes were left untouched"]
         } else {
-            let app = try await AXEnvironment.ensureReady("Calculator", timeout: 15)
-            let start = try await AXEnvironment().observe(app: "Calculator")
-            // Calculator reads real key events, so this is also a typing check in a second app.
-            let typed = await run(["action": "type", "app": "Calculator", "text": "12"])
-            try await Task.sleep(for: .milliseconds(400))
-            let afterType = try await AXEnvironment().observe(app: "Calculator")
-            let clicked = await run(["action": "click", "app": "Calculator", "target": "All Clear"])
-            try await Task.sleep(for: .milliseconds(400))
-            let cleared = try await AXEnvironment().observe(app: "Calculator")
-            out["calculator"] = [
-                "started_at_zero": start.has("value:0"),
+            let app = try await AXEnvironment.ensureReady("Stickies", timeout: 15)
+            _ = await run(["action": "key", "app": "Stickies", "keys": "cmd+n"])
+            try await Task.sleep(for: .milliseconds(800))
+            let marker = "Thozha sticky \(UUID().uuidString.prefix(6))"
+            let obs = try await AXEnvironment().observe(app: "Stickies")
+            let area = obs.elements.first { ["textarea", "textfield"].contains($0.role.lowercased()) }
+            var typed = AgentToolResult(status: .notFound, summary: "no editable sticky")
+            if let area {
+                typed = await run(["action": "type", "app": "Stickies", "target": area.label, "text": marker])
+            } else {
+                typed = await run(["action": "type", "app": "Stickies", "text": marker])
+            }
+            try await Task.sleep(for: .milliseconds(700))
+            let after = try await AXEnvironment().observe(app: "Stickies")
+            let shown = after.elements.compactMap { $0.value }.joined()
+            // Independent of AX: Stickies persists note text in its container database.
+            let db = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Containers/com.apple.Stickies/Data/Library/StickiesDatabase")
+            let persisted = (try? Data(contentsOf: db)).map { data in
+                data.range(of: Data(marker.utf8)) != nil
+            } ?? false
+            // Clear and close only the sticky this run created.
+            _ = await run(["action": "key", "app": "Stickies", "keys": "cmd+a"])
+            _ = await run(["action": "key", "app": "Stickies", "keys": "delete"])
+            try await Task.sleep(for: .milliseconds(300))
+            _ = await run(["action": "key", "app": "Stickies", "keys": "cmd+w"])
+            out["stickies"] = [
                 "type_status": typed.status.rawValue,
-                "display_shows_12": afterType.has("value:12"),
-                "clear_status": clicked.status.rawValue,
-                "restored_to_zero": cleared.has("value:0"),
+                "type_summary": typed.summary,
+                "visible_value_contains_marker": shown.contains(marker),
+                "persisted_in_database": persisted,
             ]
             _ = app.terminate()
         }
     } catch {
-        out["calculator"] = ["error": Redactor.redact(String(describing: error))]
+        out["stickies"] = ["error": Redactor.redact(String(describing: error))]
     }
 
     await closeFixtures()
