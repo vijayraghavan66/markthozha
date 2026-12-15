@@ -799,7 +799,21 @@ public struct ComputerToolService: Sendable {
             }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
+        // Native editors autosave. A Save with no fresh write is still verified when
+        // the file on disk is independently readable and already equals the observed
+        // document; the report says no write was needed instead of claiming one.
+        if let already = Self.alreadySavedResult(path: path, expected: expectedText, app: name) { return already }
         return Self.saveTimeoutResult(path: path, app: name)
+    }
+
+    /// Nil unless the plain/rich document on disk matches the observed body exactly
+    /// (normalised only for line endings and trailing newlines).
+    static func alreadySavedResult(path: String, expected: String?, app: String) -> AgentToolResult? {
+        guard let expected, !expected.isEmpty, savedTextMatches(path: path, expected: expected) == true else { return nil }
+        return AgentToolResult(status: .ok,
+                               summary: "Saved; the file already matches the observed document, so no new write was needed.",
+                               verified: true, app: app,
+                               data: ["document_path": path, "content_verified": true, "write_observed": false])
     }
 
     static func saveTimeoutResult(path: String, app: String) -> AgentToolResult {

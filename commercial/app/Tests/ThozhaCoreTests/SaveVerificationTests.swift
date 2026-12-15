@@ -125,6 +125,23 @@ final class SaveVerificationTests: XCTestCase {
         XCTAssertTrue(result.summary.contains("not verified"))
     }
 
+    func testAlreadySavedContentVerifiesWithoutClaimingAWrite() throws {
+        let path = try write("doc.txt", "already on disk\n")
+        let result = try XCTUnwrap(ComputerToolService.alreadySavedResult(path: path, expected: "already on disk", app: "TextEdit"))
+        XCTAssertEqual(result.status, .ok)
+        XCTAssertTrue(result.verified)
+        XCTAssertEqual(result.data["content_verified"] as? Bool, true)
+        XCTAssertEqual(result.data["write_observed"] as? Bool, false)
+        XCTAssertTrue(result.summary.contains("no new write"))
+    }
+
+    func testAlreadySavedResultRejectsMismatchAndMissingBody() throws {
+        let path = try write("doc.txt", "different\n")
+        XCTAssertNil(ComputerToolService.alreadySavedResult(path: path, expected: "expected", app: "TextEdit"))
+        XCTAssertNil(ComputerToolService.alreadySavedResult(path: path, expected: nil, app: "TextEdit"))
+        XCTAssertNil(ComputerToolService.alreadySavedResult(path: path, expected: "", app: "TextEdit"))
+    }
+
     // MARK: document targeting
 
     func testDocumentTextUsesTheUniqueTextAreaNotTheLongestValue() {
