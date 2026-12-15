@@ -704,7 +704,7 @@ struct LiveChecks: View {
             }
         } message: {
             Text(pendingGeminiTest == .geminiInference
-                 ? "This sends one short READY request to Gemini. It uses this project's Free-tier quota and contains no personal content."
+                 ? "This sends a short READY test using this Gemini key. If compatible Gemini fallback is enabled, it may try another Gemini model in the same project. No conversation context or other provider is used; requests consume this project's Free-tier quota."
                  : "This starts one short Gemini Live session, sends a fixed introduction prompt (no microphone audio), and plays its response. It uses this project's Free-tier quota.")
         }
     }

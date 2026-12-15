@@ -727,7 +727,8 @@ final class AppModel: ObservableObject {
     }
 
     /// One explicit, minimal text inference. It is never called by the automatic
-    /// setup scan and uses no fallback model or user conversation context.
+    /// setup scan and uses no user context or non-Gemini provider. If enabled by
+    /// the user, compatible Gemini models share the same key and free-tier project.
     func runGeminiInferenceSetupTest() async {
         guard config.geminiFreeTierConfirmed == true, !usingDevelopmentCredentials else {
             setupFailures[.geminiInference] = "Confirm the Free-tier project and use the Keychain before testing inference."
@@ -743,7 +744,7 @@ final class AppModel: ObservableObject {
         }
         do {
             let provider = GeminiProvider(secrets: secrets, model: GeminiProvider.defaultModel,
-                                          allowModelFallback: false)
+                                          allowModelFallback: allowGeminiModelFallback)
             let reply = try await provider.complete(system: "Reply with exactly READY and nothing else.",
                                                     user: "Reply READY.", effort: "minimal")
             guard reply.text.trimmingCharacters(in: .whitespacesAndNewlines).uppercased().contains("READY") else {
