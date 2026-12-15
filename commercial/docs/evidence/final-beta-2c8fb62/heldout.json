@@ -1,0 +1,78 @@
+{
+  "calculator_area" : {
+    "display_facts" : [
+      "value:391",
+      "value:17 × 23"
+    ],
+    "independent_display_391" : true,
+    "observations" : 66,
+    "passed" : true,
+    "planner_calls" : 3,
+    "planner_ms" : 9015,
+    "status" : "verified",
+    "summary" : "Completed: statictext \"391\"",
+    "trace" : [
+      "open_app target=Calculator text= -> verified (effect: Calculator is observable)",
+      "press target=button \"All Clear\" text= -> executed ()",
+      "press target=button \"1\" text= -> executed ()",
+      "press target=button \"7\" text= -> executed ()",
+      "press target=button \"Multiply\" text= -> executed ()",
+      "press target=button \"2\" text= -> executed ()",
+      "press target=button \"3\" text= -> executed ()",
+      "press target=button \"Equals\" text= -> executed ()"
+    ]
+  },
+  "cancellation" : {
+    "no_post_cancel_steps" : true,
+    "observations" : 2,
+    "passed" : true,
+    "planner_calls" : 1,
+    "planner_ms" : 1701,
+    "post_cancel_steps" : 0,
+    "status" : "cancelled",
+    "status_cancelled" : true,
+    "summary" : "Cancelled at the action boundary",
+    "trace" : [
+      "type target=textarea “text area” text=1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n21\n22\n23\n24\n25\n26\n27\n28\n29\n30 -> unverified ()"
+    ]
+  },
+  "document_opened" : true,
+  "followup_append" : {
+    "first_kept" : true,
+    "observations" : 12,
+    "passed" : true,
+    "planner_calls" : 1,
+    "planner_ms" : 2004,
+    "second_present" : true,
+    "status" : "verified",
+    "summary" : "Completed: file:\/var\/folders\/qg\/999j8n7s6rg9w4xmdzv1ywx00000gp\/t\/thozha-heldout-6aa89d32\/brief-6aa89d32.txt",
+    "trace" : [
+      "type target=textarea \"text area\" text=\nHELDOUT-6AA89D32-TWO -> verified ()",
+      "menu target=File > Save text= -> executed ()"
+    ]
+  },
+  "kind" : "held-out native objectives (real Gemini planner)",
+  "model" : "gemini-3.5-flash-lite",
+  "passed" : true,
+  "planner" : "Gemini",
+  "provider_calls" : 7,
+  "replace_and_save" : {
+    "disk_after" : "HELDOUT-6AA89D32-ONE",
+    "disk_chars" : 20,
+    "independent_exact" : true,
+    "observations" : 23,
+    "passed" : true,
+    "planner_calls" : 2,
+    "planner_ms" : 5286,
+    "status" : "verified",
+    "summary" : "Completed: file:\/var\/folders\/qg\/999j8n7s6rg9w4xmdzv1ywx00000gp\/t\/thozha-heldout-6aa89d32\/brief-6aa89d32.txt",
+    "trace" : [
+      "menu target=Edit > Select All text= -> unverified ()",
+      "key target= text=cmd+a -> executed ()",
+      "type target=textarea \"text area\" text=HELDOUT-6AA89D32-ONE -> verified ()",
+      "menu target=File > Save text= -> executed ()"
+    ]
+  },
+  "speech_source" : "none",
+  "started" : "2026-12-15T10:35:04Z"
+}

@@ -1,0 +1,14 @@
+{
+  "build": "2c8fb62",
+  "bundle_id": "com.vijayraghavan.thozha.preview",
+  "heldout": "passed 4/4 on installed 2c8fb62; 7 free-tier Gemini calls; no paid provider",
+  "installed_path": "/Users/vijay-25589/Applications/Thozha Preview.app",
+  "main_sha256": "3ab24753e19301cf3b8070e678cf25dd93df605251337af64a1ca91b415b4ee8",
+  "pointer_sha256": "200bca426eaf4b12b08aef71535c99aeb5c2431153c288b0dc37f5e4e95bff86",
+  "provider_requests": "7 free-tier Gemini calls in held-out acceptance; 0 in offline/permission/visual/sim/audio probes",
+  "rollback": "/Users/vijay-25589/Applications/Thozha Preview.rollback-2a934a2-before-9d21ee3.app",
+  "signature": "Thozha 3.0 Local Code Signing (no Team ID; not notarized)",
+  "unit_tests": "428/428",
+  "version": "0.1.0",
+  "voice_usage_metering": "measured Live usage verified on 2a934a2 (same usage code); evidence/live-metered-2a934a2.json"
+}

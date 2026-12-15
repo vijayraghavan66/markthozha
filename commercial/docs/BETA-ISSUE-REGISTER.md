@@ -416,3 +416,18 @@ TCC records access against the app's code identity, not its display name. Rebuil
 - Speaker playback was not confirmed by a human listener; only the full-duplex preflight and Live audio byte counts are evidence.
 - Wake-word, barge-in and interruption behavior need a live speaking session.
 - Screen Recording, Firefox/Safari pairing, Developer ID signing, notarization and clean-machine install remain open.
+
+## Final local beta — 2c8fb62 (15 December 2026)
+
+Source checkpoint `2c8fb62` includes the preserved OpenCode work (`683ab8e` Live usage metering and held-out objectives, `2a934a2` diagnostic/cancellation fixes), `9d21ee3` already-saved document verification, and the Calculator bundle-ID correction. Evidence: `evidence/final-beta-2c8fb62/`.
+
+| Requirement | Result on final build | Evidence |
+|---|---|---|
+| Voice metering | Gemini Live `usageMetadata` is parsed and accumulated without double counting. Measured usage is recorded first; an explicit estimate is used only when the provider sends none. Prior live acceptance on `2a934a2` (same metering code) recorded **3593 in / 432 out tokens**, `calls=1, measured=1, estimated=0, live=1`, and completed identity, delegate and Tamil turns. | `evidence/final-beta-2c8fb62/live-metered-2a934a2.json` |
+| Visual grounding | Permission preflight: Accessibility trusted, Screen Recording granted, microphone authorized, no capture/prompt. Local app-window capture/OCR fixture passed, saved no image, sent no provider request. Prior INT-001 live visual-recovery evidence on `315d503` is unchanged; no new live vision request was made. | `permission-probe.json`, `visual-capture-probe.json` |
+| Unfamiliar task execution | Held-out native objectives on the installed `2c8fb62` passed **4/4**: TextEdit replace+save exact on disk, contextual append kept both tokens, Calculator area `391` verified from AX (`value:391`), cancellation stopped at the boundary with 0 post-cancel steps. Used 7 free-tier Gemini calls; no paid provider. | `heldout.json` |
+| Reliability and cleanup | `sim-reliability` **6/6** with 0 external requests and 0 desktop actions; stream-failure cleanup clears partial text; playback-only audio setup selects a non-default output with 0 buffers and no microphone. Offline smoke passes. | `sim-reliability.json`, `stream-failure.json`, `audio-output-setup.json`, `offline-smoke.json` |
+| Build and install | Official pipeline installed `~/Applications/Thozha Preview.app` (`0.1.0/2c8fb62`). Bundle audit: 0 failures, valid local signature, no Team ID. Main SHA-256 `3ab24753e19301cf3b8070e678cf25dd93df605251337af64a1ca91b415b4ee8`; Pointer SHA-256 `200bca426eaf4b12b08aef71535c99aeb5c2431153c288b0dc37f5e4e95bff86`. | `bundle-audit.json`, `installed-build.json` |
+| Rollback and tests | Previous installed `2a934a2` preserved as `~/Applications/Thozha Preview.rollback-2a934a2-before-9d21ee3.app`; its audit passes. Swift suite **428/428**; provenance **PASS** (151 Swift files, 0 third-party packages). | `rollback-audit.json` |
+
+The held-out run closed its own TextEdit/Calculator fixtures and left no fixture window or process behind. It is a local install with local signing; Developer ID/notarization and Gatekeeper distribution remain open. Human voice/wake-word/ambient acceptance and the broader external gates are unchanged.

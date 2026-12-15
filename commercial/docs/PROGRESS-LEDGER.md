@@ -182,3 +182,11 @@ Updated: 14 December 2026 (branch `codex/commercial-integration`)
 - Added in-app recovery when permission changes while running, plus a `--repair-setup` support entry point. Normal launch refreshes setup checks without a restart.
 - Live free-tier acceptance: one planning call resolved its target; a Gemini Live session returned 4.94 s of audio, a valid tool call and a Tamil answer. Evidence in `evidence/microphone-live-2026-12-15/`.
 - Installed build `09ce5bf`, binary SHA-256 `a9a6889c…`, unit suite 419/419. Native-control evidence remains from `7075f58`; both are recorded separately.
+
+## Final local beta — `2c8fb62` (15 December 2026)
+
+- Preserved OpenCode commits `683ab8e` (Live usage metering, held-out objective mode) and `2a934a2` (diagnostics/cancellation criteria). Added `9d21ee3` (already-saved documents verify with `write_observed=false` instead of a timeout) with two regression tests, and `2c8fb62` (held-out Calculator guard uses the real `com.apple.calculator` bundle identifier).
+- Swift suite **428/428**; provenance **PASS** (151 Swift files, zero third-party packages).
+- Official pipeline installed `~/Applications/Thozha Preview.app` (`0.1.0/2c8fb62`); audit 0 failures, valid local signature, no Team ID. Main SHA-256 `3ab24753e19301cf3b8070e678cf25dd93df605251337af64a1ca91b415b4ee8`; Pointer SHA-256 `200bca426eaf4b12b08aef71535c99aeb5c2431153c288b0dc37f5e4e95bff86`. Rollback `2a934a2` preserved and audited.
+- Installed held-out acceptance passed **4/4** (exact TextEdit replace/save, append keeps both tokens, Calculator area `391` verified, cancellation 0 post-cancel steps) with 7 free-tier Gemini calls and no paid provider. `sim-reliability` 6/6, stream-failure cleanup, playback-only audio setup, offline smoke, permission probe (Accessibility + Screen Recording true) and local visual capture/OCR fixture all passed on the final build. Evidence: `evidence/final-beta-2c8fb62/`.
+- Voice metering live evidence from `2a934a2` records measured tokens (3593/432) rather than zero. No new human voice, live vision or browser action was run. No DMG; local signing/notarization, human wake-word/ambient voice, Firefox/Safari and clean-machine acceptance remain open.

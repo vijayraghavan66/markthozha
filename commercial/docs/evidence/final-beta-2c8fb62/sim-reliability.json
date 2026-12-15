@@ -1,0 +1,38 @@
+{
+  "cases" : [
+    {
+      "actual" : "rpm=rpm,tpm=tpm,daily=daily",
+      "id" : "429-rpm-tpm-daily",
+      "passed" : true
+    },
+    {
+      "actual" : "fixture-primary,gemini-3.5-flash-lite,gemini-flash-lite-latest,gemini-3.1-flash-lite,gemini-2.5-flash-lite",
+      "id" : "gemini-only-opt-in-fallback",
+      "passed" : true
+    },
+    {
+      "actual" : "persisted=true",
+      "id" : "daily-cooldown-survives-restart",
+      "passed" : true
+    },
+    {
+      "actual" : "ambient=true,addressed=true,ambient_followup=true,ptt_released_turn=true,ptt_ambient=true,mute=true,third_party_pause_blocked=true",
+      "id" : "live-tool-addressing-boundary",
+      "passed" : true
+    },
+    {
+      "actual" : "restored=true",
+      "id" : "pointer-settings-persist",
+      "passed" : true
+    },
+    {
+      "actual" : "zero_action_claimed=true,duplicate_blocked=true,partial_replay_blocked=true",
+      "id" : "rate-limit-resume-crash-duplicate-guard",
+      "passed" : true
+    }
+  ],
+  "desktop_actions" : 0,
+  "external_provider_requests" : 0,
+  "kind" : "quota-free provider and voice reliability simulation",
+  "passed" : true
+}
