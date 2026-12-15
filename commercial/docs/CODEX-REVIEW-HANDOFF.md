@@ -39,3 +39,9 @@ Base checkpoint: `d497eae` (branch `codex/commercial-integration`). Installed ca
 3. With a temporary `THOZHA_PREVIEW_HOME`, open Setup → Checks. Confirm no generation request is made, that Continue stays disabled while an enabled check is unverified, and that it enables after verification or opting out.
 4. Deny the microphone, return from System Settings and confirm the check refreshes automatically.
 5. Settings → Profile → Repair Setup: confirm conversations and keys survive.
+
+## Final acceptance update — 315d503 (15 December 2026)
+
+The installed Preview is now 315d503, locally signed, audited, and backed up as `Thozha Preview.rollback-423da73-before-315d503.app`. Repair Setup completed in the installed UI. Actual Gemini/voice, Dia isolated browser actions/cancellation/reconnect, Codex CLI build/fix/cancel, and sanitized Diagnostics export evidence is recorded in `commercial/docs/FINAL-ACCEPTANCE-315d503.md` and the superseding section of `BETA-ISSUE-REGISTER.md`.
+
+Final regression suite: Swift 396/396, browser 35/35 Node + 4/4 fixture, release tooling 12/12, provenance 148 Swift files/0 third-party packages. Remaining: comprehensive direct `ComputerToolService` action fixtures (the scroll/click CLI harness hung and TextEdit surfaced a pre-existing iCloud window, left untouched), Firefox/Safari packaging, long soak, parity benchmark, independent security review, and Developer ID/notarization. Gatekeeper rejects the local signature; do not distribute or bypass it.
