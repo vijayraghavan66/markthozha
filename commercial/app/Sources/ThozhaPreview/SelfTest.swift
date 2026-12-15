@@ -440,6 +440,7 @@ enum SelfTest {
             try? FileManager.default.removeItem(at: model.paths.root)
             exit(0)
         }
+        if CommandLine.arguments.contains("heldout") { await heldOutObjectives(model: model); return }
         if CommandLine.arguments.contains("native-firefox-fixture") { await nativeFirefoxFixture(model: model); return }
         if CommandLine.arguments.contains("sim-reliability") { await UserSimulationHarness.runReliabilityOnly(model: model); return }
         if CommandLine.arguments.contains("sim-unfamiliar") { await UserSimulationHarness.runUnfamiliarOnly(model: model); return }
@@ -498,6 +499,22 @@ enum SelfTest {
                                                          barge: speech("Stop. What is two plus two?", voice: "Samantha"))
             // Session recovery: drop the socket, resume with the handle, check context survives.
             r["recovery"] = await probe.recover(question: speech("What was the first thing I asked you?", voice: "Samantha"))
+            // Record measured Live usage into the real ledger. If the provider sent
+            // nothing, book an estimate so real activity is never zero.
+            let measured = probe.usage.measuredIn + probe.usage.measuredOut > 0
+            if measured {
+                model.ledger.recordLiveMeasured(tokensIn: probe.usage.measuredIn, tokensOut: probe.usage.measuredOut)
+            } else {
+                let estimate = LiveUsageEstimate.tokens(inputAudioSeconds: Double(probe.audio.count) / 32_000,
+                                                        inputCharacters: probe.userText.count,
+                                                        outputAudioSeconds: 0,
+                                                        outputCharacters: probe.modelText.count)
+                model.ledger.recordLiveEstimated(tokensIn: estimate.tokensIn, tokensOut: estimate.tokensOut)
+            }
+            r["live_usage"] = ["source": measured ? "measured" : "estimated",
+                               "prompt_tokens": probe.usage.measuredIn,
+                               "response_tokens": probe.usage.measuredOut,
+                               "usage_events": probe.usageEvents]
             probe.close()
         }
         r["voice_turns"] = turns
@@ -1230,6 +1247,143 @@ enum SelfTest {
         return d
     }
 
+    /// Held-out objectives through the production ObjectiveEngine with a real
+    /// Gemini planner. The harness knows the expected outcome; the planner only
+    /// receives the user-style instruction. Files and windows are disposable.
+    static func heldOutObjectives(model: AppModel) async {
+        var report: [String: Any] = ["kind": "held-out native objectives (real Gemini planner)",
+                                     "speech_source": "none", "started": ISO8601DateFormatter().string(from: Date())]
+        guard AXIsProcessTrusted() else {
+            report["error"] = "Accessibility is not granted to this bundled app"
+            emit(report); try? FileManager.default.removeItem(at: model.paths.root); exit(2)
+        }
+        guard let key = model.secrets.get("gemini"), !key.isEmpty else {
+            report["error"] = "No Gemini credential in this app's store"
+            emit(report); try? FileManager.default.removeItem(at: model.paths.root); exit(2)
+        }
+        let fm = FileManager.default
+        let tag = String(UUID().uuidString.prefix(8))
+        let dir = fm.temporaryDirectory.appendingPathComponent("thozha-heldout-\(tag)", isDirectory: true)
+        do { try fm.createDirectory(at: dir, withIntermediateDirectories: false,
+                                    attributes: [.posixPermissions: 0o700]) }
+        catch { report["error"] = "fixture setup failed"; emit(report); exit(2) }
+        let first = dir.appendingPathComponent("brief-\(tag).txt")
+        let cancelFile = dir.appendingPathComponent("cancel-\(tag).txt")
+        let token1 = "HELDOUT-\(tag)-ONE"
+        let token2 = "HELDOUT-\(tag)-TWO"
+        try? "Original disposable brief.\n".write(to: first, atomically: true, encoding: .utf8)
+        try? "Disposable cancellation fixture.\n".write(to: cancelFile, atomically: true, encoding: .utf8)
+        let textEditWasRunning = NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == "com.apple.TextEdit" }
+        let calculatorWasRunning = NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == "com.apple.Calculator" }
+        let provider = MeteredProvider(inner: GeminiProvider(secrets: model.secrets, allowModelFallback: true), ledger: model.ledger)
+        report["planner"] = provider.name
+        report["model"] = provider.modelIdentifier
+
+        func read(_ url: URL) -> String {
+            (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        }
+        func waitForDocument(_ name: String, timeout: Double = 12) async -> Bool {
+            let deadline = Date().addingTimeInterval(timeout)
+            while Date() < deadline {
+                if let o = try? await AXEnvironment().observe(app: "TextEdit"), o.window.contains(name) { return true }
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+            return false
+        }
+        func engine() -> ObjectiveEngine {
+            let e = ObjectiveEngine(env: AXEnvironment(), planner: ModelPlanner(provider: provider))
+            e.requestApproval = { _, _ in true }
+            e.maxPlannerCalls = 5; e.maxSteps = 14; e.maxDuration = 120
+            return e
+        }
+        func row(_ result: ObjectiveResult, checks: [String: Bool]) -> [String: Any] {
+            var d: [String: Any] = ["status": result.status.rawValue, "summary": result.summary,
+                                    "planner_calls": result.plannerCalls, "observations": result.observations,
+                                    "planner_ms": result.plannerMs,
+                                    "trace": result.trace.map { "\($0.step.action) \($0.step.target) -> \($0.outcome.rawValue)" }]
+            for (k, v) in checks { d[k] = v }
+            d["passed"] = result.status == .verified && checks.values.allSatisfy { $0 }
+            return d
+        }
+
+        // 1. Replace and save, verified by reading the file independently.
+        _ = NSWorkspace.shared.open(first)
+        let opened = await waitForDocument(first.lastPathComponent)
+        report["document_opened"] = opened
+        if opened {
+            let e = engine()
+            let r = await e.run(objective: "In the front TextEdit document, replace all the text with exactly \(token1) and save the document.", app: "TextEdit")
+            let disk = read(first).trimmingCharacters(in: .newlines)
+            report["replace_and_save"] = row(r, checks: ["independent_exact": disk == token1])
+        } else {
+            report["replace_and_save"] = ["passed": false, "error": "fixture document did not open"]
+        }
+
+        // 2. Contextual follow-up in the same document.
+        do {
+            let e = engine()
+            let r = await e.run(objective: "Add a new line at the end of the front TextEdit document containing \(token2), then save it.",
+                                app: "TextEdit", context: "The document currently contains \(token1).")
+            let disk = read(first)
+            report["followup_append"] = row(r, checks: ["first_kept": disk.contains(token1), "second_present": disk.contains(token2)])
+        }
+
+        // 3. Application switch and arithmetic that is not a recognised calculator phrase,
+        //    so the model has to plan the keypad instead of a deterministic shortcut.
+        if calculatorWasRunning {
+            report["calculator_area"] = ["passed": false, "skipped": "Calculator was already running; its state was left untouched"]
+        } else {
+            let e = engine()
+            let r = await e.run(objective: "Clear the Calculator and work out the area of a rectangle that is 17 wide and 23 high.", app: "Calculator")
+            let shown = (try? await AXEnvironment().observe(app: "Calculator"))?.facts.contains("value:391") ?? false
+            report["calculator_area"] = row(r, checks: ["independent_display_391": shown])
+            if let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Calculator").first { _ = app.terminate() }
+        }
+
+        // 4. Cancellation after the first accepted action: no further steps may run.
+        do {
+            _ = NSWorkspace.shared.open(cancelFile)
+            if await waitForDocument(cancelFile.lastPathComponent) {
+                final class Flag: @unchecked Sendable { let l = NSLock(); var value = false; var post = 0
+                    func set() { l.lock(); value = true; l.unlock() }
+                    func get() -> Bool { l.lock(); defer { l.unlock() }; return value }
+                    func step() { l.lock(); if value { post += 1 }; l.unlock() }
+                    func count() -> Int { l.lock(); defer { l.unlock() }; return post } }
+                let flag = Flag()
+                let e = engine()
+                e.onAfterAction = { _ in flag.set() }
+                e.onStep = { _ in flag.step() }
+                e.isCancelled = { flag.get() }
+                let r = await e.run(objective: "In the front TextEdit document, type the numbers 1 through 30, each on its own line.", app: "TextEdit")
+                report["cancellation"] = row(r, checks: ["status_cancelled": r.status == .cancelled, "no_post_cancel_steps": flag.count() == 0])
+                report["cancellation"] = (report["cancellation"] as? [String: Any])?.merging(["post_cancel_steps": flag.count()]) { $1 }
+            } else {
+                report["cancellation"] = ["passed": false, "error": "cancellation fixture did not open"]
+            }
+        }
+
+        // Cleanup only the documents this run created; never touch other windows.
+        let script = """
+        tell application "TextEdit"
+            set doomed to every document whose name contains "-\(tag)"
+            repeat with d in doomed
+                close d saving no
+            end repeat
+        end tell
+        """
+        var err: NSDictionary?
+        NSAppleScript(source: script)?.executeAndReturnError(&err)
+        try? fm.removeItem(at: dir)
+        if !textEditWasRunning, let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.TextEdit").first { _ = app.terminate() }
+        let results = ["replace_and_save", "followup_append", "calculator_area", "cancellation"]
+            .compactMap { report[$0] as? [String: Any] }
+        report["passed"] = results.count == 4 && results.allSatisfy { $0["passed"] as? Bool == true }
+        report["provider_calls"] = model.ledger.current().calls
+        emit(report)
+        try? FileManager.default.removeItem(at: model.paths.root)
+        exit(report["passed"] as? Bool == true ? 0 : 1)
+    }
+
     static func playbackCheck(model: AppModel, pcm24k: Data) async -> [String: Any] {
         guard !pcm24k.isEmpty else { return ["played": false, "reason": "no reply audio captured"] }
         let v = model.voice
@@ -1253,6 +1407,8 @@ final class LiveProbe {
     var ready = false, done = false, interrupted = false, closed: String?
     var userText = "", modelText = "", audio = Data(), tool: String?, firstAudio: Date?
     var lastReplyAudio = Data()
+    var usage = LiveUsageAccumulator()
+    var usageEvents = 0
     init(key: String, model: String, voice: String, system: String) {
         var c = LiveSession.Config(); c.model = model; c.voice = voice; c.system = system
         c.tools = [LiveSession.delegateTool, LiveSession.setVoiceTool]
@@ -1265,6 +1421,8 @@ final class LiveProbe {
         case .audio(let d): audio.append(d); if firstAudio == nil { firstAudio = Date() }
         case .userText(let t): userText += t
         case .modelText(let t): modelText += t
+        case .usage(let u):
+            if usage.consume(u) != nil { usageEvents += 1 }
         case .interrupted: interrupted = true
         case .toolCallCancellation: interrupted = true
         case .interactionStatus: break

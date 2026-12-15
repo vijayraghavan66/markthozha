@@ -74,7 +74,16 @@ public func validateOpenAIKey(_ key: String, session: URLSession = .shared) asyn
 
 /// Usage ledger with spending limit, persisted per month.
 public final class UsageLedger: @unchecked Sendable {
-    public struct Month: Codable, Equatable { public var key: String; public var tokensIn: Int; public var tokensOut: Int; public var calls: Int }
+    /// `measuredCalls` and `estimatedCalls` are optional so ledgers written before
+    /// Live metering still decode. A legacy call without a source is treated as
+    /// measured, because token counts came from the provider's usage metadata.
+    public struct Month: Codable, Equatable {
+        public var key: String; public var tokensIn: Int; public var tokensOut: Int; public var calls: Int
+        public var measuredCalls: Int?; public var estimatedCalls: Int?; public var liveCalls: Int?
+        public var measured: Int { measuredCalls ?? calls }
+        public var estimated: Int { estimatedCalls ?? 0 }
+        public var live: Int { liveCalls ?? 0 }
+    }
     public struct Doc: Codable { var months: [Month] = []; var limitUSD: Double = 10 }
     /// USD per 1M tokens (in, out). Estimates; shown to the user as estimates.
     public static let price: [String: (Double, Double)] = ["gpt-5-mini": (0.25, 2.0), "gpt-5": (1.25, 10.0)]
@@ -90,8 +99,46 @@ public final class UsageLedger: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         let k = Self.monthKey(at)
         if let i = doc.months.firstIndex(where: { $0.key == k }) {
-            doc.months[i].tokensIn += r.tokensIn; doc.months[i].tokensOut += r.tokensOut; doc.months[i].calls += 1
-        } else { doc.months.append(Month(key: k, tokensIn: r.tokensIn, tokensOut: r.tokensOut, calls: 1)) }
+            if doc.months[i].measuredCalls == nil { doc.months[i].measuredCalls = doc.months[i].calls }
+            if doc.months[i].estimatedCalls == nil { doc.months[i].estimatedCalls = 0 }
+            doc.months[i].tokensIn += max(0, r.tokensIn); doc.months[i].tokensOut += max(0, r.tokensOut)
+            doc.months[i].calls += 1
+            if r.tokensIn + r.tokensOut > 0 { doc.months[i].measuredCalls? += 1 }
+            else { doc.months[i].estimatedCalls? += 1 }
+        } else {
+            doc.months.append(Month(key: k, tokensIn: max(0, r.tokensIn), tokensOut: max(0, r.tokensOut), calls: 1,
+                                    measuredCalls: r.tokensIn + r.tokensOut > 0 ? 1 : 0,
+                                    estimatedCalls: r.tokensIn + r.tokensOut > 0 ? 0 : 1, liveCalls: 0))
+        }
+        try? store.save(doc)
+    }
+
+    /// Records provider-reported Live usage. Never treated as an estimate.
+    public func recordLiveMeasured(tokensIn: Int, tokensOut: Int, at: Date = Date()) {
+        recordLive(tokensIn: tokensIn, tokensOut: tokensOut, estimated: false, at: at)
+    }
+
+    /// Records an estimate only when the provider sent no usable usage metadata.
+    /// The source is persisted so the UI and exports can distinguish it.
+    public func recordLiveEstimated(tokensIn: Int, tokensOut: Int, at: Date = Date()) {
+        recordLive(tokensIn: tokensIn, tokensOut: tokensOut, estimated: true, at: at)
+    }
+
+    private func recordLive(tokensIn: Int, tokensOut: Int, estimated: Bool, at: Date) {
+        lock.lock(); defer { lock.unlock() }
+        let k = Self.monthKey(at)
+        let i = doc.months.firstIndex(where: { $0.key == k }) ?? {
+            doc.months.append(Month(key: k, tokensIn: 0, tokensOut: 0, calls: 0,
+                                    measuredCalls: 0, estimatedCalls: 0, liveCalls: 0))
+            return doc.months.count - 1
+        }()
+        if doc.months[i].measuredCalls == nil { doc.months[i].measuredCalls = doc.months[i].calls }
+        if doc.months[i].estimatedCalls == nil { doc.months[i].estimatedCalls = 0 }
+        if doc.months[i].liveCalls == nil { doc.months[i].liveCalls = 0 }
+        doc.months[i].tokensIn += max(0, tokensIn); doc.months[i].tokensOut += max(0, tokensOut)
+        doc.months[i].calls += 1
+        doc.months[i].liveCalls? += 1
+        if estimated { doc.months[i].estimatedCalls? += 1 } else { doc.months[i].measuredCalls? += 1 }
         try? store.save(doc)
     }
 
@@ -118,5 +165,45 @@ public struct MeteredProvider: ReasoningProvider {
         guard ledger.allows() else { throw ProviderError.budgetExceeded }
         let r = try await inner.complete(system: system, user: user, effort: effort)
         ledger.record(r); return r
+    }
+}
+
+
+/// Tracks provider-reported Live usage across turns. Gemini may report a running
+/// session total or reset counters for a new turn; both are handled without
+/// dropping the second variant or double-counting the first.
+public struct LiveUsageAccumulator: Sendable {
+    public private(set) var reportedIn = 0
+    public private(set) var reportedOut = 0
+    public private(set) var measuredIn = 0
+    public private(set) var measuredOut = 0
+    public init() {}
+
+    /// Returns the new tokens to record, or nil when the report adds nothing.
+    public mutating func consume(_ usage: LiveSession.Usage) -> (tokensIn: Int, tokensOut: Int)? {
+        let input = max(0, usage.promptTokens)
+        let output = max(0, usage.responseTokens)
+        guard input + output > 0 else { return nil }
+        let reset = input < reportedIn || output < reportedOut
+        let dIn = reset ? input : input - reportedIn
+        let dOut = reset ? output : output - reportedOut
+        reportedIn = input; reportedOut = output
+        guard dIn + dOut > 0 else { return nil }
+        measuredIn += dIn; measuredOut += dOut
+        return (dIn, dOut)
+    }
+}
+
+/// Token estimate used only when a Live session ends without any provider
+/// usage metadata. Audio is counted at 25 tokens/second and text at 4 chars/token.
+public enum LiveUsageEstimate {
+    public static func tokens(inputAudioSeconds: Double, inputCharacters: Int,
+                              outputAudioSeconds: Double, outputCharacters: Int) -> (tokensIn: Int, tokensOut: Int) {
+        func value(_ seconds: Double, _ chars: Int) -> Int {
+            let audio = max(0, seconds) * 25
+            let text = Double(max(0, chars)) / 4
+            return max(0, Int((audio + text).rounded(.up)))
+        }
+        return (value(inputAudioSeconds, inputCharacters), value(outputAudioSeconds, outputCharacters))
     }
 }

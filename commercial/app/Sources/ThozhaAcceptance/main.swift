@@ -88,7 +88,10 @@ func live() async {
     cfg.system = Identity.block(name: "Thozha") + " Answer in one short sentence."
     cfg.tools = [LiveSession.delegateTool]
     let s = LiveSession(key: key, config: cfg)
-    final class Box: @unchecked Sendable { var ready = false; var audioBytes = 0; var text = ""; var tool: String?; var done = false; var closed: String? ; var firstAudio: Int? }
+    final class Box: @unchecked Sendable {
+        var ready = false; var audioBytes = 0; var text = ""; var tool: String?; var done = false; var closed: String?; var firstAudio: Int?
+        var usage = LiveUsageAccumulator(); var usageEvents = 0
+    }
     let b = Box(); let t0 = Date()
     s.onEvent = { e in
         switch e {
@@ -96,6 +99,7 @@ func live() async {
         case .audio(let d): b.audioBytes += d.count; if b.firstAudio == nil { b.firstAudio = ms(t0) }
         case .modelText(let x): b.text += x
         case .toolCall(let id, let name, let args): b.tool = "\(name) \(args)"; s.respondTool(id: id, name: name, result: ["status": "started"])
+        case .usage(let u): if b.usage.consume(u) != nil { b.usageEvents += 1 }
         case .turnComplete: b.done = true
         case .closed(let w): b.closed = w
         default: break
@@ -120,7 +124,24 @@ func live() async {
         for _ in 0..<200 where !b.done { try? await Task.sleep(nanoseconds: 100_000_000) }
         out["turn3_tanglish"] = ["transcript": b.text]
     }
-    s.close(); report["live"] = out
+    s.close()
+    let measured = b.usage.measuredIn + b.usage.measuredOut > 0
+    if measured {
+        ledger.recordLiveMeasured(tokensIn: b.usage.measuredIn, tokensOut: b.usage.measuredOut)
+        report["live_usage"] = ["source": "measured", "prompt_tokens": b.usage.measuredIn,
+                                "response_tokens": b.usage.measuredOut, "usage_events": b.usageEvents]
+    } else {
+        // The transcript lengths are a lower bound if the provider omitted usage.
+        let estimate = LiveUsageEstimate.tokens(inputAudioSeconds: 0, inputCharacters: b.text.count,
+                                                outputAudioSeconds: Double(b.audioBytes) / 48_000,
+                                                outputCharacters: b.text.count)
+        ledger.recordLiveEstimated(tokensIn: estimate.tokensIn, tokensOut: estimate.tokensOut)
+        report["live_usage"] = ["source": "estimated", "prompt_tokens": estimate.tokensIn,
+                                "response_tokens": estimate.tokensOut, "usage_events": 0]
+    }
+    report["live_ledger"] = ["calls": ledger.current().calls, "measured": ledger.current().measured,
+                             "estimated": ledger.current().estimated, "live": ledger.current().live]
+    report["live"] = out
 }
 
 /// Independent state probe via AppleScript (not the engine's own observation).

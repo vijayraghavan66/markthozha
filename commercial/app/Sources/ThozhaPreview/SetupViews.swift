@@ -876,6 +876,7 @@ struct SettingsView: View {
             Heading(kicker: "USAGE", title: "Spending", sub: "Estimates from token counts; your provider's bill is authoritative.")
             let u = m.ledger.current()
             Text("\(u.calls) calls · \(u.tokensIn) in / \(u.tokensOut) out tokens · ≈ $\(String(format: "%.3f", m.ledger.estimatedUSD()))")
+            Text("\(u.measured) measured · \(u.estimated) estimated · \(u.live) Live session calls").font(T.caption).foregroundStyle(T.muted)
             Stepper("Monthly limit: $\(Int(limit))", value: $limit, in: 1...200).onChange(of: limit) { _, v in m.ledger.limitUSD = v }
         }
     }

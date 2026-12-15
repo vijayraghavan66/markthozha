@@ -549,6 +549,10 @@ final class AppModel: ObservableObject {
     private var announcementTask: Task<Void, Never>?
     private var voiceConversation = ""
     private var reconnects = 0
+    private var liveUsage = LiveUsageAccumulator()
+    private var liveUsageSessionActive = false
+    private var liveInputCharacters = 0
+    private var liveOutputCharacters = 0
     private var settledLiveToolIDs = BoundedIdentifierCache(capacity: 512)
     private var cancelledLiveToolIDs = Set<String>()
     private let liveCancelRegistry = LiveCancelRegistry()
@@ -2494,6 +2498,8 @@ final class AppModel: ObservableObject {
         }
         installPTTMonitorIfNeeded()
         live = s; voiceStatus = "Connecting…"; voiceOn = true
+        liveUsage = LiveUsageAccumulator(); liveUsageSessionActive = true
+        liveInputCharacters = 0; liveOutputCharacters = 0
         firstNativeAudioMS = nil; turnSpeechAt = nil
         // Establish the transport before capture so early buffers can be queued
         // while Gemini completes setup instead of being silently discarded.
@@ -2538,10 +2544,29 @@ final class AppModel: ObservableObject {
         announcementTask?.cancel(); announcementTask = nil; pendingVoiceOutcomes.removeAll()
         voiceWatchdog?.cancel(); voiceRetry?.cancel(); voiceChange?.cancel(); voiceChange = nil
         if voiceOn { flushTurn(voiceConversation) }
+        settleLiveUsage()
         voiceOn = false; live?.close(); if let live { lastTransport = live.transportStats }; live = nil; voice.stop(); voice.onMic = nil
         reconnects = 0; turnSpeechAt = nil; liveInteractionInProgress = false; liveTurnAwaitingIdle = false
         settledLiveToolIDs.removeAll(); cancelledLiveToolIDs.removeAll(); liveCancelRegistry.reset()
         stopMeters(); voiceStatus = "Off"
+    }
+
+    /// A Live session that ends without provider usage must not be booked as zero.
+    /// Measured usage always wins; the estimate is used only when nothing arrived.
+    private func settleLiveUsage() {
+        guard liveUsageSessionActive else { return }
+        liveUsageSessionActive = false
+        guard liveUsage.measuredIn + liveUsage.measuredOut == 0 else { return }
+        let stats = live?.transportStats
+        let inputSeconds = Double(stats?.writtenBytes ?? 0) / 32_000  // 16 kHz PCM16 mono
+        let outputSeconds = Double(stats?.nativeAudioBytes ?? 0) / 48_000 // 24 kHz PCM16 mono
+        let estimate = LiveUsageEstimate.tokens(inputAudioSeconds: inputSeconds,
+                                                inputCharacters: liveInputCharacters,
+                                                outputAudioSeconds: outputSeconds,
+                                                outputCharacters: liveOutputCharacters)
+        guard estimate.tokensIn + estimate.tokensOut > 0 else { return }
+        ledger.recordLiveEstimated(tokensIn: estimate.tokensIn, tokensOut: estimate.tokensOut)
+        refresh()
     }
 
     func onLive(_ e: LiveSession.Event) {
@@ -2566,9 +2591,15 @@ final class AppModel: ObservableObject {
         case .audio(let d):
             if let at = turnSpeechAt { firstNativeAudioMS = max(0, Int(Date().timeIntervalSince(at) * 1000)); turnSpeechAt = nil }
             voice.play(d); voiceStatus = "Speaking"
+        case .usage(let u):
+            if let delta = liveUsage.consume(u) {
+                ledger.recordLiveMeasured(tokensIn: delta.tokensIn, tokensOut: delta.tokensOut)
+                refresh()
+            }
         case .userText(let t):
             if userUtterance.isEmpty { turnSpeechAt = Date() }
             userUtterance += t
+            liveInputCharacters += t.count
             voiceTurnAuthorization.appendTranscript(t)
             if speechGate.shouldPauseListening(transcript: voiceTurnAuthorization.transcript, mode: listeningMode,
                                                assistantName: assistantName, pushToTalkActive: pushToTalkActive,
@@ -2579,6 +2610,7 @@ final class AppModel: ObservableObject {
             }
         case .modelText(let t):
             modelUtterance += t
+            liveOutputCharacters += t.count
             if !t.isEmpty { speechGate.openAttentionWindow() }
         case .interrupted:
             voice.interrupt(); voiceStatus = "Listening"; flushTurn(conv)

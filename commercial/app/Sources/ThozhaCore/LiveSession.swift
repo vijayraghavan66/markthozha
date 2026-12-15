@@ -62,8 +62,24 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
             return value
         }
     }
+    /// Provider-reported token usage. Live sessions previously discarded this
+    /// field, so real activity could be recorded as zero calls.
+    public struct Usage: Sendable, Equatable {
+        public var promptTokens: Int
+        public var responseTokens: Int
+        public var totalTokens: Int
+        public var thoughtTokens: Int
+        public init(promptTokens: Int, responseTokens: Int, totalTokens: Int = 0, thoughtTokens: Int = 0) {
+            self.promptTokens = max(0, promptTokens)
+            self.responseTokens = max(0, responseTokens)
+            self.totalTokens = max(0, totalTokens)
+            self.thoughtTokens = max(0, thoughtTokens)
+        }
+    }
+
     public enum Event: Sendable {
         case ready, audio(Data), userText(String), modelText(String), interrupted, turnComplete, interactionStatus(String)
+        case usage(Usage)
         case toolCall(id: String, name: String, args: String), toolCallCancellation([String]), closed(String)
     }
 
@@ -343,6 +359,15 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
         if o["setupComplete"] != nil { out.append(.ready) }
         if let u = o["sessionResumptionUpdate"] as? [String: Any], u["resumable"] as? Bool == true,
            let h = u["newHandle"] as? String, !h.isEmpty { resume = h }
+        if let u = o["usageMetadata"] as? [String: Any] {
+            let prompt = u["promptTokenCount"] as? Int ?? 0
+            let thoughts = u["thoughtsTokenCount"] as? Int ?? 0
+            let response = u["responseTokenCount"] as? Int
+                ?? ((u["candidatesTokenCount"] as? Int ?? 0) + thoughts)
+            let total = u["totalTokenCount"] as? Int ?? (prompt + response)
+            out.append(.usage(Usage(promptTokens: prompt, responseTokens: response,
+                                    totalTokens: total, thoughtTokens: thoughts)))
+        }
         if let sc = o["serverContent"] as? [String: Any] {
             if let status = (sc["interactionStatus"] as? String) ?? (sc["interaction_status"] as? String) {
                 out.append(.interactionStatus(status.uppercased()))
