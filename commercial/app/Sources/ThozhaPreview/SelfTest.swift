@@ -424,6 +424,8 @@ enum SelfTest {
     static func run(model: AppModel) async {
         if CommandLine.arguments.contains("stream-failure") { streamFailure(model: model); return }
         if CommandLine.arguments.contains("audio-output-setup") { audioOutputSetup(model: model); return }
+        if CommandLine.arguments.contains("audio-full-duplex-preflight") { await audioFullDuplexPreflight(model: model); return }
+        if CommandLine.arguments.contains("speaker-test-tone") { await speakerTestTone(model: model); return }
         if CommandLine.arguments.contains("permission-probe") { permissionProbe(model: model); return }
         if CommandLine.arguments.contains("visual-capture-probe") { await visualCaptureProbe(model: model); return }
         if CommandLine.arguments.contains("computer-tool-textedit") { await computerToolTextEditFixture(model: model); return }
@@ -564,6 +566,52 @@ enum SelfTest {
             try? FileManager.default.removeItem(at: model.paths.root)
             exit(1)
         }
+    }
+
+    /// Offline setup preflight: no permission prompt, provider, transcript or
+    /// persistent audio. A denied/not-determined microphone is an expected state.
+    static func audioFullDuplexPreflight(model: AppModel) async {
+        let result = await model.voice.preflightFullDuplex()
+        var report: [String: Any] = [
+            "kind": "full-duplex audio preflight",
+            "provider_requests": 0,
+            "audio_persisted": false,
+        ]
+        switch result {
+        case .ready: report["status"] = "ready"
+        case .permissionRequired: report["status"] = "permission_required"
+        case .failed(let stage, let code, let message):
+            report["status"] = "failed"; report["stage"] = stage; report["code"] = code
+            report["message"] = String(message.prefix(200))
+        }
+        if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]),
+           let line = String(data: data, encoding: .utf8) { print(line) }
+        try? FileManager.default.removeItem(at: model.paths.root)
+        fflush(stdout)
+        if case .failed = result { exit(1) }
+        exit(0)
+    }
+
+    /// Plays a short quiet synthetic tone through the selected output only.
+    static func speakerTestTone(model: AppModel) async {
+        let result = await model.voice.playLocalTestTone()
+        var report: [String: Any] = [
+            "kind": "local speaker test tone",
+            "provider_requests": 0,
+            "microphone_opened": false,
+        ]
+        switch result {
+        case .ready: report["status"] = "ready"
+        case .permissionRequired: report["status"] = "permission_required"
+        case .failed(let stage, let code, let message):
+            report["status"] = "failed"; report["stage"] = stage; report["code"] = code
+            report["message"] = String(message.prefix(200))
+        }
+        if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]),
+           let line = String(data: data, encoding: .utf8) { print(line) }
+        try? FileManager.default.removeItem(at: model.paths.root)
+        fflush(stdout)
+        exit(result == .ready ? 0 : 1)
     }
 
     /// Read permission state without prompting or collecting screen/microphone data.

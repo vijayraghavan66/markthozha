@@ -7,6 +7,30 @@ import ThozhaCore
 /// Gemini Live, using AVAudioEngine with Apple's voice-processing I/O, which
 /// provides echo cancellation so Thozha's own speech doesn't leak back.
 final class VoiceEngine: @unchecked Sendable {
+    private struct StageFailure: LocalizedError {
+        let stage: String
+        let code: Int32
+        let message: String
+        var errorDescription: String? {
+            if code == Int32(kAudioUnitErr_Initialized) {
+                return "\(stage) failed: the audio unit was already initialized (OSStatus \(code))."
+            }
+            if code == Int32(kAudioUnitErr_Unauthorized) {
+                return "\(stage) needs microphone permission. Allow Thozha in System Settings > Privacy & Security > Microphone."
+            }
+            return code == 0 ? "\(stage) failed: \(message)" : "\(stage) failed (OSStatus \(code)): \(message)"
+        }
+
+        init(stage: String, error: Error) {
+            let ns = error as NSError
+            self.stage = stage
+            // AVFAudio errors use `com.apple.coreaudio.avfaudio`, not the
+            // generic NSOSStatusErrorDomain, but retain the AudioUnit status.
+            code = Int32(truncatingIfNeeded: ns.code)
+            message = ns.localizedDescription
+        }
+    }
+
     private var engine = AVAudioEngine()
     private var player = AVAudioPlayerNode()
     private let outFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 24_000, channels: 1, interleaved: false)!
@@ -70,50 +94,188 @@ final class VoiceEngine: @unchecked Sendable {
         }
     }
 
-    private func buildPlayback() throws {
-        let requestedOutput = try selectedDevice(outputDeviceUID, input: false)
+    private func buildGraph() {
         engine = AVAudioEngine(); player = AVAudioPlayerNode()
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: outFormat)
+    }
+
+    private func buildPlayback() throws {
+        let requestedOutput: AudioDeviceID?
+        do { requestedOutput = try selectedDevice(outputDeviceUID, input: false) }
+        catch { throw StageFailure(stage: "Speaker device selection", error: error) }
+        buildGraph()
         // Connecting/preparing the graph materializes the output AudioUnit on
         // some macOS audio configurations; choose the device only afterward.
         engine.prepare()
-        try setDevice(engine.outputNode.audioUnit, requestedOutput)
+        do { try setDevice(engine.outputNode.audioUnit, requestedOutput) }
+        catch { throw StageFailure(stage: "Speaker device setup", error: error) }
     }
 
     /// Full duplex: mic + playback.
     func start() throws {
+        try start(watchConfiguration: true)
+    }
+
+    private func start(watchConfiguration: Bool) throws {
         if running { stop() }
-        try buildPlayback()
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+            throw StageFailure(stage: "Microphone permission", error: NSError(
+                domain: NSOSStatusErrorDomain, code: Int(kAudioUnitErr_Unauthorized),
+                userInfo: [NSLocalizedDescriptionKey: "Microphone permission has not been granted."]
+            ))
+        }
+        let requestedInput: AudioDeviceID?
+        let requestedOutput: AudioDeviceID?
+        do { requestedInput = try selectedDevice(inputDeviceUID, input: true) }
+        catch { throw StageFailure(stage: "Microphone device selection", error: error) }
+        do { requestedOutput = try selectedDevice(outputDeviceUID, input: false) }
+        catch { throw StageFailure(stage: "Speaker device selection", error: error) }
+        buildGraph()
         let input = engine.inputNode
-        let requestedInput = try selectedDevice(inputDeviceUID, input: true)
-        try setDevice(input.audioUnit, requestedInput)
-        // Never silently run a speaker/microphone session without the echo
-        // cancellation and noise suppression expected by the conversation UI.
-        try input.setVoiceProcessingEnabled(true)
-        let inFmt = input.outputFormat(forBus: 0)
+        var tapInstalled = false
+        var format: AVAudioFormat?
         converter = nil
-        guard inFmt.sampleRate > 0, inFmt.channelCount > 0 else { throw CocoaError(.fileReadCorruptFile) }
         l.withLock { stats = Stats(); filter = AmbientSpeechFilter() }
-        input.installTap(onBus: 0, bufferSize: 1600, format: inFmt) { [weak self] buf, _ in self?.capture(buf) }
-        engine.prepare()
-        do { try engine.start() } catch { input.removeTap(onBus: 0); engine.stop(); throw error }
+        do {
+            try AudioStartupPipeline.run(
+                enableVoiceProcessing: {
+                    // Must happen before prepare() can initialize the I/O AudioUnit.
+                    do { try input.setVoiceProcessingEnabled(true) }
+                    catch { throw StageFailure(stage: "Voice processing", error: error) }
+                },
+                selectInputDevice: {
+                    do { try self.setDevice(input.audioUnit, requestedInput) }
+                    catch { throw StageFailure(stage: "Microphone device setup", error: error) }
+                    let candidate = input.outputFormat(forBus: 0)
+                    guard candidate.sampleRate > 0, candidate.channelCount > 0 else {
+                        throw StageFailure(stage: "Microphone format", error: CocoaError(.fileReadCorruptFile))
+                    }
+                    format = candidate
+                },
+                prepareEngine: { self.engine.prepare() },
+                selectOutputDevice: {
+                    do { try self.setDevice(self.engine.outputNode.audioUnit, requestedOutput) }
+                    catch { throw StageFailure(stage: "Speaker device setup", error: error) }
+                },
+                installInputTap: {
+                    guard let format else {
+                        throw StageFailure(stage: "Microphone tap", error: CocoaError(.fileReadCorruptFile))
+                    }
+                    input.installTap(onBus: 0, bufferSize: 1600, format: format) { [weak self] buf, _ in self?.capture(buf) }
+                    tapInstalled = true
+                },
+                prepareCaptureGraph: { self.engine.prepare() },
+                startEngine: {
+                    do { try self.engine.start() }
+                    catch { throw StageFailure(stage: "Audio engine start", error: error) }
+                },
+                cleanup: {
+                    if tapInstalled { input.removeTap(onBus: 0) }
+                    self.player.stop(); self.engine.stop()
+                    self.l.withLock { self.pending = 0; self.micRMS = 0; self.playbackRMS = 0 }
+                    self.running = false; self.capturing = false
+                }
+            )
+        } catch {
+            converter = nil
+            throw error
+        }
         player.play()
         running = true; capturing = true
-        watchConfiguration()
+        if watchConfiguration { self.watchConfiguration() }
     }
 
     /// Playback only (voice previews) — the microphone is not opened.
     func startPlayback() throws {
         if running { return }
-        try buildPlayback()
-        engine.prepare(); try engine.start(); player.play(); running = true; capturing = false
+        do {
+            try buildPlayback()
+            engine.prepare()
+            try engine.start()
+            player.play(); running = true; capturing = false
+        } catch {
+            player.stop(); engine.stop(); running = false; capturing = false
+            throw error is StageFailure ? error : StageFailure(stage: "Playback engine start", error: error)
+        }
     }
 
     /// Mic level only (setup meter) — nothing is sent anywhere.
     func startMeter() throws {
         onMic = nil
         try start()
+    }
+
+    /// Offline full-duplex readiness probe. It uses the real input path but
+    /// detaches the provider callback, stores no audio, and never connects Gemini.
+    func preflightFullDuplex(timeout: TimeInterval = 1.5) async -> AudioPreflightResult {
+        guard !running else {
+            return .failed(stage: "Full-duplex preflight", code: Int32(kAudioUnitErr_Initialized), message: "An audio session is already active.")
+        }
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return .permissionRequired }
+        let savedSink = onMic
+        onMic = nil
+        l.withLock { stats = Stats(); micRMS = 0; playbackRMS = 0 }
+        defer {
+            if running { stop() }
+            onMic = savedSink
+            l.withLock { stats = Stats(); micRMS = 0; playbackRMS = 0 }
+        }
+        do { try start(watchConfiguration: false) }
+        catch { return preflightFailure(error, defaultStage: "Full-duplex startup") }
+
+        let deadline = Date().addingTimeInterval(max(0.25, min(timeout.isFinite ? timeout : 1.5, 4)))
+        while snapshot().buffers == 0, running, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        guard snapshot().buffers > 0 else {
+            return .failed(stage: "Microphone input", code: 0, message: "The audio engine started but no input buffer arrived.")
+        }
+        return .ready
+    }
+
+    /// Local speaker check; playback-only graph, synthetic quiet tone, no mic
+    /// capture and no network/provider activity.
+    func playLocalTestTone(duration: TimeInterval = 0.22, frequency: Double = 440) async -> AudioPreflightResult {
+        guard !running else {
+            return .failed(stage: "Speaker test", code: 0, message: "Stop the current audio session before testing the speaker.")
+        }
+        l.withLock { stats = Stats(); playbackRMS = 0 }
+        do {
+            try startPlayback()
+            play(Self.testTonePCM(duration: duration, frequency: frequency))
+            let deadline = Date().addingTimeInterval(max(0.4, min(duration.isFinite ? duration + 0.8 : 1, 3)))
+            while isSpeaking, Date() < deadline { try? await Task.sleep(for: .milliseconds(20)) }
+            let played = snapshot().playedBuffers > 0
+            stop()
+            return played ? .ready : .failed(stage: "Speaker playback", code: 0, message: "The test tone did not complete on the selected output.")
+        } catch {
+            if running { stop() }
+            return preflightFailure(error, defaultStage: "Speaker setup")
+        }
+    }
+
+    private func preflightFailure(_ error: Error, defaultStage: String) -> AudioPreflightResult {
+        if let failure = error as? StageFailure {
+            return AudioPreflightResult.fromFailure(stage: failure.stage, code: failure.code, message: failure.message)
+        }
+        return AudioPreflightResult.fromError(stage: defaultStage, error: error)
+    }
+
+    private static func testTonePCM(duration: TimeInterval, frequency: Double) -> Data {
+        let rate = 24_000.0
+        let seconds = max(0.08, min(duration.isFinite ? duration : 0.22, 1.0))
+        let hz = max(120, min(frequency.isFinite ? frequency : 440, 1_600))
+        let count = Int(rate * seconds)
+        let fade = max(1, Int(rate * 0.008))
+        var data = Data(capacity: count * 2)
+        for index in 0..<count {
+            let edge = min(1.0, min(Double(index) / Double(fade), Double(count - 1 - index) / Double(fade)))
+            let sample = Int16(sin(2 * .pi * hz * Double(index) / rate) * 0.045 * max(0, edge) * 32767)
+            var littleEndian = sample.littleEndian
+            withUnsafeBytes(of: &littleEndian) { data.append(contentsOf: $0) }
+        }
+        return data
     }
 
     func stop() {
