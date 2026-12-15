@@ -835,7 +835,7 @@ Task {
     if mode == "team-agents" { report["team_agents"] = await teamAgents(provider: provider, paths: tmp) }
     if mode == "axfixture" { await axFixture() }
     if mode == "native-textedit-fixture" { await nativeTextEditFixture() }
-    if mode == "native-matrix" { report["native_matrix"] = await nativeMatrix() }
+    if mode == "native-matrix" { report["native_matrix"] = await runNativeMatrix() }
     if mode == "coding" { report["coding"] = await codingAcceptance(paths: tmp) }
     if mode == "browserfetch" {
         do {

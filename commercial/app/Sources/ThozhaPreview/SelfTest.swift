@@ -430,6 +430,14 @@ enum SelfTest {
         if CommandLine.arguments.contains("request-accessibility") { requestAccessibilityGrant(); return }
         if CommandLine.arguments.contains("visual-capture-probe") { await visualCaptureProbe(model: model); return }
         if CommandLine.arguments.contains("computer-tool-textedit") { await computerToolTextEditFixture(model: model); return }
+        if CommandLine.arguments.contains("native-matrix") {
+            let result = await runNativeMatrix()
+            if let data = try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys, .prettyPrinted]),
+               let text = String(data: data, encoding: .utf8) { print(text) }
+            fflush(stdout)
+            try? FileManager.default.removeItem(at: model.paths.root)
+            exit(0)
+        }
         if CommandLine.arguments.contains("native-firefox-fixture") { await nativeFirefoxFixture(model: model); return }
         if CommandLine.arguments.contains("sim-reliability") { await UserSimulationHarness.runReliabilityOnly(model: model); return }
         if CommandLine.arguments.contains("sim-unfamiliar") { await UserSimulationHarness.runUnfamiliarOnly(model: model); return }

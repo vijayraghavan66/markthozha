@@ -5,7 +5,7 @@ import ThozhaCore
 /// Deterministic native-control matrix. Every step goes through `ComputerToolService` — the
 /// same production path the planner uses — with fixed inputs and no model calls. Outcomes are
 /// checked against the file on disk, not against Thozha's own claims.
-func nativeMatrix() async -> [String: Any] {
+public func runNativeMatrix() async -> [String: Any] {
     guard AXEnvironment.trusted else { return ["error": "Accessibility not granted"] }
     let service = ComputerToolService()
     var out: [String: Any] = ["provider_requests": 0]
