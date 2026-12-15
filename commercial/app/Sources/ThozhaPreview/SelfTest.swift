@@ -1274,7 +1274,7 @@ enum SelfTest {
         try? "Original disposable brief.\n".write(to: first, atomically: true, encoding: .utf8)
         try? "Disposable cancellation fixture.\n".write(to: cancelFile, atomically: true, encoding: .utf8)
         let textEditWasRunning = NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == "com.apple.TextEdit" }
-        let calculatorWasRunning = NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == "com.apple.Calculator" }
+        let calculatorWasRunning = NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == "com.apple.calculator" }
         let provider = MeteredProvider(inner: GeminiProvider(secrets: model.secrets, allowModelFallback: true), ledger: model.ledger)
         report["planner"] = provider.name
         report["model"] = provider.modelIdentifier
@@ -1344,7 +1344,7 @@ enum SelfTest {
             var calc = row(r, checks: ["independent_display_391": shown])
             calc["display_facts"] = after?.facts.filter { $0.hasPrefix("value:") }.prefix(8).map { $0 } ?? []
             report["calculator_area"] = calc
-            if let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Calculator").first { _ = app.terminate() }
+            if let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.calculator").first { _ = app.terminate() }
         }
 
         // 4. Cancellation after the first accepted action: no further steps may run.
