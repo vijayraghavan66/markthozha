@@ -73,14 +73,24 @@ public func runNativeMatrix() async -> [String: Any] {
         cleanup.append(f)
         try await open(f.file, f.token)
 
+        // The document opens with the insertion point at offset 0; move to the end so the
+        // fixture text stays as the prefix and the comparison is deterministic.
+        _ = await run(["action": "key", "app": "TextEdit", "keys": "cmd+down"])
         let payload = "  padded  \nதமிழ் வரி ஒன்று\nsecond line\n" + String(repeating: "long ", count: 16)
         let typed = await run(["action": "type", "app": "TextEdit", "text": payload])
         let saved = await run(["action": "key", "app": "TextEdit", "keys": "cmd+s"])
         try await Task.sleep(for: .milliseconds(400))
         let expected = normalized("Disposable fixture: " + payload)
         let onDisk = normalized(bytes(f.file))
+        if onDisk != expected {
+            try? onDisk.write(to: URL(fileURLWithPath: "/tmp/thozha-acceptance/typing-observed.txt"),
+                              atomically: true, encoding: .utf8)
+            try? expected.write(to: URL(fileURLWithPath: "/tmp/thozha-acceptance/typing-expected.txt"),
+                                atomically: true, encoding: .utf8)
+        }
         out["typing"] = [
             "type_status": typed.status.rawValue,
+            "type_summary": typed.summary,
             "save_status": saved.status.rawValue,
             "save_verified": saved.verified,
             "content_verified_claim": saved.data["content_verified"] as? Bool ?? false,
@@ -100,6 +110,11 @@ public func runNativeMatrix() async -> [String: Any] {
         guard observed.window.contains(f.token) else { throw ObservationError.notReady("fixture window lost focus") }
 
         let menu = await run(["action": "menu", "app": "TextEdit", "path": "File > Save"])
+        // Make the document taller than the window so scrolling has a real effect.
+        let filler = (1...80).map { "line \($0)" }.joined(separator: "\n")
+        _ = await run(["action": "key", "app": "TextEdit", "keys": "cmd+down"])
+        _ = await run(["action": "type", "app": "TextEdit", "text": "\n" + filler])
+        try await Task.sleep(for: .milliseconds(300))
         let scrollDown = await run(["action": "scroll", "app": "TextEdit", "direction": "down"])
         let scrollUp = await run(["action": "scroll", "app": "TextEdit", "direction": "up"])
         let area = observed.elements.first { $0.role.lowercased() == "textarea" }
@@ -111,20 +126,32 @@ public func runNativeMatrix() async -> [String: Any] {
         }
         out["menu_save"] = ["status": menu.status.rawValue, "verified": menu.verified,
                             "content_verified": menu.data["content_verified"] as? Bool ?? false]
-        out["scroll"] = ["down": scrollDown.status.rawValue, "up": scrollUp.status.rawValue]
+        out["scroll"] = ["down": scrollDown.status.rawValue, "down_summary": scrollDown.summary,
+                         "up": scrollUp.status.rawValue, "up_summary": scrollUp.summary]
         out["double_click"] = doubleClick
     } catch {
         out["menu_save"] = ["error": Redactor.redact(String(describing: error))]
     }
 
-    // MARK: 3. Drag (title bar move, verified by window frame change) — best effort, truthful
+    // MARK: 3. Drag: a Finder file into a folder, verified on disk
 
     do {
-        let before = try await AXEnvironment().observe(app: "TextEdit")
-        guard before.window.contains(cleanup.first?.token ?? "") else { throw ObservationError.notReady("no fixture window") }
-        let dragged = await run(["action": "drag", "app": "TextEdit", "from": before.window, "to": before.window])
+        let base = fm.temporaryDirectory.appendingPathComponent("thozha-drag-\(UUID().uuidString)")
+        let target = base.appendingPathComponent("target")
+        try fm.createDirectory(at: target, withIntermediateDirectories: true)
+        let item = base.appendingPathComponent("dragme.txt")
+        try "drag payload".write(to: item, atomically: true, encoding: .utf8)
+        _ = try await NSWorkspace.shared.open(base)
+        try await Task.sleep(for: .milliseconds(1200))
+        let finder = try await AXEnvironment().observe(app: "Finder")
+        let labels = finder.elements.map { $0.label }
+        let dragged = await run(["action": "drag", "app": "Finder", "from": "dragme.txt", "to": "target"])
+        try await Task.sleep(for: .milliseconds(1200))
+        let moved = fm.fileExists(atPath: target.appendingPathComponent("dragme.txt").path)
         out["drag"] = ["status": dragged.status.rawValue, "summary": dragged.summary,
-                       "note": "drag requires two distinct labelled elements; reported truthfully rather than faked"]
+                       "moved_on_disk": moved,
+                       "labels_seen": labels.filter { $0.contains("dragme") || $0.contains("target") }]
+        try? fm.removeItem(at: base)
     } catch {
         out["drag"] = ["error": Redactor.redact(String(describing: error))]
     }
@@ -166,24 +193,36 @@ public func runNativeMatrix() async -> [String: Any] {
 
     do {
         let newDoc = await run(["action": "key", "app": "TextEdit", "keys": "cmd+n"])
-        try await Task.sleep(for: .milliseconds(400))
+        try await Task.sleep(for: .milliseconds(500))
         let typed = await run(["action": "type", "app": "TextEdit", "text": "draft text"])
         let saveAs = await run(["action": "menu", "app": "TextEdit", "path": "File > Save As…"])
-        try await Task.sleep(for: .milliseconds(700))
-        let dialogObs = try? await AXEnvironment().observe(app: "TextEdit")
-        let dialog = dialogObs?.dialog?.title
+        var dialog: String?
+        var sheetEnd = Date().addingTimeInterval(6)
+        while Date() < sheetEnd {
+            if let o = try? await AXEnvironment().observe(app: "TextEdit"), let d = o.dialog {
+                dialog = d.title; break
+            }
+            try await Task.sleep(for: .milliseconds(150))
+        }
         let escaped = await run(["action": "key", "app": "TextEdit", "keys": "escape"])
-        try await Task.sleep(for: .milliseconds(400))
-        let afterObs = try? await AXEnvironment().observe(app: "TextEdit")
-        // Close the untitled draft without saving: keep the user's filesystem untouched.
+        var recovered = false
+        var afterDialog: String?
+        sheetEnd = Date().addingTimeInterval(5)
+        while Date() < sheetEnd {
+            if let o = try? await AXEnvironment().observe(app: "TextEdit") {
+                afterDialog = o.dialog?.title
+                if o.dialog == nil, let area = o.elements.first(where: { $0.role.lowercased() == "textarea" }),
+                   (area.value ?? "").contains("draft text") { recovered = true; break }
+            }
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        // Close the untitled draft without saving: the user's filesystem stays untouched.
         _ = await run(["action": "key", "app": "TextEdit", "keys": "cmd+w"])
         try await Task.sleep(for: .milliseconds(500))
         if let o = try? await AXEnvironment().observe(app: "TextEdit"), let d = o.dialog {
-            if let discard = o.elements.first(where: { $0.role == "button" && ["delete", "don't save", "discard"].contains($0.label.lowercased()) }) {
-                _ = await run(["action": "click", "app": "TextEdit", "target": discard.label])
-            } else {
-                out["save_as_cleanup_dialog"] = d.title
-            }
+            let discard = o.elements.first { $0.role == "button" && ["delete", "don't save", "discard"].contains($0.label.lowercased()) }
+            if let discard { _ = await run(["action": "click", "app": "TextEdit", "target": discard.label]) }
+            out["save_as_cleanup_dialog"] = d.title
         }
         out["save_as"] = [
             "new_document": newDoc.status.rawValue,
@@ -191,7 +230,8 @@ public func runNativeMatrix() async -> [String: Any] {
             "menu_status": saveAs.status.rawValue,
             "dialog_detected": dialog ?? "",
             "escape_status": escaped.status.rawValue,
-            "recovered_to_document": afterObs.map { $0.window.isEmpty == false } ?? false,
+            "recovered_to_document": recovered,
+            "dialog_after_escape": afterDialog ?? "",
         ]
     } catch {
         out["save_as"] = ["error": Redactor.redact(String(describing: error))]
@@ -205,8 +245,21 @@ public func runNativeMatrix() async -> [String: Any] {
         _ = try? await matrixAppleScript(#"tell application "Notes" to make new note at folder "Notes" with properties {body:"seed"}"#)
         try await Task.sleep(for: .milliseconds(900))
         createdNoteID = try? await matrixAppleScript(#"tell application "Notes" to get id of first note"#)
-        let obs = try await AXEnvironment().observe(app: "Notes")
-        let area = obs.elements.first { ["textarea", "textfield"].contains($0.role.lowercased()) }
+        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Notes").first?.activate()
+        var obs: Observation?
+        var area: UIElement?
+        let noteEnd = Date().addingTimeInterval(8)
+        while Date() < noteEnd {
+            if let o = try? await AXEnvironment().observe(app: "Notes") {
+                obs = o
+                area = o.elements.first { ["textarea", "textfield", "textbox"].contains($0.role.lowercased()) }
+                if area != nil { break }
+            }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        if let window = obs?.window, area != nil {
+            _ = await run(["action": "focus_window", "app": "Notes", "title": window])
+        }
         var typed = AgentToolResult(status: .notFound, summary: "no editable body in Notes")
         if let area {
             typed = await run(["action": "type", "app": "Notes", "target": area.label, "text": marker])
@@ -215,7 +268,10 @@ public func runNativeMatrix() async -> [String: Any] {
         let bodies = (try? await matrixAppleScript(#"tell application "Notes" to get body of every note"#)) ?? ""
         out["notes"] = [
             "observed_editor": area?.role ?? "",
+            "observed_window": obs?.window ?? "",
+            "element_count": obs?.elements.count ?? 0,
             "type_status": typed.status.rawValue,
+            "type_summary": typed.summary,
             "body_contains_marker": bodies.contains(marker),
         ]
     } catch {
