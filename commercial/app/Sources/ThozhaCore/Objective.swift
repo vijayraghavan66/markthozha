@@ -1197,7 +1197,13 @@ extension ObjectiveEngine {
 
     /// Same-kind proof that newly holds: "window:untitled …" → a new window whose title shares the
     /// first word; "checked:a > b" → a newly checked menu with the same last component.
-    private static func incompleteObjectiveReason(objective: String, proof: String, obs: Observation, trace: [TraceEntry]) -> String? {
+    static func incompleteObjectiveReason(objective: String, proof: String, obs: Observation, trace: [TraceEntry]) -> String? {
+        // A display that still shows an unevaluated expression ("17 × 23") is input, not a result.
+        let proofText = proof.split(separator: ":", maxSplits: 1).last.map(String.init)?
+            .trimmingCharacters(in: CharacterSet(charactersIn: " \"“”")) ?? ""
+        if proofText.range(of: #"^\d[\d.,]*(?:\s*[×x*÷+]\s*|\s+[-−/]\s+)\d[\d.,]*$"#, options: .regularExpression) != nil {
+            return "The display shows the unevaluated expression \(proofText). Evaluate it (press Equals) and verify the numeric result."
+        }
         let needsActionAfterType = objective.range(of: #"\b(play|watch|submit|send|read|answer)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
         let hasNonTypeAction = trace.contains { ["press", "click", "menu", "key"].contains($0.step.action) && $0.outcome != .failed && $0.outcome != .refused }
         if proof.hasPrefix("value:"), needsActionAfterType, !hasNonTypeAction {

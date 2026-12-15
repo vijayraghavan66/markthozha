@@ -150,6 +150,7 @@
         "commercial/app/Tests/ThozhaCoreTests/SetupAutoVerificationTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/SetupOptionalExtrasTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/SetupTests.swift",
+        "commercial/app/Tests/ThozhaCoreTests/UnevaluatedExpressionProofTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/StabilizationRecoveryTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/StabilizationReviewTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/StepEffectTests.swift",
