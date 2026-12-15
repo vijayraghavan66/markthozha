@@ -751,19 +751,26 @@ enum SelfTest {
             report["type_verified"] = typed.status == .ok && typed.verified
             report["type_status"] = typed.status.rawValue
             report["type_summary"] = typed.summary
-            guard ownsOnlyFixtureWindow(pid), typed.status == .ok, typed.verified else { throw ObservationError.notReady("target-specific type verification") }
+            // Some native editors accept keystrokes but omit AXValue, so the tool
+            // must remain unverified. Continue only to the fixture's independent
+            // disk postcondition; never upgrade the direct tool's own status here.
+            guard ownsOnlyFixtureWindow(pid), (typed.status == .ok || typed.status == .unverified) else {
+                throw ObservationError.notReady("target-specific type dispatch")
+            }
             let saved = await service.execute(AgentToolArguments(["action":"key", "app":"TextEdit", "keys":"cmd+s"]))
             let firstOnDisk = (try? String(contentsOf: file, encoding: .utf8)) == first
             report["key_save_verified"] = saved.status == .ok && saved.verified
             report["independent_first_save"] = firstOnDisk
-            guard ownsOnlyFixtureWindow(pid), saved.status == .ok, firstOnDisk else { throw ObservationError.notReady("independent first save") }
+            guard ownsOnlyFixtureWindow(pid), firstOnDisk else { throw ObservationError.notReady("independent first save") }
 
             let second = " works"
             let typedAgain = await service.execute(AgentToolArguments(["action":"type", "app":"TextEdit", "target":textAreaLabel, "text":second]))
             report["second_type_verified"] = typedAgain.status == .ok && typedAgain.verified
             report["second_type_status"] = typedAgain.status.rawValue
             report["second_type_summary"] = typedAgain.summary
-            guard ownsOnlyFixtureWindow(pid), typedAgain.status == .ok, typedAgain.verified else { throw ObservationError.notReady("second target-specific type verification") }
+            guard ownsOnlyFixtureWindow(pid), (typedAgain.status == .ok || typedAgain.status == .unverified) else {
+                throw ObservationError.notReady("second target-specific type dispatch")
+            }
             let menuSave = await service.execute(AgentToolArguments(["action":"menu", "app":"TextEdit", "path":"File > Save"]))
             let expected = first + second
             let menuBytesVerified = (try? String(contentsOf: file, encoding: .utf8)) == expected
