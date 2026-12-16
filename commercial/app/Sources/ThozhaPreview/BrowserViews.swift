@@ -220,7 +220,7 @@ struct BrowserView: View {
     var toolbar: some View {
         let t = store.current
         return HStack(spacing: 6) {
-            nav("sidebar.left", "Toggle sidebar") { store.layout = store.layout == .focus ? .workspace : .focus }
+            nav("sidebar.left", "Toggle sidebar") { withAnimation(.interpolatingSpring(stiffness: 260, damping: 28)) { store.layout = store.layout == .focus ? .workspace : .focus } }
             nav("chevron.left", "Back", enabled: t?.canGoBack == true) { t?.webView.goBack() }.keyboardShortcut("[", modifiers: .command)
             nav("chevron.right", "Forward", enabled: t?.canGoForward == true) { t?.webView.goForward() }.keyboardShortcut("]", modifiers: .command)
             nav(t?.isLoading == true ? "xmark" : "arrow.clockwise", t?.isLoading == true ? "Stop" : "Reload") {
