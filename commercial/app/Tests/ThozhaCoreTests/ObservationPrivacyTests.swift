@@ -69,15 +69,27 @@ final class ObservationPrivacyTests: XCTestCase {
                                                               title: "Open", hasFileList: true))
         XCTAssertTrue(NativeAXObservationPrivacy.isFilePanel(role: "AXSheet", subrole: nil,
                                                               title: "Save As", hasFileList: true))
+        XCTAssertTrue(NativeAXObservationPrivacy.isFilePanel(role: "AXSheet", subrole: nil,
+                                                              title: "Save", hasFileList: false),
+                      "Collapsed save sheets still contain a private filename field")
         XCTAssertFalse(NativeAXObservationPrivacy.isFilePanel(role: "AXWindow", subrole: "AXStandardWindow",
                                                                title: "Document", hasFileList: true))
-        XCTAssertFalse(NativeAXObservationPrivacy.isFilePanel(role: "AXWindow", subrole: "AXDialog",
-                                                               title: "Open", hasFileList: false))
+        XCTAssertTrue(NativeAXObservationPrivacy.isFilePanel(role: "AXWindow", subrole: "AXDialog",
+                                                              title: "Open", hasFileList: false))
         for role in ["AXOutline", "AXTable", "AXBrowser", "AXRow", "AXCell", "AXListItem", "AXStaticText"] {
             XCTAssertTrue(NativeAXObservationPrivacy.suppressesFileListNode(role: role, inFilePanel: true), role)
             XCTAssertFalse(NativeAXObservationPrivacy.suppressesFileListNode(role: role, inFilePanel: false), role)
         }
         XCTAssertFalse(NativeAXObservationPrivacy.suppressesFileListNode(role: "AXButton", inFilePanel: true))
+    }
+
+    func testFilePanelEditableFieldsReceiveGenericTargetsWithoutValues() {
+        XCTAssertEqual(NativeAXObservationPrivacy.safeFilePanelFieldLabel(
+            identifier: "saveAsNameTextField", existingLabel: nil), "file name field")
+        XCTAssertEqual(NativeAXObservationPrivacy.safeFilePanelFieldLabel(
+            identifier: "directoryPathField", existingLabel: nil), "destination folder field")
+        XCTAssertEqual(NativeAXObservationPrivacy.safeFilePanelFieldLabel(
+            identifier: "customField", existingLabel: "Private document title"), "file panel text field")
     }
 
     func testRecentDocumentMenuLabelsAreExcluded() {

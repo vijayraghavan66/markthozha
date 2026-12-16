@@ -8,19 +8,35 @@ enum NativeAXObservationPrivacy {
     private static let recentMenuComponents: Set<String> = ["open recent", "recent documents", "recent files", "recent items"]
 
     static func isFilePanel(role: String, subrole: String?, title: String?, hasFileList: Bool) -> Bool {
-        guard hasFileList else { return false }
         let role = role.lowercased()
         guard ["axwindow", "axsheet", "axdialog"].contains(role) else { return false }
         let subrole = subrole?.lowercased() ?? ""
         let title = title?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
         let isDialog = ["axdialog", "axsystemdialog"].contains(subrole) || role == "axsheet" || role == "axdialog"
         let isStandardTitle = ["open", "open file", "save", "save as", "export", "import"].contains(title)
-        return isDialog || isStandardTitle
+        // Standard save/open sheets can be collapsed and expose no file-list
+        // subtree. Their role/title is sufficient to suppress content values.
+        if isStandardTitle { return true }
+        return hasFileList && isDialog
     }
 
     static func suppressesFileListNode(role: String, inFilePanel: Bool) -> Bool {
         guard inFilePanel else { return false }
         return fileListRoles.contains(role) || fileEntryRoles.contains(role)
+    }
+
+    /// A save panel's editable fields remain actionable but their contents are
+    /// never read. Return only a generic role-derived target label, not a value.
+    static func safeFilePanelFieldLabel(identifier: String?, existingLabel: String?) -> String {
+        let id = identifier?.lowercased() ?? ""
+        if id.contains("name") || ["name", "file name", "save as"].contains(existingLabel?.lowercased() ?? "") {
+            return "file name field"
+        }
+        if id.contains("location") || id.contains("folder") || id.contains("path") {
+            return "destination folder field"
+        }
+        if id.contains("tag") || existingLabel?.lowercased() == "tags" { return "file tags field" }
+        return "file panel text field"
     }
 
     static func safeMenus(_ menus: [String: Bool]) -> [String: Bool] {
@@ -504,6 +520,10 @@ public struct AXEnvironment: DesktopEnvironment {
                 content = (attr(e, kAXValueAttribute) as String?).map { String($0.prefix(4000)) }
             }
             var shown = role == "AXTextArea" && label.isEmpty ? "text area" : (role == "AXScrollArea" && label.isEmpty ? "scroll area" : label)
+            if sensitiveFilePanel, role == "AXTextField" {
+                shown = NativeAXObservationPrivacy.safeFilePanelFieldLabel(
+                    identifier: attr(e, kAXIdentifierAttribute), existingLabel: label)
+            }
             if browser, !web, role == "AXTextArea" || role == "AXTextField" { shown = "browser address bar (not page content)" }
             else if browser, web, role == "AXTextArea" || role == "AXTextField",
                     let ph: String = attr(e, kAXPlaceholderValueAttribute), !ph.isEmpty, shown == "text area" { shown = "page field: \(ph)" }
