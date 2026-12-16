@@ -421,6 +421,56 @@ enum SelfTest {
         NSApp.terminate(nil)
     }
 
+    /// Runtime privacy probe for a currently open standard file picker. It reads only
+    /// the already-running TextEdit AX surface, never prints labels/paths, opens no files,
+    /// and sends no provider request.
+    static func nativeFilePanelPrivacy(model: AppModel) async {
+        func finish(_ status: String, _ result: [String: Any] = [:]) -> Never {
+            var report: [String: Any] = ["kind": "native file-panel privacy probe", "status": status,
+                                         "provider_requests": 0, "content_logged": false]
+            result.forEach { report[$0.key] = $0.value }
+            if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]),
+               let text = String(data: data, encoding: .utf8) {
+                print(text)
+                if let path = ProcessInfo.processInfo.environment["THOZHA_NATIVE_PRIVACY_REPORT"],
+                   path.hasPrefix("/private/tmp/Thozha-panel-privacy-probe-"),
+                   !FileManager.default.fileExists(atPath: path) {
+                    _ = FileManager.default.createFile(atPath: path, contents: data, attributes: [.posixPermissions: 0o600])
+                }
+            }
+            try? FileManager.default.removeItem(at: model.paths.root)
+            fflush(stdout)
+            exit(status == "failed" ? 1 : 0)
+        }
+        guard AXEnvironment.trusted else { finish("skipped", ["reason": "accessibility_not_granted"]) }
+        guard NSWorkspace.shared.runningApplications.contains(where: {
+            $0.bundleIdentifier == "com.apple.TextEdit" && !$0.isTerminated
+        }) else { finish("skipped", ["reason": "textedit_not_running"]) }
+        guard let observation = try? await AXEnvironment().observe(app: "TextEdit") else {
+            finish("failed", ["reason": "native_observation_failed"])
+        }
+        let filePanelVisible = observation.window.localizedCaseInsensitiveCompare("Open") == .orderedSame
+            || observation.window.localizedCaseInsensitiveCompare("Save") == .orderedSame
+            || observation.window.localizedCaseInsensitiveCompare("Save As") == .orderedSame
+            || observation.dialog?.title == "File selection dialog"
+        guard filePanelVisible else { finish("skipped", ["reason": "no_standard_file_panel_focused"]) }
+        let privateListRoles: Set<String> = ["row", "cell", "listitem", "outline", "table", "browser", "list", "statictext"]
+        let privateListExposed = observation.elements.contains { privateListRoles.contains($0.role.lowercased()) }
+        let recentMenuExposed = observation.menus.keys.contains { path in
+            path.lowercased().components(separatedBy: " > ").contains { ["open recent", "recent documents", "recent files", "recent items"].contains($0) }
+        }
+        let hasSafeAction = observation.elements.contains { element in
+            guard element.role.lowercased() == "button" else { return false }
+            let label = element.label.lowercased()
+            return label.contains("new document") || label == "cancel" || label == "open" || label == "save"
+        }
+        let passed = !privateListExposed && !recentMenuExposed && observation.documentPath == nil && hasSafeAction
+        finish(passed ? "passed" : "failed", ["file_list_roles_exposed": privateListExposed,
+                                               "recent_file_menus_exposed": recentMenuExposed,
+                                               "document_path_exposed": observation.documentPath != nil,
+                                               "safe_panel_action_available": hasSafeAction])
+    }
+
     static func run(model: AppModel) async {
         if CommandLine.arguments.contains("stream-failure") { streamFailure(model: model); return }
         if CommandLine.arguments.contains("audio-output-setup") { audioOutputSetup(model: model); return }
@@ -433,6 +483,7 @@ enum SelfTest {
         if CommandLine.arguments.contains("setup-onboarding-checks") { await setupOnboardingChecks(model: model); return }
         if CommandLine.arguments.contains("visual-capture-probe") { await visualCaptureProbe(model: model); return }
         if CommandLine.arguments.contains("computer-tool-textedit") { await computerToolTextEditFixture(model: model); return }
+        if CommandLine.arguments.contains("native-file-panel-privacy") { await nativeFilePanelPrivacy(model: model); return }
         if CommandLine.arguments.contains("native-dia-fixture") { await NativeDiaFixture.run(model: model); return }
         if CommandLine.arguments.contains("native-dia-fixture") { await NativeDiaFixture.run(model: model); return }
         if CommandLine.arguments.contains("native-matrix") {
