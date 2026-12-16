@@ -39,3 +39,17 @@ TEST: UNIT = unit tests exist (last full run at 97e07ac) · BUILD = compiles onl
 - SBOM and `THIRD_PARTY_COMPONENTS.md` now list the Rust crates.
 - 3-agent concurrency was already implemented in the core (verified by source review; no change needed).
 - Dev DMG: `commercial/release/beta2-dev/` (untracked, not installed).
+
+## Windows + shared-core update (commit after 14fa3e7)
+
+| Item | Implementation | Testing |
+|---|---|---|
+| Windows WPF app (`commercial/windows/Thozha.Windows`) — chat, floating pill, agents, activity, memory/privacy, settings, onboarding, tray, hotkeys, approval dialog | IMPLEMENTED (source) | UNVERIFIED — never compiled |
+| Windows adapters: UI Automation, GDI capture + Windows OCR, SendInput + takeover hooks, WASAPI, window/app/file/process, DPAPI, startup | IMPLEMENTED (source) | UNVERIFIED |
+| Windows Graphics Capture (WGC) | MISSING (GDI used) | — |
+| Windows browser DOM companion | MISSING (URL open + UIA/visual only) | — |
+| Gemini Live on Windows (WebSocket, barge-in, voice control via core) | IMPLEMENTED (source) | UNVERIFIED |
+| Offline voice on Windows (System.Speech) | IMPLEMENTED (source) | UNVERIFIED |
+| Installer (`installer/thozha.iss`), `build.ps1`, CI workflow | IMPLEMENTED | UNVERIFIED — Thozha-Beta2-Setup.exe NOT built |
+| macOS `Thozha-Beta2.dmg` (`release/beta2-dev/`) | BUILT | UNVERIFIED |
+| Android companion | DEFERRED to 2.1 | — |
