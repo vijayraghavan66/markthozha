@@ -50,6 +50,7 @@ struct BrowserView: View {
     @State private var find = ""
     @State private var question = ""
     @State private var wsName = ""
+    @State private var sugg: [HistoryEntry] = []
     @FocusState private var addressFocused: Bool
     @Environment(\.accessibilityReduceMotion) var reduceMotion
 
@@ -168,7 +169,20 @@ struct BrowserView: View {
                 Image(systemName: t?.url?.scheme == "https" ? "lock.fill" : "magnifyingglass").font(.system(size: 10)).foregroundStyle(T.muted)
                 TextField("Search or enter address", text: $address).textFieldStyle(.plain).font(.system(size: 13)).focused($addressFocused)
                     .onSubmit { t?.load(address, searchEngine: store.searchEngine); addressFocused = false }
+                    .onChange(of: address) { _, v in sugg = addressFocused ? store.suggestions(for: v) : [] }
             }.padding(.horizontal, 10).padding(.vertical, 6).background(Color.white.opacity(0.06), in: Capsule())
+            .overlay(alignment: .topLeading) {
+                if addressFocused, !sugg.isEmpty {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(sugg) { s in
+                            Button { t?.load(s.url, searchEngine: store.searchEngine); addressFocused = false; sugg = [] } label: {
+                                VStack(alignment: .leading) { Text(s.title).font(.system(size: 12)).lineLimit(1); Text(s.url).font(T.caption).foregroundStyle(T.muted).lineLimit(1) }
+                                    .padding(.horizontal, 10).padding(.vertical, 5).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }
+                    }.background(T.graphite2, in: RoundedRectangle(cornerRadius: 10, style: .continuous)).offset(y: 34).zIndex(10)
+                }
+            }.zIndex(10)
             nav(store.isBookmarked(t) ? "star.fill" : "star", "Bookmark") { store.toggleBookmark() }.keyboardShortcut("d", modifiers: .command)
             Menu {
                 Button("Find in page") { showFind.toggle() }.keyboardShortcut("f", modifiers: .command)
@@ -176,6 +190,13 @@ struct BrowserView: View {
                 Button("Zoom out") { t?.setZoom((t?.zoom ?? 1) - 0.1) }
                 Button("Actual size") { t?.setZoom(1) }
                 if !store.bookmarks.isEmpty { Divider(); ForEach(store.bookmarks) { b in Button(b.title) { t?.load(b.url, searchEngine: store.searchEngine) } } }
+                Divider()
+                Menu("History") {
+                    ForEach(store.history.prefix(15)) { h in Button(h.title) { t?.load(h.url, searchEngine: store.searchEngine) } }
+                    Divider(); Button("Clear history") { store.clearHistory() }
+                }
+                Button("Focus address bar") { addressFocused = true }.keyboardShortcut("l", modifiers: .command)
+                Button("Close tab") { if let id = store.selected { store.close(id) } }.keyboardShortcut("w", modifiers: .command)
                 Divider()
                 Button("Inspect element (Safari Develop menu)") { t?.webView.isInspectable = true }
             } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).frame(width: 24).foregroundStyle(T.muted)

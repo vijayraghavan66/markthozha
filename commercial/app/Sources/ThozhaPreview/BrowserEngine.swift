@@ -111,6 +111,11 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         webView.loadHTMLString("", baseURL: nil)
     }
 
+    var onVisit: ((URL, String) -> Void)?
+    func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
+        if !isPrivate, owner == .user, let u = w.url, ["http", "https"].contains(u.scheme ?? "") { onVisit?(u, w.title ?? u.host ?? "") }
+    }
+
     // MARK: WKNavigationDelegate / UI
     func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         if let u = a.request.url, ["mailto", "tel"].contains(u.scheme ?? "") { NSWorkspace.shared.open(u); decisionHandler(.cancel); return }
@@ -143,6 +148,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
 }
 
 struct SavedTab: Codable { var url: String; var title: String; var group: String? }
+struct HistoryEntry: Codable, Identifiable, Hashable { var id: String { url }; var url: String; var title: String; var date: Date }
 struct Bookmark: Codable, Identifiable, Hashable { var id = UUID(); var url: String; var title: String }
 struct WorkspaceSpec: Codable, Identifiable { var id = UUID(); var name: String; var tabs: [SavedTab] }
 
@@ -161,6 +167,7 @@ final class BrowserStore: ObservableObject {
     @Published var workspaces: [WorkspaceSpec] = []
     @Published var activeWorkspace = "Main"
     @Published var downloads: [URL] = []
+    @Published var history: [HistoryEntry] = []
     @Published var aiHosts: Set<String> = []
     @Published var searchEngine = "duckduckgo"
     private var dir: URL?
@@ -176,6 +183,7 @@ final class BrowserStore: ObservableObject {
         try? FileManager.default.createDirectory(at: dir!, withIntermediateDirectories: true)
         bookmarks = read("bookmarks.json") ?? []
         workspaces = read("workspaces.json") ?? []
+        history = read("history.json") ?? []
         aiHosts = Set(read("ai-hosts.json") ?? [String]())
         let saved: [SavedTab] = read("session.json") ?? []
         for s in saved { if let u = URL(string: s.url) { let t = add(u, select: false); t.group = s.group; t.title = s.title } }
@@ -188,6 +196,7 @@ final class BrowserStore: ObservableObject {
         let t = BrowserTab(owner: owner, isPrivate: isPrivate, store: dataStore)
         t.onNewTab = { [weak self] u in self?.add(u) }
         t.onDownload = { [weak self] u in self?.downloads.insert(u, at: 0) }
+        t.onVisit = { [weak self] u, title in self?.recordVisit(u, title) }
         tabs.append(t)
         if select, owner == .user { self.selected = t.id }   // agent tabs never steal focus
         if let url { t.webView.load(URLRequest(url: url)) }
@@ -234,6 +243,23 @@ final class BrowserStore: ObservableObject {
 
     func clearBrowsingData() {
         dataStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
+        history = []; write(history, "history.json")
+    }
+
+    // History (never records private or agent tabs) and address-bar suggestions.
+    func recordVisit(_ u: URL, _ title: String) {
+        let s = u.absoluteString
+        history.removeAll { $0.url == s }
+        history.insert(HistoryEntry(url: s, title: title, date: Date()), at: 0)
+        if history.count > 2000 { history.removeLast(history.count - 2000) }
+        write(history, "history.json")
+    }
+    func clearHistory() { history = []; write(history, "history.json") }
+    func suggestions(for q: String) -> [HistoryEntry] {
+        let n = q.lowercased().trimmingCharacters(in: .whitespaces)
+        guard n.count >= 2 else { return [] }
+        let marks = bookmarks.map { HistoryEntry(url: $0.url, title: $0.title, date: .distantFuture) }
+        return Array((marks + history).filter { $0.url.lowercased().contains(n) || $0.title.lowercased().contains(n) }.prefix(6))
     }
 
     private func persistable() -> [SavedTab] {
