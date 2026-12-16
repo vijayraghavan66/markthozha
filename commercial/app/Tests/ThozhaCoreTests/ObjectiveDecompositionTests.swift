@@ -8,6 +8,7 @@ final class ObjectiveDecompositionTests: XCTestCase {
         var front = "App A"
         var destinationText = ""
         var destinationWindow = "B"
+        var performedActions = 0
         let failDestinationType: Bool
         let updateWindowOnType: Bool
 
@@ -32,6 +33,7 @@ final class ObjectiveDecompositionTests: XCTestCase {
         }
 
         func perform(_ step: PlanStep, on element: UIElement?, in observation: Observation) async throws -> Bool {
+            performedActions += 1
             if step.action == "type" {
                 if failDestinationType { return false }
                 destinationText = step.text ?? ""
@@ -129,6 +131,27 @@ final class ObjectiveDecompositionTests: XCTestCase {
         XCTAssertThrowsError(try PlanValidator.validate(Plan(steps: [], subtasks: expandedStage), objective: request))
     }
 
+    func testSequentialMultiOutcomeDirectPlanIsRejectedBeforeAnyAction() async {
+        let request = "Use Calculator to multiply 19 by 27 and verify the displayed result is 513. Then create a new TextEdit document, save it, and verify it."
+        XCTAssertTrue(PlanValidator.requiresDecomposition(request))
+        XCTAssertFalse(PlanValidator.requiresDecomposition("Use Calculator to multiply 19 by 27."))
+        XCTAssertFalse(PlanValidator.requiresDecomposition("Open Notes and create a new note."))
+
+        final class DirectOnlyPlanner: ObjectivePlanner, @unchecked Sendable {
+            private(set) var calls = 0
+            func plan(objective: String, observation: Observation, trace: [TraceEntry], context: String) async throws -> Plan {
+                calls += 1
+                return Plan(steps: [PlanStep(action: "click", target: "button \"Go\"")], completion: "value:READY")
+            }
+        }
+        let fixture = TwoAppFixture()
+        let planner = DirectOnlyPlanner()
+        let result = await ObjectiveEngine(env: fixture, planner: planner).run(objective: request, app: "App A")
+        XCTAssertNotEqual(result.status, .verified)
+        XCTAssertEqual(fixture.performedActions, 0, "No partial click can run before compound decomposition")
+        XCTAssertEqual(result.trace.count, 0)
+    }
+
     func testModelPlanJSONDecodesOrderedSubtasksAndNormalizesEmptyApp() throws {
         let request = "Read the word READY from App A, then enter READY in App B and verify it."
         let json = #"""
@@ -140,6 +163,14 @@ final class ObjectiveDecompositionTests: XCTestCase {
         let plan = try ModelPlanner.decode(json)
         XCTAssertEqual(plan.subtasks.count, 2)
         XCTAssertNil(plan.subtasks[1].app)
+        XCTAssertNoThrow(try PlanValidator.validate(plan, objective: request))
+    }
+
+    func testScalarProofsFieldNormalizesToSingleProof() throws {
+        let request = "Read the word READY from App A, then enter READY in App B and verify it."
+        let json = #"{"steps":[],"subtasks":[{"objective":"Read the word READY from App A","app":"App A","proofs":"value:READY","sourceQuote":"Read the word READY from App A, "},{"objective":"then enter READY in App B and verify it.","app":"App B","proofs":["value:READY"],"sourceQuote":"then enter READY in App B and verify it."}]}"#
+        let plan = try ModelPlanner.decode(json)
+        XCTAssertEqual(plan.subtasks[0].proofs, ["value:READY"])
         XCTAssertNoThrow(try PlanValidator.validate(plan, objective: request))
     }
 

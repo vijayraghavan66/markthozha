@@ -240,6 +240,7 @@ public struct ObjectiveSubtask: Codable, Equatable, Sendable {
             app = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         } else { app = nil }
         if let values = try? c.decode([String].self, forKey: .proofs) { proofs = values }
+        else if let value = try? c.decode(String.self, forKey: .proofs) { proofs = [value] }
         else if let value = try? c.decode(String.self, forKey: .proof) { proofs = [value] }
         else { proofs = [] }
         sourceQuote = try c.decode(String.self, forKey: .sourceQuote)
@@ -301,31 +302,85 @@ public enum PlanProblem: Error, Equatable, CustomStringConvertible {
 /// Semantic validation per action. Never executes ambiguous steps.
 public enum PlanValidator {
     public static let actions: Set<String> = ["press", "click", "scroll", "menu", "type", "open_app", "navigate", "open_tab", "activate_tab", "key", "wait", "done", "fail"]
-    public static func validate(_ p: Plan, objective: String? = nil, allowSubtasks: Bool = true) throws {
+    /// Conservative syntactic guard for clear ordered multi-outcome requests.
+    /// It prevents a first action from running before Gemini has produced the
+    /// top-level decomposition; it is not a workflow or app-specific router.
+    public static func requiresDecomposition(_ objective: String) -> Bool {
+        // Requiring decomposition for every ordinary sequence (“type, then save”)
+        // adds latency to single-app work. Gate only when the user explicitly
+        // identifies multiple application targets in natural app-selection context.
+        let appNames = ["google chrome", "brave browser", "visual studio code", "microsoft word",
+                        "text editor", "textedit", "calculator", "calc", "notes", "notion", "obsidian",
+                        "safari", "chrome", "dia", "arc", "firefox", "finder", "calendar", "preview",
+                        "pages", "numbers", "word", "photos", "photo booth", "camera"]
+        let leftMarker = try? NSRegularExpression(
+            pattern: #"\b(?:use|using|in|within|through|via|open|launch|start|on|to|into|from)\s+(?:the\s+)?$"#,
+            options: .caseInsensitive)
+        let rightMarker = try? NSRegularExpression(
+            pattern: #"^\s+(?:app|application|document|note|browser|spreadsheet|window|open|la|ile|il)\b"#,
+            options: .caseInsensitive)
+        guard let leftMarker, let rightMarker else { return false }
+        var mentioned = Set<String>()
+        for app in appNames {
+            let escaped = NSRegularExpression.escapedPattern(for: app)
+            guard let regex = try? NSRegularExpression(pattern: "(?<![\\p{L}\\p{N}])\(escaped)(?![\\p{L}\\p{N}])",
+                                                       options: .caseInsensitive) else { continue }
+            let ns = objective as NSString
+            for match in regex.matches(in: objective, range: NSRange(location: 0, length: ns.length)) {
+                let before = ns.substring(to: match.range.location) as NSString
+                let after = ns.substring(from: NSMaxRange(match.range)) as NSString
+                let left = NSRange(location: 0, length: before.length)
+                if leftMarker.firstMatch(in: before as String, range: left) != nil
+                    || rightMarker.firstMatch(in: after as String, range: NSRange(location: 0, length: after.length)) != nil {
+                    mentioned.insert(app)
+                }
+            }
+        }
+        return mentioned.count >= 2
+    }
+
+    public static func validate(_ p: Plan, objective: String? = nil, allowSubtasks: Bool = true,
+                                requireDecomposition: Bool = false) throws {
         if !p.subtasks.isEmpty {
             guard allowSubtasks else { throw PlanProblem.invalidSubtasks("nested decomposition is not permitted") }
             guard p.steps.isEmpty else { throw PlanProblem.invalidSubtasks("return either ordered subtasks or direct steps, not both") }
             guard (2...5).contains(p.subtasks.count) else { throw PlanProblem.invalidSubtasks("expected 2–5 ordered stages") }
             let proofPrefixes = ["value:", "window:", "app:", "app-state:", "selected:", "checked:", "menu:", "file:"]
             for (index, subtask) in p.subtasks.enumerated() {
+                let stage = index + 1
                 guard !subtask.objective.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      subtask.objective.utf8.count <= 1200,
-                      !subtask.sourceQuote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      subtask.sourceQuote.utf8.count <= 500,
-                      lexicalTokens(subtask.objective) == lexicalTokens(subtask.sourceQuote),
-                      subtask.app.map({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.count <= 96 && !$0.contains("/") }) ?? true,
-                      (1...4).contains(subtask.proofs.count),
-                      subtask.proofs.allSatisfy({ proof in
-                          proof.utf8.count <= 600 && proofPrefixes.contains(where: { proof.lowercased().hasPrefix($0) })
-                              && proof.split(separator: ":", maxSplits: 1).last?.isEmpty == false
-                      }) else {
-                    throw PlanProblem.invalidSubtasks("stage \(index + 1) needs a bounded objective, exact source quote, optional app name, and 1–4 machine proofs")
+                      subtask.objective.utf8.count <= 1200 else {
+                    throw PlanProblem.invalidSubtasks("stage \(stage) objective is empty or exceeds 1,200 bytes")
+                }
+                guard !subtask.sourceQuote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      subtask.sourceQuote.utf8.count <= 500 else {
+                    throw PlanProblem.invalidSubtasks("stage \(stage) sourceQuote is empty or exceeds 500 bytes")
+                }
+                guard lexicalTokens(subtask.objective) == lexicalTokens(subtask.sourceQuote) else {
+                    throw PlanProblem.invalidSubtasks("stage \(stage) objective wording does not match its exact sourceQuote")
+                }
+                guard subtask.app.map({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.count <= 96 && !$0.contains("/") }) ?? true else {
+                    throw PlanProblem.invalidSubtasks("stage \(stage) app name is invalid")
+                }
+                guard (1...4).contains(subtask.proofs.count) else {
+                    throw PlanProblem.invalidSubtasks("stage \(stage) proofs must contain 1–4 machine-readable facts")
+                }
+                guard subtask.proofs.allSatisfy({ proof in
+                    proof.utf8.count <= 600 && proofPrefixes.contains(where: { proof.lowercased().hasPrefix($0) })
+                }) else {
+                    throw PlanProblem.invalidSubtasks("stage \(stage) contains a proof with an unsupported fact prefix or excessive length")
+                }
+                guard subtask.proofs.allSatisfy({ $0.split(separator: ":", maxSplits: 1).last?.isEmpty == false }) else {
+                    throw PlanProblem.invalidSubtasks("stage \(stage) contains an empty machine-proof value")
                 }
             }
             if let objective, !subtaskQuotesCoverObjective(p.subtasks, objective: objective) {
                 throw PlanProblem.invalidSubtasks("ordered source quotes must preserve every token from the user's full request")
             }
             return
+        }
+        if requireDecomposition, let objective, requiresDecomposition(objective) {
+            throw PlanProblem.invalidSubtasks("the ordered multi-outcome request must be decomposed before any interface action")
         }
         guard !p.steps.isEmpty else { throw PlanProblem.noSteps }
         for (i, s) in p.steps.enumerated() {
@@ -871,7 +926,8 @@ public final class ObjectiveEngine: @unchecked Sendable {
                     }
                     if let deterministic { plan = deterministic }
                     else { plan = try await planner.plan(objective: objective, observation: obs, trace: trace, context: ctx) }
-                    try PlanValidator.validate(plan, objective: objective, allowSubtasks: allowSubtaskDecomposition)
+                    try PlanValidator.validate(plan, objective: objective, allowSubtasks: allowSubtaskDecomposition,
+                                               requireDecomposition: allowSubtaskDecomposition)
                     if !plan.subtasks.isEmpty, plan.subtasks.count > max(0, plannerLimit - plannerCalls) {
                         throw PlanProblem.invalidSubtasks("merge stages to fit the remaining provider-call budget")
                     }
@@ -2061,7 +2117,7 @@ public struct ModelPlanner: ObjectivePlanner {
         let modelContext = atomicStage ? String(context.dropFirst(ObjectivePlannerMarkers.atomicStage.count)) : context
         let subtaskInstruction = atomicStage
             ? "This is one host-authorized atomic stage. Do not return nested subtasks; plan direct steps and a machine-checkable completion fact."
-            : "For a compound request with multiple independently verifiable outcomes or application transitions, return an ordered top-level `subtasks` array instead of direct steps: `{\"subtasks\":[{\"objective\":\"exactly the quoted stage text\",\"app\":\"target app or empty\",\"proofs\":[\"machine-checkable fact\"],\"sourceQuote\":\"exact excerpt from the user request\"}],\"steps\":[],\"completion\":\"\",\"reason\":\"\"}`. Use 2–5 stages and include 1–4 proof facts for every requested outcome within each stage. Each objective must use exactly the words in its sourceQuote; sourceQuotes must be exact, ordered, non-overlapping excerpts, and together cover every token in the user's full request. Do not omit requested outcomes or add work beyond the quoted scope. The host executes stages serially, independently verifies every proof from a final fresh observation (plus filesystem verification for file facts), and passes only verified proof facts to later stages. One subtask result never completes the parent. For simple requests, use direct steps and no subtasks."
+            : "For an ordered multi-outcome request—especially when it says then/after/finally and asks for separate application states, files, or independently verified results—return an ordered top-level `subtasks` array in your FIRST plan, before any interface action: `{\"subtasks\":[{\"objective\":\"exactly the quoted stage text\",\"app\":\"target app or empty\",\"proofs\":[\"machine-checkable fact\"],\"sourceQuote\":\"exact excerpt from the user request\"}],\"steps\":[],\"completion\":\"\",\"reason\":\"\"}`. `proofs` MUST always be a JSON array of 1–4 strings, including for a single proof. Use supported facts such as `value:513`, `window:Report.txt`, or `file:/private/tmp/Report.txt`. Each requested final outcome needs its own fact. Each objective must use exactly the words in its sourceQuote; sourceQuotes must be exact, ordered, non-overlapping excerpts and together cover every token in the user's full request. Do not omit outcomes or add work beyond the quoted scope. The host executes stages serially, independently verifies every proof from a final fresh observation (plus filesystem verification for file facts), and passes only verified proof facts to later stages. One subtask result never completes the parent. Do not begin with a partial direct plan and decompose only during recovery. For a simple request with one app and one outcome, use direct steps and no subtasks."
         let system = """
         \(subtaskInstruction)
         You plan authorized interface actions through Thozha's universal tools. The current target can be a native macOS app or a scoped browser tab. Reply with JSON only: {"steps":[{"action":"\(actions)","target":"exact observed label, optionally role-qualified (e.g. button \"Save\"), menu path, app name or URL (empty string for key/done/fail; scroll target may be empty)","text":"","expect":"role:label | selected:label | checked:Menu > Item | menu:Menu > Item | window:title | value:text | app-state:closed"}],"completion":"ONE fact in that exact format proving an action objective is complete","answer":"concise answer for a read-only question, otherwise empty","evidence":["one or more exact visible facts in the same fact format"],"reason":""}
