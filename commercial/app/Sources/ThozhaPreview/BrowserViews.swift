@@ -249,7 +249,7 @@ struct BrowserView: View {
                 Button("Actual size") { t?.setZoom(1) }
                 if !store.bookmarks.isEmpty { Divider(); ForEach(store.bookmarks) { b in Button(b.title) { t?.load(b.url, searchEngine: store.searchEngine) } } }
                 Divider()
-                Button("History…") { store.showHistory = true }.keyboardShortcut("y", modifiers: .command)
+                Button("Library…") { store.showHistory = true }.keyboardShortcut("y", modifiers: .command)
                 Button("Reopen closed tab") { store.reopenClosed() }.keyboardShortcut("t", modifiers: [.command, .shift])
                 Button("New private tab") { store.newTab(private: true) }.keyboardShortcut("n", modifiers: [.command, .shift])
                 Button("New browser window") { BrowserWindows.open() }.keyboardShortcut("n", modifiers: .command)
@@ -301,7 +301,7 @@ struct BrowserView: View {
                     }.buttonStyle(.plain) } }
             }
             if store.current?.isPrivate == true { Text("Private tab — history, cookies and the assistant are off.").font(T.caption).foregroundStyle(B.muted) }
-        }.frame(maxWidth: .infinity, maxHeight: .infinity).background(B.bg)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).background(store.current?.isPrivate == true ? Color.purple.opacity(0.10) : Color.clear).background(B.bg)
     }
 
     // MARK: Intelligence panel
