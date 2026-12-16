@@ -455,6 +455,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
         var app = app   // an open_app step moves observation to the newly fronted app
         if let target = app { _ = await env.activate(app: target) }
         let arithmetic = ArithmeticObjective.parse(objective)
+        let standaloneArithmetic = ArithmeticObjective.isStandaloneRequest(objective)
         var arithmeticVerificationRetries = 0
         var visualRecoveryCalls = 0
         var trace: [TraceEntry] = []
@@ -644,7 +645,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
                     // semantic plan instead of one model round per few keys. Falls back to the model.
                     var deterministic: Plan? = nil
                     deterministicKeypad = false
-                    if let arithmetic, !acted, trace.isEmpty, attempt == 1 {
+                    if let arithmetic, standaloneArithmetic, !acted, trace.isEmpty, attempt == 1 {
                         let p = try await ArithmeticAppPlanner(arithmetic: arithmetic).plan(objective: objective, observation: obs, trace: trace, context: ctx)
                         if p.steps.first?.action != "fail" { deterministic = p; deterministicKeypad = true; plannerCalls -= 1; stepLimit = max(maxSteps, p.steps.count + 4) }
                         onDiagnostic?(.init(stage: "planning", outcome: deterministic == nil ? "deterministic_unavailable" : "deterministic_keypad",
@@ -724,7 +725,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
                         record(.init(step: step, outcome: .verified, ms: 0, note: "read-only answer grounded in current observation"))
                         return finish(.verified, answer.trimmingCharacters(in: .whitespacesAndNewlines))
                     }
-                    if let arithmetic {
+                    if let arithmetic, standaloneArithmetic {
                         if let evaluated = await evaluateVisibleArithmetic(obs) { obs = evaluated }
                         if acted, arithmetic.resultVisible(in: obs),
                            proven(arithmetic.expectedFact, obs, baseline) || (deterministicKeypad && !(baseline.map(arithmetic.resultVisible) ?? false)) {
@@ -1024,7 +1025,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
                     try? await Task.sleep(nanoseconds: 150_000_000)
                 }
             }
-            if !replan, let arithmetic, let o = try? await observeTraced(app: app) {
+            if !replan, let arithmetic, standaloneArithmetic, let o = try? await observeTraced(app: app) {
                 observations += 1
                 var checked = o
                 if let evaluated = await evaluateVisibleArithmetic(o) { checked = evaluated }
@@ -1263,6 +1264,11 @@ extension ObjectiveEngine {
         // A display that still shows an unevaluated expression ("17 × 23") is input, not a result.
         let proofText = proof.split(separator: ":", maxSplits: 1).last.map(String.init)?
             .trimmingCharacters(in: CharacterSet(charactersIn: " \"“”")) ?? ""
+        if let arithmetic = ArithmeticObjective.parse(objective),
+           !ArithmeticObjective.isStandaloneRequest(objective), proof.hasPrefix("value:"),
+           proofText == arithmetic.expectedText {
+            return "The Calculator result is verified, but it does not prove the remaining requested actions or saved artifact."
+        }
         if proofText.range(of: #"^\d[\d.,]*(?:\s*[×x*÷+]\s*|\s+[-−/]\s+)\d[\d.,]*$"#, options: .regularExpression) != nil {
             return "The display shows the unevaluated expression \(proofText). Evaluate it (press Equals) and verify the numeric result."
         }

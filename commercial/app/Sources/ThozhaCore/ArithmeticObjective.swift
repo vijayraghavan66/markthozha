@@ -101,6 +101,21 @@ public struct ArithmeticObjective: Equatable, Sendable {
         return nil
     }
 
+    /// The keypad fast path is only safe when arithmetic is the whole requested
+    /// outcome. Compound requests must go through the general planner so a
+    /// calculator result cannot accidentally complete a later document/app task.
+    public static func isStandaloneRequest(_ raw: String) -> Bool {
+        guard parse(raw) != nil else { return false }
+        var text = raw.lowercased()
+        text = text.replacingOccurrences(
+            of: #"\b(?:and\s+)?(?:then\s+)?(?:leave|keep)\s+(?:the\s+)?(?:app|window|calculator|it)\s+open\b"#,
+            with: "", options: .regularExpression)
+        let compound = #"\b(?:then|after that|afterwards|next|finally)\b"#
+        let additionalAction = #"\b(?:create|write|type|save|edit|click|press|scroll|search|navigate|select|send|submit|fill|rename|move|copy|paste|delete|read|document|note|file|folder)\b"#
+        return text.range(of: compound, options: .regularExpression) == nil
+            && text.range(of: additionalAction, options: .regularExpression) == nil
+    }
+
     /// Longest "n op n op n …" run in the text (e.g. "24 × 24 × 24", "10 + 5 * 3").
     static func parseChain(_ text: String) -> ArithmeticObjective? {
         let opAlt = infix.map { "(?:" + $0.0 + ")" }.joined(separator: "|")

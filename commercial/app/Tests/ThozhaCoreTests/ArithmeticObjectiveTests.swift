@@ -16,6 +16,13 @@ final class ArithmeticObjectiveTests: XCTestCase {
         XCTAssertNil(ArithmeticObjective.parse("calculate 999999999999999 times 2"))
     }
 
+    func testKeypadFastPathDoesNotCompleteCompoundArithmeticObjectivesEarly() {
+        XCTAssertTrue(ArithmeticObjective.isStandaloneRequest(
+            "Open Calculator and calculate 21 times 14, verify the result, and leave the app open"))
+        XCTAssertFalse(ArithmeticObjective.isStandaloneRequest(
+            "Use Calculator to calculate 18 times 23 and verify 414. Then use TextEdit to create a new document, save it, and verify its contents."))
+    }
+
     func testExpressionIsNotAcceptedAsDisplayedResult() {
         let objective = ArithmeticObjective.parse("multiply 24 by 17")!
         let expression = Observation(app: "Calculator", window: "Calculator", elements: [
@@ -27,6 +34,16 @@ final class ArithmeticObjectiveTests: XCTestCase {
         XCTAssertFalse(objective.resultVisible(in: expression))
         XCTAssertTrue(objective.expressionVisible(in: expression))
         XCTAssertTrue(objective.resultVisible(in: result))
+    }
+
+    func testCompoundArithmeticCannotUseKeypadFastPathOrValueOnlyCompletion() {
+        let request = "Use Calculator to calculate 18 times 23 and verify 414. Then use TextEdit to create a document, save it, and verify its contents."
+        XCTAssertFalse(ArithmeticObjective.isStandaloneRequest(request))
+        let observation = Observation(app: "Calculator", window: "Calculator", elements: [
+            UIElement(id: "display", role: "statictext", label: "414", value: "414")
+        ])
+        XCTAssertNotNil(ObjectiveEngine.incompleteObjectiveReason(
+            objective: request, proof: "value:414", obs: observation, trace: []))
     }
 
     func testArithmeticPlannerEvaluatesAndVerifiesDisplayedResult() async {
