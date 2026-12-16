@@ -50,6 +50,7 @@ struct Workspace: View {
         }
         .background(T.black).foregroundStyle(T.pearl).preferredColorScheme(.dark)
         .animation(T.spring, value: m.onboarded)
+        .onReceive(BrowserStore.shared.$wantsFront.dropFirst()) { _ in pane = .browser }
         .frame(minWidth: 860, minHeight: 560)
         .onAppear { persistenceMessages = PersistenceHealth.shared.messages; BrowserStore.shared.configure(root: m.paths.root); AppModelHandle.shared.model = m }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("ThozhaPersistenceFailure"))) { _ in

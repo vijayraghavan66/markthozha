@@ -67,8 +67,8 @@ extension WKWebView {
 struct BrowserView: View {
     @EnvironmentObject var m: AppModel
     @ObservedObject var store: BrowserStore
-    @ObservedObject var ai = BrowserAI.shared
-    @MainActor init(store: BrowserStore = .shared) { self.store = store }
+    @ObservedObject var ai: BrowserAI
+    @MainActor init(store: BrowserStore? = nil) { self.store = store ?? BrowserStore.shared; self.ai = BrowserAI.shared }
     @State private var address = ""
     @State private var sideWidth: CGFloat = 220
     @State private var showFind = false

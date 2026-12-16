@@ -245,6 +245,8 @@ final class BrowserStore: ObservableObject {
     @Published var splitFraction: CGFloat = 0.5
     @Published var closedTabs: [SavedTab] = []
     @Published var showHistory = false
+    /// Toggled by voice control to bring the browser pane forward.
+    @Published var wantsFront = false
     var isPrimary = true
     @Published var history: [HistoryEntry] = []
     @Published var aiHosts: Set<String> = []
