@@ -65,7 +65,15 @@ public struct NativeStepExecutor: StepExecutor {
 
     func tool(_ args: [String: Any]) async -> Result<String, StepFailure> {
         let r = await tools.execute(AgentToolArguments(args))
-        return r.status.isFailure ? .failure(.init(r.status.rawValue, r.summary)) : .success(r.summary)
+        return Self.mapToolResult(r)
+    }
+
+    static func mapToolResult(_ result: AgentToolResult) -> Result<String, StepFailure> {
+        switch result.status {
+        case .ok: return .success(result.summary)
+        case .unverified: return .failure(.init("unverified", result.summary))
+        default: return .failure(.init(result.status.rawValue, result.summary))
+        }
     }
 
     func accessibility(_ kind: StepIntent.Kind, _ s: PlannedStep) async -> Result<String, StepFailure> {

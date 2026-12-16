@@ -25,6 +25,16 @@ Startup of the prior static-link candidate (`98bcdbd-dirty`) was observed from i
 - [ ] Ask an objective that needs clarification. Confirm the UI asks the user and waits; currently macOS `ask` handling is a known incomplete route and should be recorded if still failing.
 - [ ] Test an unknown/malformed engine/intent fixture in the isolated host. It must stop without clicking, typing, navigating or running another engine.
 
+### Calculator → TextEdit compound save (specific outstanding acceptance)
+
+- [ ] Confirm TextEdit is fully closed before the run; use a fresh conversation and no existing TextEdit document. Use a new disposable path for this attempt.
+- [ ] Submit: `Use Calculator to multiply 19 by 19 and verify 361. Then create a new blank TextEdit document containing exactly “Result: 361”, save it to /private/tmp/ThozhaBeta2-76ffcb1.txt, independently verify the saved bytes, and leave the new document open.`
+- [ ] Confirm Calculator displays `361` before Thozha begins the TextEdit stage.
+- [ ] Confirm a new TextEdit document is open and contains exactly `Result: 361` (with no extra text).
+- [ ] Independently check `/private/tmp/ThozhaBeta2-76ffcb1.txt` outside Thozha and compare its bytes/text exactly. Confirm the document remains open afterward.
+- [ ] Pass only if the task says verified **and** the independent file check passes. If the task says unverified, the file is absent/wrong, or the save destination is unclear, stop; do not replay the compound request because the first action may already have occurred.
+- [ ] Record the Activity stage trace, exact build and file-check result. Do not include unrelated TextEdit windows/documents in evidence.
+
 ## 2. Modes, egress and provider boundaries
 
 - [ ] In Cloud mode, use a disposable provider key entered through Settings/Keychain. Confirm request status and usage are recorded without exposing the key in logs, memory, task checkpoints or diagnostic export.

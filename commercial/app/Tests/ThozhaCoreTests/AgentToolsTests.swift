@@ -25,6 +25,12 @@ private final class ToolCancellationLatch: @unchecked Sendable {
 }
 
 final class AgentToolsTests: XCTestCase {
+    func testBeta2StepExecutorDoesNotPromoteUnverifiedToolResultToSuccess() {
+        let r = NativeStepExecutor.mapToolResult(.init(status: .unverified, summary: "Save was not verified."))
+        guard case .failure(let failure) = r else { return XCTFail("An unverified action must not become successful executor output") }
+        XCTAssertEqual(failure.category, "unverified")
+    }
+
     private var tempRoot: URL!
 
     override func setUp() {

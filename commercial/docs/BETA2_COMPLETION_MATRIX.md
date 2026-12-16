@@ -23,7 +23,7 @@ Branch: `beta2/universal-intelligence`, starting checkpoint `98bcdbd`. **Impleme
 
 ## Current headless results
 
-- Swift: **531/531**.
+- Swift: **532/532**.
 - Rust shared core: **24/24**.
 - Browser extension: **38/38** Node tests and **4/4** Python fixtures; manifest validation passes.
 - Release tooling: **12/12** Python tests.
