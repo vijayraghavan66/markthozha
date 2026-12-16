@@ -111,13 +111,14 @@ struct HistoryBrowser: View {
                             Picker("Search engine", selection: $store.searchEngine) {
                                 Text("DuckDuckGo").tag("duckduckgo"); Text("Google").tag("google")
                             }.pickerStyle(.segmented).frame(width: 280)
-                            Text("Sites the assistant may read").font(.system(size: 12, weight: .semibold))
-                            if store.aiHosts.isEmpty {
-                                Text("None. The assistant can't read any page until you allow it with the shield button. Private tabs are never shared.").font(T.caption).foregroundStyle(B.muted)
-                            }
-                            ForEach(store.aiHosts.sorted(), id: \.self) { h in
-                                HStack { Image(systemName: "checkmark.shield.fill"); Text(h).font(.system(size: 12.5)); Spacer()
-                                    Button("Revoke") { store.toggleAI(host: h) }.buttonStyle(BrowserButton()) }
+                            Toggle("Let Thozha's assistant use this browser", isOn: Binding(get: { store.policy.browserWide }, set: { store.setBrowserWide($0) }))
+                            Text("Browsing, reading, clicking, typing, tabs, media and downloads need no per-site prompts. Passwords, codes and payment details stay protected; purchases, payments, sending and deletions still ask. Private tabs are never shared.").font(T.caption).foregroundStyle(B.muted)
+                            Text(store.policy.browserWide ? "Excluded sites" : "Sites the assistant may read").font(.system(size: 12, weight: .semibold))
+                            let hosts = store.policy.browserWide ? store.policy.excludedHosts : store.policy.allowedHosts
+                            if hosts.isEmpty { Text("None.").font(T.caption).foregroundStyle(B.muted) }
+                            ForEach(hosts.sorted(), id: \.self) { h in
+                                HStack { Image(systemName: store.policy.browserWide ? "nosign" : "checkmark.shield.fill"); Text(h).font(.system(size: 12.5)); Spacer()
+                                    Button(store.policy.browserWide ? "Remove" : "Revoke") { store.toggleAI(host: h) }.buttonStyle(BrowserButton()) }
                             }
                             Divider()
                             Button("Clear all browsing data…") { confirmClear = true }.buttonStyle(BrowserButton())

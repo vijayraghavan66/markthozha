@@ -114,6 +114,7 @@ struct BrowserView: View {
             }
             if store.layout == .intelligence { Rectangle().fill(B.hairline).frame(width: 1); intelligencePanel.frame(width: 320).transition(.move(edge: .trailing).combined(with: .opacity)) }
         }
+        .onAppear { DispatchQueue.main.async { store.askOnboardingConsentIfNeeded() } }
         .animation(reduceMotion ? nil : B.smooth, value: store.layout)
         .animation(reduceMotion ? nil : B.snappy, value: store.tabs.map(\.id))
         .animation(reduceMotion ? nil : B.smooth, value: store.split)
@@ -277,8 +278,8 @@ struct BrowserView: View {
                 Button("Inspect element (Safari Develop menu)") { t?.webView.isInspectable = true }
             } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).frame(width: 24).foregroundStyle(B.muted)
             if let t, !t.isPrivate, t.owner == .user, !t.host.isEmpty {
-                let on = store.aiHosts.contains(t.host)
-                nav(on ? "checkmark.shield.fill" : "shield", on ? "Assistant allowed on \(t.host) — click to revoke" : "Allow assistant on \(t.host)") { store.toggleAI(host: t.host) }
+                let on = store.aiAllowed(t)
+                nav(on ? "checkmark.shield.fill" : "shield", on ? "Assistant allowed on \(t.host) — click to exclude this site" : (store.policy.browserWide ? "Assistant excluded on \(t.host) — click to allow" : "Allow assistant on \(t.host)")) { store.toggleAI(host: t.host) }
             }
             ModeSwitcher(mode: $store.layout)
         }.padding(.horizontal, 10).padding(.vertical, 8).background(B.chrome)
@@ -333,7 +334,7 @@ struct BrowserView: View {
             }
             Text("Ask about this page").font(.system(size: 15, weight: .semibold))
             if let t = store.current, !store.aiAllowed(t) {
-                Text(t.isPrivate ? "Private tabs are never shared with the assistant." : "The assistant can't read \(t.host.isEmpty ? "this page" : t.host) until you allow it.")
+                Text(t.isPrivate ? "Private tabs are never shared with the assistant." : store.policy.denialReason(host: t.host, isPrivate: false))
                     .font(T.caption).foregroundStyle(B.muted)
                 if !t.isPrivate, t.owner == .user, !t.host.isEmpty {
                     Button("Allow assistant on \(t.host)") { withAnimation(B.snappy) { store.toggleAI(host: t.host) } }

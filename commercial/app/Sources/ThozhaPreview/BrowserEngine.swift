@@ -390,11 +390,13 @@ final class BrowserStore: ObservableObject {
     weak var parent: BrowserStore?
     func inherit(from p: BrowserStore) {
         parent = p
-        bookmarks = p.bookmarks; history = p.history; aiHosts = p.aiHosts; searchEngine = p.searchEngine
+        bookmarks = p.bookmarks; history = p.history; aiHosts = p.aiHosts; policy = p.policy; searchEngine = p.searchEngine
         workspaces = p.workspaces
     }
     @Published var history: [HistoryEntry] = []
     @Published var aiHosts: Set<String> = []
+    /// Browser-wide assistant access (one-time consent), per-site exclusions, private tabs separate.
+    @Published var policy = BrowserAccessPolicy()
     @Published var searchEngine = "duckduckgo"
     private var dir: URL?
     private let dataStore = WKWebsiteDataStore.default()
@@ -414,6 +416,8 @@ final class BrowserStore: ObservableObject {
         workspaces = read("workspaces.json") ?? []
         history = read("history.json") ?? []
         aiHosts = Set(read("ai-hosts.json") ?? [String]())
+        policy = read("access-policy.json") ?? BrowserAccessPolicy()
+        policy.allowedHosts.formUnion(aiHosts)
         interrupted = read(AgentCheckpoint.file)
         let saved: [SavedTab] = read("session.json") ?? []
         for s in saved { if let u = URL(string: s.url) { let t = add(u, select: false); t.group = s.group; t.title = s.title; t.pinned = s.pinned ?? false } }
@@ -454,7 +458,7 @@ final class BrowserStore: ObservableObject {
             guard let self, let m = AppModelHandle.shared.model else { return }
             self.layout = .intelligence
             if self.aiAllowed(t) { BrowserAI.shared.ask("Explain this selected text in the context of the page:\n\(s)", tab: t, model: m) }
-            else { BrowserAI.shared.status = "Allow the assistant on \(t.host) first (shield button)." }
+            else { BrowserAI.shared.status = self.policy.denialReason(host: t.host, isPrivate: t.isPrivate) }
         }
         t.onVisit = { [weak self] u, title in self?.recordVisit(u, title) }
     }
@@ -487,7 +491,7 @@ final class BrowserStore: ObservableObject {
     func voicePageContext() async -> [String: Any] {
         guard let t = current, t.url != nil else { return ["status": "no_page", "note": "No page is open in Thozha Browser."] }
         guard aiAllowed(t) else {
-            return ["status": "not_permitted", "note": t.isPrivate ? "Private tabs are never shared." : "The user has not allowed the assistant on \(t.host). Tell them to use the shield button in the browser."]
+            return ["status": "not_permitted", "note": t.isPrivate ? "Private tabs are never shared." : policy.denialReason(host: t.host, isPrivate: false)]
         }
         let text = await t.pageText(limit: 8000), sel = await t.selectedText()
         return ["status": "ok", "url": t.url?.absoluteString ?? "", "title": t.title,
@@ -519,18 +523,37 @@ final class BrowserStore: ObservableObject {
         for s in w.tabs { if let u = URL(string: s.url) { let t = add(u, select: false); t.group = s.group } }
         activeWorkspace = w.name; selected = userTabs.last?.id
     }
+    /// With browser-wide access on, the shield toggles a per-site exclusion; otherwise the legacy per-site opt-in.
     func toggleAI(host: String) {
         guard !host.isEmpty else { return }
-        if aiHosts.contains(host) { aiHosts.remove(host) } else { aiHosts.insert(host) }
-        write(Array(aiHosts), "ai-hosts.json")
-        // Permission change takes effect on observed state immediately: revoke purges, grant triggers a scan.
-        for t in tabs where t.host == host {
+        if policy.browserWide { policy.setExcluded(host, !policy.isExcluded(host)) }
+        else { policy.toggleAllowed(host); aiHosts = policy.allowedHosts; write(Array(aiHosts), "ai-hosts.json") }
+        policyChanged()
+    }
+    func setBrowserWide(_ on: Bool) {
+        if on { policy.grantBrowserWide() } else { policy.revokeBrowserWide() }
+        policy.onboardingAnswered = true
+        policyChanged()
+    }
+    func policyChanged() {
+        write(policy, "access-policy.json")
+        // Takes effect immediately everywhere: revoke purges observed state, grant starts a scan.
+        for t in tabs {
             let ok = t.isAuthorized()
             BrowserContextStore.shared.setAuthorized(tab: t.contextID, ok)
             if ok { t.reportNavigation(kind: "load"); t.requestResync() }
         }
     }
-    func aiAllowed(_ t: BrowserTab) -> Bool { t.owner == .agent || (!t.isPrivate && aiHosts.contains(t.host)) }
+    /// One-time onboarding consent. Never asked again once answered.
+    func askOnboardingConsentIfNeeded() {
+        guard isPrimary, !policy.onboardingAnswered else { return }
+        let a = NSAlert()
+        a.messageText = "Let Thozha use its browser for you?"
+        a.informativeText = "Thozha's browser is part of Thozha. If you allow this, the assistant can browse, read pages, click, scroll, type, manage tabs, control media and download files here without asking site by site. Passwords, codes, payment details and private tabs stay protected, and purchases, payments, sending messages and deletions still ask you first. You can exclude sites or turn this off any time in Browser settings."
+        a.addButton(withTitle: "Allow"); a.addButton(withTitle: "Not now")
+        setBrowserWide(a.runModal() == .alertFirstButtonReturn)
+    }
+    func aiAllowed(_ t: BrowserTab) -> Bool { policy.allows(host: t.host, isPrivate: t.isPrivate, owner: t.owner == .agent ? .agent : .user) }
 
     func clearBrowsingData() {
         dataStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}

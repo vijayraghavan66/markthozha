@@ -33,8 +33,7 @@ final class BrowserAI: ObservableObject {
         guard !question.isEmpty else { return }
         let sources = allTabs.isEmpty ? [tab] : allTabs
         if let blocked = sources.first(where: { !store.aiAllowed($0) }) {
-            status = blocked.isPrivate ? "Private tabs are never shared with the assistant."
-                : "Allow the assistant on \(blocked.host.isEmpty ? "this site" : blocked.host) first (shield menu)."
+            status = store.policy.denialReason(host: blocked.host, isPrivate: blocked.isPrivate)
             return
         }
         guard let p = provider(m) else { status = "No reasoning provider is available in \(m.operatingMode.displayName) mode."; return }
