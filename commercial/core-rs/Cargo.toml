@@ -18,6 +18,7 @@ hmac = "0.12"
 sha2 = "0.10"
 getrandom = "0.2"
 base64 = "0.22"
+ureq = { version = "2", features = ["json"] }
 
 [profile.release]
 opt-level = "s"

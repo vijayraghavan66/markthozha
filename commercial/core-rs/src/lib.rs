@@ -1,6 +1,7 @@
 //! Thozha shared core (protocol v1). Portable: no OS-specific dependencies; compiles for
 //! macOS, Windows (MSVC) and Linux. Platform adapters call `thozha_core_call` with a JSON
 //! envelope `{"v":1,"op":"…", …}` and receive `{"ok":true,…}` or `{"ok":false,"error":"…"}`.
+pub mod agent;
 pub mod companion;
 pub mod memory;
 pub mod paths;
@@ -77,6 +78,9 @@ pub fn handle(req: &Value) -> Result<Value, String> {
         "memForget" => json!({ "removed": memory::forget(req.get("id").and_then(Value::as_u64)) }),
         "memList" => json!({ "entries": memory::list() }),
         "memRecall" => json!({ "entries": memory::recall(&field::<String>(req, "query")?, req.get("limit").and_then(Value::as_u64).unwrap_or(5) as usize) }),
+        "agentPlan" => agent::plan(field(req, "mode")?, &req.get("config").cloned().unwrap_or(json!({})), &field::<String>(req, "objective")?, &field::<String>(req, "observation")?, req.get("history").and_then(Value::as_str).unwrap_or(""), req.get("heavy").and_then(Value::as_bool).unwrap_or(false))?,
+        "agentVerify" => agent::verify(field(req, "mode")?, &req.get("config").cloned().unwrap_or(json!({})), &field::<String>(req, "expect")?, &field::<String>(req, "observation")?)?,
+        "agentComplete" => json!({ "text": agent::complete(field(req, "mode")?, &req.get("config").cloned().unwrap_or(json!({})), req.get("heavy").and_then(Value::as_bool).unwrap_or(false), &field::<String>(req, "system")?, &field::<String>(req, "user")?)? }),
         other => return Err(format!("unknown op {other}")),
     })
 }
