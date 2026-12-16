@@ -352,6 +352,30 @@ final class AppModel: ObservableObject {
                 self?.refresh()
             }
         }
+        if let cached = secrets as? CachedSecretStore {
+            cached.setStateChangeHandler { [weak self] account, state in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if account == "openai", state == .present, self.setup.state.primary == nil {
+                        self.setup.update { $0.primary = ReasoningChoice(vendor: .openai, method: .api) }
+                    }
+                    if account == "license" { self.loadLicense() }
+                    let enabled = self.config.selectedCapabilities
+                    let isSetupCredential = account == "gemini"
+                        ? (enabled.contains(.conversation) || enabled.contains(.voice))
+                        : (account == self.config.primary?.keyAccount && enabled.contains(.codingAgent))
+                    if !self.onboarded, isSetupCredential {
+                        self.setupResults = await self.computeSetupChecks()
+                    }
+                    self.refresh()
+                }
+            }
+            // Reads that finished during initialization predate the callback.
+            if cached.status("openai") == .present, setup.state.primary == nil {
+                setup.update { $0.primary = ReasoningChoice(vendor: .openai, method: .api) }
+            }
+            if cached.status("license") != .unknown { loadLicense() }
+        }
     }
 
     func resumeObjective(_ id: String) {
@@ -418,9 +442,27 @@ final class AppModel: ObservableObject {
         return authorized
     }
 
-    var hasOpenAIKey: Bool { (secrets.get("openai") ?? "").isEmpty == false }
-    var hasGeminiKey: Bool { (secrets.get("gemini") ?? "").isEmpty == false }
-    var hasAnthropicKey: Bool { (secrets.get("anthropic") ?? "").isEmpty == false }
+    /// UI reads only cached Keychain status. A first lookup is scheduled on a
+    /// utility queue so SwiftUI rendering never waits on Security.framework.
+    func credentialIsPresent(_ account: String) -> Bool {
+        if let cached = secrets as? CachedSecretStore {
+            let state = cached.status(account)
+            if state == .unknown { _ = cached.get(account) }
+            return state == .present
+        }
+        return !(secrets.get(account) ?? "").isEmpty
+    }
+    func credentialCheckPending(_ account: String) -> Bool {
+        (secrets as? CachedSecretStore)?.status(account) == .unknown
+    }
+    func readCredential(_ account: String) async -> String? {
+        let store = secrets
+        return await Task.detached { store.get(account) }.value
+    }
+
+    var hasOpenAIKey: Bool { credentialIsPresent("openai") }
+    var hasGeminiKey: Bool { credentialIsPresent("gemini") }
+    var hasAnthropicKey: Bool { credentialIsPresent("anthropic") }
     var hasAnyKey: Bool { reasoningReady || hasGeminiKey }
     /// Gemini generation requires an explicit no-charge confirmation. An
     /// explicitly opted-in development JSON store is permitted only in Preview.
@@ -470,7 +512,7 @@ final class AppModel: ObservableObject {
 
     var reasoningReady: Bool {
         guard let p = config.primary else { return false }
-        return p.method == .api ? (secrets.get(p.keyAccount) ?? "").isEmpty == false : verified["cli.\(p.vendor.rawValue)"] == "ok"
+        return p.method == .api ? credentialIsPresent(p.keyAccount) : verified["cli.\(p.vendor.rawValue)"] == "ok"
     }
 
     /// At launch, a CLI engine is re-confirmed from the CLI's own status
@@ -1098,7 +1140,7 @@ final class AppModel: ObservableObject {
             }
             verified["cli.\(choice.vendor.rawValue)"] = "ok"
         } else {
-            guard !(secrets.get(choice.keyAccount) ?? "").isEmpty else { return "Add the selected coding provider's key first." }
+            guard await readCredential(choice.keyAccount)?.isEmpty == false else { return "Add the selected coding provider's key first." }
             if let error = await validateStoredKey(choice.keyAccount) {
                 verified.removeValue(forKey: "setup.coding.api.\(choice.keyAccount)")
                 setupFailures[.codingAgent] = error
@@ -1281,7 +1323,7 @@ final class AppModel: ObservableObject {
                         }
                     }
                     else { out.append(SetupCheck(id: .codingAgent, capability: .codingAgent, state: s.signedIn == false ? .actionRequired : .failed, detail: "\(p.label) is not confirmed signed in. Sign in with the CLI's own login.", actionTitle: "Retry")) }
-                } else if (secrets.get(p.keyAccount) ?? "").isEmpty == false {
+                } else if credentialIsPresent(p.keyAccount) {
                     if verified["setup.coding.api.\(p.keyAccount)"] == "ok", verified["setup.coding.sandbox"] == "ok" {
                         out.append(SetupCheck(id: .codingAgent, capability: .codingAgent, state: .verified,
                                               detail: "\(p.label) credential passed non-generative validation and the isolated coding sandbox check passed."))
@@ -1346,7 +1388,7 @@ final class AppModel: ObservableObject {
     func saveKey(_ raw: String, account: String) async -> String? {
         let k = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !k.isEmpty else { return "Paste a key first." }
-        let previous = secrets.get(account)
+        let previous = await readCredential(account)
         let err: String? = switch account {
         case "gemini": await validateGeminiKey(k)
         case "openai": await validateOpenAIKey(k)
@@ -1367,7 +1409,7 @@ final class AppModel: ObservableObject {
     /// Checks an already-saved key using the provider's non-generation credential
     /// validation endpoint. It never writes, replaces, logs, or displays the value.
     func validateStoredKey(_ account: String) async -> String? {
-        guard let key = secrets.get(account), !key.isEmpty else {
+        guard let key = await readCredential(account), !key.isEmpty else {
             return keyAccessDenied(account) ? "Keychain access needs approval." : "No saved key is available."
         }
         let error: String? = switch account {

@@ -101,44 +101,73 @@ extension KeychainStore {
 public final class CachedSecretStore: SecretStore, @unchecked Sendable {
     public enum State: Sendable, Equatable { case unknown, present, missing, denied }
     private let backing: KeychainStore
+    private let readValue: @Sendable (String) -> KeychainRead
     private let lock = NSLock()
     private let readLock = NSLock()          // serialises actual Keychain reads
     private var cache: [String: String] = [:]
     private var state: [String: State] = [:]
+    private var readsScheduled = Set<String>()
+    private var stateChangeHandler: (@Sendable (String, State) -> Void)?
     public private(set) var keychainReads = 0 // diagnostics: count only, never values
 
-    public init(backing: KeychainStore = KeychainStore()) { self.backing = backing }
+    public init(backing: KeychainStore = KeychainStore(), read: (@Sendable (String) -> KeychainRead)? = nil) {
+        self.backing = backing
+        self.readValue = read ?? { account in backing.read(account) }
+    }
+
+    /// Registers a content-free readiness callback. Credential bytes are never passed.
+    public func setStateChangeHandler(_ handler: (@Sendable (String, State) -> Void)?) {
+        lock.lock(); stateChangeHandler = handler; lock.unlock()
+    }
 
     public func status(_ account: String) -> State { lock.lock(); defer { lock.unlock() }; return state[account] ?? .unknown }
 
     public func get(_ account: String) -> String? {
         lock.lock()
         if let s = state[account], s != .unknown { let v = cache[account]; lock.unlock(); return v }
+        if Thread.isMainThread {
+            let schedule = readsScheduled.insert(account).inserted
+            lock.unlock()
+            if schedule { DispatchQueue.global(qos: .utility).async { _ = self.resolve(account) } }
+            return nil
+        }
         lock.unlock()
+        return resolve(account)
+    }
+
+    private func resolve(_ account: String) -> String? {
         readLock.lock(); defer { readLock.unlock() }
         lock.lock()   // another thread may have resolved it while we waited
         if let s = state[account], s != .unknown { let v = cache[account]; lock.unlock(); return v }
         lock.unlock()
-        let r = backing.read(account)
-        lock.lock(); defer { lock.unlock() }
+        let r = readValue(account)
+        lock.lock()
         keychainReads += 1
+        var newState: State
         switch r {
         case .value(let v):
-            cache[account] = v; state[account] = .present
-            return v
-        case .missing: state[account] = .missing; return nil
-        case .denied: state[account] = .denied; return nil
+            cache[account] = v; state[account] = .present; newState = .present
+        case .missing: state[account] = .missing; newState = .missing
+        case .denied: state[account] = .denied; newState = .denied
         }
+        readsScheduled.remove(account)
+        let value = cache[account]
+        let handler = stateChangeHandler
+        lock.unlock()
+        handler?(account, newState)
+        return value
     }
 
     public func set(_ value: String, for account: String) throws {
         try backing.set(value, for: account)
-        lock.lock(); cache[account] = value; state[account] = .present; lock.unlock()
+        lock.lock(); cache[account] = value; state[account] = .present; readsScheduled.remove(account); let handler = stateChangeHandler; lock.unlock()
+        handler?(account, .present)
     }
 
     public func delete(_ account: String) {
         backing.delete(account)
-        lock.lock(); cache[account] = nil; state[account] = .missing; lock.unlock()
+        lock.lock(); cache[account] = nil; state[account] = .missing; readsScheduled.remove(account); let handler = stateChangeHandler; lock.unlock()
+        handler?(account, .missing)
     }
 
     /// Items written by another binary (tests, the self-test harness, an older ad-hoc build)
@@ -159,15 +188,25 @@ public final class CachedSecretStore: SecretStore, @unchecked Sendable {
     @discardableResult
     public func retry(_ account: String) -> Bool {
         let r = backing.read(account, allowInteraction: true)
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
         keychainReads += 1
         // A concurrent save or delete must take precedence over the prompt.
-        guard state[account] == .denied else { return state[account] == .present }
-        switch r {
-        case .value(let value): cache[account] = value; state[account] = .present; return true
-        case .missing: state[account] = .missing; return false
-        case .denied: return false
+        guard state[account] == .denied else {
+            let present = state[account] == .present
+            lock.unlock()
+            return present
         }
+        let handler = stateChangeHandler
+        var newState: State = .denied
+        let result: Bool
+        switch r {
+        case .value(let value): cache[account] = value; state[account] = .present; newState = .present; readsScheduled.remove(account); result = true
+        case .missing: state[account] = .missing; newState = .missing; readsScheduled.remove(account); result = false
+        case .denied: result = false
+        }
+        lock.unlock()
+        handler?(account, newState)
+        return result
     }
 }
 

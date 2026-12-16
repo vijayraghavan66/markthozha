@@ -21,7 +21,7 @@ struct CredentialField: View {
     @State private var checking = false
     @FocusState private var focused: Bool
 
-    var configured: Bool { _ = m.revision; return (m.secrets.get(account) ?? "").isEmpty == false }
+    var configured: Bool { _ = m.revision; return m.credentialIsPresent(account) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -29,7 +29,7 @@ struct CredentialField: View {
                 Text(title).font(.system(size: 13, weight: .semibold))
                 Spacer()
                 StatusPill(text: configured ? (m.verified["key.\(account)"] == "ok" ? "Verified" : "Saved")
-                           : (m.keyAccessDenied(account) ? "Access needed" : "Not set"),
+                           : (m.keyAccessDenied(account) ? "Access needed" : (m.credentialCheckPending(account) ? "Checking…" : "Not set")),
                            tone: configured ? .ok : (m.keyAccessDenied(account) ? .warn : .muted))
             }
             HStack(spacing: 8) {

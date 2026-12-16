@@ -3,7 +3,7 @@ import ThozhaCore
 
 extension AppModel {
     /// A Gemini key is required to interpret pixels; no silent fallback to another vendor.
-    var visionAvailable: Bool { secrets.get("gemini")?.isEmpty == false }
+    var visionAvailable: Bool { credentialIsPresent("gemini") }
 
     /// Authorized one-off capture + Gemini vision. Recorded honestly in the conversation's
     /// task list; the image itself is never persisted.

@@ -538,7 +538,7 @@ enum SelfTest {
         var r: [String: Any] = ["kind": "installed-app voice+agent selftest",
                                 "speech_source": "synthetic macOS voices (not a human)",
                                 "started": ISO8601DateFormatter().string(from: Date())]
-        guard let key = model.secrets.get("gemini"), !key.isEmpty else {
+        guard let key = await model.readCredential("gemini"), !key.isEmpty else {
             r["error"] = "no Gemini key in Preview Keychain"; write(r, model); NSApp.terminate(nil); return
         }
         r["reasoning_engine"] = model.providerName
@@ -1378,7 +1378,7 @@ enum SelfTest {
         let objective = ProcessInfo.processInfo.environment["THOZHA_BROWSER_OBJECTIVE"]
             ?? "Search the Amazon website for a stainless steel water bottle and leave the results page open."
         report["objective"] = objective
-        guard let key = model.secrets.get("gemini"), !key.isEmpty else {
+        guard let key = await model.readCredential("gemini"), !key.isEmpty else {
             report["error"] = "No Gemini credential available to the acceptance harness"
             emit(report); exit(2)
         }
@@ -1490,7 +1490,7 @@ enum SelfTest {
             report["error"] = "Accessibility is not granted to this bundled app"
             emit(report); try? FileManager.default.removeItem(at: model.paths.root); exit(2)
         }
-        guard let key = model.secrets.get("gemini"), !key.isEmpty else {
+        guard let key = await model.readCredential("gemini"), !key.isEmpty else {
             report["error"] = "No Gemini credential in this app's store"
             emit(report); try? FileManager.default.removeItem(at: model.paths.root); exit(2)
         }
