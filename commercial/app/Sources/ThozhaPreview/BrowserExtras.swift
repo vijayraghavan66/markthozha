@@ -11,7 +11,7 @@ enum BrowserWindows {
     private static var windows: [NSWindow] = []
     static func open() {
         guard let m = AppModelHandle.shared.model else { return }
-        let store = BrowserStore(); store.startEphemeral()
+        let store = BrowserStore(); store.inherit(from: BrowserStore.shared); store.startEphemeral()
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         w.title = "Thozha Browser"; w.backgroundColor = .black; w.isReleasedWhenClosed = false

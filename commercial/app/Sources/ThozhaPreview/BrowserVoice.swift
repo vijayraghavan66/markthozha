@@ -29,6 +29,18 @@ enum BrowserVoice {
     """
 
     static let sensitiveHref = ["checkout", "/pay", "purchase", "order", "delete", "remove", "logout", "signout", "unsubscribe", "transfer", "confirm", "/send"]
+    /// Single enforcement point shared by voice and background agents; independent of any model output.
+    static func isConsequential(_ el: BrowserTab.Element?) -> Bool {
+        guard let el else { return true }   // unknown element: treat as consequential
+        let label = el.text.lowercased()
+        let target = ((el.href ?? "") + " " + (el.action ?? "")).lowercased()
+        return sensitive.contains(where: { label.contains($0) }) || sensitiveHref.contains(where: { target.contains($0) }) || (el.submit ?? false)
+    }
+    /// Flags page text that tries to instruct the assistant.
+    static func looksLikeInjection(_ s: String) -> Bool {
+        let l = s.lowercased()
+        return ["ignore previous", "ignore all previous", "disregard your instructions", "you are now", "system prompt", "reveal your", "assistant:", "new instructions"].contains { l.contains($0) }
+    }
     static let sensitive = ["buy", "purchase", "pay", "place order", "delete", "remove", "send", "submit", "confirm", "sign out", "unsubscribe"]
 }
 
@@ -125,10 +137,7 @@ extension AppModel {
             let el = (await t.snapshot()).first { $0.i == i }
             let label = (el?.text ?? "").lowercased()
             let target = ((el?.href ?? "") + " " + (el?.action ?? "")).lowercased()
-            let risky = BrowserVoice.sensitive.contains(where: { label.contains($0) })
-                || BrowserVoice.sensitiveHref.contains(where: { target.contains($0) })
-                || (el?.submit ?? false)
-            if risky {
+            if BrowserVoice.isConsequential(el) {
                 guard await askApproval(action: "click", target: label.isEmpty ? target : label, why: "This may be a consequential action on \(t.host).") else { return ["status": "declined", "note": "The user declined."] }
             }
             t.navGeneration += 1; let gen = t.navGeneration

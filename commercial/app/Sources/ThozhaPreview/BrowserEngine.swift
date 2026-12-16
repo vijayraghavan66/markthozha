@@ -102,10 +102,11 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     }
     func type(_ index: Int, text: String) async -> String? {
         let esc = (try? String(data: JSONEncoder().encode(text), encoding: .utf8)) ?? "\"\""
-        let js = "(function(){var e=document.querySelector('[data-thozha-i=\"\(index)\"]');if(!e)return 'missing';if(e.type==='password')return 'secret';e.focus();if(e.isContentEditable){e.innerText=\(esc)}else{e.value=\(esc)};e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return 'ok'})()"
+        let js = "(function(){var e=document.querySelector('[data-thozha-i=\"\(index)\"]');if(!e)return 'missing';var ac=((e.getAttribute('autocomplete')||'')+' '+(e.name||'')+' '+(e.id||'')).toLowerCase();if(e.type==='password'||/cc-|card|cvv|cvc|ssn|one-time|otp|passcode/.test(ac))return 'secret';e.focus();var want=\(esc);if(e.isContentEditable){e.innerText=want}else{e.value=want};e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));var got=e.isContentEditable?e.innerText:e.value;return got===want?'ok':'mismatch'})()"
         switch try? await webView.evaluateJavaScript(js) as? String {
         case "ok": return nil
-        case "secret": return "Refused: password fields are never filled by the assistant."
+        case "mismatch": return "The field did not keep the typed value (the page may have rewritten it)."
+        case "secret": return "Refused: password, card, one-time-code and similar sensitive fields are never filled by the assistant."
         default: return "Element \(index) not found; re-read the page."
         }
     }
@@ -249,6 +250,12 @@ final class BrowserStore: ObservableObject {
     /// Toggled by voice control to bring the browser pane forward.
     @Published var wantsFront = false
     var isPrimary = true
+    /// Secondary windows copy the primary's bookmarks, history, AI permissions and search engine
+    /// (read-only snapshot) and share its cookie store; they never write the profile.
+    func inherit(from p: BrowserStore) {
+        bookmarks = p.bookmarks; history = p.history; aiHosts = p.aiHosts; searchEngine = p.searchEngine
+        workspaces = p.workspaces
+    }
     @Published var history: [HistoryEntry] = []
     @Published var aiHosts: Set<String> = []
     @Published var searchEngine = "duckduckgo"

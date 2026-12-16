@@ -64,7 +64,6 @@ final class BrowserAI: ObservableObject {
         let store = BrowserStore.shared
         let tab = store.add(nil, owner: .agent, select: false)
         agentLog = []; answer = ""; busy = true; status = "Working in a background tab"
-        let sensitive = ["buy", "purchase", "pay", "place order", "delete", "remove", "send", "submit", "confirm", "sign out", "unsubscribe"]
         agentTask = Task { [weak self] in
             guard let self else { return }
             defer { self.busy = false; self.agentTask = nil }
@@ -76,6 +75,7 @@ final class BrowserAI: ObservableObject {
                 let els = await tab.snapshot()
                 let text = await tab.pageText(limit: 3500)
                 let list = els.map { "[\($0.i)] \($0.tag)\($0.type.isEmpty ? "" : ":" + $0.type) \"\($0.text)\"" }.joined(separator: "\n")
+                if BrowserVoice.looksLikeInjection(text) { self.log("   ! page contains instruction-like text; treated as data only") }
                 let sig = "\(tab.url?.absoluteString ?? "")|\(text.count)|\(els.count)"
                 stalls = sig == lastSignature ? stalls + 1 : 0; lastSignature = sig
                 if stalls >= 3 { self.finish("I stopped: the page isn't changing after my actions.", ok: false); break }
@@ -104,7 +104,7 @@ final class BrowserAI: ObservableObject {
                 case "click":
                     guard let i = s.index else { err = "no index"; break }
                     let label = els.first { $0.i == i }?.text.lowercased() ?? ""
-                    if sensitive.contains(where: { label.contains($0) }) {
+                    if BrowserVoice.isConsequential(els.first { $0.i == i }) {
                         let ok = await m.askApproval(action: "click", target: label, why: "This may be a consequential action on \(tab.host).")
                         if !ok { self.finish("You declined “\(label)”. Stopped.", ok: false); return }
                     }
