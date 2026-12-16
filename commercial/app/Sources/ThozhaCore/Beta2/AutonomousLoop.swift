@@ -51,6 +51,7 @@ public enum LoopOutcome: Equatable, Sendable {
     case completed(String)              // verified by independent postcondition check
     case unverified(String)             // actions ran but completion could not be confirmed
     case blocked(String)
+    case needsInput(String)
     case needsApproval(String, ActionDescriptor)
     case cancelled
     case budgetExhausted(String)
@@ -143,6 +144,7 @@ public final class AutonomousLoop: @unchecked Sendable {
                 continue
             }
             if let blocker = step.blocker, !blocker.isEmpty { return .blocked(blocker) }
+            if step.intent == "ask" { return .needsInput(step.text ?? "The assistant needs a clarification.") }
             if step.done {
                 // Independent confirmation: re-observe and ask for a verdict on the fresh state only.
                 let fresh = await executor.observe(app: step.app ?? world.frontApp)
@@ -264,6 +266,10 @@ public final class AutonomousLoop: @unchecked Sendable {
         let done = (json["done"] as? Bool) ?? ((json["done"] as? String)?.lowercased() == "true")
         let blocker = str("blocker")
         let intent = str("intent"), target = str("target")
+        if intent == "ask", !done {
+            return PlannedStep(intent: "ask", app: str("app"), target: "", text: str("text") ?? blocker ?? str("say"),
+                               expect: "", done: false, blocker: nil)
+        }
         if !done && blocker == nil && (intent == nil || target == nil) { return nil }
         if let intent, StepIntent.Kind(rawValue: intent) == nil, !done, blocker == nil { return nil }
         return PlannedStep(intent: intent ?? "readState", app: str("app"), target: target ?? "", text: str("text"),

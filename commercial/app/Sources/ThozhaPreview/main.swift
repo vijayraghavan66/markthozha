@@ -83,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        Beta2Runtime.shared.shutdown()
         model.nativeMessagingServer?.stop()
         model.browserAcceptanceAuthorization?.revoke()
         model.stopPreview()

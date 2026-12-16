@@ -49,6 +49,7 @@ struct AgentControlStrip: View {
     @EnvironmentObject var m: AppModel
     @ObservedObject var rt = Beta2Runtime.shared
     @State private var objective = ""
+    @State private var clarificationAnswer = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
@@ -70,6 +71,19 @@ struct AgentControlStrip: View {
                     Spacer()
                     Button("Deny") { rt.denyPending(m) }.buttonStyle(PearlButton())
                     Button("Approve once") { rt.approvePending(m) }.buttonStyle(PearlButton(prominent: true))
+                }.padding(8).background(T.graphite2, in: RoundedRectangle(cornerRadius: 8))
+            }
+            if let p = rt.pendingClarification {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Clarification needed: \(p.question)").font(T.caption)
+                    HStack {
+                        TextField("Your answer…", text: $clarificationAnswer).textFieldStyle(.roundedBorder)
+                        Button("Reply") {
+                            rt.replyToClarification(m, answer: clarificationAnswer)
+                            clarificationAnswer = ""
+                        }.buttonStyle(PearlButton(prominent: true)).disabled(clarificationAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Button("Cancel task") { rt.cancelClarification(m); clarificationAnswer = "" }.buttonStyle(PearlButton())
+                    }
                 }.padding(8).background(T.graphite2, in: RoundedRectangle(cornerRadius: 8))
             }
             ForEach(rt.activeLoopIDs, id: \.self) { id in

@@ -21,7 +21,7 @@ final class CoreLoopDriver: LoopControl, @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
     var onEvent: (@Sendable (String) -> Void)?
-    var onCheckpoint: (@Sendable (String) -> Void)?
+    var onCheckpoint: (@Sendable (String) async -> Void)?
 
     init(id: String, executor: StepExecutor, gate: ExecutionGate, mode: OperatingMode, config: [String: Any],
          env: EngineEnvironment, heavy: Bool, strategies: StrategyMemory? = nil) {
@@ -42,15 +42,18 @@ final class CoreLoopDriver: LoopControl, @unchecked Sendable {
 
     private func core(_ req: [String: Any]) async -> [String: Any] { await Task.detached { SharedCore.call(req) }.value }
 
-    func run(objective: String, resume checkpoint: String?, approved: Bool) async -> LoopOutcome {
+    func run(objective: String, resume checkpoint: String?, approved: Bool, clarification: String? = nil) async -> LoopOutcome {
         // Sessions keep API credentials in memory (they are deliberately excluded
         // from checkpoints). Clear the shared-core session on every terminal exit,
         // including clarification, malformed output, cancellation and approval.
         defer { _ = SharedCore.call(["op": "engineDiscard", "id": id]) }
         var start: [String: Any] = ["op": "engineStart", "id": id, "objective": objective, "mode": mode.rawValue, "config": config, "env": env,
                                     "heavy": heavy, "approved": approved]
+        if let clarification { start["clarification"] = String(clarification.prefix(1000)) }
         let hints = strategies?.hints(for: objective) ?? ""
         if !hints.isEmpty { start["hints"] = hints }
+        let fileProofRequest = ExactFileProofRequest.parse(objective)
+        if let fileProofRequest { start["fileProof"] = ["path": fileProofRequest.path] }
         if let checkpoint { start["resume"] = checkpoint }
         var r = await core(start)
         var lastApp: String?
@@ -65,7 +68,15 @@ final class CoreLoopDriver: LoopControl, @unchecked Sendable {
             case "observe":
                 onEvent?("Observing the screen")
                 let w = await executor.observe(app: lastApp)
-                input["observation"] = "Front app: \(w.frontApp). Window: \(w.windowTitle)\n" + SensitiveContentFilter.scrub(String(w.summary.prefix(6000)))
+                var observation = "Front app: \(w.frontApp). Window: \(w.windowTitle)\n" + SensitiveContentFilter.scrub(String(w.summary.prefix(6000)))
+                if let fileProofRequest {
+                    let proof = fileProofRequest.verify()
+                    input["fileProof"] = ["path": fileProofRequest.path, "pathMatches": proof.pathMatches, "contentMatches": proof.contentMatches]
+                    observation += proof.exactMatch
+                        ? "\nHost typed file proof: the requested path contains the exact requested bytes."
+                        : "\nHost typed file proof: the requested path/content check is not satisfied."
+                }
+                input["observation"] = observation
             case "execute":
                 guard let sd = r["step"] as? [String: Any], let eng = r["engine"] as? String, let ad = r["action"] as? [String: Any] else { return .blocked("malformed core command") }
                 let intent = sd["intent"] as? String ?? ""
@@ -95,15 +106,15 @@ final class CoreLoopDriver: LoopControl, @unchecked Sendable {
             case "approval":
                 let ad = r["action"] as? [String: Any] ?? [:]
                 let cp = (await core(["op": "engineCheckpoint", "id": id]))["checkpoint"] as? String
-                if let cp { onCheckpoint?(cp) }
+                if let cp { await onCheckpoint?(cp) }
                 let action = ActionDescriptor(verb: ad["verb"] as? String ?? "press", targetLabel: ad["targetLabel"] as? String ?? "",
                                               app: ad["app"] as? String ?? "", origin: .plan)
                 onEvent?("Needs approval")
                 return .needsApproval(r["why"] as? String ?? "approval required", action)
             case "ask":
                 let reason = r["say"] as? String ?? "The assistant needs your input."
-                if let lastStep { strategies?.recordFailure(objective: objective, step: lastStep, detail: reason) }
-                return .blocked(reason)
+                if let cp = (await core(["op": "engineCheckpoint", "id": id]))["checkpoint"] as? String { await onCheckpoint?(cp) }
+                return .needsInput(reason)
             case "done":
                 strategies?.recordSuccess(objective: objective, steps: executedSteps)
                 return .completed("Verified: \(r["summary"] as? String ?? objective)")
@@ -119,7 +130,7 @@ final class CoreLoopDriver: LoopControl, @unchecked Sendable {
             case "paused", "await": try? await Task.sleep(nanoseconds: 300_000_000); r = await core(["op": "engineAdvance", "id": id, "input": [String: Any]()]); continue
             default: return .blocked("unknown core command")
             }
-            if let cp = (await core(["op": "engineCheckpoint", "id": id]))["checkpoint"] as? String { onCheckpoint?(cp) }
+            if let cp = (await core(["op": "engineCheckpoint", "id": id]))["checkpoint"] as? String { await onCheckpoint?(cp) }
             r = await core(["op": "engineAdvance", "id": id, "input": input])
         }
     }

@@ -205,6 +205,11 @@ final class Beta2LoopTests: XCTestCase {
         let out = await AutonomousLoop(planner: p, executor: Exec(fail: []), gate: gate(), environment: Self.environment).run(objective: "send")
         guard case .needsApproval = out else { return XCTFail("\(out)") }
     }
+    func testPlannerClarificationIsReturnedWithoutClaimingSuccess() async {
+        let p = Script([#"{"intent":"ask","text":"Which folder should I use?"}"#])
+        let out = await AutonomousLoop(planner: p, executor: Exec(fail: []), gate: gate(), environment: Self.environment).run(objective: "save the file")
+        XCTAssertEqual(out, .needsInput("Which folder should I use?"))
+    }
     func testBlockerReported() async {
         let p = Script([#"{"blocker":"Login required"}"#])
         let out = await AutonomousLoop(planner: p, executor: Exec(fail: []), gate: gate(), environment: Self.environment).run(objective: "x")

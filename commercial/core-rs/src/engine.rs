@@ -24,11 +24,15 @@ enum Phase { Plan, Executing, VerifyStep, FinalVerify, AwaitApproval, Finished }
 struct Step { intent: String, target: String, app: String, text: String, expect: String }
 
 #[derive(Serialize, Deserialize, Clone)]
+pub struct FileProofRequest { pub path: String }
+
+#[derive(Serialize, Deserialize, Clone)]
 struct Session {
     id: String, objective: String, mode: policy::Mode,
     #[serde(skip)] config: Value, // never persisted: holds provider credentials
     #[serde(skip)] env: Value, phase: Phase,
     history: Vec<String>, step: Option<Step>, attempts: u32, excluded: Vec<router::Engine>, engine: Option<router::Engine>,
+    #[serde(default)] file_proof: Option<FileProofRequest>,
     steps_done: u32, plan_fails: u32, paused: bool, approved: bool, heavy: bool,
     #[serde(skip)] tracks: HashMap<router::Engine, router::Track>,
 }
@@ -36,12 +40,18 @@ struct Session {
 fn sessions() -> &'static Mutex<HashMap<String, Session>> { static S: OnceLock<Mutex<HashMap<String, Session>>> = OnceLock::new(); S.get_or_init(Default::default) }
 
 pub fn start(id: &str, objective: &str, mode: policy::Mode, config: Value, env: Value, heavy: bool,
-             hints: Option<&str>, resume: Option<&str>, approved: bool) -> Result<Value, String> {
+             hints: Option<&str>, file_proof: Option<FileProofRequest>, clarification: Option<&str>,
+             resume: Option<&str>, approved: bool) -> Result<Value, String> {
     if stopped() { return Err("Emergency stop is engaged.".into()) }
+    if let Some(proof) = &file_proof {
+        if !proof.path.starts_with('/') || proof.path.len() > 4096 || proof.path.contains('\n') { return Err("invalid exact file-proof path".into()); }
+    }
     if let Some(prev) = resume.and_then(|cp| serde_json::from_str::<Session>(cp).ok()) {
         // Restore the checkpointed session. Only an explicit approval resumes a pending action;
         // everything else re-observes from the last safe point.
         let mut s = prev; s.mode = mode; s.config = config; s.env = env; s.paused = false; s.heavy = heavy; s.engine = None;
+        if s.file_proof.is_none() { s.file_proof = file_proof; }
+        if let Some(text) = clarification { s.history.push(format!("USER CLARIFICATION (authoritative): {}", text.chars().take(1000).collect::<String>())); }
         let _ = tasks::update(id, Some(tasks::Status::Running), None, Some("Resumed"), None);
         let first = if s.phase == Phase::AwaitApproval && approved { s.approved = true; dispatch(&mut s) }
             else { s.phase = Phase::Plan; s.step = None; s.attempts = 0; s.excluded.clear(); json!({"cmd":"observe","purpose":"plan"}) };
@@ -55,10 +65,11 @@ pub fn start(id: &str, objective: &str, mode: policy::Mode, config: Value, env: 
     if let Some(h) = hints.filter(|h| !h.trim().is_empty()) {
         history.push(format!("reviewed strategy hints: {}", policy::fence(h, "reviewed strategy memory")));
     }
+    if let Some(text) = clarification { history.push(format!("USER CLARIFICATION (authoritative): {}", text.chars().take(1000).collect::<String>())); }
     if tasks::get(id).is_none() { tasks::create(id, None, objective)? }
     let _ = tasks::update(id, Some(tasks::Status::Running), Some(0.0), Some("Observing"), None);
     let s = Session { id: id.into(), objective: objective.chars().take(2000).collect(), mode, config, env, phase: Phase::Plan, history, step: None,
-        attempts: 0, excluded: vec![], engine: None, steps_done: 0, plan_fails: 0, paused: false, approved: false, heavy, tracks: HashMap::new() };
+        attempts: 0, excluded: vec![], engine: None, file_proof, steps_done: 0, plan_fails: 0, paused: false, approved: false, heavy, tracks: HashMap::new() };
     sessions().lock().unwrap().insert(id.into(), s);
     Ok(json!({ "cmd": "observe", "purpose": "plan" }))
 }
@@ -99,6 +110,14 @@ fn finish(s: &mut Session, status: tasks::Status, detail: &str, cmd: &str) -> Va
 fn checkpoint(s: &Session) { if let Ok(c) = serde_json::to_string(s) { let _ = tasks::update(&s.id, None, Some((s.steps_done as f32 / MAX_STEPS as f32).min(0.95)), None, Some(&c)); } }
 
 fn history_text(s: &Session) -> String { s.history.iter().rev().take(14).rev().cloned().collect::<Vec<_>>().join("\n") }
+
+fn file_proof_matches(s: &Session, input: &Value) -> bool {
+    let Some(expected) = &s.file_proof else { return true };
+    let proof = &input["fileProof"];
+    proof["path"].as_str() == Some(expected.path.as_str())
+        && proof["pathMatches"].as_bool() == Some(true)
+        && proof["contentMatches"].as_bool() == Some(true)
+}
 
 fn dispatch(s: &mut Session) -> Value {
     let Some(st) = s.step.clone() else { s.phase = Phase::Plan; return json!({"cmd":"observe","purpose":"plan"}) };
@@ -162,7 +181,7 @@ mod tests {
                 "cloudReasoningAvailable": true, "codexAvailable": false, "freeMemoryGb": 8.0
             }), phase: Phase::Plan, history: vec![],
             step: Some(Step { intent: "click".into(), target: "Send".into(), app: "Mail".into(), text: String::new(), expect: String::new() }),
-            attempts: 0, excluded: vec![], engine: None, steps_done: 0, plan_fails: 0,
+            attempts: 0, excluded: vec![], engine: None, file_proof: None, steps_done: 0, plan_fails: 0,
             paused: false, approved: false, heavy: false, tracks: HashMap::new(),
         }
     }
@@ -195,12 +214,54 @@ mod tests {
         start(&id, "open a blank note", policy::Mode::Offline,
               json!({"geminiKey":"secret-canary"}),
               json!({"mode":"offline","accessibilityGranted":true,"screenRecordingGranted":false}),
-              false, Some("Use the stable toolbar button"), None, false).unwrap();
+              false, Some("Use the stable toolbar button"),
+              Some(FileProofRequest { path: "/private/tmp/result.txt".into() }), None, None, false).unwrap();
         let checkpoint = checkpoint_of(&id).unwrap();
         assert!(checkpoint.contains("reviewed strategy memory"));
         assert!(!checkpoint.contains("secret-canary"));
         discard(&id);
         tasks::cancel(&id);
+    }
+
+    #[test]
+    fn clarification_resumes_from_checkpoint_as_authoritative_context() {
+        let id = format!("clarify-test-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
+        let env = json!({"mode":"cloud","accessibilityGranted":true,"screenRecordingGranted":true,"cloudReasoningAvailable":true});
+        let request = FileProofRequest { path: "/private/tmp/result.txt".into() };
+        start(&id, "create and save the exact result", policy::Mode::Cloud, json!({}), env.clone(), false,
+              None, Some(request), None, None, false).unwrap();
+        let checkpoint = checkpoint_of(&id).unwrap();
+        discard(&id);
+        start(&id, "create and save the exact result", policy::Mode::Cloud, json!({}), env, false,
+              None, None, Some("The title should be Quarterly Results."), Some(&checkpoint), false).unwrap();
+        let resumed = checkpoint_of(&id).unwrap();
+        assert!(resumed.contains("USER CLARIFICATION (authoritative): The title should be Quarterly Results."));
+        assert!(resumed.contains("/private/tmp/result.txt"));
+        discard(&id);
+        tasks::cancel(&id);
+    }
+
+    #[test]
+    fn exact_file_proof_is_required_before_completion() {
+        let mut s = approval_session();
+        s.file_proof = Some(FileProofRequest { path: "/private/tmp/result.txt".into() });
+        assert!(!file_proof_matches(&s, &json!({"fileProof":{"path":"/private/tmp/result.txt","pathMatches":true,"contentMatches":false}})));
+        assert!(!file_proof_matches(&s, &json!({"fileProof":{"path":"/private/tmp/other.txt","pathMatches":true,"contentMatches":true}})));
+        assert!(file_proof_matches(&s, &json!({"fileProof":{"path":"/private/tmp/result.txt","pathMatches":true,"contentMatches":true}})));
+    }
+
+    #[test]
+    fn failed_compound_file_proof_replans_without_resetting_completed_steps() {
+        let mut s = approval_session();
+        s.file_proof = Some(FileProofRequest { path: "/private/tmp/result.txt".into() });
+        s.phase = Phase::FinalVerify;
+        s.steps_done = 4;
+        let next = retry_final_verification(&mut s, "requested file proof missing");
+        assert_eq!(next["cmd"], "observe");
+        assert_eq!(next["purpose"], "plan");
+        assert_eq!(s.phase, Phase::Plan);
+        assert_eq!(s.steps_done, 4, "verified prior substeps remain checkpointed for recovery");
+        assert!(s.history.last().unwrap().contains("requested file proof missing"));
     }
 
     #[test]
@@ -231,6 +292,17 @@ fn fail_attempt(s: &mut Session, why: &str) -> Value {
         if s.plan_fails >= MAX_PLAN_FAILS { return finish(s, tasks::Status::Failed, &format!("Could not complete the step after retries: {why}"), "blocked") }
         return json!({"cmd":"observe","purpose":"plan"}) }
     dispatch(s)
+}
+
+fn retry_final_verification(s: &mut Session, reason: &str) -> Value {
+    s.history.push(format!("final check failed: {reason}"));
+    s.phase = Phase::Plan;
+    s.plan_fails += 1;
+    if s.plan_fails >= MAX_PLAN_FAILS {
+        finish(s, tasks::Status::Failed, "The goal could not be verified as complete.", "unverified")
+    } else {
+        json!({"cmd":"observe","purpose":"plan"})
+    }
 }
 
 /// Feed one event; returns the next command for the host. `input`: {observation}|{result:{ok,detail}}|{approved:bool}.
@@ -300,9 +372,11 @@ fn step(s: &mut Session, input: &Value) -> Value {
         Phase::FinalVerify => {
             let Some(o) = obs else { return json!({"cmd":"observe","purpose":"verify"}) };
             match agent::verify(s.mode, &s.config, &format!("The objective is fully achieved: {}", s.objective), o) {
-                Ok(v) if v["met"].as_bool() == Some(true) => finish(s, tasks::Status::Done, v["why"].as_str().unwrap_or("Verified complete."), "done"),
-                Ok(v) => { s.history.push(format!("final check failed: {}", v["why"].as_str().unwrap_or(""))); s.phase = Phase::Plan; s.plan_fails += 1;
-                    if s.plan_fails >= MAX_PLAN_FAILS { finish(s, tasks::Status::Failed, "The goal could not be verified as complete.", "unverified") } else { step(s, &json!({"observation": o})) } }
+                Ok(v) if v["met"].as_bool() == Some(true) && file_proof_matches(s, input) => finish(s, tasks::Status::Done, v["why"].as_str().unwrap_or("Verified complete."), "done"),
+                Ok(v) if v["met"].as_bool() == Some(true) => {
+                    retry_final_verification(s, "screen says done but the requested file path/content proof is missing")
+                }
+                Ok(v) => retry_final_verification(s, v["why"].as_str().unwrap_or("verifier did not confirm the objective")),
                 Err(e) => finish(s, tasks::Status::Failed, &format!("Verifier unavailable, completion not confirmed: {e}"), "unverified"),
             }
         }

@@ -55,7 +55,16 @@ public struct NativeStepExecutor: StepExecutor {
             return await shell.run(step.target, cwd: step.app.flatMap { $0.hasPrefix("/") || $0.hasPrefix("~") ? ($0 as NSString).expandingTildeInPath : nil }, pass: pass)
         case .mcpTool:
             guard let mcp, step.target.hasPrefix("mcp:") else { return .failure(.init("unsupported", "Not an MCP step.")) }
-            return mcp.call(target: String(step.target.dropFirst(4)), argumentsJSON: step.text, pass: pass)
+            let cancelled = MCPCancellationFlag()
+            return await withTaskCancellationHandler {
+                await Task.detached {
+                    mcp.call(target: String(step.target.dropFirst(4)), argumentsJSON: step.text,
+                             pass: pass, isCancelled: { cancelled.isCancelled })
+                }.value
+            } onCancel: {
+                cancelled.cancel()
+                mcp.cancel(target: step.target)
+            }
         case .codex:
             guard let codex else { return .failure(.init("unavailable", "No coding agent is configured.")) }
             return await codex(step)

@@ -29,6 +29,8 @@ public final class AgentSupervisor: @unchecked Sendable {
     private let lock = NSLock()
     private var handles: [String: Task<Void, Never>] = [:]
     private var cancelled: Set<String> = []
+    private var pendingResumes: [String: Work] = [:]
+    private var finishing: Set<String> = []
     public var maxConcurrent: Int
     public var onProgress: (@Sendable (String, String) -> Void)?
 
@@ -67,9 +69,23 @@ public final class AgentSupervisor: @unchecked Sendable {
     /// Resume a task from its persisted checkpoint (e.g. after restart).
     public func resume(_ id: String, work: @escaping Work) { schedule(id, work: work) }
 
+    /// Queue an explicit approval/clarification resume if the current worker is
+    /// still unwinding after returning `.paused`. Ordinary repeated Resume clicks
+    /// continue to be ignored while a handle is active.
+    public func resumeAfterCurrentRun(_ id: String, work: @escaping Work) {
+        lock.lock()
+        if handles[id] != nil || finishing.contains(id) {
+            pendingResumes[id] = work
+            lock.unlock()
+            return
+        }
+        lock.unlock()
+        schedule(id, work: work)
+    }
+
     private func schedule(_ id: String, work: @escaping Work) {
         lock.lock()
-        guard handles[id] == nil else { lock.unlock(); return }
+        guard handles[id] == nil, !finishing.contains(id) else { lock.unlock(); return }
         let t = Task { [weak self] in
             guard let self else { return }
             while self.activeRunningCount() >= max(1, self.effectiveLimit) && !self.isCancelled(id) {
@@ -92,9 +108,17 @@ public final class AgentSupervisor: @unchecked Sendable {
         store.setState(id, .running); onProgress?(id, "started")
     }
     private func finish(_ id: String, _ state: TaskRecord.State, _ result: String) {
-        lock.lock(); running.remove(id); handles[id] = nil; cancelled.remove(id); lock.unlock()
+        lock.lock()
+        running.remove(id); handles[id] = nil; cancelled.remove(id); finishing.insert(id)
+        lock.unlock()
         store.setState(id, state, result: result)
+        lock.lock()
+        finishing.remove(id)
+        let resume = state == .paused ? pendingResumes.removeValue(forKey: id) : nil
+        pendingResumes.removeValue(forKey: id); cancelled.remove(id)
+        lock.unlock()
         onProgress?(id, state.rawValue)
+        if let resume, store.get(id)?.state == .paused, !isCancelled(id) { schedule(id, work: resume) }
     }
 
     public func isCancelled(_ id: String) -> Bool { lock.lock(); defer { lock.unlock() }; return cancelled.contains(id) }
@@ -113,8 +137,9 @@ public final class AgentSupervisor: @unchecked Sendable {
             lock.lock()
             let h = handles[next]
             let waitingToStart = record?.state == .queued || record?.state == .paused
-            guard h != nil || waitingToStart else { lock.unlock(); continue }
+            guard h != nil || finishing.contains(next) || waitingToStart else { lock.unlock(); continue }
             cancelled.insert(next)
+            pendingResumes.removeValue(forKey: next)
             lock.unlock()
             h?.cancel()
             InputLease.shared.release(next)

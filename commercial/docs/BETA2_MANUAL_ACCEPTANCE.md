@@ -22,16 +22,16 @@ Startup of the prior static-link candidate (`98bcdbd-dirty`) was observed from i
 - [ ] Check the newest Thozha crash report after the run. No DYLD missing-library, Team-ID mismatch or immediate startup crash should appear.
 - [ ] Submit one harmless objective in a disposable app; verify the exact requested postcondition independently in that app. The conversation must say “Verified” only after proof.
 - [ ] Cause a harmless objective to fail. Confirm it is reported blocked/unverified, does not claim completion and does not repeat a consequential action.
-- [ ] Ask an objective that needs clarification. Confirm the UI asks the user and waits; currently macOS `ask` handling is a known incomplete route and should be recorded if still failing.
+- [ ] Ask an objective that needs clarification. Confirm an in-app clarification card appears, enter a reply, and verify the same task resumes from its checkpoint without replaying completed actions. Cancel a second clarification and confirm it becomes terminally cancelled.
 - [ ] Test an unknown/malformed engine/intent fixture in the isolated host. It must stop without clicking, typing, navigating or running another engine.
 
 ### Calculator → TextEdit compound save (specific outstanding acceptance)
 
 - [ ] Confirm TextEdit is fully closed before the run; use a fresh conversation and no existing TextEdit document. Use a new disposable path for this attempt.
-- [ ] Submit: `Use Calculator to multiply 19 by 19 and verify 361. Then create a new blank TextEdit document containing exactly “Result: 361”, save it to /private/tmp/ThozhaBeta2-76ffcb1.txt, independently verify the saved bytes, and leave the new document open.`
+- [ ] Submit: `Use Calculator to multiply 19 by 19 and verify 361. Then create a new blank TextEdit document containing exactly “Result: 361”, save it to /private/tmp/ThozhaBeta2-acceptance-cdb6ad7.txt, independently verify the saved bytes, and leave the new document open.` Use a fresh filename if that path already exists.
 - [ ] Confirm Calculator displays `361` before Thozha begins the TextEdit stage.
 - [ ] Confirm a new TextEdit document is open and contains exactly `Result: 361` (with no extra text).
-- [ ] Independently check `/private/tmp/ThozhaBeta2-76ffcb1.txt` outside Thozha and compare its bytes/text exactly. Confirm the document remains open afterward.
+- [ ] Independently check `/private/tmp/ThozhaBeta2-acceptance-cdb6ad7.txt` outside Thozha and compare raw bytes with `b"Result: 361"`. Confirm the document remains open afterward.
 - [ ] Pass only if the task says verified **and** the independent file check passes. If the task says unverified, the file is absent/wrong, or the save destination is unclear, stop; do not replay the compound request because the first action may already have occurred.
 - [ ] Record the Activity stage trace, exact build and file-check result. Do not include unrelated TextEdit windows/documents in evidence.
 
@@ -42,7 +42,7 @@ Startup of the prior static-link candidate (`98bcdbd-dirty`) was observed from i
 - [ ] Switch from Cloud to Offline while a harmless task is in flight. Confirm the active Beta 2 task is cancelled at a safe boundary and no new cloud request starts afterward. Record any already-in-flight request separately.
 - [ ] In Offline mode, run a text-only local-model task with a loopback Ollama endpoint. Confirm the planner and verifier use the local model.
 - [ ] Test provider host validation with `localhost`, `127.0.0.1`, `[::1]`, `localhost.evil.example`, `127.0.0.1.evil.example` and a non-loopback IP. Only exact loopback addresses may be used as local Ollama.
-- [ ] Configure a disposable MCP fixture. Confirm MCP is blocked in Offline mode, starts only outside Offline mode, returns bounded results and stops on mode switch/quit. A nonresponding server must time out; the macOS blocking-read timeout is a known pending fix.
+- [ ] Configure a disposable MCP fixture. Confirm MCP is blocked in Offline mode, starts only outside Offline mode, returns bounded results and stops on mode switch/quit. Test a silent server: it must time out and terminate; then cancel a live tool call and confirm its process stops.
 - [ ] Confirm Shell reports unavailable until an OS-enforced sandbox exists. Do not attempt to enable shell commands by setting undocumented environment fields.
 
 ## 3. Authorization, sensitive content and untrusted instructions

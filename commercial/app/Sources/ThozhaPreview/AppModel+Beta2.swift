@@ -16,6 +16,7 @@ final class Beta2Runtime: ObservableObject {
     @Published var pendingApproval: (task: String, why: String, action: ActionDescriptor, objective: String, checkpoint: String?)? {
         didSet { if pendingApproval != nil, oldValue?.task != pendingApproval?.task { presentApprovalDialog() } }
     }
+    @Published var pendingClarification: (task: String, question: String, objective: String, checkpoint: String?)?
     private weak var approvalModel: AppModel?
     private var dialogShown = false
     @Published var emergencyStopped = false
@@ -59,6 +60,8 @@ final class Beta2Runtime: ObservableObject {
         }
     }
 
+    func shutdown() { mcp.stopAll() }
+
     private func updateMCPToolNames(_ names: Set<String>, mode: OperatingMode) {
         guard approvalModel?.operatingMode == mode else { return }
         mcpToolNames = names
@@ -94,6 +97,7 @@ final class Beta2Runtime: ObservableObject {
 
     func engageEmergencyStop(_ m: AppModel) {
         EmergencyStop.shared.engage(); emergencyStopped = true
+        pendingApproval = nil; pendingClarification = nil
         for l in loops.values { l.cancel() }
         supervisor?.cancelAll()
         InputLease.shared.revokeForUser()
@@ -136,7 +140,8 @@ final class Beta2Runtime: ObservableObject {
     /// Runs a general objective through the Beta 2 loop as a supervised background task.
     @discardableResult
     func runObjective(_ objective: String, conversation: String, model m: AppModel,
-                      resume: (id: String, checkpoint: String?)? = nil, approved: Bool = false) -> String? {
+                      resume: (id: String, checkpoint: String?)? = nil, approved: Bool = false,
+                      clarification: String? = nil) -> String? {
         guard let planner = reasoning(m), !(planner is UnconfiguredProvider) else {
             m.conversations.append(Message(role: .system, text: m.operatingMode == .offline
                 ? "Offline mode needs a local reasoning model. \(localStatus?.detail ?? "")"
@@ -163,14 +168,22 @@ final class Beta2Runtime: ObservableObject {
                                       env: envSnapshot, heavy: heavy, strategies: strategiesSnapshot)
             loop.onEvent = { [weak self] e in Task { @MainActor [weak self] in self?.progress[id] = e } }
             loop.onCheckpoint = { [weak self] cp in
-                Task { @MainActor [weak self] in self?.supervisor?.checkpoint(id, cp, progress: self?.progress[id] ?? "") }
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.supervisor?.checkpoint(id, cp, progress: self.progress[id] ?? "")
+                }
             }
             await MainActor.run { [weak self] in self?.loops[id] = loop }
-            let outcome = await loop.run(objective: objective, resume: resume?.checkpoint ?? checkpointJSON, approved: approved)
+            let outcome = await loop.run(objective: objective, resume: resume?.checkpoint ?? checkpointJSON,
+                                         approved: approved, clarification: clarification)
             await MainActor.run { [weak self] in self?.loops[id] = nil }
             return await MainActor.run { [weak self] in self?.finish(id, outcome, objective: objective, conversation: conversation, model: m) ?? (.failed, "Runtime unavailable.") }
         }
-        if let resume { supervisor.resume(resume.id, work: work); return resume.id }
+        if let resume {
+            if approved || clarification != nil { supervisor.resumeAfterCurrentRun(resume.id, work: work) }
+            else { supervisor.resume(resume.id, work: work) }
+            return resume.id
+        }
         let id = supervisor.spawn(objective: objective, role: "universal", conversation: conversation, work: work)
         m.conversations.append(Message(role: .task, text: "Started (\(m.operatingMode.displayName) mode): \(objective)", taskID: id), to: conversation)
         m.refresh()
@@ -247,6 +260,10 @@ final class Beta2Runtime: ObservableObject {
             let cp = m.tasks.get(id)?.checkpoint
             pendingApproval = (id, why, action, objective, cp)
             (state, text) = (.paused, "Waiting for your approval: \(why)")
+        case .needsInput(let question):
+            let cp = m.tasks.get(id)?.checkpoint
+            pendingClarification = (id, question, objective, cp)
+            (state, text) = (.paused, "Waiting for your clarification: \(question)")
         }
         m.conversations.append(Message(role: .task, text: text, taskID: id), to: conversation)
         m.announceToVoice(conversation, text)
@@ -292,6 +309,23 @@ final class Beta2Runtime: ObservableObject {
         m.refresh()
     }
 
+    func replyToClarification(_ m: AppModel, answer raw: String) {
+        guard let pending = pendingClarification, let task = m.tasks.get(pending.task) else { return }
+        let answer = String(raw.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1000))
+        guard !answer.isEmpty else { return }
+        guard runObjective(pending.objective, conversation: task.conversationID, model: m,
+                           resume: (pending.task, pending.checkpoint), clarification: answer) != nil else { return }
+        pendingClarification = nil
+        m.conversations.append(Message(role: .user, text: answer), to: task.conversationID)
+        m.refresh()
+    }
+
+    func cancelClarification(_ m: AppModel) {
+        guard let pending = pendingClarification else { return }
+        pendingClarification = nil
+        m.cancel(pending.task)
+    }
+
     /// Offline request handling: deterministic local actions first, then the local model decides
     /// between a direct answer and a Beta 2 task. No cloud provider is ever consulted.
     func offlineRequest(_ text: String, conversation conv: String, model m: AppModel) {
@@ -327,7 +361,11 @@ final class Beta2Runtime: ObservableObject {
 
     func pause(_ id: String) { loops[id]?.pause() }
     func resume(_ id: String) { loops[id]?.resume() }
-    func cancel(_ id: String) { loops[id]?.cancel(); supervisor?.cancel(id) }
+    func cancel(_ id: String) {
+        if pendingApproval?.task == id { pendingApproval = nil }
+        if pendingClarification?.task == id { pendingClarification = nil }
+        loops[id]?.cancel(); supervisor?.cancel(id)
+    }
     /// Mid-task correction from the user (voice or text); also remembered as a correction.
     func amend(_ id: String, _ text: String) {
         loops[id]?.amend(text)
