@@ -64,6 +64,32 @@ final class ObservationPrivacyTests: XCTestCase {
         XCTAssertFalse(BrowserController.diaCurrentTab.contains("URL of tabs"))
     }
 
+    func testNativeFilePanelMetadataIsExcludedFromProviderObservations() {
+        XCTAssertTrue(NativeAXObservationPrivacy.isFilePanel(role: "AXWindow", subrole: "AXStandardWindow",
+                                                              title: "Open", hasFileList: true))
+        XCTAssertTrue(NativeAXObservationPrivacy.isFilePanel(role: "AXSheet", subrole: nil,
+                                                              title: "Save As", hasFileList: true))
+        XCTAssertFalse(NativeAXObservationPrivacy.isFilePanel(role: "AXWindow", subrole: "AXStandardWindow",
+                                                               title: "Document", hasFileList: true))
+        XCTAssertFalse(NativeAXObservationPrivacy.isFilePanel(role: "AXWindow", subrole: "AXDialog",
+                                                               title: "Open", hasFileList: false))
+        for role in ["AXOutline", "AXTable", "AXBrowser", "AXRow", "AXCell", "AXListItem", "AXStaticText"] {
+            XCTAssertTrue(NativeAXObservationPrivacy.suppressesFileListNode(role: role, inFilePanel: true), role)
+            XCTAssertFalse(NativeAXObservationPrivacy.suppressesFileListNode(role: role, inFilePanel: false), role)
+        }
+        XCTAssertFalse(NativeAXObservationPrivacy.suppressesFileListNode(role: "AXButton", inFilePanel: true))
+    }
+
+    func testRecentDocumentMenuLabelsAreExcluded() {
+        let menus = NativeAXObservationPrivacy.safeMenus([
+            "File > Open Recent > Customer Notes.rtf": true,
+            "File > Recent Documents > Internal Plan": true,
+            "File > Save As…": true,
+            "Format > Make Plain Text": true,
+        ])
+        XCTAssertEqual(Set(menus.keys), ["File > Save As…", "Format > Make Plain Text"])
+    }
+
     func testSensitiveSitePolicyUsesHostAndTitleBoundaries() {
         XCTAssertTrue(BrowserPrivacyPolicy.isSensitive(url: "https://secure.bank.example/", title: "Account"))
         XCTAssertTrue(BrowserPrivacyPolicy.isSensitive(url: "https://mail.google.com/", title: "Inbox"))

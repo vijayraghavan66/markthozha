@@ -2,6 +2,36 @@ import AppKit
 import ApplicationServices
 import ThozhaCore
 
+enum NativeAXObservationPrivacy {
+    private static let fileListRoles: Set<String> = ["AXBrowser", "AXOutline", "AXTable", "AXList"]
+    private static let fileEntryRoles: Set<String> = ["AXRow", "AXCell", "AXListItem", "AXStaticText"]
+    private static let recentMenuComponents: Set<String> = ["open recent", "recent documents", "recent files", "recent items"]
+
+    static func isFilePanel(role: String, subrole: String?, title: String?, hasFileList: Bool) -> Bool {
+        guard hasFileList else { return false }
+        let role = role.lowercased()
+        guard ["axwindow", "axsheet", "axdialog"].contains(role) else { return false }
+        let subrole = subrole?.lowercased() ?? ""
+        let title = title?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        let isDialog = ["axdialog", "axsystemdialog"].contains(subrole) || role == "axsheet" || role == "axdialog"
+        let isStandardTitle = ["open", "open file", "save", "save as", "export", "import"].contains(title)
+        return isDialog || isStandardTitle
+    }
+
+    static func suppressesFileListNode(role: String, inFilePanel: Bool) -> Bool {
+        guard inFilePanel else { return false }
+        return fileListRoles.contains(role) || fileEntryRoles.contains(role)
+    }
+
+    static func safeMenus(_ menus: [String: Bool]) -> [String: Bool] {
+        menus.filter { path, _ in
+            !path.lowercased().components(separatedBy: " > ").contains {
+                recentMenuComponents.contains($0.trimmingCharacters(in: .whitespaces))
+            }
+        }
+    }
+}
+
 /// Non-content diagnostics for a failed click/press. These codes help distinguish
 /// stale observations from activation and Accessibility dispatch failures without
 /// recording the user's screen contents.
@@ -275,7 +305,8 @@ public struct AXEnvironment: DesktopEnvironment {
         // Chromium/Electron apps (Dia, Chrome, Arc, ...) build their web-content AX tree only
         // when an assistive client asks for it. This is the documented opt-in, not a bypass.
         if Self.enableWebAccessibility(root, pid: ra.processIdentifier) { try? await Task.sleep(nanoseconds: 350_000_000) }
-        var win: AXUIElement? = Self.attr(root, kAXFocusedWindowAttribute) ?? Self.attr(root, kAXMainWindowAttribute)
+        let initiallyFocusedWindow: AXUIElement? = Self.attr(root, kAXFocusedWindowAttribute) ?? Self.attr(root, kAXMainWindowAttribute)
+        var win = initiallyFocusedWindow
         // A Save/Open sheet can hold focus; walk up to its document window so the
         // observation keeps a real window identity and the sheet is reported as a dialog.
         if let focused = win, (Self.attr(focused, kAXRoleAttribute) as String?) == "AXSheet" {
@@ -293,14 +324,17 @@ public struct AXEnvironment: DesktopEnvironment {
                 if win != nil { break }
             }
         }
+        let filePanel = [initiallyFocusedWindow, win].compactMap { $0 }.contains { Self.isFileSelectionPanel($0) }
         var documentPath: String?
-        for element in [win, Optional(root)].compactMap({ $0 }) {
-            if let raw: String = Self.attr(element, kAXDocumentAttribute) {
-                if raw.hasPrefix("/"), !raw.contains("\n") { documentPath = URL(fileURLWithPath: raw).standardizedFileURL.path; break }
-                if let url = URL(string: raw), url.isFileURL { documentPath = url.standardizedFileURL.path; break }
-            }
-            if let url: URL = Self.attr(element, kAXDocumentAttribute), url.isFileURL {
-                documentPath = url.standardizedFileURL.path; break
+        if !filePanel {
+            for element in [win, Optional(root)].compactMap({ $0 }) {
+                if let raw: String = Self.attr(element, kAXDocumentAttribute) {
+                    if raw.hasPrefix("/"), !raw.contains("\n") { documentPath = URL(fileURLWithPath: raw).standardizedFileURL.path; break }
+                    if let url = URL(string: raw), url.isFileURL { documentPath = url.standardizedFileURL.path; break }
+                }
+                if let url: URL = Self.attr(element, kAXDocumentAttribute), url.isFileURL {
+                    documentPath = url.standardizedFileURL.path; break
+                }
             }
         }
         var elements: [UIElement] = []
@@ -311,14 +345,7 @@ public struct AXEnvironment: DesktopEnvironment {
         if let w = win {
             Self.walk(w, depth: 0, into: &elements, refs: &refs, observationID: observationID,
                       browser: BrowserController.supported.contains(ra.localizedName ?? ""),
-                      deadline: walkDeadline, truncated: &truncated)
-        }
-        // Every open window title is a checkable fact (e.g. a new "Untitled 2" document).
-        let wins: [AXUIElement] = Self.attr(root, kAXWindowsAttribute) ?? []
-        for w in wins {
-            if let t: String = Self.attr(w, kAXTitleAttribute), !t.isEmpty {
-                elements.append(UIElement(id: "w\(elements.count)", role: "window", label: t))
-            }
+                      sensitiveFilePanel: filePanel, deadline: walkDeadline, truncated: &truncated)
         }
         var menus: [String: Bool] = [:]; var checked = Set<String>()
         if let cached = AXMenuCache.get(ra.processIdentifier) { (menus, checked) = cached }
@@ -326,7 +353,9 @@ public struct AXEnvironment: DesktopEnvironment {
             if let bar: AXUIElement = Self.attr(root, kAXMenuBarAttribute) { Self.menus(bar, path: [], into: &menus, checked: &checked, depth: 0) }
             AXMenuCache.set(ra.processIdentifier, menus, checked)
         }
-        let dialog = win.flatMap { Self.modalDialog(in: $0, refs: &refs, elements: &elements, observationID: observationID) }
+        menus = NativeAXObservationPrivacy.safeMenus(menus)
+        let dialog = win.flatMap { Self.modalDialog(in: $0, refs: &refs, elements: &elements,
+                                                     observationID: observationID, suppressFileContent: filePanel) }
         let front = NSWorkspace.shared.frontmostApplication
         let own = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier && name != nil
         AXRefCache.shared.set(refs, menuRoot: root, appPID: ra.processIdentifier)
@@ -379,7 +408,7 @@ public struct AXEnvironment: DesktopEnvironment {
     }
 
     static func modalDialog(in win: AXUIElement, refs: inout [String: AXUIElement], elements: inout [UIElement],
-                            observationID: String) -> ModalDialog? {
+                            observationID: String, suppressFileContent: Bool = false) -> ModalDialog? {
         var candidate: AXUIElement? = nil
         let kids: [AXUIElement] = attr(win, kAXChildrenAttribute) ?? []
         let sheets: [AXUIElement] = attr(win, "AXSheets") ?? []
@@ -391,12 +420,14 @@ public struct AXEnvironment: DesktopEnvironment {
         func scan(_ e: AXUIElement, _ depth: Int) {
             guard depth < 8 else { return }
             let role: String = attr(e, kAXRoleAttribute) ?? ""
+            if NativeAXObservationPrivacy.suppressesFileListNode(role: role, inFilePanel: suppressFileContent) { return }
             if role == "AXButton", let t: String = attr(e, kAXTitleAttribute), !t.isEmpty { buttons.append(t) }
-            if role == "AXStaticText", let v: String = attr(e, kAXValueAttribute), !v.isEmpty { texts.append(v) }
+            if !suppressFileContent, role == "AXStaticText", let v: String = attr(e, kAXValueAttribute), !v.isEmpty { texts.append(v) }
             if role == "AXTextField" || role == "AXTextArea" || role == "AXOutline" || role == "AXBrowser" { hasInput = true }
             for k in (attr(e, kAXChildrenAttribute) as [AXUIElement]? ?? []) { scan(k, depth + 1) }
         }
         scan(d, 0)
+        if suppressFileContent { hasInput = true }
         var def: String? = nil
         if let b: AXUIElement = attr(d, kAXDefaultButtonAttribute), let t: String = attr(b, kAXTitleAttribute), !t.isEmpty {
             def = t
@@ -405,16 +436,35 @@ public struct AXEnvironment: DesktopEnvironment {
                 elements.append(UIElement(id: id, role: "button", label: t)); refs[id] = b
             }
         }
-        let title = ((attr(d, kAXTitleAttribute) as String?).map { [$0] } ?? []) + texts
+        let title = suppressFileContent ? ["File selection dialog"] : (((attr(d, kAXTitleAttribute) as String?).map { [$0] } ?? []) + texts)
         return ModalDialog(title: String(title.joined(separator: " ").prefix(300)), buttons: buttons, defaultButton: def, hasTextInput: hasInput)
+    }
+
+    private static func isFileSelectionPanel(_ window: AXUIElement) -> Bool {
+        func containsFileList(_ element: AXUIElement, depth: Int = 0) -> Bool {
+            guard depth < 12 else { return false }
+            let role: String = attr(element, kAXRoleAttribute) ?? ""
+            if ["AXBrowser", "AXOutline", "AXTable", "AXList"].contains(role) { return true }
+            return (attr(element, kAXChildrenAttribute) as [AXUIElement]? ?? []).contains {
+                containsFileList($0, depth: depth + 1)
+            }
+        }
+        return NativeAXObservationPrivacy.isFilePanel(
+            role: attr(window, kAXRoleAttribute) ?? "",
+            subrole: attr(window, kAXSubroleAttribute),
+            title: attr(window, kAXTitleAttribute),
+            hasFileList: containsFileList(window)
+        )
     }
 
     static func walk(_ e: AXUIElement, depth: Int, into out: inout [UIElement], refs: inout [String: AXUIElement], observationID: String,
                      browser: Bool = false, inWeb: Bool = false,
                      containerContext: String? = nil,
+                     sensitiveFilePanel: Bool = false,
                      deadline: Date = Date().addingTimeInterval(1.2), truncated: inout Bool) {
         if Date() >= deadline || out.count >= 700 { truncated = true; return }
         let role: String = attr(e, kAXRoleAttribute) ?? ""
+        if NativeAXObservationPrivacy.suppressesFileListNode(role: role, inFilePanel: sensitiveFilePanel) { return }
         let web = inWeb || role == "AXWebArea"
         // Web dialogs (aria-modal) hide the page behind them from AX; report them so the
         // planner knows why page controls are missing instead of picking browser chrome.
@@ -429,8 +479,9 @@ public struct AXEnvironment: DesktopEnvironment {
            ident.range(of: "record|history", options: [.caseInsensitive, .regularExpression]) != nil { return }
         // Static text exposes its visible content via AXValue (e.g. Calculator's display).
         let value: String? = role == "AXStaticText" ? attr(e, kAXValueAttribute) : nil
-        let label = [value, attr(e, kAXTitleAttribute) as String?, attr(e, kAXDescriptionAttribute), attr(e, kAXHelpAttribute),
-                     attr(e, kAXFilenameAttribute) as String?]
+        let labelParts = [value, attr(e, kAXTitleAttribute) as String?, attr(e, kAXDescriptionAttribute), attr(e, kAXHelpAttribute)]
+            + (sensitiveFilePanel ? [] : [attr(e, kAXFilenameAttribute) as String?])
+        let label = labelParts
             .compactMap { $0 }.first { !$0.isEmpty } ?? ""
         let interesting: Set<String> = ["AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton",
                                         "AXTextField", "AXTextArea", "AXLink", "AXTab", "AXCell", "AXStaticText", "AXRow", "AXScrollArea"]
@@ -449,7 +500,7 @@ public struct AXEnvironment: DesktopEnvironment {
             // Editable content for verification only; secure fields are never read.
             let sub: String = attr(e, kAXSubroleAttribute) ?? ""
             var content: String? = nil
-            if (role == "AXTextArea" || role == "AXTextField"), sub != "AXSecureTextField" {
+            if !sensitiveFilePanel, (role == "AXTextArea" || role == "AXTextField"), sub != "AXSecureTextField" {
                 content = (attr(e, kAXValueAttribute) as String?).map { String($0.prefix(4000)) }
             }
             var shown = role == "AXTextArea" && label.isEmpty ? "text area" : (role == "AXScrollArea" && label.isEmpty ? "scroll area" : label)
@@ -469,7 +520,9 @@ public struct AXEnvironment: DesktopEnvironment {
         let kids: [AXUIElement] = attr(e, kAXChildrenAttribute) ?? []
         for k in kids {
             if Date() >= deadline || out.count >= 700 { truncated = true; break }
-            walk(k, depth: depth + 1, into: &out, refs: &refs, observationID: observationID, browser: browser, inWeb: web, containerContext: nextContext, deadline: deadline, truncated: &truncated)
+            walk(k, depth: depth + 1, into: &out, refs: &refs, observationID: observationID, browser: browser,
+                 inWeb: web, containerContext: nextContext, sensitiveFilePanel: sensitiveFilePanel,
+                 deadline: deadline, truncated: &truncated)
         }
     }
 
@@ -663,7 +716,10 @@ public struct AXEnvironment: DesktopEnvironment {
             return await Self.typeKeystrokes(text, pid: toHID ? nil : ra.processIdentifier, chunk: 1)
         case "open_app":
             guard let ra = try? await Self.ensureReady(step.target) else { return false }
-            return !ra.isTerminated
+            // ensureReady returns an existing process without activating it. An explicit
+            // open_app step must put that application's current window in front before the
+            // ObjectiveEngine replans against its controls.
+            return await Self.activateAndWait(ra)
         default: return false
         }
     }

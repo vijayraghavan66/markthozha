@@ -101,9 +101,9 @@ public struct ArithmeticObjective: Equatable, Sendable {
         return nil
     }
 
-    /// The keypad fast path is only safe when arithmetic is the whole requested
-    /// outcome. Compound requests must go through the general planner so a
-    /// calculator result cannot accidentally complete a later document/app task.
+    /// Arithmetic alone may complete only when it is the whole requested outcome.
+    /// Compound requests can use the keypad for this verified subtask, but must
+    /// return to the general planner for every remaining action and its proof.
     public static func isStandaloneRequest(_ raw: String) -> Bool {
         guard parse(raw) != nil else { return false }
         var text = raw.lowercased()

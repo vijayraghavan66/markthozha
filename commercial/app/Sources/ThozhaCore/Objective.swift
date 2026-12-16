@@ -645,7 +645,12 @@ public final class ObjectiveEngine: @unchecked Sendable {
                     // semantic plan instead of one model round per few keys. Falls back to the model.
                     var deterministic: Plan? = nil
                     deterministicKeypad = false
-                    if let arithmetic, standaloneArithmetic, !acted, trace.isEmpty, attempt == 1 {
+                    // Use the bounded keypad planner as the arithmetic subtask even when the
+                    // user's full objective continues into another app. The normal completion
+                    // checks below still require every remaining action and proof; only the
+                    // arithmetic input itself is deterministic.
+                    if let arithmetic, (app ?? obs.app).localizedCaseInsensitiveContains("Calculator"),
+                       !acted, trace.isEmpty, attempt == 1 {
                         let p = try await ArithmeticAppPlanner(arithmetic: arithmetic).plan(objective: objective, observation: obs, trace: trace, context: ctx)
                         if p.steps.first?.action != "fail" { deterministic = p; deterministicKeypad = true; plannerCalls -= 1; stepLimit = max(maxSteps, p.steps.count + 4) }
                         onDiagnostic?(.init(stage: "planning", outcome: deterministic == nil ? "deterministic_unavailable" : "deterministic_keypad",
