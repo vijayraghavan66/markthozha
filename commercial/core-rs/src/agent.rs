@@ -79,3 +79,45 @@ pub fn local_models(host: &str) -> Result<Value, String> {
     let r: Value = agent().get(&format!("{host}/api/tags")).call().map_err(|e| e.to_string())?.into_json().map_err(|e| e.to_string())?;
     Ok(json!({ "models": r["models"].as_array().map(|a| a.iter().filter_map(|m| m["name"].as_str()).collect::<Vec<_>>()).unwrap_or_default() }))
 }
+
+/// Visual grounding (shared by both desktops): locate `target` in a PNG screenshot. Returns normalized
+/// 0..1 coordinates + confidence. Cloud/Hybrid-cloud destinations are checked against the privacy
+/// policy first (`Payload::Screenshot` never leaves the machine in Hybrid/Offline), so only a local
+/// vision model is used there.
+pub fn ground(mode: Mode, cfg: &Value, png_b64: &str, target: &str) -> Result<Value, String> {
+    const SYS: &str = "You locate UI elements in screenshots. Reply with ONE JSON object {\"found\":bool,\"x\":0-1000,\"y\":0-1000,\"confidence\":0.0-1.0,\"label\":\"what you found\"} where x,y is the CENTER of the element as thousandths of image width/height. found=false if it is not clearly visible. Never guess.";
+    let user = format!("Find: {target}");
+    let mut errs = vec![];
+    let order: Vec<&str> = if mode == Mode::Cloud { vec!["gemini", "local"] } else { vec!["local"] };
+    for p in order {
+        let dest = if p == "local" { Destination::LocalhostRuntime } else { Destination::CloudProvider };
+        if !policy::permits(mode, dest, Payload::Screenshot) { continue }
+        let r: Result<String, String> = if p == "local" {
+            (|| {
+                let host = cfg["ollamaHost"].as_str().unwrap_or("http://127.0.0.1:11434");
+                if !(host.contains("127.0.0.1") || host.contains("localhost") || host.contains("[::1]")) { return Err("Ollama host must be local".to_string()) }
+                let model = cfg["groundModel"].as_str().ok_or("no local grounding model configured")?;
+                let r: Value = agent().post(&format!("{host}/api/chat")).send_json(json!({"model": model, "stream": false, "think": false, "format": "json",
+                    "messages": [{"role":"system","content":SYS},{"role":"user","content":user,"images":[png_b64]}]})).map_err(|e| e.to_string())?.into_json().map_err(|e| e.to_string())?;
+                r["message"]["content"].as_str().map(String::from).ok_or_else(|| "empty local reply".to_string())
+            })()
+        } else {
+            (|| {
+                let key = cfg["geminiKey"].as_str().ok_or("no Gemini key")?;
+                let model = cfg["geminiModel"].as_str().unwrap_or("gemini-2.5-flash");
+                let r: Value = agent().post(&format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent")).set("x-goog-api-key", key)
+                    .send_json(json!({"systemInstruction":{"parts":[{"text":SYS}]},"contents":[{"role":"user","parts":[{"text":user},{"inlineData":{"mimeType":"image/png","data":png_b64}}]}],"generationConfig":{"responseMimeType":"application/json"}}))
+                    .map_err(|e| e.to_string())?.into_json().map_err(|e| e.to_string())?;
+                r["candidates"][0]["content"]["parts"][0]["text"].as_str().map(String::from).ok_or_else(|| "empty reply".to_string())
+            })()
+        };
+        match r {
+            Ok(t) => { let v = first_json(&t); if v.is_null() { errs.push(format!("{p}: no JSON")); continue }
+                let (x, y, c) = (v["x"].as_f64().unwrap_or(-1.0), v["y"].as_f64().unwrap_or(-1.0), v["confidence"].as_f64().unwrap_or(0.0));
+                let ok = v["found"].as_bool() == Some(true) && (0.0..=1000.0).contains(&x) && (0.0..=1000.0).contains(&y);
+                return Ok(json!({"found": ok, "x": x / 1000.0, "y": y / 1000.0, "confidence": c, "label": v["label"], "source": p})) }
+            Err(e) => errs.push(format!("{p}: {e}")),
+        }
+    }
+    Err(if errs.is_empty() { "No grounding model is permitted in this mode".into() } else { errs.join("; ") })
+}

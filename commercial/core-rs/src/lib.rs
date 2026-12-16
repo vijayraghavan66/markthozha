@@ -102,6 +102,7 @@ pub fn handle(req: &Value) -> Result<Value, String> {
         "settingsGet" => json!({ "settings": settings::all() }),
         "logAppend" => { settings::log(&field::<String>(req, "kind")?, &field::<String>(req, "text")?); json!({}) }
         "logList" => json!({ "entries": settings::log_list(req.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize) }),
+        "ground" => agent::ground(field(req, "mode")?, &req.get("config").cloned().unwrap_or(json!({})), &field::<String>(req, "png")?, &field::<String>(req, "target")?)?,
         "localModels" => agent::local_models(req.get("host").and_then(Value::as_str).unwrap_or("http://127.0.0.1:11434"))?,
         other => return Err(format!("unknown op {other}")),
     })
