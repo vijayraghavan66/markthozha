@@ -61,11 +61,26 @@ final class BrowserAI: ObservableObject {
 
     func cancelAgent() {
         if let id = agentTask { Beta2Runtime.shared.supervisor?.cancel(id) }
+        clearCheckpoint()
         agentTask = nil; busy = false; status = "Cancelled."; log("Cancelled by user.")
     }
     private func log(_ s: String) { agentLog.append(s); if agentLog.count > 60 { agentLog.removeFirst() } }
 
-    func runAgent(_ objective: String, startURL: String?, model m: AppModel) {
+    private var checkpoint = AgentCheckpoint(objective: "")
+    private func persist() { BrowserStore.shared.writeFile(checkpoint, AgentCheckpoint.file) }
+    private func clearCheckpoint() { BrowserStore.shared.deleteFile(AgentCheckpoint.file); BrowserStore.shared.interrupted = nil }
+
+    /// Resumes a task interrupted by an app restart from its last URL; consequential actions already done are not repeated.
+    func resumeInterrupted(model m: AppModel) {
+        guard let cp = BrowserStore.shared.interrupted, !busy else { return }
+        BrowserStore.shared.interrupted = nil
+        runAgent(cp.objective, startURL: cp.lastURL ?? cp.startURL, model: m, resuming: cp)
+    }
+    func discardInterrupted() { clearCheckpoint() }
+
+    func runAgent(_ objective: String, startURL: String?, model m: AppModel, resuming: AgentCheckpoint? = nil) {
+        checkpoint = resuming ?? AgentCheckpoint(objective: objective, startURL: startURL)
+        persist()
         guard let p = provider(m) else { status = "No reasoning provider is available in \(m.operatingMode.displayName) mode."; return }
         let store = BrowserStore.shared
         let tab = store.add(nil, owner: .agent, select: false)
@@ -115,6 +130,7 @@ final class BrowserAI: ObservableObject {
                     failures += 1; if failures >= 3 { self.finish("The model didn't return usable actions.", ok: false); break }; continue
                 }
                 self.log("\(step). \(s.action) \(s.reason ?? "")")
+                checkpoint.step = step; checkpoint.lastURL = tab.url?.absoluteString ?? checkpoint.lastURL; persist()
                 var err: String?
                 switch s.action {
                 case "goto":
@@ -125,8 +141,13 @@ final class BrowserAI: ObservableObject {
                     guard let i = s.index else { err = "no index"; break }
                     let label = els.first { $0.i == i }?.text.lowercased() ?? ""
                     if BrowserVoice.isConsequential(els.first { $0.i == i }) {
+                        if checkpoint.alreadyDid(host: tab.host, label: label) {
+                            self.log("   skipped “\(label)”: already done before the interruption"); err = "already performed"; break
+                        }
                         let ok = await m.askApproval(action: "click", target: label, why: "This may be a consequential action on \(tab.host).")
                         if !ok { self.finish("You declined “\(label)”. Stopped.", ok: false); return }
+                        // Record before executing: if the app dies mid-click, resume must not repeat it.
+                        checkpoint.done.append(AgentCheckpoint.key(host: tab.host, label: label)); persist()
                     }
                     err = await tab.click(i)
                 case "type":
@@ -146,7 +167,7 @@ final class BrowserAI: ObservableObject {
         }
     }
 
-    private func finish(_ text: String, ok: Bool) { agentOK = ok; answer = text; status = ok ? "Done" : "Stopped"; busy = false; log(ok ? "Finished." : "Stopped.") }
+    private func finish(_ text: String, ok: Bool) { clearCheckpoint(); agentOK = ok; answer = text; status = ok ? "Done" : "Stopped"; busy = false; log(ok ? "Finished." : "Stopped.") }
 
     static func parse(_ raw: String) -> Step? {
         guard let a = raw.firstIndex(of: "{"), let b = raw.lastIndex(of: "}"), a < b else { return nil }

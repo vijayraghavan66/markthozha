@@ -9,20 +9,28 @@ final class AppModelHandle { static let shared = AppModelHandle(); weak var mode
 @MainActor
 enum BrowserWindows {
     private static var windows: [NSWindow] = []
-    static func open(url: URL? = nil) {
+    private static var stores: [ObjectIdentifier: BrowserStore] = [:]
+    /// Brings the window hosting `s` forward; false when `s` is the main window's store.
+    static func raise(_ s: BrowserStore) -> Bool {
+        guard let w = windows.first(where: { stores[ObjectIdentifier($0)] === s }) else { return false }
+        w.makeKeyAndOrderFront(nil); return true
+    }
+    static func open(adopting moved: BrowserTab) { open(url: nil, moved: moved) }
+    static func open(url: URL? = nil, moved: BrowserTab? = nil) {
         guard let m = AppModelHandle.shared.model else { return }
-        let store = BrowserStore(); store.inherit(from: BrowserStore.shared); store.startEphemeral()
+        let store = BrowserStore(); store.inherit(from: BrowserStore.shared)
+        if let moved { store.isPrimary = false; store.adopt(moved) } else { store.startEphemeral() }
         if let url, let t = store.current { t.webView.load(URLRequest(url: url)) }
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         w.title = "Thozha Browser"; w.backgroundColor = .black; w.isReleasedWhenClosed = false
         w.contentView = NSHostingView(rootView: BrowserView(store: store).environmentObject(m))
         w.center(); w.makeKeyAndOrderFront(nil)
-        windows.append(w)
+        windows.append(w); stores[ObjectIdentifier(w)] = store
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
             MainActor.assumeIsolated {
                 store.tabs.forEach { $0.webView.stopLoading() }
-                windows.removeAll { $0 === w }
+                windows.removeAll { $0 === w }; stores[ObjectIdentifier(w)] = nil
             }
         }
     }

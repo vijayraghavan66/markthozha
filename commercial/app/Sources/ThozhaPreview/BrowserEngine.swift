@@ -258,6 +258,19 @@ struct HistoryEntry: Codable, Identifiable, Hashable { var id: String { url }; v
 struct Bookmark: Codable, Identifiable, Hashable { var id = UUID(); var url: String; var title: String }
 struct WorkspaceSpec: Codable, Identifiable { var id = UUID(); var name: String; var tabs: [SavedTab] }
 
+/// Persisted progress of a background browser task. `done` records consequential actions already performed
+/// (host|label), so a resumed task never repeats them.
+struct AgentCheckpoint: Codable, Equatable {
+    static let file = "agent-checkpoint.json"
+    var objective: String
+    var startURL: String?
+    var lastURL: String?
+    var step: Int = 0
+    var done: [String] = []
+    static func key(host: String, label: String) -> String { host.lowercased() + "|" + label.lowercased() }
+    func alreadyDid(host: String, label: String) -> Bool { done.contains(Self.key(host: host, label: label)) }
+}
+
 enum BrowserLayout: String, CaseIterable { case focus = "Focus", workspace = "Workspace", intelligence = "Intelligence" }
 
 /// Single source of truth for browser state. Session, bookmarks and workspaces persist in the app profile.
@@ -265,7 +278,27 @@ enum BrowserLayout: String, CaseIterable { case focus = "Focus", workspace = "Wo
 @MainActor
 final class BrowserStore: ObservableObject {
     static let shared = BrowserStore()
-    init() {}
+    private final class Weak { weak var s: BrowserStore?; init(_ s: BrowserStore) { self.s = s } }
+    private static var registry: [Weak] = []
+    /// Every live browser window's store (main first), used for cross-window tab moves and voice tab lookup.
+    static var all: [BrowserStore] { registry.compactMap { $0.s } }
+    init() { Self.registry.removeAll { $0.s == nil }; Self.registry.append(Weak(self)) }
+
+    /// Moves a tab dragged from another window into this one without reloading it.
+    func acceptForeign(_ idString: String) -> Bool {
+        guard let id = UUID(uuidString: idString), !tabs.contains(where: { $0.id == id }) else { return false }
+        for other in Self.all where other !== self {
+            if let t = other.release(id) { adopt(t); return true }
+        }
+        return false
+    }
+    /// Finds a user tab by 1-based number across windows: "window:tab" is not needed; numbering is per window.
+    func windowSummaries() -> [[String: Any]] {
+        Self.all.enumerated().map { w, s in
+            ["window": w + 1, "this_window": s === self, "tabs": s.userTabs.enumerated().map { i, t in
+                ["tab": i + 1, "title": t.title, "url": t.url?.absoluteString ?? "", "active": t.id == s.selected, "private": t.isPrivate] as [String: Any] }]
+        }
+    }
     @Published var tabs: [BrowserTab] = []
     @Published var selected: UUID?
     @Published var split: UUID?
@@ -277,6 +310,8 @@ final class BrowserStore: ObservableObject {
     @Published var splitFraction: CGFloat = 0.5
     @Published var closedTabs: [SavedTab] = []
     @Published var showHistory = false
+    /// A background browser task that was running when the app last quit (nil when none).
+    @Published var interrupted: AgentCheckpoint?
     /// Toggled by voice control to bring the browser pane forward.
     @Published var wantsFront = false
     var isPrimary = true
@@ -311,6 +346,7 @@ final class BrowserStore: ObservableObject {
         workspaces = read("workspaces.json") ?? []
         history = read("history.json") ?? []
         aiHosts = Set(read("ai-hosts.json") ?? [String]())
+        interrupted = read(AgentCheckpoint.file)
         let saved: [SavedTab] = read("session.json") ?? []
         for s in saved { if let u = URL(string: s.url) { let t = add(u, select: false); t.group = s.group; t.title = s.title; t.pinned = s.pinned ?? false } }
         if tabs.isEmpty { newTab() } else { selected = tabs.first?.id }
@@ -320,6 +356,25 @@ final class BrowserStore: ObservableObject {
     @discardableResult
     func add(_ url: URL?, owner: BrowserTab.Owner = .user, isPrivate: Bool = false, select: Bool = true) -> BrowserTab {
         let t = BrowserTab(owner: owner, isPrivate: isPrivate, store: dataStore)
+        wire(t)
+        tabs.append(t)
+        if select, owner == .user { self.selected = t.id }   // agent tabs never steal focus
+        if let url { t.webView.load(URLRequest(url: url)) }
+        return t
+    }
+
+    /// Detaches a user tab (live WKWebView intact) so another window's store can adopt it.
+    func release(_ id: UUID) -> BrowserTab? {
+        guard let i = tabs.firstIndex(where: { $0.id == id }), tabs[i].owner == .user else { return nil }
+        let t = tabs.remove(at: i)
+        if selected == id { selected = userTabs.last?.id }
+        if split == id { split = nil }
+        if userTabs.isEmpty { newTab() }
+        save(); return t
+    }
+    func adopt(_ t: BrowserTab) { wire(t); tabs.append(t); previousSelected = selected; selected = t.id; save() }
+
+    private func wire(_ t: BrowserTab) {
         t.onNewTab = { [weak self] u in self?.add(u) }
         t.onDownload = { [weak self] d in self?.downloads.insert(d, at: 0) }
         t.onAskSelection = { [weak self] s in
@@ -329,10 +384,6 @@ final class BrowserStore: ObservableObject {
             else { BrowserAI.shared.status = "Allow the assistant on \(t.host) first (shield button)." }
         }
         t.onVisit = { [weak self] u, title in self?.recordVisit(u, title) }
-        tabs.append(t)
-        if select, owner == .user { self.selected = t.id }   // agent tabs never steal focus
-        if let url { t.webView.load(URLRequest(url: url)) }
-        return t
     }
     func newTab(private p: Bool = false) { add(nil, isPrivate: p) }
     func close(_ id: UUID) {
@@ -437,6 +488,9 @@ final class BrowserStore: ObservableObject {
         guard let d = dir, let data = try? Data(contentsOf: d.appendingPathComponent(f)) else { return nil }
         return try? JSONDecoder().decode(T.self, from: data)
     }
+    func writeFile<T: Encodable>(_ v: T, _ f: String) { write(v, f) }
+    func readFile<T: Decodable>(_ f: String) -> T? { read(f) }
+    func deleteFile(_ f: String) { if let d = dir { try? FileManager.default.removeItem(at: d.appendingPathComponent(f)) } }
     fileprivate func write<T: Encodable>(_ v: T, _ f: String) {
         guard let d = dir, let data = try? JSONEncoder().encode(v) else { return }
         try? data.write(to: d.appendingPathComponent(f), options: [.atomic, .completeFileProtection])

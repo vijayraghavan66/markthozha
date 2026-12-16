@@ -15,12 +15,13 @@ Branch `beta3/unified-ecosystem`. Status is source-level only; nothing is runtim
 ## Remaining (in order)
 1. [x] Library sheet (Bookmarks / History / Downloads tabs, search, remove) — compiled, not run
 2. [x] Permission prompt (inline allow button), private-mode look, browser settings tab in Library (search engine, AI sites, clear data) — compiled, not run
-3. [ ] Tab drag between groups (done) and between windows (not done)
-4. [ ] Supervisor checkpoint and safe resume (no repeat of consequential actions)
-5. [ ] Voice tab switching across windows
-6. [ ] Frame-pacing instrumentation (CADisplayLink / NSView.displayLink)
-7. [ ] Headless fixture tests for browser_control
-8. [ ] One final DMG
+3. [x] Tab drag between groups and between windows (live WKWebView moved, no reload); "Move to new window" — compiled, not run
+4. [x] Agent checkpoint (agent-checkpoint.json): resume after restart from last URL; consequential clicks recorded before execution and never repeated; Resume/Discard UI — compiled, not run. Resume re-plans from the page; it does not replay steps.
+5. [x] Voice `windows` action and `select_tab` with `window` — compiled, not run
+6. [x] Frame-pacing monitor (FramePacing.swift; enable with THOZHA_FRAME_PACING=1, logs p50/p99/on-time every 5s). Not measured.
+7. [~] Unit tests for consequential-action detection, injection flag, checkpoint, step parsing (BrowserLogicTests, 4 pass). No WebView/GUI fixture tests (not run; GUI needs device authorization).
+8. [x] Final DMG built
+9. [x] Sidebar: width animates to 0 in Focus mode (webviews stay live)
 
 ## Blocked (platform)
 - Passkeys and Keychain autofill: need associated-domains entitlement, provisioning profile and a paid Apple Developer account. Fallback: system password AutoFill inside WKWebView where macOS provides it.

@@ -96,7 +96,11 @@ struct BrowserView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            if store.layout != .focus { sidebar.frame(width: sideWidth).transition(.move(edge: .leading).combined(with: .opacity)) ; resizer }
+            // Sidebar is always in the hierarchy; its width animates to 0 in Focus so webviews never reflow abruptly.
+            sidebar.frame(width: store.layout == .focus ? 0 : sideWidth).clipped()
+                .opacity(store.layout == .focus ? 0 : 1).allowsHitTesting(store.layout != .focus)
+                .accessibilityHidden(store.layout == .focus)
+            if store.layout != .focus { resizer }
             VStack(spacing: 0) {
                 toolbar
                 if showFind { findBar }
@@ -104,6 +108,7 @@ struct BrowserView: View {
                 WebHost(tabs: store.tabs, primary: store.selected, split: store.split, fraction: $store.splitFraction)
                     .overlay { if store.current?.url == nil { newTabPage } }
                     .overlay { AIGlow(active: ai.busy || ai.agentTask != nil).padding(2) }
+                    .background { if FramePacingMonitor.enabled { FramePacingProbe().frame(width: 0, height: 0) } }
                     .overlay(alignment: .bottomTrailing) { BrowserVoiceControl().padding(14) }
                     .sheet(isPresented: $store.showHistory) { HistoryBrowser(store: store) }
             }
@@ -158,6 +163,10 @@ struct BrowserView: View {
                     }
                 }
             }
+            .dropDestination(for: String.self) { items, _ in
+                guard let s = items.first else { return false }
+                return store.acceptForeign(s)
+            }
             if !store.downloads.isEmpty {
                 SectionHeader(text: "Downloads")
                 ForEach(store.downloads.prefix(4)) { d in DownloadRow(item: d) }
@@ -185,6 +194,7 @@ struct BrowserView: View {
         .onTapGesture { store.select(t.id) }
         .draggable(t.id.uuidString)
         .dropDestination(for: String.self) { items, _ in
+            if let s = items.first, !store.tabs.contains(where: { $0.id.uuidString == s }) { return store.acceptForeign(s) }
             guard let s = items.first, let from = store.tabs.firstIndex(where: { $0.id.uuidString == s }), let to = store.tabs.firstIndex(where: { $0.id == t.id }) else { return false }
             store.move(IndexSet(integer: from), to > from ? to + 1 : to); return true
         }
@@ -196,6 +206,9 @@ struct BrowserView: View {
                 Button("New group…") { store.setGroup(t.id, "Group \(store.groupNames.count + 1)") }
             }
             Button(t.pinned ? "Unpin tab" : "Pin tab") { store.togglePin(t.id) }
+            Button("Move to new window") {
+                if !t.isPrivate, let moved = store.release(t.id) { BrowserWindows.open(adopting: moved) }
+            }
             Button("Duplicate") { if let u = t.url { store.add(u) } }
             Button("Copy link") { if let u = t.url { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(u.absoluteString, forType: .string) } }
             Button("Suspend") { t.suspend() }
@@ -307,6 +320,17 @@ struct BrowserView: View {
     // MARK: Intelligence panel
     var intelligencePanel: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if let cp = store.interrupted {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("A background task was interrupted").font(.system(size: 12.5, weight: .semibold))
+                    Text(cp.objective).font(T.caption).foregroundStyle(B.muted).lineLimit(3)
+                    Text("Resuming won't repeat purchases, sends or deletions already done.").font(T.caption).foregroundStyle(B.muted)
+                    HStack {
+                        Button("Resume") { ai.resumeInterrupted(model: m) }.buttonStyle(BrowserButton(prominent: true))
+                        Button("Discard") { ai.discardInterrupted() }.buttonStyle(BrowserButton())
+                    }
+                }
+            }
             Text("Ask about this page").font(.system(size: 15, weight: .semibold))
             if let t = store.current, !store.aiAllowed(t) {
                 Text(t.isPrivate ? "Private tabs are never shared with the assistant." : "The assistant can't read \(t.host.isEmpty ? "this page" : t.host) until you allow it.")
