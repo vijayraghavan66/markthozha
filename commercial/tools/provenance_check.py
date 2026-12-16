@@ -57,6 +57,19 @@ def package_dependency_problems(manifest, text, commercial_root=ROOT / "commerci
     return problems
 
 
+def vendored_sources():
+    """Third-party source files adapted into the commercial tree. Each must carry a
+    'Vendored from <repo> @ <rev>' header naming its licence file in commercial/licenses."""
+    out = []
+    for f in swift_files():
+        head = "".join(f.read_text(errors="ignore").splitlines(True)[:4])
+        m = re.search(r"Vendored from (\S+) @ (\w+).*?commercial/licenses/([\w.\-]+)", head, re.S)
+        if m:
+            out.append({"path": str(f.relative_to(ROOT)), "upstream": m.group(1), "revision": m.group(2),
+                        "licence_file": m.group(3).rstrip(".")})
+    return sorted(out, key=lambda v: v["path"])
+
+
 def main():
     problems = []
     for f in swift_files():
@@ -85,7 +98,10 @@ def main():
          "licence": "Proprietary (Vijay Raghavan P)", "files": sorted(str(f.relative_to(ROOT)) for f in swift_files())},
         {"name": "Apple system frameworks", "licence": "Apple SDK licence (system-provided, not redistributed)",
          "items": sorted(ALLOWED_IMPORTS - {"ThozhaCore", "ThozhaAX", "PackageDescription", "XCTest"})},
-    ], "third_party_packages": []}
+    ], "third_party_packages": [], "vendored_sources": vendored_sources()}
+    for v in sbom["vendored_sources"]:
+        if not (ROOT / "commercial/licenses" / v["licence_file"]).is_file():
+            problems.append(f"{v['path']}: missing licence notice {v['licence_file']}")
     if "--no-write" not in sys.argv[1:]:
         sbom_path = ROOT / "commercial/SBOM.json"
         new_text = json.dumps(sbom, indent=2) + "\n"

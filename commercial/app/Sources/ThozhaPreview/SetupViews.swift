@@ -943,7 +943,8 @@ struct LiveChecks: View {
 
 enum SettingsSection: String, CaseIterable, Identifiable {
     case profile = "Profile", conversation = "Conversation", reasoning = "Reasoning", voice = "Voice & audio",
-         pointer = "Pointer", browser = "Browser companion", permissions = "Permissions", privacy = "Privacy & memory", usage = "Usage & limits"
+         pointer = "Pointer", browser = "Browser companion", permissions = "Permissions", privacy = "Privacy & memory", usage = "Usage & limits",
+         intelligence = "Intelligence mode"
     var id: String { rawValue }
 }
 
@@ -1045,6 +1046,8 @@ struct SettingsView: View {
             AppPermissionsPanel()
             DevelopmentCredentialsPanel()
             Button("Reveal data folder") { NSWorkspace.shared.activateFileViewerSelecting([m.paths.root]) }.buttonStyle(PearlButton())
+        case .intelligence:
+            IntelligenceModePanel()
         case .usage:
             Heading(kicker: "USAGE", title: "Spending", sub: "Estimates from token counts; your provider's bill is authoritative.")
             let u = m.ledger.current()

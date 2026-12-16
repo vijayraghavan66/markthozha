@@ -233,6 +233,11 @@ public struct SetupState: Codable, Equatable, Sendable {
     public var captureDiagnosticContent: Bool?
     /// Backward-compatible capability selection. nil means recommended defaults.
     public var enabledCapabilities: Set<SetupCapability>?
+    /// Beta 2 operating mode. nil decodes existing profiles as Cloud (Beta 1 behaviour).
+    public var operatingMode: OperatingMode?
+    /// Beta 2 local runtime models (Ollama tags). nil = auto-detect preferred models.
+    public var localReasoningModel: String?
+    public var localGroundingModel: String?
     public init() {}
 
     public var selectedCapabilities: Set<SetupCapability> {

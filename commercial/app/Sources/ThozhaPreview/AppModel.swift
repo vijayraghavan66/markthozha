@@ -344,7 +344,7 @@ final class AppModel: ObservableObject {
             // Recovered work stays queued for explicit review in Activity.
             // Launching the workspace must not silently spend provider credits.
         }
-        if !offlineFixture { startRoutines(); recheckCLIAtLaunch() }
+        if !offlineFixture { startRoutines(); recheckCLIAtLaunch(); Beta2Runtime.shared.attach(self) }
         pairingEvents.setHandler { [weak self] paired in
             Task { @MainActor [weak self] in
                 self?.browserPairingCode = nil
@@ -3316,6 +3316,13 @@ final class AppModel: ObservableObject {
 
     func startObjective(_ rawObjective: String, app rawApp: String?, conversation: String, continuing existing: String? = nil) {
         guard AXEnvironment.trusted else { needAX(conversation); return }
+        // Beta 2: Hybrid and Offline modes run through the universal loop, which enforces the
+        // mode's privacy boundary. Cloud mode keeps the proven Beta 1 objective engine.
+        if existing == nil, operatingMode != .cloud {
+            let full = rawApp.map { "In \($0): \(rawObjective)" } ?? rawObjective
+            Beta2Runtime.shared.runObjective(full, conversation: conversation, model: self)
+            return
+        }
         guard hasGeminiKey else {
             conversations.append(Message(role: .system, text: "Autonomous computer objectives use Gemini reasoning. Add a Gemini API key in Settings before requesting multi-step desktop actions."), to: conversation)
             refresh(); return
@@ -3402,8 +3409,18 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func pause(_ id: String) { tasks.requestPause(id); refresh() }
+    func pause(_ id: String) {
+        if tasks.get(id)?.role == "universal" { Beta2Runtime.shared.pause(id); tasks.setState(id, .paused); refresh(); return }
+        tasks.requestPause(id); refresh()
+    }
     func resume(_ id: String) {
+        if let t = tasks.get(id), t.role == "universal" {
+            if Beta2Runtime.shared.activeLoopIDs.contains(id) { Beta2Runtime.shared.resume(id); tasks.setState(id, .running) }
+            else if let cp = t.checkpoint.flatMap({ try? JSONDecoder().decode(LoopCheckpoint.self, from: Data($0.utf8)) }) {
+                Beta2Runtime.shared.runObjective(t.objective, conversation: t.conversationID, model: self, resume: (id, cp))
+            }
+            refresh(); return
+        }
         guard let task = tasks.get(id), task.resumable, [.paused, .queued].contains(task.state) else { return }
         if task.role == "supervisor" {
             resumeObjective(id)
@@ -3463,6 +3480,7 @@ final class AppModel: ObservableObject {
     }
 
     func cancel(_ id: String) {
+        if tasks.get(id)?.role == "universal" { Beta2Runtime.shared.cancel(id) }
         if tasks.get(id)?.role == "browser" { browserCommands.cancel(taskID: id) }
         tasks.setState(id, .cancelled)
         // Reach the real executor: kill the coding CLI's process group.

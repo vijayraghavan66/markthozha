@@ -8,12 +8,16 @@
       "files": [
         "commercial/app/Package.swift",
         "commercial/app/Sources/ThozhaAX/AXEnvironment.swift",
+        "commercial/app/Sources/ThozhaAX/Beta2/NativeStepExecutor.swift",
+        "commercial/app/Sources/ThozhaAX/Beta2/ScreenCapture.swift",
         "commercial/app/Sources/ThozhaAX/BrowserController.swift",
         "commercial/app/Sources/ThozhaAX/ComputerToolService.swift",
         "commercial/app/Sources/ThozhaAX/DemoRecorder.swift",
         "commercial/app/Sources/ThozhaAX/DesktopAwareness.swift",
         "commercial/app/Sources/ThozhaAX/DesktopClick.swift",
         "commercial/app/Sources/ThozhaAX/NativeMatrix.swift",
+        "commercial/app/Sources/ThozhaAX/ThirdParty/FreefallDisplays.swift",
+        "commercial/app/Sources/ThozhaAX/ThirdParty/FreefallEventPoster.swift",
         "commercial/app/Sources/ThozhaAcceptance/BrowserAcceptanceClient.swift",
         "commercial/app/Sources/ThozhaAcceptance/CodingAcceptance.swift",
         "commercial/app/Sources/ThozhaAcceptance/DiaAcceptance.swift",
@@ -31,7 +35,16 @@
         "commercial/app/Sources/ThozhaCore/AudioPreflight.swift",
         "commercial/app/Sources/ThozhaCore/AudioRecoveryGate.swift",
         "commercial/app/Sources/ThozhaCore/Authorization.swift",
+        "commercial/app/Sources/ThozhaCore/BackgroundObjectivePolicy.swift",
         "commercial/app/Sources/ThozhaCore/Backup.swift",
+        "commercial/app/Sources/ThozhaCore/Beta2/AgentSupervisor.swift",
+        "commercial/app/Sources/ThozhaCore/Beta2/AutonomousLoop.swift",
+        "commercial/app/Sources/ThozhaCore/Beta2/ExecutionGate.swift",
+        "commercial/app/Sources/ThozhaCore/Beta2/ExecutionRouter.swift",
+        "commercial/app/Sources/ThozhaCore/Beta2/LocalRuntime.swift",
+        "commercial/app/Sources/ThozhaCore/Beta2/OperatingMode.swift",
+        "commercial/app/Sources/ThozhaCore/Beta2/StrategyMemory.swift",
+        "commercial/app/Sources/ThozhaCore/Beta2/VisualGrounding.swift",
         "commercial/app/Sources/ThozhaCore/Browser.swift",
         "commercial/app/Sources/ThozhaCore/BrowserCommandBroker.swift",
         "commercial/app/Sources/ThozhaCore/BrowserExtensionEnvironment.swift",
@@ -76,10 +89,16 @@
         "commercial/app/Sources/ThozhaCore/Store.swift",
         "commercial/app/Sources/ThozhaCore/Streaming.swift",
         "commercial/app/Sources/ThozhaCore/Tasks.swift",
+        "commercial/app/Sources/ThozhaCore/ThirdParty/FreefallEventPlan.swift",
+        "commercial/app/Sources/ThozhaCore/ThirdParty/FreefallFrameGate.swift",
+        "commercial/app/Sources/ThozhaCore/ThirdParty/FreefallKeys.swift",
+        "commercial/app/Sources/ThozhaCore/ThirdParty/FreefallMapping.swift",
+        "commercial/app/Sources/ThozhaCore/ThirdParty/SpacediveTakeover.swift",
         "commercial/app/Sources/ThozhaCore/TieredPlanner.swift",
         "commercial/app/Sources/ThozhaCore/Updater.swift",
         "commercial/app/Sources/ThozhaLicenseTool/main.swift",
         "commercial/app/Sources/ThozhaNativeHost/main.swift",
+        "commercial/app/Sources/ThozhaPreview/AppModel+Beta2.swift",
         "commercial/app/Sources/ThozhaPreview/AppModel+Browser.swift",
         "commercial/app/Sources/ThozhaPreview/AppModel+Click.swift",
         "commercial/app/Sources/ThozhaPreview/AppModel+Coding.swift",
@@ -88,11 +107,13 @@
         "commercial/app/Sources/ThozhaPreview/AppPermissionsPanel.swift",
         "commercial/app/Sources/ThozhaPreview/AudioDevices.swift",
         "commercial/app/Sources/ThozhaPreview/AudioLevels.swift",
+        "commercial/app/Sources/ThozhaPreview/Beta2Views.swift",
         "commercial/app/Sources/ThozhaPreview/Design.swift",
         "commercial/app/Sources/ThozhaPreview/IntelligenceCore.swift",
         "commercial/app/Sources/ThozhaPreview/Island.swift",
         "commercial/app/Sources/ThozhaPreview/MemoryView.swift",
         "commercial/app/Sources/ThozhaPreview/MessageViews.swift",
+        "commercial/app/Sources/ThozhaPreview/NativeDiaFixture.swift",
         "commercial/app/Sources/ThozhaPreview/PointerBridge.swift",
         "commercial/app/Sources/ThozhaPreview/ScreenVision.swift",
         "commercial/app/Sources/ThozhaPreview/SelfTest.swift",
@@ -102,6 +123,7 @@
         "commercial/app/Sources/ThozhaPreview/Views.swift",
         "commercial/app/Sources/ThozhaPreview/VoiceEngine.swift",
         "commercial/app/Sources/ThozhaPreview/main.swift",
+        "commercial/app/Tests/ThozhaCoreTests/AXActionFailureCategoryTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/AcceptanceFailureTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/AdaptiveRecoveryTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/AgentCredentialIsolationTests.swift",
@@ -111,7 +133,9 @@
         "commercial/app/Tests/ThozhaCoreTests/ArtifactInspectionTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/AssistantProviderPolicyTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/AudioPreflightTests.swift",
+        "commercial/app/Tests/ThozhaCoreTests/BackgroundObjectivePolicyTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/BackupTests.swift",
+        "commercial/app/Tests/ThozhaCoreTests/Beta2Tests.swift",
         "commercial/app/Tests/ThozhaCoreTests/BrowserIntegrationSimulationTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/BrowserPageRoutingTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/C4Tests.swift",
@@ -137,7 +161,9 @@
         "commercial/app/Tests/ThozhaCoreTests/LocalAcceptanceAuthorizationTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/LocalIntentTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/NativeBridgeProtocolTests.swift",
+        "commercial/app/Tests/ThozhaCoreTests/NativeMatrixSafetyTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/NativeMessagingServerTests.swift",
+        "commercial/app/Tests/ThozhaCoreTests/ObjectiveDecompositionTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/ObservationPrivacyTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/PersistenceReliabilityTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/PlannerRobustnessTests.swift",
@@ -193,5 +219,49 @@
       ]
     }
   ],
-  "third_party_packages": []
+  "third_party_packages": [],
+  "vendored_sources": [
+    {
+      "path": "commercial/app/Sources/ThozhaAX/ThirdParty/FreefallDisplays.swift",
+      "upstream": "walidboulanouar/freefall",
+      "revision": "6066e57",
+      "licence_file": "freefall-LICENSE"
+    },
+    {
+      "path": "commercial/app/Sources/ThozhaAX/ThirdParty/FreefallEventPoster.swift",
+      "upstream": "walidboulanouar/freefall",
+      "revision": "6066e57",
+      "licence_file": "freefall-LICENSE"
+    },
+    {
+      "path": "commercial/app/Sources/ThozhaCore/ThirdParty/FreefallEventPlan.swift",
+      "upstream": "walidboulanouar/freefall",
+      "revision": "6066e57",
+      "licence_file": "freefall-LICENSE"
+    },
+    {
+      "path": "commercial/app/Sources/ThozhaCore/ThirdParty/FreefallFrameGate.swift",
+      "upstream": "walidboulanouar/freefall",
+      "revision": "6066e57",
+      "licence_file": "freefall-LICENSE"
+    },
+    {
+      "path": "commercial/app/Sources/ThozhaCore/ThirdParty/FreefallKeys.swift",
+      "upstream": "walidboulanouar/freefall",
+      "revision": "6066e57",
+      "licence_file": "freefall-LICENSE"
+    },
+    {
+      "path": "commercial/app/Sources/ThozhaCore/ThirdParty/FreefallMapping.swift",
+      "upstream": "walidboulanouar/freefall",
+      "revision": "6066e57",
+      "licence_file": "freefall-LICENSE"
+    },
+    {
+      "path": "commercial/app/Sources/ThozhaCore/ThirdParty/SpacediveTakeover.swift",
+      "upstream": "abuzar0013/spacedive",
+      "revision": "0190333",
+      "licence_file": "spacedive-LICENSE"
+    }
+  ]
 }

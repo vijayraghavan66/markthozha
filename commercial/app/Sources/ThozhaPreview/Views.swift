@@ -226,6 +226,9 @@ struct ActivityView: View {
     var body: some View {
         let all = m.revision >= 0 ? m.tasks.all.sorted { $0.created > $1.created } : []
         let parents = all.filter { $0.parentID == nil }
+        VStack(spacing: 0) {
+        AgentControlStrip()
+        Rectangle().fill(T.hairline).frame(height: 1)
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 Button("New background objective…") { drafting = true }
@@ -248,8 +251,8 @@ struct ActivityView: View {
                         HStack { Text(t.state.rawValue).foregroundStyle(stateColour(t.state.rawValue))
                             Text("tokens \(t.tokensIn)/\(t.tokensOut)").foregroundStyle(T.muted)
                             Spacer()
-                            if t.role == "supervisor" && t.state == .running { Button("Pause") { m.pause(t.id) }.buttonStyle(PearlButton()) }
-                            if t.role == "supervisor" && t.resumable && [.paused, .queued].contains(t.state) {
+                            if ["supervisor", "universal"].contains(t.role) && t.state == .running { Button("Pause") { m.pause(t.id) }.buttonStyle(PearlButton()) }
+                            if ["supervisor", "universal"].contains(t.role) && t.resumable && [.paused, .queued].contains(t.state) {
                                 Button("Resume") { m.resume(t.id) }.buttonStyle(PearlButton(prominent: true))
                             }
                             if !t.state.isTerminal { Button("Cancel") { m.cancel(t.id) }.buttonStyle(PearlButton()) } }
@@ -274,6 +277,7 @@ struct ActivityView: View {
                     Text(parents.isEmpty ? "No tasks yet." : "Select a task.").foregroundStyle(T.muted).padding(40)
                 }
             }
+        }
         }.sheet(isPresented: $drafting) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("New background objective").font(T.title)
