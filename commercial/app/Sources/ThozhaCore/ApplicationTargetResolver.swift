@@ -48,18 +48,25 @@ public enum ApplicationTargetResolver {
         }
         // Some English/Tanglish users place the app before the verb: "Calculator
         // open panni...". Accept this form while excluding common sentence starts.
-        // Only sentence breaks reset the command. A comma can introduce a
-        // follow-up (“…verify it, and leave Calculator open”) and must not make
-        // the trailing phrase look like the requested application.
-        var clause = objective.replacingOccurrences(of: #"^.*[.!?]\s+"#, with: "", options: .regularExpression)
-        clause = clause.replacingOccurrences(of: #"^\s*(?:ok|okay|thanks)[,;]\s+"#, with: "", options: [.regularExpression, .caseInsensitive])
+        // Strip only a small conversational acknowledgement before the reversed
+        // Tanglish form. Splitting at commas or sentence ends can make a trailing
+        // phrase (“leave the document open”) look like the requested app.
+        let clause = objective.replacingOccurrences(
+            of: #"^\s*(?:(?:thanks|thank you|ok|okay|sure|all right|alright)[,;.!?]\s*)+"#,
+            with: "", options: [.regularExpression, .caseInsensitive])
         let reversed = #"^\s*([\p{L}\p{N}][\p{L}\p{N} '-]{0,38}?)\s+open\b"#
         let ignored = Set(["please", "can you", "could you", "hey thozha", "thozha"])
         if let regex = try? NSRegularExpression(pattern: reversed, options: .caseInsensitive),
            let match = regex.firstMatch(in: clause, range: NSRange(clause.startIndex..., in: clause)),
            let range = Range(match.range(at: 1), in: clause) {
             let name = clause[range].trimmingCharacters(in: .whitespacesAndNewlines)
-            if !name.isEmpty, !ignored.contains(name.lowercased()) { return name }
+            let words = name.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            let determinersAndTargets: Set<String> = ["the", "a", "an", "my", "your", "our", "this", "that", "app", "document", "window", "page", "it", "leave", "keep"]
+            let containsCommandPhrase = words.contains { determinersAndTargets.contains(String($0)) }
+            if !name.isEmpty, !ignored.contains(name.lowercased()), !containsCommandPhrase,
+               (capability(for: name) != nil || name.first?.isUppercase == true) {
+                return name
+            }
         }
 
         // Preserve natural-language app selection (“use Calculator to…”, “open

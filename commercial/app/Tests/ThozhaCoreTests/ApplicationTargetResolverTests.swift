@@ -23,6 +23,8 @@ final class ApplicationTargetResolverTests: XCTestCase {
         XCTAssertEqual(ApplicationTargetResolver.explicitApp(in: "Use Calculator to work out 21 times 14, verify the displayed result, and leave the app open."), "Calculator")
         XCTAssertEqual(ApplicationTargetResolver.explicitApp(in: "Can you calculate 36 times 19 in Calculator?"), "Calculator")
         XCTAssertEqual(ApplicationTargetResolver.explicitApp(in: "Open Notes and create a disposable test note"), "Notes")
+        XCTAssertEqual(ApplicationTargetResolver.explicitApp(in: "Use Calculator to calculate 18 times 23, then use TextEdit to save the verified result and leave the document open."), "Calculator")
+        XCTAssertNil(ApplicationTargetResolver.explicitApp(in: "Please calculate 18 times 23, then leave the document open."))
         XCTAssertNil(ApplicationTargetResolver.explicitApp(in: "Open the page and click Continue"))
         XCTAssertNil(ApplicationTargetResolver.explicitApp(in: "Translate this into Tamil, please"))
     }
