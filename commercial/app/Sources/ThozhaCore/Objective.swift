@@ -221,26 +221,35 @@ public struct VisualRecoveryResult: Sendable {
 public typealias VisualRecoveryHandler = @Sendable (PlanStep, Observation, String, @Sendable () -> Bool) async -> VisualRecoveryResult?
 
 /// Gemini-produced, ordered subgoal. The exact source quote binds a stage to
-/// user-authored scope; the proof must be observed by the child ObjectiveEngine.
+/// user-authored scope; every proof must be independently observed by the child engine.
 public struct ObjectiveSubtask: Codable, Equatable, Sendable {
     public var objective: String
     public var app: String?
-    public var proof: String
+    public var proofs: [String]
     public var sourceQuote: String
 
-    public init(objective: String, app: String? = nil, proof: String, sourceQuote: String) {
-        self.objective = objective; self.app = app; self.proof = proof; self.sourceQuote = sourceQuote
+    public init(objective: String, app: String? = nil, proofs: [String], sourceQuote: String) {
+        self.objective = objective; self.app = app; self.proofs = proofs; self.sourceQuote = sourceQuote
     }
 
-    enum CodingKeys: String, CodingKey { case objective, app, proof, sourceQuote }
+    enum CodingKeys: String, CodingKey { case objective, app, proof, proofs, sourceQuote }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         objective = try c.decode(String.self, forKey: .objective)
         if let raw = try? c.decode(String.self, forKey: .app), !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             app = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         } else { app = nil }
-        proof = try c.decode(String.self, forKey: .proof)
+        if let values = try? c.decode([String].self, forKey: .proofs) { proofs = values }
+        else if let value = try? c.decode(String.self, forKey: .proof) { proofs = [value] }
+        else { proofs = [] }
         sourceQuote = try c.decode(String.self, forKey: .sourceQuote)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(objective, forKey: .objective)
+        try c.encodeIfPresent(app, forKey: .app)
+        try c.encode(proofs, forKey: .proofs)
+        try c.encode(sourceQuote, forKey: .sourceQuote)
     }
 }
 
@@ -305,10 +314,12 @@ public enum PlanValidator {
                       subtask.sourceQuote.utf8.count <= 500,
                       lexicalTokens(subtask.objective) == lexicalTokens(subtask.sourceQuote),
                       subtask.app.map({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.count <= 96 && !$0.contains("/") }) ?? true,
-                      subtask.proof.utf8.count <= 600,
-                      proofPrefixes.contains(where: { subtask.proof.lowercased().hasPrefix($0) }),
-                      subtask.proof.split(separator: ":", maxSplits: 1).last?.isEmpty == false else {
-                    throw PlanProblem.invalidSubtasks("stage \(index + 1) needs a bounded objective, exact source quote, optional app name, and machine proof")
+                      (1...4).contains(subtask.proofs.count),
+                      subtask.proofs.allSatisfy({ proof in
+                          proof.utf8.count <= 600 && proofPrefixes.contains(where: { proof.lowercased().hasPrefix($0) })
+                              && proof.split(separator: ":", maxSplits: 1).last?.isEmpty == false
+                      }) else {
+                    throw PlanProblem.invalidSubtasks("stage \(index + 1) needs a bounded objective, exact source quote, optional app name, and 1–4 machine proofs")
                 }
             }
             if let objective, !subtaskQuotesCoverObjective(p.subtasks, objective: objective) {
@@ -464,7 +475,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
     /// High-level plans may decompose compound objectives into verified, ordered
     /// stages. Child engines disable nesting and must satisfy their host proof.
     public var allowSubtaskDecomposition = true
-    public var requiredCompletionFact: String?
+    public var requiredCompletionFacts: [String]?
     /// Parent decomposition allocates a single bounded provider-call budget across
     /// its child stages; those stages must not independently earn extensions.
     public var adaptivePlannerExtensionsEnabled = true
@@ -620,6 +631,16 @@ public final class ObjectiveEngine: @unchecked Sendable {
             if now.newlyHas(proof, since: base) { return true }
             return actedObservations.contains { !$0.has(proof) }
         }
+        func missingRequiredFacts(in observation: Observation) -> [String] {
+            guard let requiredCompletionFacts else { return [] }
+            return requiredCompletionFacts.filter { proof in
+                if proof.lowercased().hasPrefix("file:") { return !acted || !fileWrittenForRun(proof) }
+                if proof.lowercased().hasPrefix("value:"), !ReadOnlyObjectiveClassifier.isReadOnly(objective) {
+                    return !proven(proof, observation, initialObs)
+                }
+                return !acted || !observation.has(proof)
+            }
+        }
         let runStart = Date()
         var firstActionMs: Int? = nil, interActionMs: [Int] = [], plannerMs = 0
         var lastActionEnd: Date? = nil
@@ -670,20 +691,21 @@ public final class ObjectiveEngine: @unchecked Sendable {
                     }
                 }
                 onDiagnostic?(.init(stage: "subtask", outcome: "started", action: "\(index + 1)/\(subtasks.count)",
-                                    expectedPostconditionKind: Self.postconditionKind(stage.proof)))
+                                    expectedPostconditionKind: Self.postconditionKind(stage.proofs.first)))
 
                 // An app-open stage needs only a current frontmost fact. If its named
                 // application is already running, use the native activation probe and
                 // avoid spending a Gemini planning round to do an idempotent focus action.
-                if stage.proof.lowercased().hasPrefix("app:"), let target = stage.app,
+                if stage.proofs.count == 1, let proof = stage.proofs.first,
+                   proof.lowercased().hasPrefix("app:"), let target = stage.app,
                    await env.activate(app: target),
-                   let current = try? await observeTraced(app: target), current.has(stage.proof) {
-                    let step = PlanStep(action: "open_app", target: target, expect: stage.proof)
+                   let current = try? await observeTraced(app: target), current.has(proof) {
+                    let step = PlanStep(action: "open_app", target: target, expect: proof)
                     let entry = TraceEntry(step: step, outcome: .verified, ms: 0, note: "explicit app target is frontmost")
                     trace.append(entry); onStep?(entry); observations += 1
                     onDiagnostic?(.init(stage: "subtask", outcome: "verified", action: "\(index + 1)/\(subtasks.count)",
                                         expectedPostconditionKind: "app", observedPostcondition: "satisfied"))
-                    verifiedProofs.append("\(index + 1). \(stage.proof) (host-verified)")
+                    verifiedProofs.append("\(index + 1). \(proof) (host-verified)")
                     continue
                 }
 
@@ -694,7 +716,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 let remainingSteps = max(1, maxSteps - trace.count)
                 let child = ObjectiveEngine(env: env, planner: AtomicObjectiveStagePlanner(base: planner))
                 child.allowSubtaskDecomposition = false
-                child.requiredCompletionFact = stage.proof
+                child.requiredCompletionFacts = stage.proofs
                 child.adaptivePlannerExtensionsEnabled = false
                 child.maxPlannerCalls = stagePlannerCalls
                 child.maxSteps = max(1, remainingSteps / remainingStages)
@@ -716,7 +738,8 @@ public final class ObjectiveEngine: @unchecked Sendable {
 
                 let stageStarted = Date()
                 let priorProofs = verifiedProofs.isEmpty ? "" : "\nHost-verified prior stage facts:\n" + verifiedProofs.joined(separator: "\n")
-                let childContext = context + priorProofs
+                let requiredProofs = "\nHost-required current-stage facts (all must hold in the final fresh observation):\n" + stage.proofs.joined(separator: "\n")
+                let childContext = context + requiredProofs + priorProofs
                 let result = await child.run(objective: stage.objective, app: stage.app, context: childContext)
                 plannerCalls += result.plannerCalls
                 observations += result.observations
@@ -730,12 +753,12 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 onDiagnostic?(.init(stage: "subtask", durationMs: Int(Date().timeIntervalSince(stageStarted) * 1000),
                                     outcome: result.status.rawValue, failureCategory: terminal ? nil : "subtask_unverified",
                                     action: "\(index + 1)/\(subtasks.count)",
-                                    expectedPostconditionKind: Self.postconditionKind(stage.proof),
+                                    expectedPostconditionKind: Self.postconditionKind(stage.proofs.first),
                                     observedPostcondition: terminal ? "satisfied" : "unconfirmed"))
                 guard terminal else {
                     return finish(result.status, "Subtask \(index + 1) of \(subtasks.count) was not verified; the overall objective remains incomplete.")
                 }
-                verifiedProofs.append("\(index + 1). \(stage.proof) (host-verified)")
+                verifiedProofs += stage.proofs.map { "\(index + 1). \($0) (host-verified)" }
             }
             return finish(.verified, "Completed and independently verified all \(subtasks.count) ordered subtasks.")
         }
@@ -902,7 +925,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 }
                 return await executeSubtasks(plan.subtasks, plannerBudget: plannerLimit)
             }
-            if let requiredCompletionFact { plan.completion = requiredCompletionFact }
+            if let requiredCompletionFacts, let first = requiredCompletionFacts.first { plan.completion = first }
 
             var replan = false
             for (idx, rawStep) in plan.steps.enumerated() {
@@ -925,8 +948,10 @@ public final class ObjectiveEngine: @unchecked Sendable {
                             return finish(isCancelled() ? .cancelled : .unverified, "The page could not be freshly observed for a read-only answer")
                         }
                         obs = fresh; observations += 1
-                        if let requiredCompletionFact,
-                           (!obs.has(requiredCompletionFact) || !plan.evidence.contains(where: { $0.caseInsensitiveCompare(requiredCompletionFact) == .orderedSame })) {
+                        if let requiredCompletionFacts,
+                           requiredCompletionFacts.contains(where: { fact in
+                               !obs.has(fact) || !plan.evidence.contains(where: { $0.caseInsensitiveCompare(fact) == .orderedSame })
+                           }) {
                             return finish(.unverified, "The stage's host-required fact was not independently observed with matching evidence.")
                         }
                         guard let answer = Self.readOnlyAnswer(plan, in: obs) else {
@@ -965,6 +990,16 @@ public final class ObjectiveEngine: @unchecked Sendable {
                             return finish(.unverified, "The expression is entered, but the displayed result \(arithmetic.expectedText) was not verified")
                         }
                         replan = true; break
+                    }
+                    if requiredCompletionFacts != nil, !missingRequiredFacts(in: obs).isEmpty {
+                        let missing = missingRequiredFacts(in: obs).joined(separator: ", ")
+                        record(.init(step: PlanStep(action: "done", target: ""), outcome: .unverified, ms: 0,
+                                     note: "Host-required stage facts are not all present in the final observation: \(missing)"))
+                        if plannerCalls >= maxPlannerCalls {
+                            return finish(.unverified, "The stage did not verify every required outcome.")
+                        }
+                        replan = true
+                        break
                     }
                     if let proof = (plan.completion ?? step.expect)?.lowercased(), obs.has(proof) || proof.hasPrefix("file:") {
                         if let note = Self.incompleteObjectiveReason(objective: objective, proof: proof, obs: obs, trace: trace) {
@@ -1250,6 +1285,23 @@ public final class ObjectiveEngine: @unchecked Sendable {
                     return finish(.unverified, "The expression is entered, but the displayed result \(arithmetic.expectedText) was not verified")
                 }
                 continue
+            }
+            // The child stage must satisfy every host-required fact from one fresh final
+            // observation. A single planner completion claim cannot stand in for the rest.
+            if !replan, requiredCompletionFacts != nil, acted,
+               let observation = try? await observeTraced(app: app) {
+                observations += 1
+                carriedObservation = (observation, Date())
+                for proof in requiredCompletionFacts ?? [] where proof.lowercased().hasPrefix("file:") {
+                    for _ in 0..<15 where !fileWrittenForRun(proof) { try? await Task.sleep(nanoseconds: 100_000_000) }
+                }
+                let missing = missingRequiredFacts(in: observation)
+                if missing.isEmpty {
+                    return finish(.verified, "Completed and independently verified all required stage outcomes.")
+                }
+                record(.init(step: PlanStep(action: "done", target: ""), outcome: .unverified, ms: 0,
+                             note: "Final fresh observation is missing required outcomes: \(missing.joined(separator: ", "))"))
+                replan = true
             }
             // Final objective check: completion fact must be newly present.
             if !replan, let proof = plan.completion?.lowercased(), proof.hasPrefix("file:"), acted {
@@ -2009,7 +2061,7 @@ public struct ModelPlanner: ObjectivePlanner {
         let modelContext = atomicStage ? String(context.dropFirst(ObjectivePlannerMarkers.atomicStage.count)) : context
         let subtaskInstruction = atomicStage
             ? "This is one host-authorized atomic stage. Do not return nested subtasks; plan direct steps and a machine-checkable completion fact."
-            : "For a compound request with multiple independently verifiable outcomes or application transitions, return an ordered top-level `subtasks` array instead of direct steps: `{\"subtasks\":[{\"objective\":\"exactly the quoted stage text\",\"app\":\"target app or empty\",\"proof\":\"machine-checkable fact\",\"sourceQuote\":\"exact excerpt from the user request\"}],\"steps\":[],\"completion\":\"\",\"reason\":\"\"}`. Use 2–5 stages. Each objective must use exactly the words in its sourceQuote; sourceQuotes must be exact, ordered, non-overlapping excerpts, and together cover every token in the user's full request. Do not omit requested outcomes or add work beyond the quoted scope. The host executes stages serially, independently verifies each proof, and passes only verified proof facts to later stages. One subtask result never completes the parent. For simple requests, use direct steps and no subtasks."
+            : "For a compound request with multiple independently verifiable outcomes or application transitions, return an ordered top-level `subtasks` array instead of direct steps: `{\"subtasks\":[{\"objective\":\"exactly the quoted stage text\",\"app\":\"target app or empty\",\"proofs\":[\"machine-checkable fact\"],\"sourceQuote\":\"exact excerpt from the user request\"}],\"steps\":[],\"completion\":\"\",\"reason\":\"\"}`. Use 2–5 stages and include 1–4 proof facts for every requested outcome within each stage. Each objective must use exactly the words in its sourceQuote; sourceQuotes must be exact, ordered, non-overlapping excerpts, and together cover every token in the user's full request. Do not omit requested outcomes or add work beyond the quoted scope. The host executes stages serially, independently verifies every proof from a final fresh observation (plus filesystem verification for file facts), and passes only verified proof facts to later stages. One subtask result never completes the parent. For simple requests, use direct steps and no subtasks."
         let system = """
         \(subtaskInstruction)
         You plan authorized interface actions through Thozha's universal tools. The current target can be a native macOS app or a scoped browser tab. Reply with JSON only: {"steps":[{"action":"\(actions)","target":"exact observed label, optionally role-qualified (e.g. button \"Save\"), menu path, app name or URL (empty string for key/done/fail; scroll target may be empty)","text":"","expect":"role:label | selected:label | checked:Menu > Item | menu:Menu > Item | window:title | value:text | app-state:closed"}],"completion":"ONE fact in that exact format proving an action objective is complete","answer":"concise answer for a read-only question, otherwise empty","evidence":["one or more exact visible facts in the same fact format"],"reason":""}

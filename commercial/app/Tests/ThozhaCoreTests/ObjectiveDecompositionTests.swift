@@ -7,9 +7,15 @@ final class ObjectiveDecompositionTests: XCTestCase {
     private final class TwoAppFixture: DesktopEnvironment, @unchecked Sendable {
         var front = "App A"
         var destinationText = ""
+        var destinationWindow = "B"
         let failDestinationType: Bool
+        let updateWindowOnType: Bool
 
-        init(failDestinationType: Bool = false) { self.failDestinationType = failDestinationType }
+        init(failDestinationType: Bool = false, updateWindowOnType: Bool = true, initialDestinationText: String = "") {
+            self.failDestinationType = failDestinationType
+            self.updateWindowOnType = updateWindowOnType
+            self.destinationText = initialDestinationText
+        }
 
         func activate(app: String) async -> Bool { front = app; return true }
 
@@ -20,7 +26,7 @@ final class ObjectiveDecompositionTests: XCTestCase {
                     UIElement(id: "ready", role: "statictext", label: "READY")
                 ])
             }
-            return Observation(app: "App B", window: "B", elements: [
+            return Observation(app: "App B", window: destinationWindow, elements: [
                 UIElement(id: "entry", role: "textfield", label: "value", value: destinationText)
             ])
         }
@@ -29,6 +35,7 @@ final class ObjectiveDecompositionTests: XCTestCase {
             if step.action == "type" {
                 if failDestinationType { return false }
                 destinationText = step.text ?? ""
+                if updateWindowOnType { destinationWindow = "Result" }
                 return !destinationText.isEmpty
             }
             return false
@@ -43,9 +50,9 @@ final class ObjectiveDecompositionTests: XCTestCase {
             calls += 1
             if objective == "Read the word READY from App A, then enter READY in App B and verify it." {
                 return Plan(steps: [], subtasks: [
-                    ObjectiveSubtask(objective: "Read the word READY from App A", app: "App A", proof: "value:READY",
+                    ObjectiveSubtask(objective: "Read the word READY from App A", app: "App A", proofs: ["value:READY"],
                                      sourceQuote: "Read the word READY from App A, "),
-                    ObjectiveSubtask(objective: "then enter READY in App B and verify it.", app: "App B", proof: "value:READY",
+                    ObjectiveSubtask(objective: "then enter READY in App B and verify it.", app: "App B", proofs: ["value:READY", "window:Result"],
                                      sourceQuote: "then enter READY in App B and verify it.")
                 ])
             }
@@ -53,7 +60,7 @@ final class ObjectiveDecompositionTests: XCTestCase {
                 return Plan(steps: [PlanStep(action: "done", target: "")],
                             completion: "value:READY", answer: "READY", evidence: ["value:READY"])
             }
-            receivedVerifiedPriorFact = context.contains("value:READY (host-verified)")
+            receivedVerifiedPriorFact = context.contains("value:READY (host-verified)") && context.contains("window:Result")
             return Plan(steps: [
                 PlanStep(action: "type", target: "textfield \"value\"", text: "READY", expect: "value:READY"),
                 PlanStep(action: "done", target: "")
@@ -64,9 +71,9 @@ final class ObjectiveDecompositionTests: XCTestCase {
     func testOrderedSubtasksPassOnlyVerifiedProofsAndRequireEveryStage() async throws {
         let request = "Read the word READY from App A, then enter READY in App B and verify it."
         let stages = [
-            ObjectiveSubtask(objective: "Read the word READY from App A", app: "App A", proof: "value:READY",
+            ObjectiveSubtask(objective: "Read the word READY from App A", app: "App A", proofs: ["value:READY"],
                              sourceQuote: "Read the word READY from App A, "),
-            ObjectiveSubtask(objective: "then enter READY in App B and verify it.", app: "App B", proof: "value:READY",
+            ObjectiveSubtask(objective: "then enter READY in App B and verify it.", app: "App B", proofs: ["value:READY", "window:Result"],
                              sourceQuote: "then enter READY in App B and verify it.")
         ]
         let decomposition = Plan(steps: [], subtasks: stages)
@@ -85,22 +92,38 @@ final class ObjectiveDecompositionTests: XCTestCase {
         XCTAssertTrue(result.summary.contains("2 ordered subtasks"))
     }
 
+    func testParentStageCannotCompleteWhenAnyFinalProofIsMissing() async {
+        let request = "Read the word READY from App A, then enter READY in App B and verify it."
+        let fixture = TwoAppFixture(updateWindowOnType: false)
+        let result = await ObjectiveEngine(env: fixture, planner: DecomposingPlanner()).run(objective: request, app: "App A")
+        XCTAssertEqual(fixture.destinationText, "READY", "The first requested outcome did occur")
+        XCTAssertNotEqual(result.status, .verified, "A missing second final-state proof must keep the parent incomplete")
+    }
+
+    func testPreexistingStageValueCannotCertifyARequestedWrite() async {
+        let request = "Read the word READY from App A, then enter READY in App B and verify it."
+        let fixture = TwoAppFixture(initialDestinationText: "READY")
+        let result = await ObjectiveEngine(env: fixture, planner: DecomposingPlanner()).run(objective: request, app: "App A")
+        XCTAssertEqual(fixture.destinationText, "READY")
+        XCTAssertNotEqual(result.status, .verified, "A pre-existing value cannot prove the requested write occurred")
+    }
+
     func testDecompositionMustCoverRequestInOrder() {
         let request = "Read the word READY from App A, then enter READY in App B and verify it."
         let missingFinalOutcome = [
-            ObjectiveSubtask(objective: "Read READY", app: "App A", proof: "value:READY", sourceQuote: "Read the word READY from App A"),
-            ObjectiveSubtask(objective: "Enter READY", app: "App B", proof: "value:READY", sourceQuote: "then enter READY in App B")
+            ObjectiveSubtask(objective: "Read READY", app: "App A", proofs: ["value:READY"], sourceQuote: "Read the word READY from App A"),
+            ObjectiveSubtask(objective: "Enter READY", app: "App B", proofs: ["value:READY"], sourceQuote: "then enter READY in App B")
         ]
         let outOfOrder = [
-            ObjectiveSubtask(objective: "Enter READY", app: "App B", proof: "value:READY", sourceQuote: "then enter READY in App B and verify it."),
-            ObjectiveSubtask(objective: "Read READY", app: "App A", proof: "value:READY", sourceQuote: "Read the word READY from App A")
+            ObjectiveSubtask(objective: "Enter READY", app: "App B", proofs: ["value:READY"], sourceQuote: "then enter READY in App B and verify it."),
+            ObjectiveSubtask(objective: "Read READY", app: "App A", proofs: ["value:READY"], sourceQuote: "Read the word READY from App A")
         ]
         XCTAssertFalse(PlanValidator.subtaskQuotesCoverObjective(missingFinalOutcome, objective: request))
         XCTAssertFalse(PlanValidator.subtaskQuotesCoverObjective(outOfOrder, objective: request))
         XCTAssertThrowsError(try PlanValidator.validate(Plan(steps: [], subtasks: missingFinalOutcome), objective: request))
         let expandedStage = [
             ObjectiveSubtask(objective: "Read the word READY from App A and delete account", app: "App A",
-                             proof: "value:READY", sourceQuote: "Read the word READY from App A, "),
+                             proofs: ["value:READY"], sourceQuote: "Read the word READY from App A, "),
             missingFinalOutcome[1]
         ]
         XCTAssertThrowsError(try PlanValidator.validate(Plan(steps: [], subtasks: expandedStage), objective: request))
@@ -110,7 +133,7 @@ final class ObjectiveDecompositionTests: XCTestCase {
         let request = "Read the word READY from App A, then enter READY in App B and verify it."
         let json = #"""
         {"steps":[],"subtasks":[
-          {"objective":"Read the word READY from App A","app":"App A","proof":"value:READY","sourceQuote":"Read the word READY from App A, "},
+          {"objective":"Read the word READY from App A","app":"App A","proofs":["value:READY"],"sourceQuote":"Read the word READY from App A, "},
           {"objective":"then enter READY in App B and verify it.","app":"","proof":"value:READY","sourceQuote":"then enter READY in App B and verify it."}
         ],"completion":"","reason":""}
         """#
@@ -131,8 +154,8 @@ final class ObjectiveDecompositionTests: XCTestCase {
     func testAlreadyRunningAppOpenStagesUseVerifiedActivationWithoutPlannerRounds() async {
         let request = "Open App A, then open App B."
         let stages = [
-            ObjectiveSubtask(objective: "Open App A,", app: "App A", proof: "app:App A", sourceQuote: "Open App A, "),
-            ObjectiveSubtask(objective: "then open App B.", app: "App B", proof: "app:App B", sourceQuote: "then open App B.")
+            ObjectiveSubtask(objective: "Open App A,", app: "App A", proofs: ["app:App A"], sourceQuote: "Open App A, "),
+            ObjectiveSubtask(objective: "then open App B.", app: "App B", proofs: ["app:App B"], sourceQuote: "then open App B.")
         ]
         final class Planner: ObjectivePlanner, @unchecked Sendable {
             let stages: [ObjectiveSubtask]
