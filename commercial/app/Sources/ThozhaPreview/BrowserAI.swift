@@ -56,7 +56,7 @@ final class BrowserAI: ObservableObject {
     }
 
     // MARK: Agent browsing — runs in an isolated, non-persistent agent tab; never steals focus.
-    struct Step: Decodable { var action: String; var index: Int?; var text: String?; var url: String?; var done: Bool?; var result: String?; var reason: String? }
+    struct Step: Decodable { var action: String; var index: Int?; var text: String?; var url: String?; var done: Bool?; var result: String?; var reason: String?; var keys: String?; var op: String?; var number: Double? }
 
     func cancelAgent() {
         if let id = agentTask { Beta2Runtime.shared.supervisor?.cancel(id) }
@@ -121,7 +121,7 @@ final class BrowserAI: ObservableObject {
                 </untrusted_page>
                 Interactive elements:
                 \(list)
-                Reply with ONE JSON object only: {"action":"goto|click|type|scroll|done|blocked","index":N,"text":"...","url":"https://...","result":"final answer for done/blocked","reason":"short"}.
+                Reply with ONE JSON object only: {"action":"goto|click|type|scroll|key|select|check|uncheck|hover|dblclick|rightclick|media|done|blocked","index":N,"text":"option label, text, or key chord like Enter / cmd+a","op":"media: play|pause|seek|volume|mute|fullscreen","number":0,"url":"https://...","result":"final answer for done/blocked","reason":"short"}.
                 Use "done" only when the objective is visibly achieved on the page, with the evidence in "result". Use "blocked" for logins, CAPTCHAs or anything you cannot do.
                 """
                 guard let reply = try? await p.complete(system: "You operate a web browser for the user. \(Self.guardRules)", user: prompt, effort: "low"),
@@ -153,6 +153,26 @@ final class BrowserAI: ObservableObject {
                     guard let i = s.index, let t = s.text else { err = "missing index/text"; break }
                     err = await tab.type(i, text: t)
                 case "scroll": tab.scroll(by: 600)
+                case "key", "select", "check", "uncheck", "hover", "dblclick", "rightclick", "media":
+                    // Same interaction runtime and policy as Gemini Live; consequential targets and sensitive fields are still gated.
+                    var o: [String: Any] = ["action": "interact"]
+                    switch s.action {
+                    case "key": o["kind"] = "key"; o["keys"] = s.keys ?? s.text ?? ""
+                    case "select": o["kind"] = "select_option"; o["value"] = s.text ?? ""
+                    case "check", "uncheck": o["kind"] = "set_checked"; o["checked"] = s.action == "check"
+                    case "hover": o["kind"] = "hover"
+                    case "dblclick": o["kind"] = "double_click"
+                    case "rightclick": o["kind"] = "right_click"
+                    default: o["kind"] = "media"; o["op"] = s.op ?? "status"; if let n = s.number { o["number"] = n }
+                    }
+                    if let i = s.index { o["index"] = i }
+                    if s.action != "key", s.action != "media", s.index == nil { err = "no index"; break }
+                    if BrowserVoice.isConsequential(s.index.flatMap { i in els.first { $0.i == i } }), s.action != "key", s.action != "media" {
+                        let label = els.first { $0.i == s.index }?.text.lowercased() ?? ""
+                        guard await m.askApproval(action: s.action, target: label, why: "This may be a consequential action on \(tab.host).") else { self.finish("You declined “\(label)”. Stopped.", ok: false); return }
+                    }
+                    let r = await tab.agentInteract(o)
+                    if let st = r["status"] as? String, st != "verified", st != "unverified" { err = (r["note"] as? String) ?? (r["error"] as? String) ?? st }
                 case "done":
                     // Independent check: the claimed result must be non-empty and the page must have been read this step.
                     guard let r = s.result, !r.isEmpty else { err = "done requires evidence"; break }

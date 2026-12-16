@@ -256,6 +256,221 @@ enum BrowserObserverScript {
         e.scrollIntoView({ block: 'center' }); r = e.getBoundingClientRect(); if (vstate(e, r) !== 'v') return 'hidden'; if (occluded(e, r)) return 'occluded';
         noteAct({ target: e }); e.click(); return 'ok';
       };
+
+      // ---- Comprehensive interaction (structured DOM method). Re-validates the target at action time; never returns field values. ----
+      var POINTER = /^(click|double_click|right_click|hover|drag|set_checked)$/;
+      function R(r, x){ x = x || {}; x.r = r; return x; }
+      function find(s){
+        if (s.id) { var w = byId.get(String(s.id)), e = w && w.deref(); return e && e.isConnected ? e : null; }
+        if (s.idx != null) return document.querySelector('[data-thozha-i="' + (s.idx | 0) + '"]');
+        return null;
+      }
+      function deepActive(){ var a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a; }
+      function lab(e){
+        var t = e.getAttribute('aria-label') || '';
+        if (!t && e.tagName === 'INPUT' && /^(submit|button|reset)$/.test(e.type)) t = e.value || '';
+        if (!t && !isEditable(e)) t = e.innerText || e.textContent || '';
+        return String(t || e.title || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+      }
+      function ctl(e){ return (e.tagName === 'LABEL' && e.control) ? e.control : e; }
+      function setVal(e, v){
+        var proto = e.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        var d = Object.getOwnPropertyDescriptor(proto, 'value'); if (d && d.set) d.set.call(e, v); else e.value = v;
+      }
+      function evs(e){ e.dispatchEvent(new Event('input', { bubbles: true, composed: true })); e.dispatchEvent(new Event('change', { bubbles: true })); }
+      function gate(e, kind){
+        var r = e.getBoundingClientRect(), vs = vstate(e, r);
+        if (vs === 'h' && !((kind === 'set_checked' && e.labels && e.labels.length) || kind === 'upload')) return 'hidden';
+        if (kind !== 'hover' && kind !== 'scroll_to' && kind !== 'rect') { if (!enabled(e)) return 'disabled'; if (sensitive(e)) return 'sensitive'; }
+        if (POINTER.test(kind) && vs !== 'h') {
+          e.scrollIntoView({ block: 'center', inline: 'center' }); r = e.getBoundingClientRect();
+          if (vstate(e, r) !== 'v') return 'hidden'; if (occluded(e, r)) return 'occluded';
+        }
+        return null;
+      }
+      function minit(r, btn, detail){ return { bubbles: true, cancelable: true, composed: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: btn, buttons: btn === 2 ? 2 : (btn === 0 ? 1 : 0), detail: detail || 1 }; }
+      function fire(e, type, init){
+        var C = (/^pointer/.test(type) && window.PointerEvent) ? PointerEvent : (type.indexOf('drag') === 0 || type === 'drop') ? DragEvent : MouseEvent;
+        try { return e.dispatchEvent(new C(type, init)); } catch (x) { return e.dispatchEvent(new MouseEvent(type, init)); }
+      }
+      function mediaEl(e){
+        if (e && /^(VIDEO|AUDIO)$/.test(e.tagName)) return e;
+        if (e && e.querySelector) { var q = e.querySelector('video,audio'); if (q) return q; }
+        var all = [].slice.call(document.querySelectorAll('video,audio')), best = null, bs = -1;
+        all.forEach(function(m){ var r = m.getBoundingClientRect(), sc = (m.paused ? 0 : 1e9) + r.width * r.height; if (sc > bs) { bs = sc; best = m; } });
+        return best;
+      }
+      function mstat(m){
+        return { paused: !!m.paused, ended: !!m.ended, t: Math.round(m.currentTime * 10) / 10, d: isFinite(m.duration) ? Math.round(m.duration * 10) / 10 : 0,
+          vol: Math.round(m.volume * 100) / 100, muted: !!m.muted, rate: m.playbackRate, loop: !!m.loop,
+          fs: !!(document.fullscreenElement || document.webkitFullscreenElement), x: (function(){ var r = m.getBoundingClientRect(), o = frameOffset(); return r.width > 1 && r.bottom > 0 && r.top < innerHeight ? Math.round(r.left + r.width / 2 + o[0]) : -1; })(), y: (function(){ var r = m.getBoundingClientRect(), o = frameOffset(); return Math.round(r.top + r.height / 2 + o[1]); })() };
+      }
+      function frameOffset(){ var x = 0, y = 0, w = window; try { while (w !== w.top && w.frameElement) { var r = w.frameElement.getBoundingClientRect(); x += r.left; y += r.top; w = w.parent; } } catch (e) {} return [x, y]; }
+      var RT = { bold: 'bold', italic: 'italic', underline: 'underline', strikethrough: 'strikeThrough', insertunorderedlist: 'insertUnorderedList', insertorderedlist: 'insertOrderedList', undo: 'undo', redo: 'redo', selectall: 'selectAll', removeformat: 'removeFormat' };
+      function norm(t){ return String(t || '').replace(/\s+/g, ' ').trim(); }
+      function checkedNow(e){ if (e.tagName === 'INPUT' && /checkbox|radio/.test(e.type)) return e.checked; var a = e.getAttribute('aria-checked'); return a === null ? null : a === 'true'; }
+      window.__thozhaDo = function(s){ var o; try { o = run(s); } catch (err) { o = R('error', { m: String(err && err.message || err).slice(0, 100) }); } return JSON.stringify(o); };
+      function run(s){
+        var k = s.k, e = null, i;
+        if (s.id) {
+          var mm = /^(f[a-z0-9]+\.)/.exec(String(s.id));
+          if (mm && mm[1] !== FP) {   // element lives in a same-origin frame: delegate down
+            for (i = 0; i < window.frames.length; i++) { try { var f = window.frames[i]; if (f.__thozhaDo) { var o2 = JSON.parse(f.__thozhaDo(s)); if (o2.r !== 'missing') return o2; } } catch (x) {} }
+            return R('missing');
+          }
+        }
+        if (k === 'probe') {
+          var pt = document.elementFromPoint(s.x, s.y); if (!pt) return R('missing');
+          var pc = (pt.closest && pt.closest(SEL)) || pt;
+          if (sensitive(pc)) return R('sensitive');
+          return R('ok', { lab: lab(pc), href: pc.href ? String(pc.href).slice(0, 200) : '', sub: !!(pc.form && (pc.type === 'submit' || (pc.tagName === 'BUTTON' && pc.type !== 'button'))) });
+        }
+        if (k === 'focusinfo') {
+          var fa = deepActive(); if (!fa || fa === document.body) return R('ok', { none: true });
+          return R('ok', { sens: sensitive(fa), lab: lab(fa), edit: isEditable(fa), form: !!fa.form, act: fa.form ? String(fa.form.action || '').slice(0, 200) : '', tag: fa.tagName.toLowerCase() });
+        }
+        if (k === 'key') {
+          var a = deepActive() || document.body; if (sensitive(a)) return R('sensitive');
+          var ki = { key: s.key, code: s.code || '', bubbles: true, cancelable: true, composed: true, ctrlKey: !!s.ctrl, metaKey: !!s.meta, altKey: !!s.alt, shiftKey: !!s.shift };
+          noteAct({ target: a });
+          var dn = a.dispatchEvent(new KeyboardEvent('keydown', ki)), rb = null;
+          var printable = s.key.length === 1 && !s.ctrl && !s.meta;
+          if (dn && printable && isEditable(a) && a.tagName !== 'SELECT') { var b0 = (a.isContentEditable ? a.textContent : a.value || '').length; document.execCommand('insertText', false, s.key); rb = (a.isContentEditable ? a.textContent : a.value || '').length !== b0; }
+          else if (dn && (s.key === 'Enter' || s.key === ' ') && (/^(BUTTON|A|SUMMARY)$/.test(a.tagName) || /^(button|link|tab|menuitem|checkbox)$/.test(a.getAttribute('role') || ''))) a.click();
+          else if (dn && s.key === 'Enter' && a.tagName === 'INPUT' && a.form && a.form.requestSubmit) { try { a.form.requestSubmit(); } catch (x) {} }
+          else if (dn && !isEditable(a) && !/^(BUTTON|A|SELECT)$/.test(a.tagName)) {
+            var amt = { ArrowDown: 60, ArrowUp: -60, PageDown: innerHeight * 0.9, PageUp: -innerHeight * 0.9, ' ': (s.shift ? -1 : 1) * innerHeight * 0.9, Home: -1e9, End: 1e9 }[s.key];
+            if (amt) { var y0 = scrollY; scrollBy(0, amt); rb = scrollY !== y0; }
+          }
+          a.dispatchEvent(new KeyboardEvent('keyup', ki));
+          return R('ok', { rb: rb });
+        }
+        if (k === 'media') {
+          var me = s.id ? find(s) : null; if (s.id && !me) return R('missing');
+          var m = mediaEl(me); if (!m) return R('missing', { m: 'no media element' });
+          var op = s.op, n = s.n, P;
+          if (op === 'play') { P = m.play(); if (P && P.catch) P.catch(function(){}); }
+          else if (op === 'pause') m.pause();
+          else if (op === 'toggle') { if (m.paused) { P = m.play(); if (P && P.catch) P.catch(function(){}); } else m.pause(); }
+          else if (op === 'seek') m.currentTime = Math.max(0, isFinite(m.duration) ? Math.min(m.duration, n) : n);
+          else if (op === 'seek_by') m.currentTime = Math.max(0, isFinite(m.duration) ? Math.min(m.duration, m.currentTime + n) : m.currentTime + n);
+          else if (op === 'volume') { m.volume = Math.min(1, Math.max(0, n)); if (n > 0) m.muted = false; }
+          else if (op === 'mute') m.muted = true;
+          else if (op === 'unmute') m.muted = false;
+          else if (op === 'rate') m.playbackRate = n;
+          else if (op === 'loop') m.loop = !m.loop;
+          else if (op === 'fullscreen') { P = m.requestFullscreen ? m.requestFullscreen() : (m.webkitRequestFullscreen && m.webkitRequestFullscreen()); if (P && P.catch) P.catch(function(){}); }
+          else if (op === 'exit_fullscreen') { P = document.exitFullscreen ? document.exitFullscreen() : (document.webkitExitFullscreen && document.webkitExitFullscreen()); if (P && P.catch) P.catch(function(){}); }
+          return R('ok', { st: mstat(m) });
+        }
+        e = find(s); if (!e) return R('missing');
+        if (k === 'rect') {
+          var g0 = gate(e, 'rect'); if (g0) return R(g0);
+          e.scrollIntoView({ block: 'center', inline: 'center' }); var rr = e.getBoundingClientRect(), fo = frameOffset();
+          if (vstate(e, rr) !== 'v') return R('hidden'); if (occluded(e, rr)) return R('occluded');
+          return R('ok', { x: rr.left + rr.width / 2 + fo[0], y: rr.top + rr.height / 2 + fo[1] });
+        }
+        if (k === 'info') {
+          var kf = s.f || 'click', g1 = gate(e, kf); if (g1) return R(g1);
+          return R('ok', { lab: lab(e), href: e.href ? String(e.href).slice(0, 200) : '', act: e.form ? String(e.form.action || '').slice(0, 200) : '',
+            sub: !!(e.form && (e.tagName === 'BUTTON' || e.tagName === 'INPUT') && (e.type === 'submit' || (e.tagName === 'BUTTON' && e.type !== 'button' && e.type !== 'reset'))), tag: e.tagName.toLowerCase(), ty: e.type || '' });
+        }
+        if (k === 'check') {
+          var c0 = ctl(e), w2 = s.w;
+          if (w2 === 'hover') return R('ok', { b: !!(e.matches && e.matches(':hover')) });
+          if (w2 === 'checked') return R('ok', { b: checkedNow(c0) === (s.b !== false) });
+          if (w2 === 'focus') { var da = deepActive(); return R('ok', { b: da === e || e.contains(da) }); }
+          if (w2 === 'files') { var fi = c0.tagName === 'INPUT' ? c0 : (c0.querySelector && c0.querySelector('input[type=file]')); return R('ok', { b: !!fi && fi.files.length === s.n }); }
+          if (w2 === 'value') { var cv = c0.isContentEditable ? norm(c0.textContent) : String(c0.value || ''); var want = c0.isContentEditable ? norm(s.v) : String(s.v); if (c0.maxLength > 0 && !c0.isContentEditable) want = want.slice(0, c0.maxLength); return R('ok', { b: cv === want }); }
+          if (w2 === 'contains') { var ce = e.isContentEditable ? e : (e.closest && e.closest('[contenteditable]')); return R('ok', { b: !!ce && norm(ce.textContent).indexOf(norm(s.v)) >= 0 }); }
+          if (w2 === 'slider') { var mn = parseFloat(c0.min !== undefined && c0.min !== '' ? c0.min : (c0.getAttribute('aria-valuemin') || 0)), mx = parseFloat(c0.max !== undefined && c0.max !== '' ? c0.max : (c0.getAttribute('aria-valuemax') || 100)), nw = parseFloat(c0.tagName === 'INPUT' ? c0.value : c0.getAttribute('aria-valuenow')), stp = parseFloat(c0.step) || 1; return R('ok', { min: mn, max: mx, now: nw, step: stp }); }
+          return R('error');
+        }
+        var g = gate(e, k); if (g) return R(g);
+        var r0 = e.getBoundingClientRect();
+        if (k === 'click') { noteAct({ target: e }); e.click(); return R('ok'); }
+        if (k === 'double_click') {
+          noteAct({ target: e }); ['pointerdown', 'mousedown', 'pointerup', 'mouseup'].forEach(function(t){ fire(e, t, minit(r0, 0, 1)); }); fire(e, 'click', minit(r0, 0, 1));
+          ['pointerdown', 'mousedown', 'pointerup', 'mouseup'].forEach(function(t){ fire(e, t, minit(r0, 0, 2)); }); fire(e, 'click', minit(r0, 0, 2)); fire(e, 'dblclick', minit(r0, 0, 2));
+          return R('ok');
+        }
+        if (k === 'right_click') { noteAct({ target: e }); fire(e, 'pointerdown', minit(r0, 2)); fire(e, 'mousedown', minit(r0, 2)); fire(e, 'pointerup', minit(r0, 2)); fire(e, 'mouseup', minit(r0, 2)); fire(e, 'contextmenu', minit(r0, 2)); return R('ok'); }
+        if (k === 'hover') {
+          noteAct({ target: e }); ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'pointermove', 'mousemove'].forEach(function(t){ var ii = minit(r0, 0); ii.buttons = 0; ii.bubbles = !/enter$/.test(t); fire(e, t, ii); });
+          return R('ok');
+        }
+        if (k === 'drag') {
+          var t2 = find({ id: s.tid }); if (!t2) return R('missing');
+          var g2 = gate(t2, 'hover'); if (g2) return R(g2);
+          t2.scrollIntoView({ block: 'center', inline: 'center' }); var r2 = t2.getBoundingClientRect(); r0 = e.getBoundingClientRect();
+          var dt = null; try { dt = new DataTransfer(); } catch (x) {}
+          function di(r, ty){ var ii = minit(r, 0); ii.buttons = ty === 'up' ? 0 : 1; if (dt) ii.dataTransfer = dt; return ii; }
+          noteAct({ target: e });
+          fire(e, 'pointerdown', di(r0)); fire(e, 'mousedown', di(r0)); fire(e, 'dragstart', di(r0)); fire(e, 'pointermove', di(r0)); fire(e, 'mousemove', di(r0));
+          fire(t2, 'pointermove', di(r2)); fire(t2, 'mousemove', di(r2)); fire(t2, 'dragenter', di(r2)); fire(t2, 'dragover', di(r2)); fire(t2, 'drop', di(r2));
+          fire(e, 'dragend', di(r2, 'up')); fire(t2, 'pointerup', di(r2, 'up')); fire(t2, 'mouseup', di(r2, 'up'));
+          return R('ok');
+        }
+        if (k === 'select_option') {
+          var sel = e.tagName === 'SELECT' ? e : (e.querySelector && e.querySelector('select')); if (!sel) return R('unsupported', { m: 'not a native select; click it, then click the option' });
+          var wv = norm(s.v).toLowerCase(), ix = -1, o3;
+          for (i = 0; i < sel.options.length; i++) { o3 = sel.options[i]; if (!o3.disabled && (o3.value.toLowerCase() === wv || norm(o3.text).toLowerCase() === wv)) { ix = i; break; } }
+          if (ix < 0) for (i = 0; i < sel.options.length; i++) { o3 = sel.options[i]; if (!o3.disabled && norm(o3.text).toLowerCase().indexOf(wv) >= 0) { ix = i; break; } }
+          if (ix < 0) return R('no_option', { opts: [].slice.call(sel.options, 0, 20).map(function(o){ return norm(o.text).slice(0, 40); }) });
+          noteAct({ target: sel }); if (sel.multiple) sel.options[ix].selected = true; else sel.selectedIndex = ix; evs(sel);
+          return R('ok', { rb: sel.options[ix].selected });
+        }
+        if (k === 'set_checked') {
+          var want2 = s.b !== false, cur = checkedNow(e);
+          if (cur === null) return R('unsupported', { m: 'not a checkbox, radio or aria-checked control' });
+          if (!want2 && e.type === 'radio') return R('unsupported', { m: 'a radio button cannot be unchecked; pick another option' });
+          var tgt = (e.getBoundingClientRect().width < 1 && e.labels && e.labels.length) ? e.labels[0] : e;
+          if (cur !== want2) { noteAct({ target: e }); tgt.click(); }
+          return R('ok', { rb: e.tagName === 'INPUT' ? checkedNow(e) === want2 : null });
+        }
+        if (k === 'slider') {
+          if (!(e.tagName === 'INPUT' && e.type === 'range')) return R('unsupported', { m: 'not a native range input' });
+          var smn = parseFloat(e.min || 0), smx = parseFloat(e.max || 100), sv = Math.min(smx, Math.max(smn, s.n)), st2 = parseFloat(e.step) || 1;
+          noteAct({ target: e }); setVal(e, String(sv)); evs(e);
+          return R('ok', { rb: Math.abs(parseFloat(e.value) - sv) <= st2 / 2 + 1e-9, min: smn, max: smx });
+        }
+        if (k === 'fill') {
+          var c = ctl(e); noteAct({ target: c });
+          if (c.isContentEditable) {
+            c.focus(); var sl = getSelection(), rg = document.createRange(); rg.selectNodeContents(c); sl.removeAllRanges(); sl.addRange(rg);
+            if (s.v === '') document.execCommand('delete'); else document.execCommand('insertText', false, s.v);
+            return R('ok', { rb: norm(c.textContent) === norm(s.v) });
+          }
+          if ((c.tagName !== 'INPUT' && c.tagName !== 'TEXTAREA') || /^(file|checkbox|radio|range|button|submit|reset|image|color|hidden)$/.test(c.type || '')) return R('unsupported', { m: 'not a text field' });
+          var wantv = c.maxLength > 0 ? String(s.v).slice(0, c.maxLength) : String(s.v);
+          c.focus(); setVal(c, wantv); evs(c);
+          return R('ok', { rb: c.value === wantv });
+        }
+        if (k === 'rich_text') {
+          var ce2 = e.isContentEditable ? e : (e.closest && e.closest('[contenteditable]')); if (!ce2 || sensitive(ce2)) return R(ce2 ? 'sensitive' : 'unsupported', { m: 'not an editable rich-text region' });
+          ce2.focus(); noteAct({ target: ce2 });
+          if (s.op && RT[s.op]) return R('ok', { rb: null, did: document.execCommand(RT[s.op], false, null) });
+          var sl2 = getSelection(); if (!sl2.rangeCount || !ce2.contains(sl2.anchorNode)) { var rg2 = document.createRange(); rg2.selectNodeContents(ce2); rg2.collapse(false); sl2.removeAllRanges(); sl2.addRange(rg2); }
+          var l0 = (ce2.textContent || '').length; document.execCommand('insertText', false, s.v);
+          return R('ok', { rb: (ce2.textContent || '').length !== l0 });
+        }
+        if (k === 'focus') { e.focus(); var da2 = deepActive(); return R('ok', { rb: da2 === e || e.contains(da2) }); }
+        if (k === 'scroll_to') { e.scrollIntoView({ block: 'center', inline: 'nearest' }); return R('ok', { rb: vstate(e) === 'v' }); }
+        if (k === 'submit') {
+          var fm = e.tagName === 'FORM' ? e : (e.form || (e.closest && e.closest('form'))); if (!fm) return R('unsupported', { m: 'no form' });
+          noteAct({ target: e }); if (fm.requestSubmit) fm.requestSubmit(); else fm.submit(); return R('ok');
+        }
+        if (k === 'upload') {
+          var inp = (e.tagName === 'INPUT' && e.type === 'file') ? e : (e.control && e.control.type === 'file' ? e.control : (e.querySelector && e.querySelector('input[type=file]')));
+          if (!inp) return R('unsupported', { m: 'no file input here' });
+          if (!inp.multiple && s.files.length > 1) return R('unsupported', { m: 'this field accepts one file' });
+          var dt2 = new DataTransfer();
+          s.files.forEach(function(f2){ var bin = atob(f2.b), u8 = new Uint8Array(bin.length); for (var j = 0; j < bin.length; j++) u8[j] = bin.charCodeAt(j); dt2.items.add(new File([u8], f2.n, { type: f2.t })); });
+          noteAct({ target: inp }); inp.files = dt2.files; evs(inp);
+          return R('ok', { rb: inp.files.length === s.files.length });
+        }
+        return R('error', { m: 'unknown kind' });
+      }
     })();
     """#
 

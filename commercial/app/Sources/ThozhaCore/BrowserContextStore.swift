@@ -30,7 +30,7 @@ public final class BrowserContextStore: @unchecked Sendable {
         public var index: Int, rev: Int
         public var visible: Bool { state == .viewport }
         /// Visible in the viewport, not covered, enabled, and reachable from the main frame.
-        public var interactable: Bool { state == .viewport && !occluded && enabled && origin != "frame" }
+        public var interactable: Bool { state == .viewport && !occluded && enabled }
         var fingerprint: String { "\(role)|\(label)|\(href ?? "")" }
     }
     public struct Media: Equatable {
@@ -143,6 +143,13 @@ public final class BrowserContextStore: @unchecked Sendable {
             if activeTab == id { activeTab = nil }
             changes.removeAll { $0.tab == id }
             interactions.removeAll { $0.tab == id }
+        }
+    }
+    /// A JavaScript dialog opened (alert/confirm/prompt). Recorded as a causal overlay change so it can verify the action that opened it.
+    public func noteDialog(tab id: String, _ text: String) {
+        lock.withLock {
+            guard let t = tabs[id], !t.isPrivate, t.authorized else { return }
+            record(.overlay, id, "Dialog appeared: \(Self.clean(text, limit: 60))", related: true)
         }
     }
     public func setLoading(tab id: String, _ loading: Bool) {
@@ -395,7 +402,7 @@ public final class BrowserContextStore: @unchecked Sendable {
 
     /// Validates an element id against the current document before anything acts on it.
     /// An id is refused when it no longer exists, when the element changed since a model last saw it,
-    /// or when it is hidden, covered, disabled or lives in a read-only frame.
+    /// or when it is hidden, covered, disabled or is disabled.
     public func checkTarget(tab id: String, element eid: String) -> TargetCheck {
         lock.withLock {
             guard let t = tabs[id], !t.isPrivate, t.authorized else { return TargetCheck(ok: false, reason: "unobservable", element: nil, note: "The page is not observable.") }
@@ -405,7 +412,6 @@ public final class BrowserContextStore: @unchecked Sendable {
             if let seen = t.shown[eid], seen != e.fingerprint {
                 return TargetCheck(ok: false, reason: "stale", element: e, note: "That element changed since you last saw it. Re-read the page context before acting.")
             }
-            if e.origin == "frame" { return TargetCheck(ok: false, reason: "frame_read_only", element: e, note: "Content inside embedded frames is read-only.") }
             if e.state == .hidden { return TargetCheck(ok: false, reason: "hidden", element: e, note: "That element is not visible on the page.") }
             if !e.enabled { return TargetCheck(ok: false, reason: "disabled", element: e, note: "That control is disabled.") }
             if e.occluded { return TargetCheck(ok: false, reason: "occluded", element: e, note: "Another element (a dialog or overlay) is covering it.") }

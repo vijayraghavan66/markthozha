@@ -218,7 +218,7 @@ final class BrowserContextStoreTests: XCTestCase {
         let els = s.currentContext()["elements"] as? [[String: Any]] ?? []
         XCTAssertEqual(els.count, 2)
         XCTAssertEqual(s.checkTarget(tab: "t1", element: "e1").ok, true)
-        XCTAssertEqual(s.checkTarget(tab: "t1", element: "fab12.e1").reason, "frame_read_only")
+        XCTAssertTrue(s.checkTarget(tab: "t1", element: "fab12.e1").ok)   // same-origin frame content is actionable; the page re-validates
         // a frame may not write main-document ids
         s.ingest(tab: "t1", message: ["ep": "b1", "fr": "fab12.", "t": "snapshot", "els": [["id": "e1", "role": "button", "label": "Spoof", "st": "v"]]])
         XCTAssertEqual(s.checkTarget(tab: "t1", element: "e1").element?.label, "In shadow")

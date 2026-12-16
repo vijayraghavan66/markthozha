@@ -48,6 +48,11 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         }
     }
     var navGeneration = 0
+    /// JavaScript dialog awaiting an answer (alert/confirm/prompt/beforeunload). Resolved by the user's sheet or by the assistant.
+    var pendingDialog: PendingDialog?
+    /// Files the user authorized for the next native file chooser opened by an assistant click (consumed once).
+    var pendingUploadURLs: [URL]?
+    var uploadConsumed = false
     /// Fingerprints (tag|text|href) of what the model was last shown by `inspect`, per index; a click/type whose
     /// index now maps to a different element is refused instead of acting on the wrong control.
     var inspectedFingerprints: [Int: String] = [:]
@@ -273,8 +278,61 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         else if let h = onNewTab { h(u) } else { w.load(a.request) }
         return nil
     }
+    // MARK: JavaScript dialogs and file chooser
+    func webView(_ w: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame f: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        present(PendingDialog(kind: "alert", message: message, defaultText: nil) { _, _ in completionHandler() })
+    }
+    func webView(_ w: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame f: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        present(PendingDialog(kind: "confirm", message: message, defaultText: nil) { ok, _ in completionHandler(ok) })
+    }
+    func webView(_ w: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame f: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        present(PendingDialog(kind: "prompt", message: prompt, defaultText: defaultText) { ok, text in completionHandler(ok ? (text ?? defaultText ?? "") : nil) })
+    }
+    private func present(_ d: PendingDialog) {
+        pendingDialog?.resolve(accept: false)   // a newer dialog supersedes an unanswered one
+        pendingDialog = d
+        d.onDone = { [weak self, weak d] in if let self, self.pendingDialog === d { self.pendingDialog = nil } }
+        BrowserContextStore.shared.noteDialog(tab: contextID, "\(d.kind) dialog")
+        guard let win = webView.window, owner == .user else {
+            // Background tab: nobody can see it. Dismiss after a bound so the page cannot hang forever.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { d.resolve(accept: false) }
+            return
+        }
+        let a = NSAlert(); a.messageText = d.kind == "prompt" ? "This page asks:" : "This page says:"
+        a.informativeText = String(d.message.prefix(500))
+        a.addButton(withTitle: "OK"); if d.kind != "alert" { a.addButton(withTitle: "Cancel") }
+        var field: NSTextField?
+        if d.kind == "prompt" { let f = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24)); f.stringValue = d.defaultText ?? ""; a.accessoryView = f; field = f }
+        d.sheet = a.window
+        a.beginSheetModal(for: win) { r in d.resolve(accept: r == .alertFirstButtonReturn, text: field?.stringValue) }
+    }
+    func webView(_ w: WKWebView, runOpenPanelWith p: WKOpenPanelParameters, initiatedByFrame f: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        if let urls = pendingUploadURLs { pendingUploadURLs = nil; uploadConsumed = true; completionHandler(urls); return }
+        // No assistant-authorized files: the user chooses, exactly as in any browser.
+        let panel = NSOpenPanel(); panel.allowsMultipleSelection = p.allowsMultipleSelection; panel.canChooseDirectories = p.allowsDirectories; panel.canChooseFiles = true
+        if let win = webView.window { panel.beginSheetModal(for: win) { completionHandler($0 == .OK ? panel.urls : nil) } }
+        else { completionHandler(nil) }
+    }
     func webView(_ w: WKWebView, requestMediaCapturePermissionFor o: WKSecurityOrigin, initiatedByFrame f: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
         decisionHandler(.prompt)   // system + WebKit prompt; never auto-granted
+    }
+}
+
+/// A JavaScript dialog whose completion handler is invoked exactly once.
+@MainActor
+final class PendingDialog {
+    let kind: String, message: String, defaultText: String?
+    var sheet: NSWindow?
+    var onDone: () -> Void = {}
+    private var completion: ((Bool, String?) -> Void)?
+    init(kind: String, message: String, defaultText: String?, completion: @escaping (Bool, String?) -> Void) {
+        self.kind = kind; self.message = message; self.defaultText = defaultText; self.completion = completion
+    }
+    func resolve(accept: Bool, text: String? = nil) {
+        guard let c = completion else { return }
+        completion = nil
+        if let sheet, let parent = sheet.sheetParent { parent.endSheet(sheet) }
+        onDone(); c(accept, text)
     }
 }
 
