@@ -2,6 +2,12 @@ import AppKit
 import ThozhaAX
 import ThozhaCore
 
+enum NativeMatrixSafety {
+    static func includesStickiesPersistenceProbe(environment: [String: String]) -> Bool {
+        environment["THOZHA_NATIVE_MATRIX_STICKIES"] == "1"
+    }
+}
+
 /// Deterministic native-control matrix. Every step goes through `ComputerToolService` — the
 /// same production path the planner uses — with fixed inputs and no model calls. Outcomes are
 /// checked against the file on disk, not against Thozha's own claims.
@@ -282,9 +288,14 @@ public func runNativeMatrix() async -> [String: Any] {
         out["save_as"] = ["error": Redactor.redact(String(describing: error))]
     }
 
-    // MARK: 6. Second native application: Stickies, created and cleared by this run
+    // MARK: 6. Optional Stickies probe
 
-    do {
+    // Stickies may restore the user's existing notes when launched. Do not run
+    // this persistence probe unless an explicit disposable test profile opts in.
+    if !NativeMatrixSafety.includesStickiesPersistenceProbe(environment: ProcessInfo.processInfo.environment) {
+        out["stickies"] = ["skipped": "Stickies persistence probe requires an explicit disposable-profile opt-in"]
+    } else {
+      do {
         if NSWorkspace.shared.runningApplications.contains(where: { $0.localizedName == "Stickies" }) {
             out["stickies"] = ["skipped": "Stickies was already running; its notes were left untouched"]
         } else {
@@ -321,8 +332,9 @@ public func runNativeMatrix() async -> [String: Any] {
             ]
             _ = app.terminate()
         }
-    } catch {
+      } catch {
         out["stickies"] = ["error": Redactor.redact(String(describing: error))]
+      }
     }
 
     out["cleanup"] = await closeFixtures()
