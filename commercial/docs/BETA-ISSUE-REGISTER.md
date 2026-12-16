@@ -450,24 +450,24 @@ The 315d503 and 2c8fb62 sections above are historical, not evidence for the curr
 | Regression / local bundle | **PASS** | Swift **470/470**; extension **38/38 Node + 4/4 Python**; release tooling **12/12 Python**; native-messaging **13 total, 8 skipped**; provenance pass; bundle audit zero failures. Local signing only. |
 | Beta 1 / external distribution | **FAIL / deferred** | Do not build or distribute a final DMG while live browser, human voice and other gates remain open. The candidate has no Team ID and no notarization; do not bypass Gatekeeper. |
 
-## Independent acceptance corrections — source checkpoint `61929ed` (16 December 2026)
+## Independent acceptance corrections — source checkpoint `84bea3b` (16 December 2026)
 
 ### PRIV-003 — Native file panels exposed unrelated file metadata to Gemini
 
-- **Severity / status:** P1 · Source correction included in `61929ed`; runtime isolation verification still required
+- **Severity / status:** P1 · Source correction included in `84bea3b`; runtime isolation verification still required
 - **Evidence:** A Gemini-backed Calculator→TextEdit task opened TextEdit's Open dialog. The prior `AXEnvironment.walk` included AX row/cell/static-text labels, and the observer also appended unrelated window titles and recent-file menu entries. Since the planner receives the observation, unrelated document names may have been in a Gemini planning request. The sanitized execution trace does not retain the exact provider payload, so the exact transmitted strings cannot be reconstructed. No document was opened or modified; the disposable test file was not created.
 - **Correction:** File-selection panels are detected using window/subrole/title plus file-list roles, without reading their content. List subtrees, text values, filename attributes, document paths, recent-file menu entries and other window titles are excluded. Safe dialog buttons remain available to the planner.
 - **Regression:** `ObservationPrivacyTests` covers file-panel classification, list-node suppression, safe dialog controls, and recent-file menu filtering. These tests pass in the 485/485 Swift suite.
-- **Remaining acceptance:** Run the sanitized `native-file-panel-privacy` probe and verify on the exact `61929ed` local build that a disposable TextEdit task can use New Document and Save while no unrelated file names or values reach Gemini.
+- **Remaining acceptance:** Run the sanitized `native-file-panel-privacy` probe and verify on the exact `84bea3b` local build that a disposable TextEdit task can use New Document and Save while no unrelated file names or values reach Gemini.
 
 ### INT-002 — Compound arithmetic could stall before later application actions
 
-- **Severity / status:** P1 · General mechanism implemented in `61929ed`; exact-build live retest pending
+- **Severity / status:** P1 · General mechanism implemented in `84bea3b`; exact-build live retest pending
 - **Evidence:** Three real Gemini Calculator→TextEdit runs failed the full objective: the earlier `7285783` run was incorrectly marked `done` after Calculator only (7 steps, 0 planner calls, no file); two later runs ended `unverified` after 13 steps and 7/6 planner calls, also with no file. The later task trace showed a failed `type` action during the Calculator phase, followed by TextEdit actions. Calculator-only objectives and their numeric outcomes are covered separately.
 - **Root cause:** The computer planner exposed only a flat action list. Gemini planned each application transition interactively and could send an invalid `type` to Calculator, then fail to complete later application work. The earlier deterministic arithmetic optimization could either be disabled for compound tasks or risk completing the parent from a value-only result.
 - **Correction:** The planner can now return 2–5 ordered subtasks, each bound to an exact, ordered source quote and a required machine-checkable proof. The host rejects scope gaps, executes stages serially with per-stage ObjectiveEngine checks, carries forward only verified proof facts, shares cancellation and call budgets, prevents nested decomposition, and finishes the parent only after all stages verify. The same mechanism works across arbitrary applications; no Calculator→TextEdit sequence is encoded. A reusable standalone arithmetic keypad plan remains available inside an arithmetic subtask. Existing-app activation is verified before planning resumes, and the new observation is reused to avoid a duplicate scan.
 - **Regression:** `ObjectiveDecompositionTests` covers generic App A→App B proof handoff, exact scope coverage, JSON decoding, failed-stage parent gating, and planner-free activation verification. Focused tests passed 27/27; full Swift suite passed 485/485.
-- **Remaining acceptance:** Run the exact multi-step objective on the audited `61929ed` Preview, confirm task progress, and independently verify the displayed Calculator value and saved bytes.
+- **Remaining acceptance:** Run the exact multi-step objective on the audited `84bea3b` Preview, confirm task progress, and independently verify the displayed Calculator value and saved bytes.
 
 ### BROW-003 — Dia live browser acceptance deferred by owner
 
