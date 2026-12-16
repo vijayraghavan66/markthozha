@@ -3,6 +3,10 @@
 //! envelope `{"v":1,"op":"…", …}` and receive `{"ok":true,…}` or `{"ok":false,"error":"…"}`.
 pub mod agent;
 pub mod companion;
+pub mod engine;
+pub mod sched;
+pub mod settings;
+pub mod voice;
 pub mod memory;
 pub mod paths;
 pub mod tasks;
@@ -81,6 +85,23 @@ pub fn handle(req: &Value) -> Result<Value, String> {
         "agentPlan" => agent::plan(field(req, "mode")?, &req.get("config").cloned().unwrap_or(json!({})), &field::<String>(req, "objective")?, &field::<String>(req, "observation")?, req.get("history").and_then(Value::as_str).unwrap_or(""), req.get("heavy").and_then(Value::as_bool).unwrap_or(false))?,
         "agentVerify" => agent::verify(field(req, "mode")?, &req.get("config").cloned().unwrap_or(json!({})), &field::<String>(req, "expect")?, &field::<String>(req, "observation")?)?,
         "agentComplete" => json!({ "text": agent::complete(field(req, "mode")?, &req.get("config").cloned().unwrap_or(json!({})), req.get("heavy").and_then(Value::as_bool).unwrap_or(false), &field::<String>(req, "system")?, &field::<String>(req, "user")?)? }),
+        "engineStart" => engine::start(&field::<String>(req, "id")?, &field::<String>(req, "objective")?, field(req, "mode")?, req.get("config").cloned().unwrap_or(json!({})), field(req, "env")?, req.get("heavy").and_then(Value::as_bool).unwrap_or(false), req.get("resume").and_then(Value::as_str))?,
+        "engineAdvance" => engine::advance(&field::<String>(req, "id")?, &req.get("input").cloned().unwrap_or(json!({})))?,
+        "enginePause" => { engine::pause(&field::<String>(req, "id")?, req.get("on").and_then(Value::as_bool).unwrap_or(true)); json!({}) }
+        "engineCorrect" => { engine::correct(&field::<String>(req, "id")?, &field::<String>(req, "text")?); json!({}) }
+        "engineDiscard" => { engine::discard(&field::<String>(req, "id")?); json!({}) }
+        "stop" => { engine::set_stopped(req.get("on").and_then(Value::as_bool).unwrap_or(true)); if req.get("on").and_then(Value::as_bool).unwrap_or(true) { for t in tasks::list().as_array().cloned().unwrap_or_default() { if let Some(id) = t["id"].as_str() { tasks::cancel(id); } } } json!({"stopped": engine::stopped()}) }
+        "voiceClassify" => voice::classify(&field::<String>(req, "text")?, req.get("taskRunning").and_then(Value::as_bool).unwrap_or(false)),
+        "voiceEvent" => voice::event(&field::<String>(req, "kind")?, req.get("owner").and_then(Value::as_str)),
+        "schedEnqueue" => { sched::enqueue(&field::<String>(req, "id")?, req.get("priority").and_then(Value::as_i64).unwrap_or(0) as i32); json!({}) }
+        "schedNext" => sched::next(field(req, "physicalGB")?, field(req, "freeGB")?, field(req, "thermal")?),
+        "schedDone" => { sched::done(&field::<String>(req, "id")?); json!({}) }
+        "settingsLoad" => { settings::load(&field::<String>(req, "path")?, &field::<String>(req, "logPath")?); json!({}) }
+        "settingsSet" => { settings::set(&field::<String>(req, "key")?, req.get("value").cloned().unwrap_or(Value::Null))?; json!({}) }
+        "settingsGet" => json!({ "settings": settings::all() }),
+        "logAppend" => { settings::log(&field::<String>(req, "kind")?, &field::<String>(req, "text")?); json!({}) }
+        "logList" => json!({ "entries": settings::log_list(req.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize) }),
+        "localModels" => agent::local_models(req.get("host").and_then(Value::as_str).unwrap_or("http://127.0.0.1:11434"))?,
         other => return Err(format!("unknown op {other}")),
     })
 }

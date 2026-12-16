@@ -1,0 +1,188 @@
+//! Autonomous task engine (sans-IO state machine). The host adapter performs the OS-specific work
+//! (observe, execute a step with a named engine) and feeds results back through `advance`; this
+//! module owns planning, gating, routing, fallback, verification, retries, checkpoints and memory.
+//! The same code drives the macOS and Windows apps.
+use crate::{agent, memory, policy, router, shell, tasks};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+static STOPPED: AtomicBool = AtomicBool::new(false);
+pub fn set_stopped(on: bool) { STOPPED.store(on, Ordering::SeqCst) }
+pub fn stopped() -> bool { STOPPED.load(Ordering::SeqCst) }
+
+const MAX_STEPS: u32 = 30;
+const MAX_ATTEMPTS: u32 = 3;
+const MAX_PLAN_FAILS: u32 = 3;
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+enum Phase { Plan, Executing, VerifyStep, FinalVerify, AwaitApproval, Finished }
+
+#[derive(Serialize, Deserialize, Clone)]
+struct Step { intent: String, target: String, app: String, text: String, expect: String }
+
+#[derive(Serialize, Deserialize, Clone)]
+struct Session {
+    id: String, objective: String, mode: policy::Mode, config: Value, env: Value, phase: Phase,
+    history: Vec<String>, step: Option<Step>, attempts: u32, excluded: Vec<router::Engine>, engine: Option<router::Engine>,
+    steps_done: u32, plan_fails: u32, paused: bool, approved: bool, heavy: bool,
+    #[serde(skip)] tracks: HashMap<router::Engine, router::Track>,
+}
+
+fn sessions() -> &'static Mutex<HashMap<String, Session>> { static S: OnceLock<Mutex<HashMap<String, Session>>> = OnceLock::new(); S.get_or_init(Default::default) }
+
+pub fn start(id: &str, objective: &str, mode: policy::Mode, config: Value, env: Value, heavy: bool, resume: Option<&str>) -> Result<Value, String> {
+    if stopped() { return Err("Emergency stop is engaged.".into()) }
+    let mut history = vec![];
+    if let Some(cp) = resume { if let Ok(s) = serde_json::from_str::<Session>(cp) { history = s.history } }
+    // Prior successful strategies / user corrections are context, fenced as untrusted data.
+    let recalled = memory::recall(objective, 3);
+    if let Some(a) = recalled.as_array() { for e in a { if let Some(t) = e["text"].as_str() { history.push(format!("memory hint: {t}")) } } }
+    if tasks::get(id).is_none() { tasks::create(id, None, objective)? }
+    let _ = tasks::update(id, Some(tasks::Status::Running), Some(0.0), Some("Observing"), None);
+    let s = Session { id: id.into(), objective: objective.chars().take(2000).collect(), mode, config, env, phase: Phase::Plan, history, step: None,
+        attempts: 0, excluded: vec![], engine: None, steps_done: 0, plan_fails: 0, paused: false, approved: false, heavy, tracks: HashMap::new() };
+    sessions().lock().unwrap().insert(id.into(), s);
+    Ok(json!({ "cmd": "observe", "purpose": "plan" }))
+}
+
+pub fn pause(id: &str, on: bool) { if let Some(s) = sessions().lock().unwrap().get_mut(id) { s.paused = on } let _ = tasks::update(id, Some(if on { tasks::Status::Paused } else { tasks::Status::Running }), None, None, None); }
+pub fn correct(id: &str, text: &str) { if let Some(s) = sessions().lock().unwrap().get_mut(id) {
+    s.history.push(format!("USER CORRECTION (authoritative): {}", text.chars().take(500).collect::<String>())); s.phase = Phase::Plan; s.step = None; s.attempts = 0; s.excluded.clear(); }
+    memory::remember("correction", text); }
+pub fn discard(id: &str) { sessions().lock().unwrap().remove(id); }
+
+fn kind_of(intent: &str) -> router::Kind {
+    use router::Kind::*;
+    match intent { "type" => EnterText, "key" => KeyboardShortcut, "scroll" => Scroll, "navigate" => NavigateWeb, "shell" => RunCommand,
+        "file" => FileOperation, "wait" => ReadState, "drag" => Drag, "menu" => MenuCommand, _ => LocateAndActivate }
+}
+fn verb_of(intent: &str) -> &'static str { match intent { "type" => "type", "key" => "key", "scroll" => "scroll", "navigate" => "navigate", "shell" => "shell", "file" => "file", "wait" => "observe", _ => "click" } }
+
+fn finish(s: &mut Session, status: tasks::Status, detail: &str, cmd: &str) -> Value {
+    s.phase = Phase::Finished;
+    let _ = tasks::update(&s.id, Some(status), Some(if status == tasks::Status::Done { 1.0 } else { 0.0 }), Some(detail), None);
+    let kind = if status == tasks::Status::Done { "strategy" } else { "failure" };
+    memory::remember(kind, &format!("{}: {} — {}", kind, s.objective.chars().take(120).collect::<String>(), detail));
+    json!({ "cmd": cmd, "summary": detail })
+}
+
+fn checkpoint(s: &Session) { if let Ok(c) = serde_json::to_string(s) { let _ = tasks::update(&s.id, None, Some((s.steps_done as f32 / MAX_STEPS as f32).min(0.95)), None, Some(&c)); } }
+
+fn history_text(s: &Session) -> String { s.history.iter().rev().take(14).rev().cloned().collect::<Vec<_>>().join("\n") }
+
+fn dispatch(s: &mut Session) -> Value {
+    let Some(st) = s.step.clone() else { s.phase = Phase::Plan; return json!({"cmd":"observe","purpose":"plan"}) };
+    let action = policy::Action { verb: verb_of(&st.intent).into(), target_label: st.target.clone(), app: st.app.clone(), origin: policy::Origin::Plan };
+    // Shell steps are classified by the shared shell policy before anything else.
+    if st.intent == "shell" {
+        match shell::classify(&st.text) {
+            shell::ShellClass::Forbidden { why } => { s.history.push(format!("DENIED shell: {why}")); s.step = None; s.phase = Phase::Plan; return json!({"cmd":"observe","purpose":"plan"}) }
+            shell::ShellClass::Consequential { why, .. } if !s.approved => { s.phase = Phase::AwaitApproval;
+                return json!({"cmd":"approval","why": format!("Run shell command “{}”: {}", st.text, why), "action": {"verb":"shell","targetLabel": st.text,"app":"shell"}}) }
+            _ => {}
+        }
+    }
+    match policy::gate(&action, s.mode, policy::Destination::OnDevice, policy::Payload::Text, stopped(), s.approved) {
+        policy::Decision::Deny { why } => { s.history.push(format!("DENIED: {why}")); s.step = None; s.phase = Phase::Plan; s.plan_fails += 1;
+            if s.plan_fails >= MAX_PLAN_FAILS { return finish(s, tasks::Status::Failed, &format!("Blocked: {why}"), "blocked") }
+            json!({"cmd":"observe","purpose":"plan"}) }
+        policy::Decision::NeedsApproval { why } if !(s.approved && st.intent == "shell") => { s.phase = Phase::AwaitApproval;
+            json!({"cmd":"approval","why": why, "action": {"verb": action.verb, "targetLabel": action.target_label, "app": action.app}}) }
+        _ => {
+            let env: Result<router::Env, _> = serde_json::from_value(s.env.clone());
+            let Ok(env) = env else { return finish(s, tasks::Status::Failed, "invalid environment", "blocked") };
+            let intent = router::Intent { kind: kind_of(&st.intent), is_web_page: st.intent == "navigate", sensitive: false };
+            match router::route(&intent, &env, &s.tracks, &s.excluded) {
+                router::Route::Blocked { why } => { s.history.push(format!("no engine: {why}"));
+                    if s.attempts == 0 { finish(s, tasks::Status::Failed, &format!("Blocked: {why}"), "blocked") } else { s.excluded.clear(); s.step = None; s.phase = Phase::Plan; json!({"cmd":"observe","purpose":"plan"}) } }
+                router::Route::Plan { candidates } => {
+                    let e = candidates[0].engine; s.engine = Some(e); s.phase = Phase::Executing; s.approved = false;
+                    json!({"cmd":"execute","engine": e, "fallbacks": candidates.iter().skip(1).map(|c| c.engine).collect::<Vec<_>>(),
+                        "step": {"intent": st.intent, "target": st.target, "app": st.app, "text": st.text, "expect": st.expect}})
+                }
+            }
+        }
+    }
+}
+
+fn fail_attempt(s: &mut Session, why: &str) -> Value {
+    if let Some(e) = s.engine { s.tracks.entry(e).or_default().failures += 1; s.excluded.push(e); memory::remember("failure", &format!("{:?} failed for '{}': {}", e, s.step.as_ref().map(|x| x.target.as_str()).unwrap_or(""), why)); }
+    s.attempts += 1; s.history.push(format!("attempt failed ({:?}): {}", s.engine, why));
+    if s.attempts >= MAX_ATTEMPTS { s.step = None; s.attempts = 0; s.excluded.clear(); s.plan_fails += 1; s.phase = Phase::Plan;
+        if s.plan_fails >= MAX_PLAN_FAILS { return finish(s, tasks::Status::Failed, &format!("Could not complete the step after retries: {why}"), "blocked") }
+        return json!({"cmd":"observe","purpose":"plan"}) }
+    dispatch(s)
+}
+
+/// Feed one event; returns the next command for the host. `input`: {observation}|{result:{ok,detail}}|{approved:bool}.
+pub fn advance(id: &str, input: &Value) -> Result<Value, String> {
+    let mut s = sessions().lock().unwrap().remove(id).ok_or("unknown session")?;
+    let out = step(&mut s, input);
+    if s.phase != Phase::Finished { checkpoint(&s); sessions().lock().unwrap().insert(id.into(), s) }
+    Ok(out)
+}
+
+fn step(s: &mut Session, input: &Value) -> Value {
+    if stopped() { return finish(s, tasks::Status::Cancelled, "Emergency stop", "cancelled") }
+    if tasks::get(&s.id).map_or(false, |t| t.status == tasks::Status::Cancelled) { s.phase = Phase::Finished; return json!({"cmd":"cancelled","summary":"Cancelled"}) }
+    if s.paused { return json!({"cmd":"paused"}) }
+    let obs = input["observation"].as_str();
+    match s.phase {
+        Phase::AwaitApproval => match input["approved"].as_bool() {
+            Some(true) => { s.approved = true; dispatch(s) }
+            Some(false) => { s.history.push("User declined the last action.".into()); finish(s, tasks::Status::Cancelled, "You declined the action.", "cancelled") }
+            None => json!({"cmd":"await"}),
+        },
+        Phase::Plan => {
+            let Some(o) = obs else { return json!({"cmd":"observe","purpose":"plan"}) };
+            if s.steps_done >= MAX_STEPS { return finish(s, tasks::Status::Failed, "Step budget exhausted without verified completion.", "unverified") }
+            match agent::plan(s.mode, &s.config, &s.objective, o, &history_text(s), s.heavy) {
+                Err(e) => { s.plan_fails += 1; if s.plan_fails >= MAX_PLAN_FAILS { finish(s, tasks::Status::Failed, &format!("Planner unavailable: {e}"), "blocked") } else { json!({"cmd":"observe","purpose":"plan"}) } }
+                Ok(v) => {
+                    let say = v["say"].as_str().unwrap_or("").to_string();
+                    if v["done"].as_bool() == Some(true) { s.phase = Phase::FinalVerify; return json!({"cmd":"observe","purpose":"verify","say":say}) }
+                    let st = &v["step"]; let g = |k: &str| st[k].as_str().unwrap_or("").to_string();
+                    if g("intent") == "ask" { return json!({"cmd":"ask","say": if say.is_empty() { g("text") } else { say }}) }
+                    if g("intent").is_empty() { s.plan_fails += 1; return json!({"cmd":"observe","purpose":"plan"}) }
+                    s.step = Some(Step { intent: g("intent"), target: g("target"), app: g("app"), text: g("text"), expect: g("expect") });
+                    s.attempts = 0; s.excluded.clear();
+                    let _ = tasks::update(&s.id, None, None, Some(&say.chars().take(120).collect::<String>()), None);
+                    let mut r = dispatch(s); if let Some(m) = r.as_object_mut() { m.insert("say".into(), json!(say)); } r
+                }
+            }
+        }
+        Phase::Executing => {
+            let ok = input["result"]["ok"].as_bool().unwrap_or(false);
+            let detail = input["result"]["detail"].as_str().unwrap_or("").to_string();
+            if !ok { return fail_attempt(s, &detail) }
+            s.history.push(format!("executed via {:?}: {} {}", s.engine, s.step.as_ref().map(|x| x.intent.as_str()).unwrap_or(""), s.step.as_ref().map(|x| x.target.as_str()).unwrap_or("")));
+            if s.step.as_ref().map_or(true, |x| x.expect.is_empty()) { s.tracks.entry(s.engine.unwrap_or(router::Engine::Accessibility)).or_default().successes += 1; s.steps_done += 1; s.step = None; s.phase = Phase::Plan; return json!({"cmd":"observe","purpose":"plan"}) }
+            s.phase = Phase::VerifyStep; json!({"cmd":"observe","purpose":"verify"})
+        }
+        Phase::VerifyStep => {
+            let Some(o) = obs else { return json!({"cmd":"observe","purpose":"verify"}) };
+            let expect = s.step.as_ref().map(|x| x.expect.clone()).unwrap_or_default();
+            match agent::verify(s.mode, &s.config, &expect, o) {
+                Ok(v) if v["met"].as_bool() == Some(true) => { if let Some(e) = s.engine { s.tracks.entry(e).or_default().successes += 1 }
+                    s.steps_done += 1; s.step = None; s.phase = Phase::Plan; s.history.push(format!("verified: {expect}")); s.plan_fails = 0;
+                    // Reuse the verification observation for the next plan to save a capture.
+                    step(s, &json!({"observation": o})) }
+                Ok(v) => fail_attempt(s, &format!("postcondition not met: {}", v["why"].as_str().unwrap_or(""))),
+                Err(e) => fail_attempt(s, &format!("verifier unavailable: {e}")),
+            }
+        }
+        Phase::FinalVerify => {
+            let Some(o) = obs else { return json!({"cmd":"observe","purpose":"verify"}) };
+            match agent::verify(s.mode, &s.config, &format!("The objective is fully achieved: {}", s.objective), o) {
+                Ok(v) if v["met"].as_bool() == Some(true) => finish(s, tasks::Status::Done, v["why"].as_str().unwrap_or("Verified complete."), "done"),
+                Ok(v) => { s.history.push(format!("final check failed: {}", v["why"].as_str().unwrap_or(""))); s.phase = Phase::Plan; s.plan_fails += 1;
+                    if s.plan_fails >= MAX_PLAN_FAILS { finish(s, tasks::Status::Failed, "The goal could not be verified as complete.", "unverified") } else { step(s, &json!({"observation": o})) } }
+                Err(e) => finish(s, tasks::Status::Failed, &format!("Verifier unavailable, completion not confirmed: {e}"), "unverified"),
+            }
+        }
+        Phase::Finished => json!({"cmd":"cancelled"}),
+    }
+}

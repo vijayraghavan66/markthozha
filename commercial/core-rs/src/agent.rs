@@ -72,3 +72,10 @@ pub fn verify(mode: Mode, cfg: &Value, expect: &str, observation: &str) -> Resul
     let v = first_json(&complete(mode, cfg, false, VERIFIER_SYSTEM, &user)?);
     if v.is_null() { Err("verifier returned no JSON".into()) } else { Ok(v) }
 }
+
+/// Model management: lists models installed in the local Ollama runtime (localhost only).
+pub fn local_models(host: &str) -> Result<Value, String> {
+    if !(host.contains("127.0.0.1") || host.contains("localhost") || host.contains("[::1]")) { return Err("Ollama host must be local".into()) }
+    let r: Value = agent().get(&format!("{host}/api/tags")).call().map_err(|e| e.to_string())?.into_json().map_err(|e| e.to_string())?;
+    Ok(json!({ "models": r["models"].as_array().map(|a| a.iter().filter_map(|m| m["name"].as_str()).collect::<Vec<_>>()).unwrap_or_default() }))
+}
