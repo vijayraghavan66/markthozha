@@ -4,7 +4,9 @@ import XCTest
 /// Two apps; open_app switches which one is observed. "Go" only exists in B.
 private final class TwoApps: DesktopEnvironment, @unchecked Sendable {
     var front = "A"; var pressed = false; var opened: [String] = []
+    private(set) var observations = 0
     func observe(app: String?) async throws -> Observation {
+        observations += 1
         let a = app ?? front
         var els: [UIElement] = []
         if a == "B" { els = [UIElement(id: "go", role: "button", label: pressed ? "Done" : "Go", enabled: true, frame: [0, 0, 10, 10])] }
@@ -56,6 +58,17 @@ final class AdaptiveRecoveryTests: XCTestCase {
         let r = await ObjectiveEngine(env: env, planner: p).run(objective: "press go in B", app: "A")
         XCTAssertEqual(env.opened, ["B"])
         XCTAssertEqual(r.status, .verified, r.summary)
+    }
+
+    func testOpenAppTransitionReusesTheFreshTargetObservation() async {
+        let env = TwoApps()
+        let planner = RecordingPlanner([
+            Plan(steps: [PlanStep(action: "open_app", target: "B")]),
+            Plan(steps: [PlanStep(action: "done", target: "")], completion: "app:B")
+        ])
+        let result = await ObjectiveEngine(env: env, planner: planner).run(objective: "Open B", app: "A")
+        XCTAssertEqual(result.status, .verified, result.summary)
+        XCTAssertEqual(env.observations, 2, "Replanning after open_app should reuse its already fresh target snapshot")
     }
 
     func testMissingTargetProducesDiagnosisForNextPlan() {
