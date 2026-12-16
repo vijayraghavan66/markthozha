@@ -433,6 +433,8 @@ enum SelfTest {
         if CommandLine.arguments.contains("setup-onboarding-checks") { await setupOnboardingChecks(model: model); return }
         if CommandLine.arguments.contains("visual-capture-probe") { await visualCaptureProbe(model: model); return }
         if CommandLine.arguments.contains("computer-tool-textedit") { await computerToolTextEditFixture(model: model); return }
+        if CommandLine.arguments.contains("native-dia-fixture") { await NativeDiaFixture.run(model: model); return }
+        if CommandLine.arguments.contains("native-dia-fixture") { await NativeDiaFixture.run(model: model); return }
         if CommandLine.arguments.contains("native-matrix") {
             let result = await runNativeMatrix()
             if let data = try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys, .prettyPrinted]),
