@@ -129,24 +129,26 @@ final class Beta2Runtime: ObservableObject {
         let browserOn = envSnapshot.browserCompanionConnected
         let broker = m.browserCommands
         let mcp = self.mcp
+        let gateSnapshot = self.gate
+        let strategiesSnapshot = self.strategies
         let work: AgentSupervisor.Work = { [weak self] id, checkpointJSON, isCancelled in
             let browser = browserOn ? Self.browserDelegate(broker: broker, taskID: id, objective: objective) : nil
             let codex = Self.codexDelegate(parent: id, conversation: conversation, model: m, isCancelled: isCancelled)
             let executor = NativeStepExecutor(owner: id, tools: ComputerToolService(isCancelled: isCancelled), grounders: { groundersSnapshot },
                                               browser: browser, codex: codex, mcp: mcp)
-            let loop = AutonomousLoop(planner: planner, executor: executor, gate: await self?.gate ?? ExecutionGate(log: ActivityLog(url: nil), mode: .offline),
-                                      strategies: await self?.strategies, environment: { envSnapshot })
-            loop.onEvent = { e in Task { @MainActor in self?.progress[id] = Self.describe(e) } }
-            loop.onCheckpoint = { cp in
+            let loop = AutonomousLoop(planner: planner, executor: executor, gate: gateSnapshot,
+                                      strategies: strategiesSnapshot, environment: { envSnapshot })
+            loop.onEvent = { [weak self] e in Task { @MainActor [weak self] in self?.progress[id] = Self.describe(e) } }
+            loop.onCheckpoint = { [weak self] cp in
                 if let d = try? JSONEncoder().encode(cp), let s = String(data: d, encoding: .utf8) {
-                    Task { @MainActor in self?.supervisor?.checkpoint(id, s, progress: "step \(cp.stepIndex)") }
+                    Task { @MainActor [weak self] in self?.supervisor?.checkpoint(id, s, progress: "step \(cp.stepIndex)") }
                 }
             }
-            await MainActor.run { self?.loops[id] = loop }
+            await MainActor.run { [weak self] in self?.loops[id] = loop }
             let cp = resume?.checkpoint ?? checkpointJSON.flatMap { try? JSONDecoder().decode(LoopCheckpoint.self, from: Data($0.utf8)) }
             let outcome = await loop.run(objective: objective, resumeFrom: cp, taskID: id)
-            await MainActor.run { self?.loops[id] = nil }
-            return await MainActor.run { self?.finish(id, outcome, objective: objective, conversation: conversation, model: m) ?? (.failed, "Runtime unavailable.") }
+            await MainActor.run { [weak self] in self?.loops[id] = nil }
+            return await MainActor.run { [weak self] in self?.finish(id, outcome, objective: objective, conversation: conversation, model: m) ?? (.failed, "Runtime unavailable.") }
         }
         if let resume { supervisor.resume(resume.id, work: work); return resume.id }
         let id = supervisor.spawn(objective: objective, role: "universal", conversation: conversation, work: work)

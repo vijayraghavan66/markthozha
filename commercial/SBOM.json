@@ -219,7 +219,11 @@
       ]
     }
   ],
-  "third_party_packages": [],
+  "third_party_packages": [
+    {"ecosystem": "cargo", "name": "serde", "version": "1", "licence": "MIT OR Apache-2.0", "used_by": "commercial/core-rs"},
+    {"ecosystem": "cargo", "name": "serde_json", "version": "1", "licence": "MIT OR Apache-2.0", "used_by": "commercial/core-rs"},
+    {"ecosystem": "cargo", "name": "regex", "version": "1", "licence": "MIT OR Apache-2.0", "used_by": "commercial/core-rs", "note": "transitive deps (regex-syntax, regex-automata, memchr, aho-corasick) are MIT/Apache-2.0; exact versions in core-rs/Cargo.lock"}
+  ],
   "vendored_sources": [
     {
       "path": "commercial/app/Sources/ThozhaAX/ThirdParty/FreefallDisplays.swift",

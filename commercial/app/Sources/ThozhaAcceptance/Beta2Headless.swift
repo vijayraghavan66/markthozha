@@ -37,7 +37,7 @@ func beta2Headless() async -> [String: Any] {
     // MCP fixture server (stdio JSON-RPC) — a real child process.
     let server = root.appendingPathComponent("mcp_fixture.py")
     try? #"""
-    import sys, json
+    sys = __import__("sys"); json = __import__("json")
     for line in sys.stdin:
         m = json.loads(line)
         if "id" not in m: continue

@@ -14,6 +14,15 @@ Machine-readable list: `commercial/SBOM.json` → `vendored_sources` (generated 
 | `app/Sources/ThozhaAX/ThirdParty/FreefallDisplays.swift` | freefall `FreefallClient/Displays.swift` | 6066e577 | MIT | import renamed; `DisplayInfo` helper removed |
 | `app/Sources/ThozhaCore/ThirdParty/SpacediveTakeover.swift` | abuzar0013/spacedive `Sources/Spacedive/Takeover.swift` | 01903331 | MIT | types made `public` |
 
+## Rust crates (statically linked shared core, `commercial/core-rs`)
+
+| Crate | Licence | Purpose |
+|---|---|---|
+| serde, serde_json | MIT OR Apache-2.0 | FFI JSON encoding |
+| regex (+ regex-syntax, regex-automata, memchr, aho-corasick) | MIT OR Apache-2.0 | redaction, shell risk rules |
+
+Exact versions are pinned in `core-rs/Cargo.lock`. Notice obligation is met by the MIT text shipped in the app bundle notices (Codex: confirm the bundle includes it).
+
 ## Translated (Swift ports of upstream logic, attributed in-file)
 
 | Thozha symbol | Upstream | Revision | Licence |
