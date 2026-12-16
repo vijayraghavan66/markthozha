@@ -81,6 +81,36 @@ final class DevelopmentSecretStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent(DevelopmentSecretStore.fileName).path))
     }
 
+    func testGeminiInferenceRequiresFreeTierAndApprovedCredentialBackend() {
+        XCTAssertTrue(CredentialBackend.canAttemptGeminiInference(
+            edition: "preview", mode: .development, developmentStoreActive: true,
+            hasGeminiCredential: true, freeTierConfirmed: true))
+        XCTAssertFalse(CredentialBackend.canAttemptGeminiInference(
+            edition: "preview", mode: .development, developmentStoreActive: true,
+            hasGeminiCredential: true, freeTierConfirmed: false))
+        XCTAssertFalse(CredentialBackend.canAttemptGeminiInference(
+            edition: "preview", mode: .development, developmentStoreActive: true,
+            hasGeminiCredential: false, freeTierConfirmed: true))
+        XCTAssertFalse(CredentialBackend.canAttemptGeminiInference(
+            edition: "commercial", mode: .development, developmentStoreActive: true,
+            hasGeminiCredential: true, freeTierConfirmed: true))
+        XCTAssertFalse(CredentialBackend.canAttemptGeminiInference(
+            edition: "preview", mode: .keychain, developmentStoreActive: true,
+            hasGeminiCredential: true, freeTierConfirmed: true))
+    }
+
+    func testKeychainFallbackStillRequiresFreeTierConfirmation() {
+        XCTAssertTrue(CredentialBackend.canAttemptGeminiInference(
+            edition: "preview", mode: .keychain, developmentStoreActive: false,
+            hasGeminiCredential: true, freeTierConfirmed: true))
+        XCTAssertTrue(CredentialBackend.canAttemptGeminiInference(
+            edition: "preview", mode: .rejected("development path refused"), developmentStoreActive: false,
+            hasGeminiCredential: true, freeTierConfirmed: true))
+        XCTAssertFalse(CredentialBackend.canAttemptGeminiInference(
+            edition: "preview", mode: .keychain, developmentStoreActive: false,
+            hasGeminiCredential: true, freeTierConfirmed: false))
+    }
+
     func testIsolatedPreviewCanReadAnExplicitPrivateCredentialDirectoryWithoutCopyingIt() throws {
         let credentialDir = dir.appendingPathComponent("authorized-credentials", isDirectory: true)
         let source = try DevelopmentSecretStore(directory: credentialDir)

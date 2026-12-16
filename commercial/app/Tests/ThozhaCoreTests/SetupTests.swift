@@ -68,34 +68,52 @@ final class SetupTests: XCTestCase {
     }
 
     func testSetupFinishRequiresFunctionalResultsForEveryEnabledCapability() {
-        let enabled: Set<SetupCapability> = [.voice, .computerControl]
+        let enabled: Set<SetupCapability> = [.conversation, .voice, .computerControl]
+        let conversation = [
+            SetupCheck(id: .geminiCredential, capability: .conversation, state: .verified, detail: "Credential endpoint verified."),
+            SetupCheck(id: .geminiInference, capability: .conversation, state: .actionRequired, detail: "Quota not confirmed; inference not run.")
+        ]
         let voice = [
-            SetupCheck(id: .geminiCredential, capability: .voice, state: .verified, detail: "Credential endpoint verified."),
-            SetupCheck(id: .geminiInference, capability: .voice, state: .actionRequired, detail: "Quota not confirmed; inference not run."),
             SetupCheck(id: .geminiLive, capability: .voice, state: .actionRequired, detail: "Live model not tested."),
             SetupCheck(id: .microphone, capability: .voice, state: .verified, detail: "Local capture tested."),
             SetupCheck(id: .speakerPlayback, capability: .voice, state: .verified, detail: "Local output tested.")
         ]
         let ax = SetupCheck(id: .accessibility, capability: .computerControl, state: .actionRequired, detail: "Allow Accessibility.")
-        XCTAssertFalse(SetupReadiness.canFinish(enabled: enabled, checks: voice + [ax]))
-        let verifiedVoice = voice.map { check in
-            (check.id == .geminiInference || check.id == .geminiLive)
+        XCTAssertFalse(SetupReadiness.canFinish(enabled: enabled, checks: conversation + voice + [ax]))
+        let verifiedConversation = conversation.map { check in
+            check.id == .geminiInference
                 ? SetupCheck(id: check.id, capability: check.capability, state: .verified, detail: "Tested")
                 : check
         }
-        XCTAssertTrue(SetupReadiness.canFinish(enabled: enabled, checks: verifiedVoice + [
+        XCTAssertTrue(SetupReadiness.canFinish(enabled: enabled, checks: verifiedConversation + voice + [
             SetupCheck(id: .accessibility, capability: .computerControl, state: .verified, detail: "A control was observed."),
             SetupCheck(id: .automation, capability: .computerControl, state: .verified, detail: "Finder responded.")
         ]))
-        XCTAssertFalse(SetupReadiness.canFinish(enabled: enabled, checks: Array(verifiedVoice.dropLast())))
-        XCTAssertFalse(SetupReadiness.canFinish(enabled: enabled, checks: voice + [
+        XCTAssertFalse(SetupReadiness.canFinish(enabled: enabled, checks: conversation + [
             SetupCheck(id: .accessibility, capability: .computerControl, state: .skipped, detail: "Disabled by user."),
             SetupCheck(id: .automation, capability: .computerControl, state: .skipped, detail: "Disabled by user.")
         ]))
-        XCTAssertTrue(SetupReadiness.canFinish(enabled: [.voice], checks: verifiedVoice + [
-            SetupCheck(id: .accessibility, capability: .computerControl, state: .skipped, detail: "Disabled by user."),
-            SetupCheck(id: .automation, capability: .computerControl, state: .skipped, detail: "Disabled by user.")
-        ]))
+        XCTAssertFalse(SetupReadiness.canFinish(enabled: [.conversation], checks: conversation))
+    }
+
+    func testTextOnlySetupCanFinishWhenVoiceIsDisabled() {
+        let enabled: Set<SetupCapability> = [.conversation]
+        let checks = [SetupCheck(id: .geminiCredential, capability: .conversation, state: .verified, detail: "Credential verified."),
+                      SetupCheck(id: .geminiInference, capability: .conversation, state: .verified, detail: "Text response verified.")]
+        XCTAssertTrue(SetupReadiness.canFinish(enabled: enabled, checks: checks))
+    }
+
+    func testVoiceAutostartRequiresVoicePermissionAndBothAudioChecks() {
+        XCTAssertFalse(SetupReadiness.canAutoStartVoice(voiceEnabled: false, microphoneGranted: true,
+                                                        microphoneTestVerified: true, speakerHeard: true))
+        XCTAssertFalse(SetupReadiness.canAutoStartVoice(voiceEnabled: true, microphoneGranted: false,
+                                                        microphoneTestVerified: true, speakerHeard: true))
+        XCTAssertFalse(SetupReadiness.canAutoStartVoice(voiceEnabled: true, microphoneGranted: true,
+                                                        microphoneTestVerified: false, speakerHeard: true))
+        XCTAssertFalse(SetupReadiness.canAutoStartVoice(voiceEnabled: true, microphoneGranted: true,
+                                                        microphoneTestVerified: true, speakerHeard: false))
+        XCTAssertTrue(SetupReadiness.canAutoStartVoice(voiceEnabled: true, microphoneGranted: true,
+                                                       microphoneTestVerified: true, speakerHeard: true))
     }
 
     func testDeniedPermissionRoutesToSettingsInsteadOfRepeatingRequest() {

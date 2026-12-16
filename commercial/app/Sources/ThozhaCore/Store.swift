@@ -41,6 +41,27 @@ public struct AppPaths: Sendable {
         return AppPaths(root: base.appendingPathComponent("Thozha Preview", isDirectory: true))
     }
 
+    /// The installed Preview retains its existing pairing preferences. Isolated
+    /// development profiles get a deterministic separate domain so a stale pairing
+    /// from the installed app cannot masquerade as a connected test companion.
+    public var browserPairingDefaultsSuiteName: String? {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Thozha Preview", isDirectory: true).standardizedFileURL
+        guard root.standardizedFileURL != base else { return nil }
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in root.standardizedFileURL.path.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1_099_511_628_211
+        }
+        return "\(Self.bundleID).browser-profile.\(String(hash, radix: 16))"
+    }
+
+    public var browserPairingDefaults: UserDefaults {
+        guard let suite = browserPairingDefaultsSuiteName,
+              let defaults = UserDefaults(suiteName: suite) else { return .standard }
+        return defaults
+    }
+
     public func file(_ name: String) -> URL { root.appendingPathComponent(name) }
 }
 

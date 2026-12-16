@@ -2,6 +2,33 @@ import AppKit
 import ApplicationServices
 import ThozhaCore
 
+/// Non-content diagnostics for a failed click/press. These codes help distinguish
+/// stale observations from activation and Accessibility dispatch failures without
+/// recording the user's screen contents.
+private enum AXActionFailure: Int {
+    case targetUnavailable = 1
+    case activationTimedOut
+    case observationRefreshFailed
+    case windowChanged
+    case targetChanged
+    case referenceUnavailable
+    case actionRejected
+
+    var error: NSError {
+        let descriptions = [
+            1: "AX target application unavailable",
+            2: "AX target application did not become frontmost",
+            3: "AX target could not be re-observed after activation",
+            4: "AX target window changed during activation",
+            5: "AX target control changed during activation",
+            6: "AX target reference expired before dispatch",
+            7: "AX press and verified visual fallback were rejected",
+        ]
+        return NSError(domain: "com.thozha.ax.action", code: rawValue,
+                       userInfo: [NSLocalizedDescriptionKey: descriptions[rawValue] ?? "AX action failed"])
+    }
+}
+
 /// Native Accessibility implementation of DesktopEnvironment.
 /// Written from spec F-OBJ using Apple's public AX API only.
 public struct AXEnvironment: DesktopEnvironment {
@@ -63,6 +90,33 @@ public struct AXEnvironment: DesktopEnvironment {
         var pid: pid_t = 0
         guard AXUIElementGetPid(app, &pid) == .success else { return ra.isActive }
         return pid == ra.processIdentifier
+    }
+
+    /// Request focus on the UI actor and wait for the system-wide AX focus to
+    /// confirm it before sending input. The earlier bare activate() request
+    /// returned without switching from Thozha to an already-running target here;
+    /// Launch Services is the supported app-activation path for that case.
+    static func activateAndWait(_ ra: NSRunningApplication, timeout: TimeInterval = 2.5) async -> Bool {
+        guard !ra.isTerminated else { return false }
+        if isFrontmost(ra) { return true }
+        await requestActivation(ra)
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline && !Task.isCancelled && !ra.isTerminated {
+            if isFrontmost(ra) { return true }
+            try? await Task.sleep(nanoseconds: 80_000_000)
+        }
+        return !Task.isCancelled && !ra.isTerminated && isFrontmost(ra)
+    }
+
+    @MainActor
+    private static func requestActivation(_ ra: NSRunningApplication) async {
+        if let url = ra.bundleURL {
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = true
+            if let opened = try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration),
+               opened.processIdentifier == ra.processIdentifier { return }
+        }
+        _ = ra.activate(options: [.activateAllWindows])
     }
 
     /// Unicode keystrokes. Native editors (TextEdit verified) ignore multi-character
@@ -165,7 +219,7 @@ public struct AXEnvironment: DesktopEnvironment {
         while Date() < deadline && !r.isTerminated && !r.isFinishedLaunching {
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
-        r.activate()
+        guard await activateAndWait(r, timeout: 4) else { throw ObservationError.launchFailed(name) }
         return r
     }
 
@@ -301,7 +355,7 @@ public struct AXEnvironment: DesktopEnvironment {
     /// Coordinate click at a revalidated element centre. Confirms via hit-testing that the
     /// element (or a descendant) is what is actually under that point before clicking.
     static func clickCenter(of ref: AXUIElement, app ra: NSRunningApplication) async -> Bool {
-        if !isFrontmost(ra) { ra.activate(); try? await Task.sleep(nanoseconds: 200_000_000) }
+        if !isFrontmost(ra), !(await activateAndWait(ra)) { return false }
         guard let c = liveCenter(ref) else { return false }
         var hit: AXUIElement?
         guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(c.x), Float(c.y), &hit) == .success, let h = hit else { return false }
@@ -433,12 +487,25 @@ public struct AXEnvironment: DesktopEnvironment {
     public func perform(_ step: PlanStep, on element: UIElement?, in obs: Observation) async throws -> Bool {
         switch step.action {
         case "press", "click":
-            guard let el = element, let ra = Self.target(for: obs),
-                  let ref = AXRefCache.shared.ref(el.id, appPID: ra.processIdentifier) else { return false }
-            if step.action == "press", AXUIElementPerformAction(ref, kAXPressAction as CFString) == .success { return true }
+            guard var el = element, let ra = Self.target(for: obs) else { throw AXActionFailure.targetUnavailable.error }
+            var current = obs
+            if !Self.isFrontmost(ra) {
+                guard !Task.isCancelled else { throw CancellationError() }
+                guard await Self.activateAndWait(ra) else { throw AXActionFailure.activationTimedOut.error }
+                guard let fresh = try? await observe(app: obs.app) else { throw AXActionFailure.observationRefreshFailed.error }
+                guard obs.window.isEmpty || fresh.window == obs.window else { throw AXActionFailure.windowChanged.error }
+                let matches = fresh.elements.filter { $0.role == el.role && $0.label == el.label && $0.enabled }
+                guard matches.count == 1, let refreshed = matches.first else { throw AXActionFailure.targetChanged.error }
+                current = fresh; el = refreshed
+            }
+            guard let currentApp = Self.target(for: current),
+                  let ref = AXRefCache.shared.ref(el.id, appPID: currentApp.processIdentifier) else { throw AXActionFailure.referenceUnavailable.error }
+            let pressError = step.action == "press" ? AXUIElementPerformAction(ref, kAXPressAction as CFString) : .failure
+            if step.action == "press", pressError == .success { return true }
             // Visual fallback: controls that ignore AXPress (some web/custom views). The frame is
             // re-read from the live element (never the stale observation) and must be on screen.
-            return await Self.clickCenter(of: ref, app: ra)
+            if await Self.clickCenter(of: ref, app: currentApp) { return true }
+            throw AXActionFailure.actionRejected.error
         case "scroll":
             guard let ra = Self.target(for: obs) else { return false }
             let dir = (step.text ?? "down").lowercased()
@@ -450,7 +517,7 @@ public struct AXEnvironment: DesktopEnvironment {
                 ref = Self.attr(root, kAXFocusedWindowAttribute)
             }
             guard let ref, let c = Self.liveCenter(ref) else { return false }
-            if !Self.isFrontmost(ra) { ra.activate(); try? await Task.sleep(nanoseconds: 150_000_000) }
+            if !Self.isFrontmost(ra), !(await Self.activateAndWait(ra)) { return false }
             guard let e = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2,
                                   wheel1: horizontal ? 0 : lines, wheel2: horizontal ? (dir.contains("left") ? 8 : -8) : 0, wheel3: 0) else { return false }
             e.location = c
@@ -489,8 +556,7 @@ public struct AXEnvironment: DesktopEnvironment {
             // Activate the target app BEFORE setting AX focus: activation can reset the
             // first-responder status that AXFocusedAttribute just set (observed in TextEdit).
             if !Self.isFrontmost(ra) {
-                ra.activate()
-                for _ in 0..<20 where !Self.isFrontmost(ra) { try? await Task.sleep(nanoseconds: 50_000_000) }
+                guard await Self.activateAndWait(ra) else { return false }
             }
             AXUIElementSetAttributeValue(ref, kAXFocusedAttribute as CFString, kCFBooleanTrue)
             let axRoot = AXUIElementCreateApplication(ra.processIdentifier)
@@ -563,7 +629,7 @@ public struct AXEnvironment: DesktopEnvironment {
         case "key":
             // Keystrokes to the target app only (never a guessed coordinate click).
             guard let ra = Self.target(for: obs) else { return false }
-            if !Self.isFrontmost(ra) { ra.activate(); try? await Task.sleep(nanoseconds: 150_000_000) }
+            if !Self.isFrontmost(ra), !(await Self.activateAndWait(ra)) { return false }
             let text = (step.text?.isEmpty == false ? step.text : step.target) ?? ""
             let src = CGEventSource(stateID: .hidSystemState)
             // Panels and sheets belong to system services: while the target is frontmost

@@ -79,6 +79,12 @@ final class LocalIntentTests: XCTestCase {
         XCTAssertEqual(p("Open Calculator and calculate 24 times 17"), .openAppThen("Calculator", rest: "calculate 24 times 17"))
         XCTAssertEqual(p("open safari"), .openApp("Safari"))
     }
+    func testCompoundOpenTaskHistoryNamesOnlyTheCompletedLaunchSubstep() throws {
+        let objective = "Open Calculator and calculate 26 times 17"
+        let action = try XCTUnwrap(p(objective))
+        XCTAssertEqual(LocalIntent.completedLocalStepTitle(for: action, originalObjective: objective), "Open Calculator")
+        XCTAssertEqual(LocalIntent.completedLocalStepTitle(for: p("open Notes")!, originalObjective: "open Notes"), "open Notes")
+    }
     func testUnclearRequestsGoToTheModel() {
         XCTAssertNil(p("hello"))
         XCTAssertNil(p("make the text bold"))

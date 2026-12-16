@@ -52,6 +52,27 @@ final class BrowserPairingStateTests: XCTestCase {
         for _ in 0..<5 { XCTAssertFalse(state.approve("00000000", clientID: "extension-A", now: now)) }
         XCTAssertFalse(state.approve(exhausted, clientID: "extension-A", now: now))
     }
+
+    func testIsolatedPreviewProfileDoesNotInheritInstalledPairing() {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("browser-profile-\(UUID().uuidString)")
+        let installedProfile = AppPaths(root: root.appendingPathComponent("installed"))
+        let isolatedProfile = AppPaths(root: root.appendingPathComponent("isolated"))
+        let installedSuite = try! XCTUnwrap(installedProfile.browserPairingDefaultsSuiteName)
+        let isolatedSuite = try! XCTUnwrap(isolatedProfile.browserPairingDefaultsSuiteName)
+        XCTAssertNotEqual(installedSuite, isolatedSuite)
+        let installedDefaults = try! XCTUnwrap(UserDefaults(suiteName: installedSuite))
+        let isolatedDefaults = try! XCTUnwrap(UserDefaults(suiteName: isolatedSuite))
+        defer {
+            installedDefaults.removePersistentDomain(forName: installedSuite)
+            isolatedDefaults.removePersistentDomain(forName: isolatedSuite)
+        }
+
+        let installedPairing = BrowserPairingState(defaults: installedDefaults)
+        let code = try! XCTUnwrap(installedPairing.issueCode())
+        XCTAssertTrue(installedPairing.approve(code, clientID: "fixture-extension"))
+        XCTAssertTrue(installedPairing.isPaired)
+        XCTAssertFalse(BrowserPairingState(defaults: isolatedDefaults).isPaired)
+    }
 }
 
 final class LiveParseTests: XCTestCase {

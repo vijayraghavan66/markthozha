@@ -14,14 +14,16 @@ public enum SetupStage: Int, Codable, CaseIterable, Sendable {
     }
 }
 
-/// Optional Thozha capabilities a user wants configured during setup. A nil
-/// value keeps older setup.json files compatible and uses the recommended set.
+/// Thozha capabilities a user wants configured during setup. Text conversation
+/// is a core capability; older profiles gain it automatically. A nil value keeps
+/// older setup.json files compatible and uses the recommended set.
 public enum SetupCapability: String, Codable, CaseIterable, Identifiable, Sendable {
-    case voice, computerControl, visualHelp, browserIntegration, codingAgent
+    case conversation, voice, computerControl, visualHelp, browserIntegration, codingAgent
 
     public var id: String { rawValue }
     public var title: String {
         switch self {
+        case .conversation: "Gemini conversation"
         case .voice: "Voice conversation"
         case .computerControl: "Computer control"
         case .visualHelp: "Visual help (Screen Recording)"
@@ -31,7 +33,8 @@ public enum SetupCapability: String, Codable, CaseIterable, Identifiable, Sendab
     }
     public var explanation: String {
         switch self {
-        case .voice: "Gemini key, microphone capture and speaker playback."
+        case .conversation: "Gemini key and a verified text response for chat and reasoning."
+        case .voice: "Gemini Live, microphone capture and speaker playback. Text chat remains available without voice."
         case .computerControl: "Accessibility and app automation when you ask."
         case .visualHelp: "Optional, app-window-only visual assistance."
         case .browserIntegration: "Pair the browser companion and check its connection."
@@ -39,10 +42,12 @@ public enum SetupCapability: String, Codable, CaseIterable, Identifiable, Sendab
         }
     }
 
-    public static let recommended: Set<SetupCapability> = [.voice, .computerControl, .browserIntegration, .codingAgent]
+    public static let recommended: Set<SetupCapability> = [.conversation, .voice, .computerControl, .browserIntegration, .codingAgent]
 
-    /// Optional extras never block onboarding; they remain configurable in Settings.
-    public var isOptional: Bool { self == .browserIntegration || self == .codingAgent }
+    /// Voice, visual help and integrations can be deferred; text conversation is core.
+    public var isOptional: Bool {
+        self == .voice || self == .visualHelp || self == .browserIntegration || self == .codingAgent
+    }
 }
 
 public enum SetupCheckID: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -84,6 +89,11 @@ public struct SetupCheck: Equatable, Sendable, Identifiable {
 }
 
 public enum SetupReadiness {
+    public static func canAutoStartVoice(voiceEnabled: Bool, microphoneGranted: Bool,
+                                         microphoneTestVerified: Bool, speakerHeard: Bool) -> Bool {
+        voiceEnabled && microphoneGranted && microphoneTestVerified && speakerHeard
+    }
+
     /// Capabilities the user has not explicitly skipped.
     public static func enabling(_ capability: SetupCapability, _ on: Bool, in current: Set<SetupCapability>) -> Set<SetupCapability> {
         var s = current; if on { s.insert(capability) } else { s.remove(capability) }; return s
@@ -96,9 +106,9 @@ public enum SetupReadiness {
     /// A user may finish only after every enabled capability has a functional
     /// result. Skipped capabilities must be removed from the enabled selection.
     /// Missing results never imply ready.
-    public static func canFinish(enabled: Set<SetupCapability>, checks: [SetupCheck]) -> Bool {
+    public static func canFinish(enabled: Set<SetupCapability>, checks: [SetupCheck], allowNoRequired: Bool = false) -> Bool {
         let required = enabled.filter { !$0.isOptional }
-        guard !required.isEmpty else { return false }
+        guard !required.isEmpty else { return allowNoRequired }
         let byID = checks.reduce(into: [SetupCheckID: SetupCheck]()) { $0[$1.id] = $1 }
         return required.allSatisfy { capability in
             requiredChecks(for: capability).allSatisfy { id in
@@ -110,7 +120,8 @@ public enum SetupReadiness {
 
     public static func requiredChecks(for capability: SetupCapability) -> [SetupCheckID] {
         switch capability {
-        case .voice: [.geminiCredential, .geminiInference, .geminiLive, .microphone, .speakerPlayback]
+        case .conversation: [.geminiCredential, .geminiInference]
+        case .voice: [.geminiLive, .microphone, .speakerPlayback]
         case .computerControl: [.accessibility, .automation]
         case .visualHelp: [.screenRecording]
         case .browserIntegration: [.browserCompanion]
@@ -225,7 +236,8 @@ public struct SetupState: Codable, Equatable, Sendable {
     public init() {}
 
     public var selectedCapabilities: Set<SetupCapability> {
-        enabledCapabilities ?? SetupCapability.recommended
+        let selected = enabledCapabilities ?? SetupCapability.recommended
+        return conversationSkipped ? selected.subtracting([.conversation, .voice]) : selected.union([.conversation])
     }
 }
 

@@ -40,6 +40,13 @@ public enum LocalIntent {
         "arc": "Arc", "edge": "Microsoft Edge", "microsoft edge": "Microsoft Edge", "brave": "Brave Browser",
         "dia": "Dia",
     ]
+
+    /// A local launch substep must not be shown as if it completed the whole
+    /// compound objective. The remaining work is tracked by the objective task.
+    public static func completedLocalStepTitle(for action: LocalAction, originalObjective: String) -> String {
+        if case .openAppThen(let app, _) = action { return "Open \(app)" }
+        return originalObjective
+    }
     /// Well-known site names → canonical host. Unknown names need an explicit domain.
     static let sites: [String: String] = [
         "youtube": "www.youtube.com", "google": "www.google.com", "gmail": "mail.google.com",

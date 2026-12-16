@@ -120,10 +120,13 @@ final class Permissions: ObservableObject {
         }
     }
 
-    func requestMicrophone() {
+    func requestMicrophone() { requestMicrophone(completion: nil) }
+
+    func requestMicrophone(completion: (@MainActor @Sendable (State) -> Void)?) {
         AVCaptureDevice.requestAccess(for: .audio) { granted in Task { @MainActor in
             self.refresh()
             if !granted { self.openSettings("Privacy_Microphone") }
+            completion?(self.microphone)
         } }
     }
     func requestNotifications() {

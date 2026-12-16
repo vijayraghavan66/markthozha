@@ -48,17 +48,38 @@ public enum ApplicationTargetResolver {
         }
         // Some English/Tanglish users place the app before the verb: "Calculator
         // open panni...". Accept this form while excluding common sentence starts.
-        // Only the clause after the last sentence break is the command: "Thanks. Calculator open…"
-        // must yield "Calculator", never "Thanks. Calculator". Punctuation is not part of a name.
-        let clause = objective.replacingOccurrences(of: #"^(?:.*[.!?;,])\s+"#, with: "", options: .regularExpression)
+        // Only sentence breaks reset the command. A comma can introduce a
+        // follow-up (“…verify it, and leave Calculator open”) and must not make
+        // the trailing phrase look like the requested application.
+        var clause = objective.replacingOccurrences(of: #"^.*[.!?]\s+"#, with: "", options: .regularExpression)
+        clause = clause.replacingOccurrences(of: #"^\s*(?:ok|okay|thanks)[,;]\s+"#, with: "", options: [.regularExpression, .caseInsensitive])
         let reversed = #"^\s*([\p{L}\p{N}][\p{L}\p{N} '-]{0,38}?)\s+open\b"#
-        guard let regex = try? NSRegularExpression(pattern: reversed, options: .caseInsensitive),
-              let match = regex.firstMatch(in: clause, range: NSRange(clause.startIndex..., in: clause)),
-              let range = Range(match.range(at: 1), in: clause) else { return nil }
-        let name = clause[range].trimmingCharacters(in: .whitespacesAndNewlines)
         let ignored = Set(["please", "can you", "could you", "hey thozha", "thozha"])
-        guard !name.isEmpty, !ignored.contains(name.lowercased()) else { return nil }
-        return name
+        if let regex = try? NSRegularExpression(pattern: reversed, options: .caseInsensitive),
+           let match = regex.firstMatch(in: clause, range: NSRange(clause.startIndex..., in: clause)),
+           let range = Range(match.range(at: 1), in: clause) {
+            let name = clause[range].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty, !ignored.contains(name.lowercased()) { return name }
+        }
+
+        // Preserve natural-language app selection (“use Calculator to…”, “open
+        // Notes and…”, “…in Calculator”). Candidates are later resolved against
+        // installed apps; proper-name casing keeps ordinary objects such as
+        // “the page” from being mistaken for application targets.
+        let contextualPatterns = [
+            #"\b(?:use|using|through|via)\s+(?:the\s+)?([\p{L}\p{N}][\p{L}\p{N} .'’-]{0,38}?)(?=\s+(?:to|for|and|then|with)\b|[,;.!?]|$)"#,
+            #"\b(?:in|within)\s+(?:the\s+)?([\p{L}\p{N}][\p{L}\p{N} .'’-]{0,38}?)(?=\s+(?:to|for|and|then|please)\b|[,;.!?]|$)"#,
+            #"\b(?:open|launch|start)\s+(?:the\s+)?([\p{L}\p{N}][\p{L}\p{N} .'’-]{0,38}?)(?=\s+(?:and|then|to|for)\b|[,;.!?]|$)"#,
+        ]
+        for pattern in contextualPatterns {
+            if let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
+               let match = regex.firstMatch(in: objective, range: NSRange(objective.startIndex..., in: objective)),
+               let range = Range(match.range(at: 1), in: objective) {
+                let name = objective[range].trimmingCharacters(in: .whitespacesAndNewlines)
+                if capability(for: name) != nil || name.first?.isUppercase == true { return name }
+            }
+        }
+        return nil
     }
 
     public static func clarification(requested: String, objective: String,

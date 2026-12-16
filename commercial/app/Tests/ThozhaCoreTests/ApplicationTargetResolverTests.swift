@@ -19,7 +19,12 @@ final class ApplicationTargetResolverTests: XCTestCase {
     func testExtractsOnlyAnExplicitAppMentionFromObjective() {
         XCTAssertEqual(ApplicationTargetResolver.explicitApp(in: "Open the Camera app and say '24 times 17'"), "Camera")
         XCTAssertEqual(ApplicationTargetResolver.explicitApp(in: "Calculator open panni 25 into 16 calculate pannu"), "Calculator")
+        XCTAssertEqual(ApplicationTargetResolver.explicitApp(in: "Please use Calculator to work out 26 times 17"), "Calculator")
+        XCTAssertEqual(ApplicationTargetResolver.explicitApp(in: "Use Calculator to work out 21 times 14, verify the displayed result, and leave the app open."), "Calculator")
+        XCTAssertEqual(ApplicationTargetResolver.explicitApp(in: "Can you calculate 36 times 19 in Calculator?"), "Calculator")
+        XCTAssertEqual(ApplicationTargetResolver.explicitApp(in: "Open Notes and create a disposable test note"), "Notes")
         XCTAssertNil(ApplicationTargetResolver.explicitApp(in: "Open the page and click Continue"))
+        XCTAssertNil(ApplicationTargetResolver.explicitApp(in: "Translate this into Tamil, please"))
     }
 
     func testSentenceBreakBeforeAppNameIsNotPartOfTheName() {

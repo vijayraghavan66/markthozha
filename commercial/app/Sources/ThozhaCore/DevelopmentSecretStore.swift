@@ -184,6 +184,25 @@ public enum CredentialBackend {
         return .development
     }
 
+    /// Gemini requests may use the explicitly opted-in Preview file backend only
+    /// when the project also confirms its no-charge tier. Commercial builds never
+    /// accept development storage; a rejected development path uses the Keychain.
+    public static func canAttemptGeminiInference(
+        edition: String,
+        mode: Mode,
+        developmentStoreActive: Bool,
+        hasGeminiCredential: Bool,
+        freeTierConfirmed: Bool
+    ) -> Bool {
+        guard hasGeminiCredential, freeTierConfirmed else { return false }
+        switch mode {
+        case .development:
+            return edition.lowercased() == "preview" && developmentStoreActive
+        case .keychain, .rejected:
+            return !developmentStoreActive
+        }
+    }
+
     /// Returns the store to use. A rejected request uses the secure Keychain store — never plaintext.
     public static func make(paths: AppPaths, edition: String = edition(), requested: Bool = requested(),
                             env: [String: String] = ProcessInfo.processInfo.environment) -> (SecretStore, Mode) {

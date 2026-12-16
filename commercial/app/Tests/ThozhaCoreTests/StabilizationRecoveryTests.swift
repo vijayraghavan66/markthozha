@@ -53,7 +53,18 @@ final class StabilizationRecoveryTests: XCTestCase {
     final class Keypad: DesktopEnvironment, @unchecked Sendable {
         var acc: Double? = nil; var pending: String? = nil; var input = ""; var display = "0"
         private(set) var pressed: [String] = []
+        private let delayedResultObservations: Int
+        private var delayedResult: String?
+        private var observationsAfterEquals = 0
+        init(delayedResultObservations: Int = 0) { self.delayedResultObservations = delayedResultObservations }
         func observe(app: String?) async throws -> Observation {
+            if let delayedResult {
+                observationsAfterEquals += 1
+                if observationsAfterEquals >= delayedResultObservations {
+                    display = delayedResult
+                    self.delayedResult = nil
+                }
+            }
             let labels = ["All Clear", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "Point", "Add", "Subtract", "Multiply", "Divide", "Equals"]
             return Observation(app: "Calculator", window: "Calculator",
                                elements: [UIElement(id: "display", role: "statictext", label: display, value: display)]
@@ -68,10 +79,21 @@ final class StabilizationRecoveryTests: XCTestCase {
             let key = element?.label ?? step.target
             pressed.append(key)
             switch key {
-            case "All Clear": acc = nil; pending = nil; input = ""; display = "0"
+            case "All Clear": acc = nil; pending = nil; input = ""; display = "0"; delayedResult = nil
             case "Add", "Subtract", "Multiply", "Divide":
                 if !input.isEmpty { apply(); input = "" }; pending = key; if let a = acc { show(a) }
-            case "Equals": if !input.isEmpty { apply(); input = "" }; pending = nil; if let a = acc { show(a) }
+            case "Equals":
+                if !input.isEmpty { apply(); input = "" }
+                pending = nil
+                if let a = acc {
+                    let previous = display
+                    show(a)
+                    if delayedResultObservations > 0 {
+                        delayedResult = display
+                        display = previous
+                        observationsAfterEquals = 0
+                    }
+                }
             case "Point": input += "."; display = input
             default: input += key; display = input
             }
@@ -98,6 +120,15 @@ final class StabilizationRecoveryTests: XCTestCase {
             XCTAssertEqual(pad.display, want, objective)
             XCTAssertEqual(r.plannerCalls, 0, objective)
         }
+    }
+
+    func testDelayedCalculatorResultIsReobservedWithoutRepeatingEquals() async {
+        let pad = Keypad(delayedResultObservations: 25)
+        let engine = ObjectiveEngine(env: pad, planner: NeverPlanner())
+        let result = await engine.run(objective: "calculate 26 × 17", app: "Calculator")
+        XCTAssertEqual(result.status, .verified, result.summary)
+        XCTAssertEqual(pad.display, "442")
+        XCTAssertEqual(pad.pressed.filter { $0 == "Equals" }.count, 1, "verification may poll but must never repeat Equals")
     }
 
     func testMixedPrecedenceFallsBackToModelPlanner() async {

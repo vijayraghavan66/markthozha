@@ -722,6 +722,23 @@ public final class ObjectiveEngine: @unchecked Sendable {
                            proven(arithmetic.expectedFact, obs, baseline) || (deterministicKeypad && !(baseline.map(arithmetic.resultVisible) ?? false)) {
                             return finish(.verified, "Calculated \(arithmetic.expectedText) from the displayed result")
                         }
+                        // Some native applications accept Equals before publishing the
+                        // result in Accessibility. Re-observe for a short bounded window;
+                        // never send a second Equals or infer success from the expression.
+                        if acted && !arithmetic.resultVisible(in: obs) {
+                            let deadline = Date().addingTimeInterval(2.4)
+                            while Date() < deadline {
+                                if isCancelled() { return finish(.cancelled, "Cancelled while waiting for the calculated result") }
+                                try? await Task.sleep(nanoseconds: 120_000_000)
+                                guard let fresh = try? await observeTraced(app: app) else { continue }
+                                obs = fresh; observations += 1
+                                if let evaluated = await evaluateVisibleArithmetic(obs) { obs = evaluated }
+                                if arithmetic.resultVisible(in: obs),
+                                   proven(arithmetic.expectedFact, obs, baseline) || (deterministicKeypad && !(baseline.map(arithmetic.resultVisible) ?? false)) {
+                                    return finish(.verified, "Calculated \(arithmetic.expectedText) from the displayed result")
+                                }
+                            }
+                        }
                         arithmeticVerificationRetries += 1
                         let note = "The expression is entered but the calculator has not displayed the computed result \(arithmetic.expectedText). Press Equals and verify the numeric result; an unevaluated expression is not completion."
                         record(.init(step: PlanStep(action: "done", target: ""), outcome: .unverified, ms: 0, note: note))
@@ -1455,6 +1472,19 @@ extension ObjectiveEngine {
     }
 
     static func actionFailureCategory(_ error: Error) -> String {
+        let nsError = error as NSError
+        if nsError.domain == "com.thozha.ax.action" {
+            switch nsError.code {
+            case 1: return "ax_target_unavailable"
+            case 2: return "ax_activation_timeout"
+            case 3: return "ax_observation_refresh_failed"
+            case 4: return "ax_window_changed"
+            case 5: return "ax_target_changed"
+            case 6: return "ax_reference_expired"
+            case 7: return "ax_action_rejected"
+            default: return "ax_action_error"
+            }
+        }
         if let broker = error as? BrowserCommandBroker.BrokerError {
             switch broker {
             case .invalid: return "invalid_browser_command"

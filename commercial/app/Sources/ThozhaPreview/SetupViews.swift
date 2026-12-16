@@ -138,7 +138,7 @@ struct VoicePicker: View {
                                 Image(systemName: m.previewing == v.id ? "stop.fill" : "play.fill").font(.system(size: 10))
                                     .frame(width: 22, height: 22).background(T.graphite2, in: Circle())
                             }.buttonStyle(.plain).disabled(!m.geminiInferenceAllowed)
-                                .help(m.geminiInferenceAllowed ? "Hear \(v.id)" : "Verify the Keychain key and confirm Free-tier quota before a Gemini request")
+                                .help(m.geminiInferenceAllowed ? "Hear \(v.id)" : "Verify the configured Gemini key and confirm the Free-tier project before a request")
                                 .accessibilityLabel("Preview \(v.id)")
                         }
                         .padding(.horizontal, 10).padding(.vertical, 8)
@@ -180,10 +180,21 @@ struct AudioPanel: View {
                 Text(cfg.micSensitivity > 0.66 ? "Quiet speech" : cfg.micSensitivity < 0.33 ? "Noisy room" : "Balanced").font(T.caption).foregroundStyle(T.muted).frame(width: 80)
             }
             HStack(spacing: 12) {
-                Button(m.micTesting ? "Stop test" : "Test microphone") { m.toggleMicTest() }.buttonStyle(PearlButton(prominent: !m.micTesting))
+                Button(m.micTesting ? "Stop test" : (m.micTestPermissionRequesting ? "Waiting for permission…" : "Test microphone")) {
+                    m.toggleMicTest()
+                }.buttonStyle(PearlButton(prominent: !m.micTesting)).disabled(m.micTestPermissionRequesting || (!m.micTesting && m.permissions.microphone == .denied))
                 Text("Mic").font(T.caption).foregroundStyle(T.muted); LiveLevelBar(levels: m.levels, source: \.mic)
                 Text("Speaker").font(T.caption).foregroundStyle(T.muted); LiveLevelBar(levels: m.levels, source: \.play)
                 if m.micTesting { Text(m.micLevel > m.voice.gateLevel ? "Hearing you" : "Below threshold").font(T.caption).foregroundStyle(m.micLevel > m.voice.gateLevel ? T.ok : T.muted) }
+            }
+            if let feedback = m.micTestFeedback {
+                Text(feedback).font(T.caption).foregroundStyle(m.setupFailures[.microphone] == nil ? T.muted : T.danger)
+            } else if m.permissions.microphone == .denied {
+                Text("macOS reports microphone access denied for this Preview build.").font(T.caption).foregroundStyle(T.danger)
+            }
+            if m.permissions.microphone == .denied {
+                Button("Open System Settings") { m.permissions.openSettings("Privacy_Microphone") }
+                    .buttonStyle(.plain).font(T.caption).foregroundStyle(T.amber)
             }
             Picker("Listening", selection: Binding(get: { cfg.listeningMode ?? .continuous }, set: { m.setListeningMode($0) })) {
                 Text("Continuous (addressed speech)").tag(ListeningMode.continuous)
@@ -477,7 +488,19 @@ struct Onboarding: View {
         }
     }
     func advance(skipping: Bool) {
-        if stage == .conversation { m.configure { $0.conversationSkipped = skipping } }
+        if stage == .conversation {
+            m.configure {
+                $0.conversationSkipped = skipping
+                var selected = $0.selectedCapabilities
+                if skipping {
+                    selected.remove(.conversation)
+                    selected.remove(.voice)
+                } else {
+                    selected.insert(.conversation)
+                }
+                $0.enabledCapabilities = selected
+            }
+        }
         if stage == .done { m.finishOnboarding(); return }
         go(SetupNavigation.next(after: stage, skipping: skipping))
     }
@@ -510,7 +533,7 @@ struct Onboarding: View {
                 Text("Driven only by real microphone and playback level; fades fully in silence.").font(T.caption).foregroundStyle(T.muted)
             }.padding(.top, 6)
         case .conversation:
-            Heading(kicker: "CONVERSATION ENGINE", title: "Connect Gemini Live.", sub: "Gemini Live powers real-time voice conversation and interruptions. It's separate from the reasoning engine you choose next.")
+            Heading(kicker: "CONVERSATION ENGINE", title: "Connect Gemini.", sub: "Gemini powers text conversation and task reasoning. The same key enables Live voice when you choose to set it up.")
             GlassCard { CredentialField(title: "Gemini API key", account: "gemini", placeholder: "AIza…", helpURL: "https://aistudio.google.com/apikey") }
             GeminiFreeTierConfirmation()
             Picker("Live model", selection: Binding(get: { m.config.liveModel }, set: { v in m.configure { $0.liveModel = v } })) {
@@ -548,18 +571,34 @@ struct Onboarding: View {
                     }
                 }
         case .done:
-            Heading(kicker: "READY", title: "You're ready. Meet \(m.assistantName).", sub: summary)
+            Heading(kicker: m.config.conversationSkipped ? "LIMITED WORKSPACE" : "READY",
+                    title: m.config.conversationSkipped ? "Open \(m.assistantName) without Gemini." : "You're ready. Meet \(m.assistantName).",
+                    sub: summary)
             Text("You can change anything later in Settings, or re-run this setup from Settings → Profile.").font(T.caption).foregroundStyle(T.muted)
         }
     }
 
     var summary: String {
         var parts: [String] = []
-        parts.append(m.hasGeminiKey ? "Gemini key saved; voice starts only after the microphone check passes (Settings → Repair Setup to recheck)." : "Voice: off (no Gemini key) — text chat only.")
+        if m.config.conversationSkipped {
+            parts.append("Gemini text conversation is skipped; connect a provider in Settings to enable AI responses.")
+        } else if m.verified["setup.gemini.inference"] == "ok" {
+            parts.append("Gemini text conversation is verified.")
+        } else {
+            parts.append("Gemini text conversation still needs verification.")
+        }
+        if !m.config.selectedCapabilities.contains(.voice) {
+            parts.append("Voice is off; text chat remains available.")
+        } else {
+            let voiceChecks: Set<SetupCheckID> = [.geminiLive, .microphone, .speakerPlayback]
+            let voiceReady = voiceChecks.allSatisfy { id in m.setupResults.first(where: { $0.id == id })?.state == .verified }
+            parts.append(voiceReady ? "Voice checks are verified." : "Voice is not ready; use text chat and finish voice setup later.")
+        }
         if let p = m.config.primary { parts.append("Reasoning: \(p.label)\(m.reasoningReady ? "" : " (not connected yet)").") }
-        else if m.hasGeminiKey { parts.append("Reasoning: Gemini text model (no separate engine chosen).") }
+        else if m.geminiInferenceAllowed { parts.append("Reasoning: Gemini text model (no separate engine chosen).") }
         else { parts.append("Reasoning: not configured.") }
-        if m.permissions.accessibility != .granted { parts.append("Computer control needs Accessibility.") }
+        if !m.config.selectedCapabilities.contains(.computerControl) { parts.append("Computer control is off.") }
+        else if m.permissions.accessibility != .granted { parts.append("Computer control needs Accessibility.") }
         return parts.joined(separator: " ")
     }
 }
@@ -690,8 +729,22 @@ struct LiveChecks: View {
                 Text("Checks stay on this Mac. Gemini tests use one short request only after you confirm the Free tier and approve them.").font(T.caption).foregroundStyle(T.muted)
                 ForEach(SetupCapability.allCases) { cap in
                     Toggle(isOn: Binding(get: { m.config.selectedCapabilities.contains(cap) },
-                                         set: { on in m.configure { $0.enabledCapabilities = SetupReadiness.enabling(cap, on, in: $0.selectedCapabilities) }; if !running { run() } })) {
-                        Text(cap.title + (cap.isOptional ? " (optional)" : "")).font(T.caption)
+                                         set: { on in
+                                             m.configure {
+                                                 var selected = SetupReadiness.enabling(cap, on, in: $0.selectedCapabilities)
+                                                 if cap == .conversation {
+                                                     $0.conversationSkipped = !on
+                                                     if !on { selected.remove(.voice) }
+                                                 } else if cap == .voice && on {
+                                                     $0.conversationSkipped = false
+                                                     selected.insert(.conversation)
+                                                 }
+                                                 $0.enabledCapabilities = selected
+                                             }
+                                             if !running { run() }
+                                         })) {
+                        let selected = m.config.selectedCapabilities.contains(cap)
+                        Text(cap.title + (cap.isOptional ? " (optional)" : (selected ? "" : " (disabled)"))).font(T.caption)
                     }.toggleStyle(.checkbox)
                 }
                 Button(busy ? "Checking…" : "Check everything again") { run() }.buttonStyle(PearlButton()).disabled(busy)
@@ -783,8 +836,12 @@ struct LiveChecks: View {
         }
     }
     var busy: Bool { running || m.autoVerifyRunning }
-    var required: [SetupCheck] { results.filter { !$0.capability.isOptional && $0.state != .skipped } }
-    var optional: [SetupCheck] { results.filter { $0.capability.isOptional } }
+    var required: [SetupCheck] {
+        results.filter { m.config.selectedCapabilities.contains($0.capability) && !$0.capability.isOptional && $0.state != .skipped }
+    }
+    var optional: [SetupCheck] {
+        results.filter { !m.config.selectedCapabilities.contains($0.capability) || $0.capability.isOptional }
+    }
     var progress: Double {
         let r = required; guard !r.isEmpty else { return 0 }
         return Double(r.filter { $0.state == .verified }.count) / Double(r.count)
