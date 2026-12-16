@@ -51,7 +51,7 @@ struct Workspace: View {
         .background(T.black).foregroundStyle(T.pearl).preferredColorScheme(.dark)
         .animation(T.spring, value: m.onboarded)
         .frame(minWidth: 860, minHeight: 560)
-        .onAppear { persistenceMessages = PersistenceHealth.shared.messages; BrowserStore.shared.configure(root: m.paths.root) }
+        .onAppear { persistenceMessages = PersistenceHealth.shared.messages; BrowserStore.shared.configure(root: m.paths.root); AppModelHandle.shared.model = m }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("ThozhaPersistenceFailure"))) { _ in
             // Store callbacks can happen under a store lock; read asynchronously.
             DispatchQueue.main.async { persistenceMessages = PersistenceHealth.shared.messages }

@@ -2859,7 +2859,7 @@ final class AppModel: ObservableObject {
         // history when creating a new session, avoiding duplicate conversation.
         let history = resume == nil ? (conversations.get(currentID)?.messages.suffix(10) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n") : ""
         cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. " + VoicePersona.instruction(config) + "\n" + Self.liveContract + "\n" + memory.contextBlock(forAgent: false, query: history) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)") + "\n" + executionHistory.contextBlock(currentID)
-        cfg.tools = [AgentToolSchemas.computer, AgentToolSchemas.files, LiveSession.observeComputerTool, LiveSession.browserTool, LiveSession.delegateTool, LiveSession.codingAgentTool, LiveSession.taskControlTool, LiveSession.setVoiceTool, LiveSession.screenStatusTool, LiveSession.lookAtScreenTool, LiveSession.clickControlTool, LiveSession.macActionTool, LiveSession.rememberTool, LiveSession.pauseListeningTool]
+        cfg.tools = [AgentToolSchemas.computer, AgentToolSchemas.files, LiveSession.observeComputerTool, LiveSession.browserTool, LiveSession.delegateTool, LiveSession.codingAgentTool, LiveSession.taskControlTool, LiveSession.setVoiceTool, LiveSession.screenStatusTool, LiveSession.browserPageTool, LiveSession.lookAtScreenTool, LiveSession.clickControlTool, LiveSession.macActionTool, LiveSession.rememberTool, LiveSession.pauseListeningTool]
         let generation = UUID(); voiceGeneration = generation
         let s = LiveSession(key: key, config: cfg, resume: resume)
         s.onEvent = { [weak self] e in
@@ -3150,6 +3150,13 @@ final class AppModel: ObservableObject {
             flushTurn(conv)
             let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
             live?.respondTool(id: id, name: name, result: taskControl(o["action"] as? String ?? "status", taskID: o["task_id"] as? String, conversation: conv, text: o["text"] as? String))
+        case .toolCall(let id, let name, _) where name == "browser_page":
+            let generation = voiceGeneration
+            Task { @MainActor in
+                let r = await BrowserStore.shared.voicePageContext()
+                guard self.voiceGeneration == generation else { return }
+                self.live?.respondTool(id: id, name: name, result: UntrustedContent.toolWrap(r))
+            }
         case .toolCall(let id, let name, _) where name == "screen_status":
             live?.respondTool(id: id, name: name, result: ScreenVision.capabilities(visionAvailable: visionAvailable).toolResult)
         case .toolCall(let id, let name, let args) where name == "look_at_screen":

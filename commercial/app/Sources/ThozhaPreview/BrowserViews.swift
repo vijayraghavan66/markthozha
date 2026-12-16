@@ -7,28 +7,52 @@ struct WebHost: NSViewRepresentable {
     let tabs: [BrowserTab]
     let primary: UUID?
     let split: UUID?
+    @Binding var fraction: CGFloat
 
+    final class Divider: NSView {
+        var onDrag: ((CGFloat) -> Void)?
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
+        override func mouseDragged(with e: NSEvent) {
+            guard let sv = superview, sv.bounds.width > 0 else { return }
+            onDrag?(sv.convert(e.locationInWindow, from: nil).x / sv.bounds.width)
+        }
+        override func draw(_ r: NSRect) { NSColor.white.withAlphaComponent(0.12).setFill(); NSRect(x: bounds.midX - 0.5, y: 0, width: 1, height: bounds.height).fill() }
+    }
     final class Container: NSView {
-        var primary: UUID?; var split: UUID?
+        var primary: UUID?; var split: UUID?; var fraction: CGFloat = 0.5
+        let divider = Divider()
         override var isFlipped: Bool { true }
         override func layout() {
             super.layout()
             let ids = [primary, split].compactMap { $0 }
-            let w = ids.count > 1 ? bounds.width / 2 : bounds.width
+            let two = ids.count > 1
+            let leftW = two ? (bounds.width * fraction).rounded() : bounds.width
             for v in subviews {
                 guard let wv = v as? WKWebView, let tabID = wv.tag_ else { continue }
-                if let i = ids.firstIndex(of: tabID) { wv.isHidden = false; wv.frame = NSRect(x: CGFloat(i) * w, y: 0, width: w - (ids.count > 1 && i == 0 ? 1 : 0), height: bounds.height) }
-                else { wv.isHidden = true }
+                if let i = ids.firstIndex(of: tabID) {
+                    wv.isHidden = false
+                    wv.frame = i == 0 ? NSRect(x: 0, y: 0, width: leftW - (two ? 3 : 0), height: bounds.height)
+                                      : NSRect(x: leftW + 3, y: 0, width: bounds.width - leftW - 3, height: bounds.height)
+                } else { wv.isHidden = true }
             }
+            divider.isHidden = !two
+            divider.frame = NSRect(x: leftW - 3, y: 0, width: 6, height: bounds.height)
+            if divider.superview === self { addSubview(divider, positioned: .above, relativeTo: nil) }
         }
     }
-    func makeNSView(context: Context) -> Container { let c = Container(); c.wantsLayer = true; c.layer?.backgroundColor = NSColor.black.cgColor; return c }
+    func makeNSView(context: Context) -> Container {
+        let c = Container(); c.wantsLayer = true; c.layer?.backgroundColor = NSColor.black.cgColor
+        c.addSubview(c.divider)
+        c.divider.onDrag = { f in DispatchQueue.main.async { fraction = min(0.8, max(0.2, f)) } }
+        return c
+    }
     func updateNSView(_ c: Container, context: Context) {
         let live = Set(tabs.map { ObjectIdentifier($0.webView) })
-        for v in c.subviews where !live.contains(ObjectIdentifier(v)) { v.removeFromSuperview() }
+        for v in c.subviews where v !== c.divider && !live.contains(ObjectIdentifier(v)) { v.removeFromSuperview() }
         for t in tabs where t.webView.superview !== c { t.webView.tag_ = t.id; c.addSubview(t.webView) }
-        c.primary = primary; c.split = split
-        c.needsLayout = true
+        c.primary = primary; c.split = split; c.fraction = fraction
+        c.divider.onDrag = { f in DispatchQueue.main.async { fraction = min(0.8, max(0.2, f)) } }
+        c.needsLayout = true; c.window?.invalidateCursorRects(for: c.divider)
     }
 }
 
@@ -42,8 +66,9 @@ extension WKWebView {
 
 struct BrowserView: View {
     @EnvironmentObject var m: AppModel
-    @ObservedObject var store = BrowserStore.shared
+    @ObservedObject var store: BrowserStore
     @ObservedObject var ai = BrowserAI.shared
+    @MainActor init(store: BrowserStore = .shared) { self.store = store }
     @State private var address = ""
     @State private var sideWidth: CGFloat = 220
     @State private var showFind = false
@@ -61,8 +86,10 @@ struct BrowserView: View {
                 toolbar
                 if showFind { findBar }
                 if let t = store.current, t.isLoading { ProgressView(value: t.progress).progressViewStyle(.linear).tint(T.pearl).frame(height: 2) }
-                WebHost(tabs: store.tabs, primary: store.selected, split: store.split)
+                WebHost(tabs: store.tabs, primary: store.selected, split: store.split, fraction: $store.splitFraction)
                     .overlay { if store.current?.url == nil { newTabPage } }
+                    .overlay(alignment: .bottomTrailing) { BrowserVoiceControl().padding(14) }
+                    .sheet(isPresented: $store.showHistory) { HistoryBrowser(store: store) }
             }
             if store.layout == .intelligence { Rectangle().fill(T.hairline).frame(width: 1); intelligencePanel.frame(width: 320).transition(.move(edge: .trailing).combined(with: .opacity)) }
         }
@@ -96,7 +123,13 @@ struct BrowserView: View {
             ScrollView {
                 LazyVStack(spacing: 2) {
                     ForEach(groupedTabs, id: \.0) { group, tabs in
-                        if let g = group { SectionHeader(text: g).padding(.top, 8).frame(maxWidth: .infinity, alignment: .leading) }
+                        if let g = group {
+                            SectionHeader(text: g).padding(.top, 8).frame(maxWidth: .infinity, alignment: .leading)
+                                .dropDestination(for: String.self) { items, _ in
+                                    guard let s = items.first, let id = UUID(uuidString: s) else { return false }
+                                    store.setGroup(id, g); return true
+                                }
+                        }
                         ForEach(tabs) { t in tabRow(t) }
                     }
                     let agents = store.tabs.filter { $0.owner == .agent }
@@ -108,11 +141,7 @@ struct BrowserView: View {
             }
             if !store.downloads.isEmpty {
                 SectionHeader(text: "Downloads")
-                ForEach(store.downloads.prefix(3), id: \.self) { u in
-                    Button { NSWorkspace.shared.activateFileViewerSelecting([u]) } label: {
-                        Label(u.lastPathComponent, systemImage: "arrow.down.circle").font(.system(size: 11.5)).lineLimit(1)
-                    }.buttonStyle(.plain).foregroundStyle(T.pearl.opacity(0.8))
-                }
+                ForEach(store.downloads.prefix(4)) { d in DownloadRow(item: d) }
             }
         }.padding(.horizontal, 10).padding(.bottom, 10).background(T.graphite)
     }
@@ -142,9 +171,12 @@ struct BrowserView: View {
         .contextMenu {
             Button("Open in split view") { store.split = t.id == store.selected ? nil : t.id }
             Menu("Group") {
-                Button("Ungroup") { t.group = nil; store.objectWillChange.send() }
-                ForEach(["Research", "Work", "Reading"], id: \.self) { g in Button(g) { t.group = g; store.objectWillChange.send() } }
+                Button("Ungroup") { store.setGroup(t.id, nil) }
+                ForEach(store.groupNames, id: \.self) { g in Button(g) { store.setGroup(t.id, g) } }
+                Button("New group…") { store.setGroup(t.id, "Group \(store.groupNames.count + 1)") }
             }
+            Button("Duplicate") { if let u = t.url { store.add(u) } }
+            Button("Copy link") { if let u = t.url { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(u.absoluteString, forType: .string) } }
             Button("Suspend") { t.suspend() }
             Button("Close") { store.close(t.id) }
         }
@@ -186,15 +218,18 @@ struct BrowserView: View {
             nav(store.isBookmarked(t) ? "star.fill" : "star", "Bookmark") { store.toggleBookmark() }.keyboardShortcut("d", modifiers: .command)
             Menu {
                 Button("Find in page") { showFind.toggle() }.keyboardShortcut("f", modifiers: .command)
-                Button("Zoom in") { t?.setZoom((t?.zoom ?? 1) + 0.1) }
-                Button("Zoom out") { t?.setZoom((t?.zoom ?? 1) - 0.1) }
                 Button("Actual size") { t?.setZoom(1) }
                 if !store.bookmarks.isEmpty { Divider(); ForEach(store.bookmarks) { b in Button(b.title) { t?.load(b.url, searchEngine: store.searchEngine) } } }
                 Divider()
-                Menu("History") {
-                    ForEach(store.history.prefix(15)) { h in Button(h.title) { t?.load(h.url, searchEngine: store.searchEngine) } }
-                    Divider(); Button("Clear history") { store.clearHistory() }
-                }
+                Button("History…") { store.showHistory = true }.keyboardShortcut("y", modifiers: .command)
+                Button("Reopen closed tab") { store.reopenClosed() }.keyboardShortcut("t", modifiers: [.command, .shift])
+                Button("New private tab") { store.newTab(private: true) }.keyboardShortcut("n", modifiers: [.command, .shift])
+                Button("New browser window") { BrowserWindows.open() }.keyboardShortcut("n", modifiers: .command)
+                Button("Next tab") { store.cycle(1) }.keyboardShortcut("]", modifiers: [.command, .shift])
+                Button("Previous tab") { store.cycle(-1) }.keyboardShortcut("[", modifiers: [.command, .shift])
+                Button("Toggle split view") { store.split = store.split == nil ? store.userTabs.first { $0.id != store.selected }?.id : nil }.keyboardShortcut("\\", modifiers: .command)
+                Button("Zoom in") { t?.setZoom((t?.zoom ?? 1) + 0.1) }.keyboardShortcut("=", modifiers: .command)
+                Button("Zoom out") { t?.setZoom((t?.zoom ?? 1) - 0.1) }.keyboardShortcut("-", modifiers: .command)
                 Button("Focus address bar") { addressFocused = true }.keyboardShortcut("l", modifiers: .command)
                 Button("Close tab") { if let id = store.selected { store.close(id) } }.keyboardShortcut("w", modifiers: .command)
                 Divider()
