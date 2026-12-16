@@ -13,7 +13,7 @@ Branch `beta3/unified-ecosystem`. Status is source-level only; nothing is runtim
 - [x] Provider-data audit: BROWSER_DATA_AUDIT.md
 
 ## Remaining (in order)
-1. [ ] Bookmarks manager window; redesign history/downloads windows
+1. [x] Library sheet (Bookmarks / History / Downloads tabs, search, remove) — compiled, not run
 2. [ ] Permission prompt, private-mode look, browser settings pane
 3. [ ] Tab drag between groups (done) and between windows (not done)
 4. [ ] Supervisor checkpoint and safe resume (no repeat of consequential actions)

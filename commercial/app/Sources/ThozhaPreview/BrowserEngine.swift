@@ -416,6 +416,11 @@ final class BrowserStore: ObservableObject {
         write(history, "history.json")
     }
     func clearHistory() { history = []; write(history, "history.json") }
+    func removeHistory(_ url: String) { history.removeAll { $0.url == url }; write(history, "history.json") }
+    func removeBookmark(_ id: UUID) {
+        if let p = parent { p.bookmarks.removeAll { $0.id == id }; p.write(p.bookmarks, "bookmarks.json"); bookmarks = p.bookmarks; return }
+        bookmarks.removeAll { $0.id == id }; write(bookmarks, "bookmarks.json")
+    }
     func suggestions(for q: String) -> [HistoryEntry] {
         let n = q.lowercased().trimmingCharacters(in: .whitespaces)
         guard n.count >= 2 else { return [] }

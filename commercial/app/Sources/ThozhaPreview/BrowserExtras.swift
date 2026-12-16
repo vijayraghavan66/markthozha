@@ -55,26 +55,57 @@ struct HistoryBrowser: View {
     @ObservedObject var store: BrowserStore
     @Environment(\.dismiss) private var dismiss
     @State private var q = ""
-    var results: [HistoryEntry] {
-        let n = q.lowercased()
-        return n.isEmpty ? store.history : store.history.filter { $0.url.lowercased().contains(n) || $0.title.lowercased().contains(n) }
+    @State private var tab = 0
+    private func match(_ u: String, _ t: String) -> Bool {
+        let n = q.lowercased(); return n.isEmpty || u.lowercased().contains(n) || t.lowercased().contains(n)
+    }
+    private func open(_ u: String) { store.current?.load(u, searchEngine: store.searchEngine); dismiss() }
+    private func row(_ title: String, _ sub: String, _ u: String, remove: @escaping () -> Void) -> some View {
+        HStack {
+            Button { open(u) } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title.isEmpty ? u : title).font(.system(size: 12.5)).lineLimit(1)
+                    Text(sub).font(T.caption).foregroundStyle(B.muted).lineLimit(1)
+                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            Button(action: remove) { Image(systemName: "xmark") }.buttonStyle(.plain).foregroundStyle(B.muted).help("Remove")
+        }.padding(.horizontal, 10).padding(.vertical, 6).modifier(HoverFill(selected: false))
     }
     var body: some View {
-        VStack(spacing: 10) {
-            HStack {
-                TextField("Search history", text: $q).textFieldStyle(.roundedBorder)
-                Button("Clear all") { store.clearHistory() }
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+        VStack(spacing: 12) {
+            HStack(spacing: 10) {
+                Picker("", selection: $tab) { Text("Bookmarks").tag(0); Text("History").tag(1); Text("Downloads").tag(2) }
+                    .pickerStyle(.segmented).labelsHidden().frame(width: 280)
+                if tab != 2 {
+                    HStack { Image(systemName: "magnifyingglass").foregroundStyle(B.muted)
+                        TextField("Search", text: $q).textFieldStyle(.plain) }
+                        .padding(.horizontal, 10).padding(.vertical, 6).background(B.field, in: Capsule())
+                }
+                Spacer(minLength: 0)
+                if tab == 1 { Button("Clear all") { store.clearHistory() }.buttonStyle(BrowserButton()) }
+                Button("Done") { dismiss() }.buttonStyle(BrowserButton(prominent: true)).keyboardShortcut(.cancelAction)
             }
-            List(results.prefix(400)) { h in
-                Button { store.current?.load(h.url, searchEngine: store.searchEngine); dismiss() } label: {
-                    VStack(alignment: .leading) {
-                        Text(h.title).lineLimit(1)
-                        Text("\(h.url) · \(h.date.formatted(date: .abbreviated, time: .shortened))").font(T.caption).foregroundStyle(T.muted).lineLimit(1)
+            ScrollView {
+                LazyVStack(spacing: 1) {
+                    switch tab {
+                    case 0:
+                        ForEach(store.bookmarks.filter { match($0.url, $0.title) }) { b in
+                            row(b.title, b.url, b.url) { withAnimation(B.snappy) { store.removeBookmark(b.id) } }
+                        }
+                        if store.bookmarks.isEmpty { Text("No bookmarks yet — press ⌘D on a page.").font(T.caption).foregroundStyle(B.muted).padding(30) }
+                    case 1:
+                        ForEach(store.history.filter { match($0.url, $0.title) }.prefix(400)) { h in
+                            row(h.title, "\(h.url) · \(h.date.formatted(date: .abbreviated, time: .shortened))", h.url) { withAnimation(B.snappy) { store.removeHistory(h.url) } }
+                        }
+                    default:
+                        ForEach(store.downloads) { d in DownloadRow(item: d).padding(.horizontal, 10).padding(.vertical, 6) }
+                        if store.downloads.isEmpty { Text("No downloads this session.").font(T.caption).foregroundStyle(B.muted).padding(30) }
                     }
-                }.buttonStyle(.plain)
+                }
             }
-        }.padding(14).frame(width: 560, height: 460)
+        }
+        .padding(16).frame(width: 600, height: 480).background(B.bg)
+        .foregroundStyle(B.text)
     }
 }
 
