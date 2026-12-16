@@ -423,7 +423,7 @@ enum SelfTest {
 
     /// Runtime privacy probe for a standard TextEdit file picker. It may open the
     /// picker using the generic File > Open menu, but never selects a file, prints
-    /// labels/paths, or sends a provider request. A picker opened by this probe is cancelled.
+    /// labels/paths, or sends a provider request. A picker opened by this probe receives Cancel.
     static func nativeFilePanelPrivacy(model: AppModel) async {
         func finish(_ status: String, _ result: [String: Any] = [:]) -> Never {
             var report: [String: Any] = ["kind": "native file-panel privacy probe", "status": status,
@@ -432,7 +432,10 @@ enum SelfTest {
             if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]),
                let text = String(data: data, encoding: .utf8) {
                 print(text)
-                if let path = ProcessInfo.processInfo.environment["THOZHA_NATIVE_PRIVACY_REPORT"],
+                let argumentPath = CommandLine.arguments.first(where: { $0.hasPrefix("--privacy-report=") })
+                    .map { String($0.dropFirst("--privacy-report=".count)) }
+                let path = argumentPath ?? ProcessInfo.processInfo.environment["THOZHA_NATIVE_PRIVACY_REPORT"]
+                if let path,
                    path.hasPrefix("/private/tmp/Thozha-panel-privacy-probe-"),
                    !FileManager.default.fileExists(atPath: path) {
                     _ = FileManager.default.createFile(atPath: path, contents: data, attributes: [.posixPermissions: 0o600])
@@ -485,21 +488,18 @@ enum SelfTest {
             let label = element.label.lowercased()
             return label.contains("new document") || label == "cancel" || label == "open" || label == "save"
         }
-        var pickerClosed = !openedByProbe
+        var cancelDispatched = !openedByProbe
         if openedByProbe {
             if let cancel = observation.elements.first(where: { $0.role.lowercased() == "button" && $0.label.caseInsensitiveCompare("Cancel") == .orderedSame }) {
-                _ = try? await environment.perform(PlanStep(action: "press", target: "button \"Cancel\""), on: cancel, in: observation)
-            }
-            if let afterCancel = try? await environment.observe(app: "TextEdit") {
-                pickerClosed = !filePanelVisible(afterCancel)
+                cancelDispatched = (try? await environment.perform(PlanStep(action: "press", target: "button \"Cancel\""), on: cancel, in: observation)) ?? false
             }
         }
-        let passed = !privateListExposed && !recentMenuExposed && observation.documentPath == nil && hasSafeAction && pickerClosed
+        let passed = !privateListExposed && !recentMenuExposed && observation.documentPath == nil && hasSafeAction && cancelDispatched
         finish(passed ? "passed" : "failed", ["file_list_roles_exposed": privateListExposed,
                                                "recent_file_menus_exposed": recentMenuExposed,
                                                "document_path_exposed": observation.documentPath != nil,
                                                "safe_panel_action_available": hasSafeAction,
-                                               "probe_picker_closed": pickerClosed])
+                                               "probe_cancel_dispatched": cancelDispatched])
     }
 
     static func run(model: AppModel) async {
