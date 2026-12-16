@@ -340,7 +340,10 @@ public struct AXEnvironment: DesktopEnvironment {
                 if win != nil { break }
             }
         }
-        let filePanel = [initiallyFocusedWindow, win].compactMap { $0 }.contains { Self.isFileSelectionPanel($0) }
+        let attachedSheets: [AXUIElement] = win.flatMap { Self.attr($0, "AXSheets") } ?? []
+        let panelCandidates = [initiallyFocusedWindow, win].compactMap { $0 } + attachedSheets
+        let filePanelElement = panelCandidates.first(where: Self.isFileSelectionPanel)
+        let filePanel = filePanelElement != nil
         var documentPath: String?
         if !filePanel {
             for element in [win, Optional(root)].compactMap({ $0 }) {
@@ -362,6 +365,10 @@ public struct AXEnvironment: DesktopEnvironment {
             Self.walk(w, depth: 0, into: &elements, refs: &refs, observationID: observationID,
                       browser: BrowserController.supported.contains(ra.localizedName ?? ""),
                       sensitiveFilePanel: filePanel, deadline: walkDeadline, truncated: &truncated)
+        }
+        if let panel = filePanelElement, let window = win, !CFEqual(window, panel) {
+            Self.walk(panel, depth: 0, into: &elements, refs: &refs, observationID: observationID,
+                      sensitiveFilePanel: true, deadline: walkDeadline, truncated: &truncated)
         }
         var menus: [String: Bool] = [:]; var checked = Set<String>()
         if let cached = AXMenuCache.get(ra.processIdentifier) { (menus, checked) = cached }
@@ -499,7 +506,7 @@ public struct AXEnvironment: DesktopEnvironment {
             + (sensitiveFilePanel ? [] : [attr(e, kAXFilenameAttribute) as String?])
         let label = labelParts
             .compactMap { $0 }.first { !$0.isEmpty } ?? ""
-        let interesting: Set<String> = ["AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton",
+        let interesting: Set<String> = ["AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXDisclosureTriangle",
                                         "AXTextField", "AXTextArea", "AXLink", "AXTab", "AXCell", "AXStaticText", "AXRow", "AXScrollArea"]
         if interesting.contains(role), !label.isEmpty || role == "AXTextArea" || role == "AXTextField" || role == "AXScrollArea" {
             var frame = [0.0, 0, 0, 0]

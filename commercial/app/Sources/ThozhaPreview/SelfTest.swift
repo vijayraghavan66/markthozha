@@ -480,6 +480,9 @@ enum SelfTest {
         }
         let privateListRoles: Set<String> = ["row", "cell", "listitem", "outline", "table", "browser", "list", "statictext"]
         let privateListExposed = observation.elements.contains { privateListRoles.contains($0.role.lowercased()) }
+        let filePanelTextFields = observation.elements.filter { $0.role.lowercased() == "textfield" }
+        let safeFileNameTargetAvailable = filePanelTextFields.contains { $0.label == "file name field" }
+        let filePanelFieldValuesSuppressed = filePanelTextFields.allSatisfy { $0.value == nil }
         let recentMenuExposed = observation.menus.keys.contains { path in
             path.lowercased().components(separatedBy: " > ").contains { ["open recent", "recent documents", "recent files", "recent items"].contains($0) }
         }
@@ -494,10 +497,13 @@ enum SelfTest {
                 cancelDispatched = (try? await environment.perform(PlanStep(action: "press", target: "button \"Cancel\""), on: cancel, in: observation)) ?? false
             }
         }
-        let passed = !privateListExposed && !recentMenuExposed && observation.documentPath == nil && hasSafeAction && cancelDispatched
+        let passed = !privateListExposed && !recentMenuExposed && observation.documentPath == nil
+            && filePanelFieldValuesSuppressed && hasSafeAction && cancelDispatched
         finish(passed ? "passed" : "failed", ["file_list_roles_exposed": privateListExposed,
                                                "recent_file_menus_exposed": recentMenuExposed,
                                                "document_path_exposed": observation.documentPath != nil,
+                                               "safe_file_name_target_available": safeFileNameTargetAvailable,
+                                               "file_panel_field_values_suppressed": filePanelFieldValuesSuppressed,
                                                "safe_panel_action_available": hasSafeAction,
                                                "probe_cancel_dispatched": cancelDispatched])
     }
