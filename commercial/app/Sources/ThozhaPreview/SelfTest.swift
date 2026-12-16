@@ -421,9 +421,9 @@ enum SelfTest {
         NSApp.terminate(nil)
     }
 
-    /// Runtime privacy probe for a currently open standard file picker. It reads only
-    /// the already-running TextEdit AX surface, never prints labels/paths, opens no files,
-    /// and sends no provider request.
+    /// Runtime privacy probe for a standard TextEdit file picker. It may open the
+    /// picker using the generic File > Open menu, but never selects a file, prints
+    /// labels/paths, or sends a provider request. A picker opened by this probe is cancelled.
     static func nativeFilePanelPrivacy(model: AppModel) async {
         func finish(_ status: String, _ result: [String: Any] = [:]) -> Never {
             var report: [String: Any] = ["kind": "native file-panel privacy probe", "status": status,
@@ -446,14 +446,35 @@ enum SelfTest {
         guard NSWorkspace.shared.runningApplications.contains(where: {
             $0.bundleIdentifier == "com.apple.TextEdit" && !$0.isTerminated
         }) else { finish("skipped", ["reason": "textedit_not_running"]) }
-        guard let observation = try? await AXEnvironment().observe(app: "TextEdit") else {
+        let environment = AXEnvironment()
+        guard var observation = try? await environment.observe(app: "TextEdit") else {
             finish("failed", ["reason": "native_observation_failed"])
         }
-        let filePanelVisible = observation.window.localizedCaseInsensitiveCompare("Open") == .orderedSame
-            || observation.window.localizedCaseInsensitiveCompare("Save") == .orderedSame
-            || observation.window.localizedCaseInsensitiveCompare("Save As") == .orderedSame
-            || observation.dialog?.title == "File selection dialog"
-        guard filePanelVisible else { finish("skipped", ["reason": "no_standard_file_panel_focused"]) }
+        func filePanelVisible(_ value: Observation) -> Bool {
+            ["Open", "Save", "Save As"].contains { value.window.localizedCaseInsensitiveCompare($0) == .orderedSame }
+                || value.dialog?.title == "File selection dialog"
+        }
+        var openedByProbe = false
+        if !filePanelVisible(observation) {
+            let openMenu = observation.menus.keys.first { path in
+                let parts = path.components(separatedBy: " > ").map { $0.trimmingCharacters(in: .whitespaces) }
+                return parts.count == 2 && parts[0].caseInsensitiveCompare("File") == .orderedSame
+                    && parts[1].lowercased().hasPrefix("open") && !parts[1].lowercased().contains("recent")
+            }
+            guard let openMenu else { finish("skipped", ["reason": "open_menu_unavailable"]) }
+            let opened = (try? await environment.perform(PlanStep(action: "menu", target: openMenu), on: nil, in: observation)) ?? false
+            guard opened else { finish("failed", ["reason": "picker_open_action_rejected"]) }
+            openedByProbe = true
+            var refreshed: Observation?
+            for _ in 0..<15 {
+                try? await Task.sleep(for: .milliseconds(100))
+                if let current = try? await environment.observe(app: "TextEdit"), filePanelVisible(current) {
+                    refreshed = current; break
+                }
+            }
+            guard let refreshed else { finish("failed", ["reason": "picker_did_not_appear"]) }
+            observation = refreshed
+        }
         let privateListRoles: Set<String> = ["row", "cell", "listitem", "outline", "table", "browser", "list", "statictext"]
         let privateListExposed = observation.elements.contains { privateListRoles.contains($0.role.lowercased()) }
         let recentMenuExposed = observation.menus.keys.contains { path in
@@ -464,11 +485,21 @@ enum SelfTest {
             let label = element.label.lowercased()
             return label.contains("new document") || label == "cancel" || label == "open" || label == "save"
         }
-        let passed = !privateListExposed && !recentMenuExposed && observation.documentPath == nil && hasSafeAction
+        var pickerClosed = !openedByProbe
+        if openedByProbe {
+            if let cancel = observation.elements.first(where: { $0.role.lowercased() == "button" && $0.label.caseInsensitiveCompare("Cancel") == .orderedSame }) {
+                _ = try? await environment.perform(PlanStep(action: "press", target: "button \"Cancel\""), on: cancel, in: observation)
+            }
+            if let afterCancel = try? await environment.observe(app: "TextEdit") {
+                pickerClosed = !filePanelVisible(afterCancel)
+            }
+        }
+        let passed = !privateListExposed && !recentMenuExposed && observation.documentPath == nil && hasSafeAction && pickerClosed
         finish(passed ? "passed" : "failed", ["file_list_roles_exposed": privateListExposed,
                                                "recent_file_menus_exposed": recentMenuExposed,
                                                "document_path_exposed": observation.documentPath != nil,
-                                               "safe_panel_action_available": hasSafeAction])
+                                               "safe_panel_action_available": hasSafeAction,
+                                               "probe_picker_closed": pickerClosed])
     }
 
     static func run(model: AppModel) async {
