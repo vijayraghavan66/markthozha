@@ -4,13 +4,14 @@ import ThozhaCore
 import ThozhaAX
 
 /// Tests Dia's existing native Accessibility path without using the companion
-/// extension. It reads no tab titles: the focused window must first match the
-/// one disposable loopback fixture, then the test traverses only that window's
-/// active AXWebArea.
+/// extension. It reads no tab titles: the focused window's active AXWebArea
+/// must first report the exact disposable loopback URL, then the test traverses
+/// only that page subtree.
 @MainActor
 enum NativeDiaFixture {
-    static let expectedTitle = "Thozha Disposable Browser Fixture"
     static let diaBundleID = "company.thebrowser.dia"
+    static let fixtureHost = "127.0.0.1"
+    static let fixturePort = 18766
     static let stateURL = URL(string: "http://127.0.0.1:18766/api/state")!
 
     private static func string(_ element: AXUIElement, _ attribute: String) -> String? {
@@ -56,6 +57,17 @@ enum NativeDiaFixture {
         return children(root).contains { containsText($0, text, depth: depth + 1) }
     }
 
+    private static func fixtureWebArea(in focusedWindow: AXUIElement) -> AXUIElement? {
+        guard let area = webArea(focusedWindow) else { return nil }
+        var rawDocument: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(area, kAXDocumentAttribute as CFString, &rawDocument) == .success else { return nil }
+        let rawURL = (rawDocument as? URL)?.absoluteString ?? (rawDocument as? String ?? "")
+        guard let url = URL(string: rawURL), url.scheme == "http", url.host == fixtureHost,
+              url.port == fixturePort, ["", "/", "/index.html"].contains(url.path),
+              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else { return nil }
+        return area
+    }
+
     private static func loopbackState() async -> (String?, Int?) {
         guard let (data, response) = try? await URLSession.shared.data(from: stateURL),
               (response as? HTTPURLResponse)?.statusCode == 200,
@@ -97,11 +109,8 @@ enum NativeDiaFixture {
             finish("skipped", "Dia's focused window is not the named disposable fixture; no page controls were read.")
         }
         let focusedWindow = rawWindow as! AXUIElement
-        guard string(focusedWindow, kAXTitleAttribute as String) == expectedTitle else {
-            finish("skipped", "Dia's focused window is not the named disposable fixture; no page controls were read.")
-        }
-        guard let activePage = webArea(focusedWindow) else {
-            finish("failed", "The confirmed fixture window did not expose an active AXWebArea.")
+        guard let activePage = fixtureWebArea(in: focusedWindow) else {
+            finish("skipped", "Dia's focused window is not the exact localhost fixture; no page controls were read.")
         }
         let (beforeState, beforeRevision) = await loopbackState()
         guard beforeState == "State: ready", beforeRevision == 0,
@@ -119,8 +128,7 @@ enum NativeDiaFixture {
                 var value: CFTypeRef?
                 guard AXUIElementCopyAttributeValue(application, kAXFocusedWindowAttribute as CFString, &value) == .success else { return nil }
                 return value.map { $0 as! AXUIElement }
-            }(), string(currentWindow, kAXTitleAttribute as String) == expectedTitle,
-               let currentPage = webArea(currentWindow) else { break }
+            }(), let currentPage = fixtureWebArea(in: currentWindow) else { break }
             if containsText(currentPage, "State: advanced") { pageState = "State: advanced"; break }
         }
         let (verifiedState, verifiedRevision) = await loopbackState()
