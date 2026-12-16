@@ -97,7 +97,14 @@ public enum FileStepRunner {
                 var isDir: ObjCBool = false
                 if fm.fileExists(atPath: b.path, isDirectory: &isDir), isDir.boolValue { b.appendPathComponent(a.lastPathComponent) }
                 guard !fm.fileExists(atPath: b.path) else { return .failure(.init("conflict", "\(b.lastPathComponent) already exists; Thozha will not overwrite it.")) }
-                if verb == "move" { try fm.moveItem(at: a, to: b) } else { try fm.copyItem(at: a, to: b) }
+                if verb == "move" { try fm.moveItem(at: a, to: b) } else {
+                    try fm.copyItem(at: a, to: b)
+                    var srcDir: ObjCBool = false
+                    if fm.fileExists(atPath: a.path, isDirectory: &srcDir), !srcDir.boolValue,
+                       !fm.contentsEqual(atPath: a.path, andPath: b.path) {
+                        return .failure(.init("verify", "Copied bytes differ from the source."))
+                    }
+                }
                 return fm.fileExists(atPath: b.path) ? .success("\(verb == "move" ? "Moved" : "Copied") to \(b.path)") : .failure(.init("verify", "Destination missing."))
             case "trash":
                 guard let u = resolve(rest) else { return .failure(.init("scope", "Path is outside your home folder or protected.")) }

@@ -114,6 +114,10 @@
         "commercial/app/Sources/ThozhaPreview/AudioLevels.swift",
         "commercial/app/Sources/ThozhaPreview/Beta2Companion.swift",
         "commercial/app/Sources/ThozhaPreview/Beta2Views.swift",
+        "commercial/app/Sources/ThozhaPreview/BrowserAI.swift",
+        "commercial/app/Sources/ThozhaPreview/BrowserEngine.swift",
+        "commercial/app/Sources/ThozhaPreview/BrowserViews.swift",
+        "commercial/app/Sources/ThozhaPreview/CoreLoopDriver.swift",
         "commercial/app/Sources/ThozhaPreview/Design.swift",
         "commercial/app/Sources/ThozhaPreview/IntelligenceCore.swift",
         "commercial/app/Sources/ThozhaPreview/Island.swift",
@@ -134,6 +138,7 @@
         "commercial/app/Tests/ThozhaCoreTests/AcceptanceFailureTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/AdaptiveRecoveryTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/AgentCredentialIsolationTests.swift",
+        "commercial/app/Tests/ThozhaCoreTests/AgentSupervisorTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/AgentToolsTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/ApplicationTargetResolverTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/ArithmeticObjectiveTests.swift",
@@ -158,6 +163,7 @@
         "commercial/app/Tests/ThozhaCoreTests/DevelopmentSecretStoreTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/DialogContinuationTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/ExecutionDiagnosticsTests.swift",
+        "commercial/app/Tests/ThozhaCoreTests/FileProofTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/FolderResolverTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/GeminiFallbackTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/IntegrationTests.swift",
@@ -167,6 +173,7 @@
         "commercial/app/Tests/ThozhaCoreTests/LiveUsageTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/LocalAcceptanceAuthorizationTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/LocalIntentTests.swift",
+        "commercial/app/Tests/ThozhaCoreTests/MCPClientTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/NativeBridgeProtocolTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/NativeMatrixSafetyTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/NativeMessagingServerTests.swift",
@@ -224,7 +231,8 @@
         "SwiftUI",
         "UniformTypeIdentifiers",
         "UserNotifications",
-        "Vision"
+        "Vision",
+        "WebKit"
       ]
     },
     {
