@@ -56,6 +56,7 @@ struct HistoryBrowser: View {
     @Environment(\.dismiss) private var dismiss
     @State private var q = ""
     @State private var tab = 0
+    @State private var confirmClear = false
     private func match(_ u: String, _ t: String) -> Bool {
         let n = q.lowercased(); return n.isEmpty || u.lowercased().contains(n) || t.lowercased().contains(n)
     }
@@ -111,7 +112,11 @@ struct HistoryBrowser: View {
                                     Button("Revoke") { store.toggleAI(host: h) }.buttonStyle(BrowserButton()) }
                             }
                             Divider()
-                            Button("Clear all browsing data…") { store.clearBrowsingData() }.buttonStyle(BrowserButton())
+                            Button("Clear all browsing data…") { confirmClear = true }.buttonStyle(BrowserButton())
+                                .confirmationDialog("Clear all browsing data?", isPresented: $confirmClear, titleVisibility: .visible) {
+                                    Button("Clear data", role: .destructive) { store.clearBrowsingData() }
+                                    Button("Cancel", role: .cancel) {}
+                                } message: { Text("This removes cookies, cache, site storage and history. It can't be undone.") }
                             Text("Removes cookies, cache, site storage and history.").font(T.caption).foregroundStyle(B.muted)
                         }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
                     default:
