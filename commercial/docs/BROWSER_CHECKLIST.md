@@ -14,7 +14,7 @@ Branch `beta3/unified-ecosystem`. Status is source-level only; nothing is runtim
 
 ## Remaining (in order)
 1. [x] Library sheet (Bookmarks / History / Downloads tabs, search, remove) — compiled, not run
-2. [ ] Permission prompt, private-mode look, browser settings pane
+2. [x] Permission prompt (inline allow button), private-mode look, browser settings tab in Library (search engine, AI sites, clear data) — compiled, not run
 3. [ ] Tab drag between groups (done) and between windows (not done)
 4. [ ] Supervisor checkpoint and safe resume (no repeat of consequential actions)
 5. [ ] Voice tab switching across windows

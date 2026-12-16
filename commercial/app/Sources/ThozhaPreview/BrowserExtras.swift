@@ -74,9 +74,9 @@ struct HistoryBrowser: View {
     var body: some View {
         VStack(spacing: 12) {
             HStack(spacing: 10) {
-                Picker("", selection: $tab) { Text("Bookmarks").tag(0); Text("History").tag(1); Text("Downloads").tag(2) }
-                    .pickerStyle(.segmented).labelsHidden().frame(width: 280)
-                if tab != 2 {
+                Picker("", selection: $tab) { Text("Bookmarks").tag(0); Text("History").tag(1); Text("Downloads").tag(2); Text("Settings").tag(3) }
+                    .pickerStyle(.segmented).labelsHidden().frame(width: 340)
+                if tab < 2 {
                     HStack { Image(systemName: "magnifyingglass").foregroundStyle(B.muted)
                         TextField("Search", text: $q).textFieldStyle(.plain) }
                         .padding(.horizontal, 10).padding(.vertical, 6).background(B.field, in: Capsule())
@@ -97,6 +97,23 @@ struct HistoryBrowser: View {
                         ForEach(store.history.filter { match($0.url, $0.title) }.prefix(400)) { h in
                             row(h.title, "\(h.url) · \(h.date.formatted(date: .abbreviated, time: .shortened))", h.url) { withAnimation(B.snappy) { store.removeHistory(h.url) } }
                         }
+                    case 3:
+                        VStack(alignment: .leading, spacing: 14) {
+                            Picker("Search engine", selection: $store.searchEngine) {
+                                Text("DuckDuckGo").tag("duckduckgo"); Text("Google").tag("google")
+                            }.pickerStyle(.segmented).frame(width: 280)
+                            Text("Sites the assistant may read").font(.system(size: 12, weight: .semibold))
+                            if store.aiHosts.isEmpty {
+                                Text("None. The assistant can't read any page until you allow it with the shield button. Private tabs are never shared.").font(T.caption).foregroundStyle(B.muted)
+                            }
+                            ForEach(store.aiHosts.sorted(), id: \.self) { h in
+                                HStack { Image(systemName: "checkmark.shield.fill"); Text(h).font(.system(size: 12.5)); Spacer()
+                                    Button("Revoke") { store.toggleAI(host: h) }.buttonStyle(BrowserButton()) }
+                            }
+                            Divider()
+                            Button("Clear all browsing data…") { store.clearBrowsingData() }.buttonStyle(BrowserButton())
+                            Text("Removes cookies, cache, site storage and history.").font(T.caption).foregroundStyle(B.muted)
+                        }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
                     default:
                         ForEach(store.downloads) { d in DownloadRow(item: d).padding(.horizontal, 10).padding(.vertical, 6) }
                         if store.downloads.isEmpty { Text("No downloads this session.").font(T.caption).foregroundStyle(B.muted).padding(30) }

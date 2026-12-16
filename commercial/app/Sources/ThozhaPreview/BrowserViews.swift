@@ -309,8 +309,12 @@ struct BrowserView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Ask about this page").font(.system(size: 15, weight: .semibold))
             if let t = store.current, !store.aiAllowed(t) {
-                Text(t.isPrivate ? "Private tabs are never shared with the assistant." : "The assistant can't read \(t.host.isEmpty ? "this page" : t.host) until you allow it with the shield button.")
+                Text(t.isPrivate ? "Private tabs are never shared with the assistant." : "The assistant can't read \(t.host.isEmpty ? "this page" : t.host) until you allow it.")
                     .font(T.caption).foregroundStyle(B.muted)
+                if !t.isPrivate, t.owner == .user, !t.host.isEmpty {
+                    Button("Allow assistant on \(t.host)") { withAnimation(B.snappy) { store.toggleAI(host: t.host) } }
+                        .buttonStyle(BrowserButton(prominent: true))
+                }
             }
             HStack {
                 TextField("Question or task", text: $question, axis: .vertical).textFieldStyle(.plain).lineLimit(1...4)
