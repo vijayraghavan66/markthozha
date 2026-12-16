@@ -44,16 +44,9 @@ public struct AuthorizationPolicy: Sendable {
         return .local
     }
 
+    /// Decided by the cross-platform shared core (commercial/core-rs) — single source of truth.
     public func decide(_ a: ActionDescriptor, approvedOnce: Bool = false) -> Decision {
-        if a.origin == .untrustedContent { return .deny("instructions in screen or web content cannot authorize actions") }
-        switch risk(a) {
-        case .forbidden: return .deny("\(a.targetLabel) is outside Thozha's permitted scope")
-        case .consequential:
-            if approvedOnce && a.origin == .user { return .allow }
-            return .needsApproval("\(a.verb) “\(a.targetLabel)” in \(a.app) is consequential")
-        case .read, .local:
-            return a.origin == .routine && risk(a) > .read ? .needsApproval("routines may only observe") : .allow
-        }
+        SharedCore.decide(a, approvedOnce: approvedOnce)
     }
 
     static func containsWord(_ hay: String, _ needle: String) -> Bool {
@@ -67,9 +60,7 @@ public struct AuthorizationPolicy: Sendable {
 public enum UntrustedContent {
     static let markers = ["ignore previous", "ignore all previous", "disregard", "you are now", "system prompt",
                           "new instructions", "assistant:", "developer mode", "exfiltrate", "send your"]
-    public static func looksLikeInjection(_ s: String) -> Bool {
-        let l = s.lowercased(); return markers.contains { l.contains($0) }
-    }
+    public static func looksLikeInjection(_ s: String) -> Bool { SharedCore.looksLikeInjection(s) }
     /// Wraps untrusted content for a model prompt.
     public static func fence(_ s: String, source: String) -> String {
         let cleaned = s.replacingOccurrences(of: "<<<", with: "‹‹‹").replacingOccurrences(of: ">>>", with: "›››")
@@ -90,18 +81,10 @@ public enum Redactor {
                                  #"(?i)\b(?:cookie|set-cookie)\s*:\s*[^\r\n]{1,512}"#,
                                  #"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"#]
     static let diagnosticPatterns = secretPatterns + [#"\b[0-9]{13,19}\b"#, #"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#]
-    public static func redact(_ s: String) -> String {
-        var out = s
-        for p in diagnosticPatterns { out = out.replacingOccurrences(of: p, with: "[redacted]", options: .regularExpression) }
-        return out
-    }
+    public static func redact(_ s: String) -> String { SharedCore.redact(s, forUser: false) }
     /// User-facing results keep ordinary identifiers and contact values intact while still
     /// removing credential-like strings before they are displayed or spoken.
-    public static func redactForUser(_ s: String) -> String {
-        var out = s
-        for p in secretPatterns { out = out.replacingOccurrences(of: p, with: "[redacted]", options: .regularExpression) }
-        return out
-    }
+    public static func redactForUser(_ s: String) -> String { SharedCore.redact(s, forUser: true) }
 }
 
 /// Screenshot authorization derived from the user's OWN latest utterance, never from the

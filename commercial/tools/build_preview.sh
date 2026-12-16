@@ -52,6 +52,8 @@ if [ "$BUILD_ONLY" = 1 ]; then
 else
   python3 "$HERE/tools/provenance_check.py"
 fi
+# Cross-platform shared core (Rust) is statically linked into the app.
+cargo build --release --manifest-path "$HERE/core-rs/Cargo.toml" --target aarch64-apple-darwin
 (cd "$APP_SRC" && swift build -c release --arch arm64)
 BIN="$APP_SRC/.build/arm64-apple-macosx/release"
 

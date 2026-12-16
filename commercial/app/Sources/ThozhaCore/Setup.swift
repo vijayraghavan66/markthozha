@@ -238,6 +238,8 @@ public struct SetupState: Codable, Equatable, Sendable {
     /// Beta 2 local runtime models (Ollama tags). nil = auto-detect preferred models.
     public var localReasoningModel: String?
     public var localGroundingModel: String?
+    /// Explicit compatibility fallback: route objectives to the Beta 1 objective engine. nil/false = Beta 2.
+    public var useBeta1ObjectiveEngine: Bool?
     public init() {}
 
     public var selectedCapabilities: Set<SetupCapability> {

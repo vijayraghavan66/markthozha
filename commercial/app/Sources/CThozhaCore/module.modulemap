@@ -1,0 +1,5 @@
+module CThozhaCore [system] {
+    header "thozha_core.h"
+    link "thozha_core"
+    export *
+}

@@ -43,15 +43,7 @@ public struct PrivacyBoundary: Sendable, Equatable {
     public init(mode: OperatingMode) { self.mode = mode }
 
     public func permits(_ destination: DataDestination, payload: PayloadKind) -> Bool {
-        switch destination {
-        case .onDevice, .localhostRuntime: return true
-        case .cloudProvider:
-            switch mode {
-            case .offline: return false
-            case .hybrid: return payload == .text || payload == .audio || payload == .memory
-            case .cloud: return true
-            }
-        }
+        SharedCore.permits(mode, destination, payload)
     }
 
     /// Only loopback hosts count as local. Anything else is cloud, whatever the user typed.

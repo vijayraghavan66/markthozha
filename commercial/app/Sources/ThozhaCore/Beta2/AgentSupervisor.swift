@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#endif
 
 /// Foreground pointer/keyboard ownership for Beta 2 engines. Delegates to the existing
 /// Beta 1 `DesktopInputLock`, so Beta 1 executors and Beta 2 agents share ONE FIFO lock.
@@ -33,13 +36,24 @@ public final class AgentSupervisor: @unchecked Sendable {
         self.store = store; self.maxConcurrent = maxConcurrent
     }
 
-    /// Two workers on 16 GB machines, more with more memory, one under memory pressure.
+    /// Decided by the shared core: three workers on a cool 16 GB machine with free memory,
+    /// fewer under memory or thermal pressure. Re-evaluated whenever a slot is requested.
     public static func recommendedConcurrency(physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory,
-                                              thermal: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState) -> Int {
-        if thermal == .serious || thermal == .critical { return 1 }
-        let gb = Double(physicalMemory) / 1_073_741_824
-        return gb >= 32 ? 4 : gb >= 16 ? 2 : 1
+                                              thermal: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState,
+                                              freeGB: Double = AgentSupervisor.freeMemoryGB()) -> Int {
+        let t = thermal == .serious || thermal == .critical ? 2 : thermal == .fair ? 1 : 0
+        return SharedCore.recommendedConcurrency(physicalGB: Double(physicalMemory) / 1_073_741_824, freeGB: freeGB, thermal: t)
     }
+
+    public static func freeMemoryGB() -> Double {
+        var stats = vm_statistics64()
+        var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size)
+        let r = withUnsafeMutablePointer(to: &stats) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count) } }
+        guard r == KERN_SUCCESS else { return 4 }
+        return (Double(stats.free_count) + Double(stats.inactive_count) + Double(stats.purgeable_count)) * Double(vm_kernel_page_size) / 1_073_741_824
+    }
+    /// Adaptive cap: the configured maximum, lowered live by memory/thermal pressure.
+    var effectiveLimit: Int { min(maxConcurrent, Self.recommendedConcurrency()) }
 
     public var activeCount: Int { lock.lock(); defer { lock.unlock() }; return handles.count }
 
@@ -56,7 +70,7 @@ public final class AgentSupervisor: @unchecked Sendable {
     private func schedule(_ id: String, work: @escaping Work) {
         let t = Task { [weak self] in
             guard let self else { return }
-            while self.activeRunningCount() >= self.maxConcurrent && !self.isCancelled(id) {
+            while self.activeRunningCount() >= max(1, self.effectiveLimit) && !self.isCancelled(id) {
                 try? await Task.sleep(nanoseconds: 250_000_000)
             }
             if self.isCancelled(id) { self.finish(id, .cancelled, "Cancelled before start."); return }

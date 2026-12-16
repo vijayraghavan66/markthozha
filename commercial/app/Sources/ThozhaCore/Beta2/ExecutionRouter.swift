@@ -116,24 +116,8 @@ public struct ExecutionRouter: Sendable {
     public func route(_ intent: StepIntent, env: EngineEnvironment,
                       history: [ExecutionEngine: EngineTrackRecord] = [:],
                       exclude: Set<ExecutionEngine> = []) -> RoutingDecision {
-        guard let priors = Self.priors[intent.kind] else { return .blocked("No engine supports \(intent.kind.rawValue).") }
-        let boundary = PrivacyBoundary(mode: env.mode)
-        var out: [EngineCandidate] = []
-        var blockers: [String] = []
-        for (engine, prior) in priors where !exclude.contains(engine) {
-            if let why = unavailable(engine, intent: intent, env: env, boundary: boundary) { blockers.append(why); continue }
-            let record = history[engine]?.rate ?? prior
-            var score = 0.6 * prior + 0.4 * record
-            score -= min(0.15, (Self.latency[engine] ?? 1) / 200)
-            if engine.isSemantic { score += 0.05 }
-            if intent.isWebPage && engine == .browserCompanion { score += 0.1 }
-            out.append(.init(engine: engine, score: score, reason: "prior \(prior), observed \(String(format: "%.2f", record))"))
-        }
-        out.sort { $0.score == $1.score ? $0.engine.rawValue < $1.engine.rawValue : $0.score > $1.score }
-        if out.isEmpty {
-            return .blocked(blockers.first ?? "No authorized engine is available for this step.")
-        }
-        return .plan(out)
+        // Scoring lives in the shared core so every platform routes identically.
+        SharedCore.route(intent, env: env, history: history, exclude: exclude)
     }
 
     func unavailable(_ e: ExecutionEngine, intent: StepIntent, env: EngineEnvironment, boundary: PrivacyBoundary) -> String? {

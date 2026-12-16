@@ -3,6 +3,12 @@
 // Provenance: see commercial/PROVENANCE.md. Must not import or embed any file
 // outside commercial/ (enforced by commercial/tools/provenance_check.py).
 import PackageDescription
+import Foundation
+
+// Cross-platform shared core (Rust, commercial/core-rs). Build it first:
+//   cargo build --release --manifest-path ../core-rs/Cargo.toml --target aarch64-apple-darwin
+let coreLib = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .appendingPathComponent("../core-rs/target/aarch64-apple-darwin/release").standardized.path
 
 let package = Package(
     name: "ThozhaPreview",
@@ -15,7 +21,9 @@ let package = Package(
         .executable(name: "thozha-native-host", targets: ["ThozhaNativeHost"]),
     ],
     targets: [
-        .target(name: "ThozhaCore", path: "Sources/ThozhaCore"),
+        .systemLibrary(name: "CThozhaCore", path: "Sources/CThozhaCore"),
+        .target(name: "ThozhaCore", dependencies: ["CThozhaCore"], path: "Sources/ThozhaCore",
+                linkerSettings: [.unsafeFlags(["-L", coreLib])]),
         .target(name: "ThozhaAX", dependencies: ["ThozhaCore"], path: "Sources/ThozhaAX"),
         .executableTarget(name: "ThozhaPreview", dependencies: ["ThozhaCore", "ThozhaAX"],
                           path: "Sources/ThozhaPreview"),

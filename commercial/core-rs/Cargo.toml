@@ -1,0 +1,20 @@
+[package]
+name = "thozha_core"
+version = "0.2.0"
+edition = "2021"
+license = "LicenseRef-Thozha-Proprietary"
+publish = false
+description = "Thozha cross-platform shared core: authorization, privacy boundary, execution routing, path confinement, redaction. No OS-specific dependencies."
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"

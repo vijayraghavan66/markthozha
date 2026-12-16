@@ -3316,9 +3316,9 @@ final class AppModel: ObservableObject {
 
     func startObjective(_ rawObjective: String, app rawApp: String?, conversation: String, continuing existing: String? = nil) {
         guard AXEnvironment.trusted else { needAX(conversation); return }
-        // Beta 2: Hybrid and Offline modes run through the universal loop, which enforces the
-        // mode's privacy boundary. Cloud mode keeps the proven Beta 1 objective engine.
-        if existing == nil, operatingMode != .cloud {
+        // Beta 2: every mode runs through the universal loop (shared-core routing + gate).
+        // Beta 1 remains only as an explicitly selected compatibility fallback.
+        if existing == nil, config.useBeta1ObjectiveEngine != true {
             let full = rawApp.map { "In \($0): \(rawObjective)" } ?? rawObjective
             Beta2Runtime.shared.runObjective(full, conversation: conversation, model: self)
             return

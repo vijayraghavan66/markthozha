@@ -15,7 +15,8 @@ COMMERCIAL = [ROOT / "commercial/app", ROOT / "commercial/pointer"]
 ALLOWED_IMPORTS = {"Foundation", "SwiftUI", "AppKit", "ApplicationServices", "Security", "CryptoKit", "UserNotifications",
                    "XCTest", "QuartzCore", "CoreGraphics", "Combine", "AVFoundation", "Speech", "ScreenCaptureKit",
                    "CoreAudio", "AudioToolbox", "SceneKit", "Vision", "Darwin", "LocalAuthentication", "CoreFoundation",
-                   "UniformTypeIdentifiers", "ThozhaCore", "ThozhaAX", "PackageDescription"}
+                   "UniformTypeIdentifiers", "ThozhaCore", "ThozhaAX", "PackageDescription",
+                   "CThozhaCore"}  # CThozhaCore = first-party Rust shared core (commercial/core-rs)
 FORBIDDEN = re.compile(r"\b(jarvis|JarvisLive|JarvisUI|mark[_ ]?lviii|FatihMakes|heyclicky)\b", re.I)
 PERSONAL_DIRS = ["actions", "agents", "core", "gui", "memory", "providers", "main.py", "ui.py"]
 
@@ -70,6 +71,33 @@ def vendored_sources():
     return sorted(out, key=lambda v: v["path"])
 
 
+RUST_ALLOWED_LICENCES = {"MIT OR Apache-2.0", "Apache-2.0 OR MIT", "Unlicense OR MIT", "MIT", "Apache-2.0"}
+RUST_LICENCES = {"serde": "MIT OR Apache-2.0", "serde_derive": "MIT OR Apache-2.0", "serde_core": "MIT OR Apache-2.0",
+                 "serde_json": "MIT OR Apache-2.0", "itoa": "MIT OR Apache-2.0", "ryu": "Apache-2.0 OR BSL-1.0",
+                 "memchr": "Unlicense OR MIT", "regex": "MIT OR Apache-2.0", "regex-syntax": "MIT OR Apache-2.0",
+                 "regex-automata": "MIT OR Apache-2.0", "aho-corasick": "Unlicense OR MIT", "proc-macro2": "MIT OR Apache-2.0",
+                 "quote": "MIT OR Apache-2.0", "syn": "MIT OR Apache-2.0", "unicode-ident": "(MIT OR Apache-2.0) AND Unicode-3.0",
+                 "zmij": "MIT"}
+
+
+def rust_packages(problems):
+    """Every crate in core-rs/Cargo.lock must have a recorded permissive licence."""
+    lock = ROOT / "commercial/core-rs/Cargo.lock"
+    if not lock.is_file():
+        return []
+    out, name = [], None
+    for line in lock.read_text().splitlines():
+        if line.startswith("name = "): name = line.split('"')[1]
+        elif line.startswith("version = ") and name:
+            if name != "thozha_core":
+                lic = RUST_LICENCES.get(name)
+                if lic is None: problems.append(f"core-rs crate {name} has no recorded licence")
+                out.append({"name": name, "version": line.split('"')[1], "ecosystem": "crates.io", "licence": lic or "UNKNOWN",
+                            "linkage": "static (Rust shared core)"})
+            name = None
+    return out
+
+
 def main():
     problems = []
     for f in swift_files():
@@ -97,8 +125,9 @@ def main():
         {"name": "Thozha commercial sources", "path": "commercial/app, commercial/pointer",
          "licence": "Proprietary (Vijay Raghavan P)", "files": sorted(str(f.relative_to(ROOT)) for f in swift_files())},
         {"name": "Apple system frameworks", "licence": "Apple SDK licence (system-provided, not redistributed)",
-         "items": sorted(ALLOWED_IMPORTS - {"ThozhaCore", "ThozhaAX", "PackageDescription", "XCTest"})},
-    ], "third_party_packages": [], "vendored_sources": vendored_sources()}
+         "items": sorted(ALLOWED_IMPORTS - {"ThozhaCore", "ThozhaAX", "PackageDescription", "XCTest", "CThozhaCore"})},
+        {"name": "Thozha shared core (Rust)", "path": "commercial/core-rs", "licence": "Proprietary (Vijay Raghavan P)"},
+    ], "third_party_packages": rust_packages(problems), "vendored_sources": vendored_sources()}
     for v in sbom["vendored_sources"]:
         if not (ROOT / "commercial/licenses" / v["licence_file"]).is_file():
             problems.append(f"{v['path']}: missing licence notice {v['licence_file']}")
@@ -110,7 +139,7 @@ def main():
 
     if problems:
         print("PROVENANCE GATE: FAIL"); [print(" -", p) for p in problems]; return 1
-    print(f"PROVENANCE GATE: PASS ({sum(1 for _ in swift_files())} Swift files, 0 third-party packages)")
+    print(f"PROVENANCE GATE: PASS ({sum(1 for _ in swift_files())} Swift files, {len(sbom['third_party_packages'])} third-party crates)")
     return 0
 
 

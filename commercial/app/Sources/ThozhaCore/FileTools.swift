@@ -102,6 +102,14 @@ public struct FileToolPolicy: Sendable {
                 throw FileToolError.notDirectory(parent.path)
             }
         }
+        // Final shared-core check: canonical resolution (incl. dangling links and firmlinks)
+        // must still land inside the permitted roots.
+        var probe2 = matchedRoot
+        for c in relComps {
+            probe2.appendPathComponent(c)
+            if (try? FileManager.default.destinationOfSymbolicLink(atPath: probe2.path)) != nil { throw FileToolError.symlink(probe2.path) }
+        }
+        if case .failure = SharedCore.confine(url.path, roots: roots) { throw FileToolError.outsideScope(raw) }
         return url
     }
 

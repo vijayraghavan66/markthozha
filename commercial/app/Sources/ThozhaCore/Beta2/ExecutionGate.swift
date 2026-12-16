@@ -124,10 +124,5 @@ public enum SensitiveContentFilter {
         return credentialWords.contains { AuthorizationPolicy.containsWord(l, $0) }
     }
     /// Removes credential-like strings and drops lines labelled as secrets.
-    public static func scrub(_ text: String) -> String {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
-            isCredentialTarget(String(line)) && line.contains(":") ? "[sensitive line removed]" : String(line)
-        }
-        return Redactor.redact(lines.joined(separator: "\n"))
-    }
+    public static func scrub(_ text: String) -> String { SharedCore.scrub(text) }
 }
