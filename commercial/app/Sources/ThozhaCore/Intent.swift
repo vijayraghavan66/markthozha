@@ -21,6 +21,14 @@ public struct RoutedIntent: Codable, Equatable, Sendable {
         self.route = route; self.reply = reply; self.objective = objective; self.app = app; self.url = url
         self.action = action
     }
+
+    /// The router chooses a capability and may provide a concise interpretation,
+    /// but computer execution remains bound to the complete latest user request.
+    /// Follow-up references are preserved here and resolved later by task history.
+    public func executionObjective(originalRequest: String) -> String {
+        let original = originalRequest.trimmingCharacters(in: .whitespacesAndNewlines)
+        return route == .computer && !original.isEmpty ? original : objective
+    }
 }
 
 public struct IntentRouter: Sendable {

@@ -19,6 +19,14 @@ final class IntentTests: XCTestCase {
         XCTAssertEqual(try IntentRouter.decode(#"{"route":"rm -rf","reply":"x","objective":"y"}"#).route, .chat)
         XCTAssertNil(try IntentRouter.decode(#"{"route":"browser","objective":"read","url":"file:///etc/passwd"}"#).url)
     }
+    func testComputerExecutionPreservesFullOriginalRequestWhenRouterSummarizes() {
+        let original = "Use Calculator to multiply 23 by 17, then create a new TextEdit document and save the result."
+        let intent = RoutedIntent(route: .computer, objective: "Use Calculator to multiply 23 by 17", app: "Calculator")
+        XCTAssertEqual(intent.executionObjective(originalRequest: original), original)
+        XCTAssertEqual(intent.executionObjective(originalRequest: "Do that again"), "Do that again",
+                       "A short follow-up remains available for conversation-scoped history resolution")
+        XCTAssertEqual(RoutedIntent(route: .chat, objective: "short answer").executionObjective(originalRequest: original), "short answer")
+    }
     func testSystemPromptCarriesIdentity() {
         let s = IntentRouter.system(identity: Identity.block(name: "Friday"), runningApps: ["TextEdit"], memory: "")
         XCTAssertTrue(s.contains("You are Friday")); XCTAssertTrue(s.contains("Vijay Raghavan P"))

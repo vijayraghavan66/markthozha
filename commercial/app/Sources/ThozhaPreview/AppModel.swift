@@ -1749,6 +1749,10 @@ final class AppModel: ObservableObject {
     func dispatch(_ original: RoutedIntent, conversation conv: String) {
         var intent = original
         let sourceRequest = lastUserUtterance(conv)
+        // IntentRouter may summarize a computer objective to choose a route.
+        // Execution must remain bound to the user's complete request so a later
+        // clause, second app, or separate deliverable cannot disappear.
+        let computerObjective = intent.executionObjective(originalRequest: sourceRequest)
         // Structured actions and free-form plans share the same explicit-target
         // guard. Keep the user's app choice when the planner omitted it; if the
         // planner selected another installed app, clarify before doing anything.
@@ -1762,27 +1766,31 @@ final class AppModel: ObservableObject {
         }
         // Gemini selected a structured action: execute its arguments as given (same path as voice).
         if let a = intent.action, intent.route == .computer {
+            if PlanValidator.requiresDecomposition(computerObjective) {
+                startObjective(computerObjective, app: intent.app ?? a["app"], conversation: conv)
+                refresh(); return
+            }
             if !intent.reply.isEmpty { conversations.append(Message(role: .assistant, text: intent.reply), to: conv) }
             let actionKind = a["name"] ?? ""
             if actionKind == "files" {
                 var raw: [String: Any] = [:]
                 for (k, v) in a where k != "name" { raw[k] = v }
-                runTextFilesAction(raw, objective: intent.objective.isEmpty ? "File operation" : intent.objective, conversation: conv)
+                runTextFilesAction(raw, objective: computerObjective.isEmpty ? "File operation" : computerObjective, conversation: conv)
                 refresh(); return
             }
             if actionKind == "computer" {
                 var raw: [String: Any] = [:]
                 for (k, v) in a where k != "name" { raw[k] = v }
                 if raw["app"] == nil, let app = intent.app { raw["app"] = app }
-                runTextComputerAction(raw, objective: intent.objective.isEmpty ? "Computer action" : intent.objective, conversation: conv)
+                runTextComputerAction(raw, objective: computerObjective.isEmpty ? "Computer action" : computerObjective, conversation: conv)
                 refresh(); return
             }
-            if (actionKind == "open_app" || actionKind == "computer"), ArithmeticObjective.parse(intent.objective) != nil {
-                startObjective(intent.objective, app: a["app"] ?? intent.app ?? "Calculator", conversation: conv)
+            if (actionKind == "open_app" || actionKind == "computer"), ArithmeticObjective.parse(computerObjective) != nil {
+                startObjective(computerObjective, app: a["app"] ?? intent.app ?? "Calculator", conversation: conv)
                 refresh(); return
             }
-            if actionKind == "open_app", Self.objectiveNeedsMultiStepAfterOpen(intent.objective, app: a["app"] ?? intent.app) {
-                startObjective(intent.objective, app: a["app"] ?? intent.app, conversation: conv)
+            if actionKind == "open_app", Self.objectiveNeedsMultiStepAfterOpen(computerObjective, app: a["app"] ?? intent.app) {
+                startObjective(computerObjective, app: a["app"] ?? intent.app, conversation: conv)
                 refresh(); return
             }
             let args: [String: Any] = [
@@ -1804,7 +1812,8 @@ final class AppModel: ObservableObject {
         // planner path. Do not let a deterministic native shortcut (for example
         // "search the <site> website for ...") claim it; its local operation
         // name ("search", "open_url", ...) is not a browser-extension command.
-        let localAction = BrowserPageRouting.localAction(for: intent.objective,
+        let routedObjective = intent.route == .computer ? computerObjective : intent.objective
+        let localAction = BrowserPageRouting.localAction(for: routedObjective,
                                                          isExplicitBrowserPageRequest: browserPageTask,
                                                          knownApp: Self.knownApp)
         let deterministic = localAction != nil
@@ -1826,7 +1835,7 @@ final class AppModel: ObservableObject {
             }
         }
         let request = CapabilityRequest(
-            route: intent.route, objective: intent.objective, app: intent.app, operation: operation,
+            route: intent.route, objective: routedObjective, app: intent.app, operation: operation,
             sensitivity: .personal, deterministicLocal: deterministic && [.computer, .browser].contains(intent.route),
             requiresBrowserExtension: browserPageTask && intent.route == .browser)
         let usesDesktop = [.computer, .show, .explain, .guide].contains(intent.route)
@@ -1851,15 +1860,15 @@ final class AppModel: ObservableObject {
             switch primary {
             case .conversation: break
             case .native:
-                if !runLocal(intent.objective, conversation: conv) {
-                    if fallback.contains(.desktop) { startObjective(intent.objective, app: intent.app ?? lastApp, conversation: conv) }
+                if !runLocal(routedObjective, conversation: conv) {
+                    if fallback.contains(.desktop) { startObjective(routedObjective, app: intent.app ?? lastApp, conversation: conv) }
                     else if fallback.contains(.browserNative) { startBrowser(intent, conversation: conv) }
                     else { conversations.append(Message(role: .system, text: "The selected native capability could not safely execute this objective."), to: conv) }
                 }
             case .desktop:
                 if intent.route == .show { show(intent.objective, app: intent.app ?? lastApp, conversation: conv) }
                 else if intent.route == .explain { show(intent.objective, app: intent.app ?? lastApp, conversation: conv, explain: true) }
-                else { startObjective(intent.objective, app: intent.app ?? lastApp, conversation: conv) }
+                else { startObjective(routedObjective, app: intent.app ?? lastApp, conversation: conv) }
             case .browserExtension: startBrowserExtension(intent, conversation: conv)
             case .browserNative:
                 if !runLocal(intent.objective, conversation: conv) { startBrowser(intent, conversation: conv) }
