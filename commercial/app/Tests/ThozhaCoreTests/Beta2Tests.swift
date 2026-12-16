@@ -168,9 +168,12 @@ final class Beta2LoopTests: XCTestCase {
     final class Script: ReasoningProvider, @unchecked Sendable {
         let name = "script"; var replies: [String]; let lock = NSLock()
         init(_ r: [String]) { replies = r }
-        func complete(system: String, user: String, effort: String) async throws -> ModelReply {
+        private func nextReply() -> String {
             lock.lock(); defer { lock.unlock() }
-            return .init(text: replies.isEmpty ? "{}" : replies.removeFirst(), tokensIn: 0, tokensOut: 0)
+            return replies.isEmpty ? "{}" : replies.removeFirst()
+        }
+        func complete(system: String, user: String, effort: String) async throws -> ModelReply {
+            return .init(text: nextReply(), tokensIn: 0, tokensOut: 0)
         }
     }
     struct Exec: StepExecutor {
@@ -180,29 +183,31 @@ final class Beta2LoopTests: XCTestCase {
             fail.contains(engine) ? .failure(.init("x", "y")) : .success("ok")
         }
     }
-    func env() -> EngineEnvironment { .init(mode: .cloud, accessibilityGranted: true, screenRecordingGranted: true, cloudReasoningAvailable: true) }
+    static let environment: @Sendable () -> EngineEnvironment = {
+        .init(mode: .cloud, accessibilityGranted: true, screenRecordingGranted: true, cloudReasoningAvailable: true)
+    }
     func gate() -> ExecutionGate { ExecutionGate(log: ActivityLog(url: nil), stop: EmergencyStop(), mode: .cloud) }
 
     func testClaimedDoneRequiresVerification() async {
         let p = Script([#"{"done": true}"#, #"{"met": false}"#, #"{"done": true}"#, #"{"met": false}"#,
                         #"{"done": true}"#, #"{"met": false}"#, #"{"done": true}"#, #"{"met": false}"#])
-        let out = await AutonomousLoop(planner: p, executor: Exec(fail: []), gate: gate(), environment: env).run(objective: "x")
+        let out = await AutonomousLoop(planner: p, executor: Exec(fail: []), gate: gate(), environment: Self.environment).run(objective: "x")
         guard case .unverified = out else { return XCTFail("\(out)") }
     }
     func testFallsBackToAlternativeEngineThenCompletes() async {
         let p = Script([#"{"intent":"locateAndActivate","target":"Bold","expect":"bold on"}"#, #"{"met": true}"#,
                         #"{"done": true}"#, #"{"met": true}"#])
-        let out = await AutonomousLoop(planner: p, executor: Exec(fail: [.accessibility]), gate: gate(), environment: env).run(objective: "bold")
+        let out = await AutonomousLoop(planner: p, executor: Exec(fail: [.accessibility]), gate: gate(), environment: Self.environment).run(objective: "bold")
         guard case .completed = out else { return XCTFail("\(out)") }
     }
     func testConsequentialStepPausesForApproval() async {
         let p = Script([#"{"intent":"locateAndActivate","app":"Mail","target":"Send","expect":"sent"}"#])
-        let out = await AutonomousLoop(planner: p, executor: Exec(fail: []), gate: gate(), environment: env).run(objective: "send")
+        let out = await AutonomousLoop(planner: p, executor: Exec(fail: []), gate: gate(), environment: Self.environment).run(objective: "send")
         guard case .needsApproval = out else { return XCTFail("\(out)") }
     }
     func testBlockerReported() async {
         let p = Script([#"{"blocker":"Login required"}"#])
-        let out = await AutonomousLoop(planner: p, executor: Exec(fail: []), gate: gate(), environment: env).run(objective: "x")
+        let out = await AutonomousLoop(planner: p, executor: Exec(fail: []), gate: gate(), environment: Self.environment).run(objective: "x")
         XCTAssertEqual(out, .blocked("Login required"))
     }
 }

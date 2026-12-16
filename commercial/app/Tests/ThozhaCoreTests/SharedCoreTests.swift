@@ -5,6 +5,15 @@ import XCTest
 final class SharedCoreTests: XCTestCase {
     func testProtocolVersion() { XCTAssertEqual(SharedCore.protocolVersion, SharedCore.expectedProtocol) }
 
+    func testCoreCommandMappingAcceptsKnownValuesAndRejectsUnknownValues() {
+        XCTAssertEqual(CoreCommandMapping.engine("directApi"), .directAPI)
+        XCTAssertEqual(CoreCommandMapping.engine("accessibility"), .accessibility)
+        XCTAssertNil(CoreCommandMapping.engine("unexpectedEngine"))
+        XCTAssertEqual(CoreCommandMapping.intent("click"), .locateAndActivate)
+        XCTAssertEqual(CoreCommandMapping.intent("mcp"), .runCommand)
+        XCTAssertNil(CoreCommandMapping.intent("unexpectedIntent"))
+    }
+
     func testUnknownOpFailsClosed() {
         let r = SharedCore.call(["op": "nope"])
         XCTAssertEqual(r["ok"] as? Bool, false)
@@ -17,6 +26,9 @@ final class SharedCoreTests: XCTestCase {
         guard case .deny = SharedCore.gate(observe, mode: .hybrid, destination: .cloudProvider, payload: .screenshot, stopped: false, approvedOnce: false) else { return XCTFail() }
         let pw = ActionDescriptor(verb: "type", targetLabel: "Password", app: "Safari", origin: .plan)
         guard case .needsApproval = SharedCore.gate(pw, mode: .cloud, destination: .onDevice, payload: .text, stopped: false, approvedOnce: false) else { return XCTFail() }
+        let mcp = ActionDescriptor(verb: "observe", targetLabel: "fixture", app: "MCP", origin: .plan)
+        let mcpGate = ExecutionGate(log: ActivityLog(url: nil), stop: EmergencyStop(), mode: .offline)
+        guard case .denied = mcpGate.authorize(mcp, engine: .mcpTool) else { return XCTFail("MCP may contact remote servers and is blocked offline") }
     }
 
     func testExecutionGateUsesCoreAndApprovalIsOneShot() {
@@ -44,8 +56,7 @@ final class SharedCoreTests: XCTestCase {
 
     func testRoutingThroughCore() {
         let env = EngineEnvironment(mode: .offline, accessibilityGranted: true, screenRecordingGranted: true, codexAvailable: true)
-        guard case .plan(let c) = ExecutionRouter().route(StepIntent(kind: .codeChange), env: env) else { return XCTFail() }
-        XCTAssertFalse(c.contains { $0.engine == .codex }, "offline must never route to a cloud engine")
+        guard case .blocked = ExecutionRouter().route(StepIntent(kind: .codeChange), env: env) else { return XCTFail("Offline has no local code executor") }
         guard case .plan(let f) = ExecutionRouter().route(StepIntent(kind: .fileOperation), env: env) else { return XCTFail() }
         XCTAssertEqual(f.first?.engine, .directAPI)
     }

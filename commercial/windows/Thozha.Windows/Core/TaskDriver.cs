@@ -97,8 +97,17 @@ public sealed class TaskDriver
             case "code": return _s.Codex.Delegate(string.IsNullOrEmpty(text) ? target : text, _s.WorkDir);
             case "window": return WindowOp(target, app, text);
             case "type":
-                if (!string.IsNullOrEmpty(target)) FocusTarget(engine, target);
-                if (engine == "accessibility" && _s.Automation.Find(target) is { } el && _s.Automation.SetText(el, text)) return "value set";
+                if (string.IsNullOrWhiteSpace(target)) throw new Exception("typing requires a specific, inspectable target");
+                if (engine == "accessibility")
+                {
+                    var el = _s.Automation.Find(target) ?? throw new Exception("no matching accessibility input");
+                    if (_s.Automation.IsPassword(el)) throw new Exception("credential field refused");
+                    if (_s.Automation.SetText(el, text)) return "value set";
+                    if (!_s.Automation.Focus(el)) throw new Exception("could not focus the verified input");
+                }
+                else FocusTarget(engine, target);
+                var focused = _s.Automation.Focused();
+                if (focused == null || _s.Automation.IsPassword(focused)) throw new Exception("could not verify a non-password focused input");
                 _s.Input.TypeText(text); return "typed";
             default: return Activate(engine, intent, target);
         }

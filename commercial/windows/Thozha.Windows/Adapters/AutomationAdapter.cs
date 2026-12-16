@@ -86,6 +86,7 @@ public sealed class AutomationAdapter
     }
 
     public bool IsPassword(AutomationElement e) { try { return e.Current.IsPassword; } catch { return true; } }
+    public AutomationElement Focused() { try { return AutomationElement.FocusedElement; } catch { return null; } }
 
     /// <summary>Activates semantically (Invoke/Toggle/Select/Focus). Returns false if no pattern is available.</summary>
     public bool Activate(AutomationElement e)

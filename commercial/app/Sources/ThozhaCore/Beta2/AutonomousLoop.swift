@@ -107,6 +107,7 @@ public final class AutonomousLoop: @unchecked Sendable {
     private var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
     private var isPaused: Bool { lock.lock(); defer { lock.unlock() }; return paused }
     private func drainAmendments() -> [String] { lock.lock(); defer { amendments = []; lock.unlock() }; return amendments }
+    private func setLastOutput(_ value: String?) { lock.lock(); lastOutput = value; lock.unlock() }
 
     static let system = """
     You operate a Mac for the user, one step at a time. Reply with ONE JSON object only:
@@ -214,7 +215,7 @@ public final class AutonomousLoop: @unchecked Sendable {
                     // Non-GUI engines (shell/MCP/Codex) are verified against their own result, which
                     // the executor only returns on a zero exit / non-error / independently verified task.
                     let nonGUI = [.shell, .mcpTool, .codex].contains(engine)
-                    lock.lock(); lastOutput = nonGUI || kind == .readState ? output : nil; lock.unlock()
+                    setLastOutput(nonGUI || kind == .readState ? output : nil)
                     let after = nonGUI ? WorldState(frontApp: world.frontApp, windowTitle: world.windowTitle, summary: output, signature: output.hashValue)
                                        : await executor.observe(app: step.app ?? world.frontApp)
                     let verified = kind == .readState || (nonGUI && step.expect.isEmpty) ? true : await verify(expectation: step.expect, world: after)

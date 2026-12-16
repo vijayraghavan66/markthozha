@@ -68,6 +68,8 @@ public final class AgentSupervisor: @unchecked Sendable {
     public func resume(_ id: String, work: @escaping Work) { schedule(id, work: work) }
 
     private func schedule(_ id: String, work: @escaping Work) {
+        lock.lock()
+        guard handles[id] == nil else { lock.unlock(); return }
         let t = Task { [weak self] in
             guard let self else { return }
             while self.activeRunningCount() >= max(1, self.effectiveLimit) && !self.isCancelled(id) {
@@ -79,7 +81,8 @@ public final class AgentSupervisor: @unchecked Sendable {
             let (state, result) = await work(id, checkpoint) { [weak self] in self?.isCancelled(id) ?? true }
             self.finish(id, self.isCancelled(id) ? .cancelled : state, result)
         }
-        lock.lock(); handles[id] = t; lock.unlock()
+        handles[id] = t
+        lock.unlock()
     }
 
     private var running: Set<String> = []
@@ -89,7 +92,7 @@ public final class AgentSupervisor: @unchecked Sendable {
         store.setState(id, .running); onProgress?(id, "started")
     }
     private func finish(_ id: String, _ state: TaskRecord.State, _ result: String) {
-        lock.lock(); running.remove(id); handles[id] = nil; lock.unlock()
+        lock.lock(); running.remove(id); handles[id] = nil; cancelled.remove(id); lock.unlock()
         store.setState(id, state, result: result)
         onProgress?(id, state.rawValue)
     }
@@ -106,7 +109,13 @@ public final class AgentSupervisor: @unchecked Sendable {
     public func cancel(_ id: String) {
         var stack = [id]
         while let next = stack.popLast() {
-            lock.lock(); cancelled.insert(next); let h = handles[next]; lock.unlock()
+            let record = store.get(next)
+            lock.lock()
+            let h = handles[next]
+            let waitingToStart = record?.state == .queued || record?.state == .paused
+            guard h != nil || waitingToStart else { lock.unlock(); continue }
+            cancelled.insert(next)
+            lock.unlock()
             h?.cancel()
             InputLease.shared.release(next)
             stack += store.children(of: next).map(\.id)

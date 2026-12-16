@@ -100,6 +100,14 @@ def audit(app):
     for label, path in (("main", executable), ("pointer", helper)):
         if path.is_file() and not path.is_symlink() and has_embedded_development_home_path(path):
             failures.append(f"Absolute user-home development path embedded in {label} executable")
+    if executable.is_file() and not executable.is_symlink():
+        dependencies = run(["/usr/bin/otool", "-L", str(executable)])
+        dependency_text = dependencies.stdout.decode("utf-8", errors="replace")
+        result["checks"]["native_dependencies_inspected"] = dependencies.returncode == 0
+        if dependencies.returncode:
+            failures.append("Cannot inspect main executable dynamic dependencies")
+        elif "libthozha_core.dylib" in dependency_text:
+            failures.append("Rust core is dynamically linked from outside the application bundle")
     if icon.is_symlink() or not icon.is_file():
         failures.append("Missing, non-file or symbolic-link Thozha Dock icon")
     else:

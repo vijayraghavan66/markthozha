@@ -16,8 +16,10 @@ CLIENT = "0123456789abcdef0123456789abcdef"
 class NativeHostProtocolTests(unittest.TestCase):
     def exchange(self, request):
         body = json.dumps(request, separators=(",", ":")).encode()
-        proc = subprocess.run([HOST], input=struct.pack("<I", len(body)) + body,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=3, check=True)
+        with tempfile.TemporaryDirectory(prefix="thozha-host-isolated-") as root:
+            env = dict(os.environ, THOZHA_PREVIEW_HOME=root)
+            proc = subprocess.run([HOST], input=struct.pack("<I", len(body)) + body, env=env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=3, check=True)
         self.assertGreaterEqual(len(proc.stdout), 4)
         size = struct.unpack("<I", proc.stdout[:4])[0]
         self.assertEqual(len(proc.stdout), size + 4)
@@ -95,7 +97,9 @@ class NativeHostProtocolTests(unittest.TestCase):
             self.assertEqual(response["result"]["extensionVersion"], "0.1.5")
 
     def test_one_persistent_native_host_handles_sequential_frames(self):
-        proc = subprocess.Popen([HOST], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        isolated_home = tempfile.TemporaryDirectory(prefix="thozha-host-frames-")
+        proc = subprocess.Popen([HOST], env=dict(os.environ, THOZHA_PREVIEW_HOME=isolated_home.name),
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         requests = [
             {"version": 1, "id": "frame-1", "method": "unknown", "payload": {}},
             {"version": 1, "id": "frame-2", "method": "status", "payload": {"clientID": CLIENT}},
@@ -125,6 +129,7 @@ class NativeHostProtocolTests(unittest.TestCase):
                 proc.kill(); proc.wait()
             if proc.stdout: proc.stdout.close()
             if proc.stderr: proc.stderr.close()
+            isolated_home.cleanup()
 
 if __name__ == "__main__":
     unittest.main()

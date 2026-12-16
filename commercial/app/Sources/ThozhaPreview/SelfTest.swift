@@ -16,6 +16,13 @@ private struct FirefoxIsolationError: Error, CustomStringConvertible {
 
 private struct FirefoxTermsAcceptanceRequired: Error {}
 
+private final class DiagnosticBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var rows: [[String: Any]] = []
+    func append(_ row: [String: Any]) { lock.lock(); rows.append(row); lock.unlock() }
+    var snapshot: [[String: Any]] { lock.lock(); defer { lock.unlock() }; return rows }
+}
+
 /// Installed-app acceptance (`ThozhaPreview --selftest voice`). Runs inside the
 /// real Preview bundle so it uses Preview's own Keychain credential — the key is
 /// never read by another process, printed or written to the report.
@@ -1410,14 +1417,13 @@ enum SelfTest {
         engine.requestApproval = { _, _ in false }
         engine.maxPlannerCalls = 6; engine.maxSteps = 16; engine.maxDuration = 120
         var progress: [[String: Any]] = []
-        var diagnostics: [[String: Any]] = []
-        let diagLock = NSLock()
+        let diagnostics = DiagnosticBuffer()
         let t0 = Date()
         engine.onDiagnostic = { event in
             var row: [String: Any] = ["stage": event.stage, "outcome": event.outcome, "action": event.action ?? "",
                                       "failure": event.failureCategory ?? "", "detail": event.detail ?? ""]
             if let ms = event.durationMs { row["ms"] = ms }
-            diagLock.lock(); diagnostics.append(row); diagLock.unlock()
+            diagnostics.append(row)
         }
         engine.onStep = { [tasks = model.tasks] entry in
             tasks.event(task.id, "browser-step", "\(entry.step.action): \(entry.outcome.rawValue)")
@@ -1470,7 +1476,7 @@ enum SelfTest {
         report["observations"] = result.observations
         report["trace"] = result.trace.map { "\($0.step.action) target=\($0.step.target) text=\($0.step.text ?? "") -> \($0.outcome.rawValue) (\($0.note))" }
         report["progress_steps"] = progress
-        report["diagnostics"] = diagnostics
+        report["diagnostics"] = diagnostics.snapshot
         report["independent_active_title"] = active.title
         report["independent_active_url"] = active.url
         report["independent_on_amazon"] = onAmazon

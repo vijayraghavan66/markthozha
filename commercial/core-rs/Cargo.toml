@@ -7,6 +7,7 @@ publish = false
 description = "Thozha cross-platform shared core: authorization, privacy boundary, execution routing, path confinement, redaction. No OS-specific dependencies."
 
 [lib]
+# macOS embeds the core statically; Windows consumes the cdylib as thozha_core.dll.
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [dependencies]
@@ -19,6 +20,7 @@ sha2 = "0.10"
 getrandom = "0.2"
 base64 = "0.22"
 ureq = { version = "2", features = ["json"] }
+url = "2"
 
 [profile.release]
 opt-level = "s"

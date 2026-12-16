@@ -2,6 +2,13 @@ import Foundation
 import ThozhaCore
 import ThozhaAX
 
+private final class EventBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String] = []
+    func append(_ value: String) { lock.lock(); values.append(value); lock.unlock() }
+    func suffix(_ count: Int) -> [String] { lock.lock(); defer { lock.unlock() }; return Array(values.suffix(count)) }
+}
+
 /// Beta 2 headless functional acceptance (no desktop input, screenshots or microphone, so it is
 /// permitted on the MDM-managed development Mac). Uses the REAL loop, gate, shared core, local
 /// Ollama planner, ShellRunner, FileStepRunner and an MCP stdio server inside a disposable folder.
@@ -68,12 +75,11 @@ func beta2Headless() async -> [String: Any] {
         let t0 = Date()
         let loop = AutonomousLoop(planner: planner, executor: exec, gate: gate, environment: { env })
         loop.budget.maxSteps = 8
-        var events: [String] = []
-        let lock = NSLock()
-        loop.onEvent = { e in lock.lock(); events.append("\(e)"); lock.unlock() }
+        let events = EventBuffer()
+        loop.onEvent = { e in events.append("\(e)") }
         let outcome = await loop.run(objective: objective, taskID: name)
         report[name] = ["outcome": "\(outcome)", "independent_check": check(), "seconds": Int(Date().timeIntervalSince(t0)),
-                        "events": Array(events.suffix(12))]
+                        "events": events.suffix(12)]
     }
 
     await run("file_mkdir", "Create a folder named reports inside \(root.path) using a fileOperation step.") {

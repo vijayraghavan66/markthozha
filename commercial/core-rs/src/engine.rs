@@ -35,7 +35,8 @@ struct Session {
 
 fn sessions() -> &'static Mutex<HashMap<String, Session>> { static S: OnceLock<Mutex<HashMap<String, Session>>> = OnceLock::new(); S.get_or_init(Default::default) }
 
-pub fn start(id: &str, objective: &str, mode: policy::Mode, config: Value, env: Value, heavy: bool, resume: Option<&str>, approved: bool) -> Result<Value, String> {
+pub fn start(id: &str, objective: &str, mode: policy::Mode, config: Value, env: Value, heavy: bool,
+             hints: Option<&str>, resume: Option<&str>, approved: bool) -> Result<Value, String> {
     if stopped() { return Err("Emergency stop is engaged.".into()) }
     if let Some(prev) = resume.and_then(|cp| serde_json::from_str::<Session>(cp).ok()) {
         // Restore the checkpointed session. Only an explicit approval resumes a pending action;
@@ -51,6 +52,9 @@ pub fn start(id: &str, objective: &str, mode: policy::Mode, config: Value, env: 
     // Prior successful strategies / user corrections are context, fenced as untrusted data.
     let recalled = memory::recall(objective, 3);
     if let Some(a) = recalled.as_array() { for e in a { if let Some(t) = e["text"].as_str() { history.push(format!("memory hint: {t}")) } } }
+    if let Some(h) = hints.filter(|h| !h.trim().is_empty()) {
+        history.push(format!("reviewed strategy hints: {}", policy::fence(h, "reviewed strategy memory")));
+    }
     if tasks::get(id).is_none() { tasks::create(id, None, objective)? }
     let _ = tasks::update(id, Some(tasks::Status::Running), Some(0.0), Some("Observing"), None);
     let s = Session { id: id.into(), objective: objective.chars().take(2000).collect(), mode, config, env, phase: Phase::Plan, history, step: None,
@@ -99,7 +103,11 @@ fn history_text(s: &Session) -> String { s.history.iter().rev().take(14).rev().c
 fn dispatch(s: &mut Session) -> Value {
     let Some(st) = s.step.clone() else { s.phase = Phase::Plan; return json!({"cmd":"observe","purpose":"plan"}) };
     let label = if st.intent == "shell" { shell_cmd(&st) } else { st.target.clone() };
-    let action = policy::Action { verb: verb_of(&st).into(), target_label: label, app: st.app.clone(), origin: policy::Origin::Plan };
+    // Only the explicit resume-after-approval path sets this bit. Convert that
+    // single action to User origin so the core policy can consume the approval;
+    // all planner-generated actions remain Plan origin.
+    let origin = if s.approved { policy::Origin::User } else { policy::Origin::Plan };
+    let action = policy::Action { verb: verb_of(&st).into(), target_label: label, app: st.app.clone(), origin };
     // Shell steps are classified by the shared shell policy before anything else.
     if st.intent == "shell" {
         match shell::classify(&shell_cmd(&st)) {
@@ -113,13 +121,23 @@ fn dispatch(s: &mut Session) -> Value {
         policy::Decision::Deny { why } => { s.history.push(format!("DENIED: {why}")); s.step = None; s.phase = Phase::Plan; s.plan_fails += 1;
             if s.plan_fails >= MAX_PLAN_FAILS { return finish(s, tasks::Status::Failed, &format!("Blocked: {why}"), "blocked") }
             json!({"cmd":"observe","purpose":"plan"}) }
-        policy::Decision::NeedsApproval { why } if !(s.approved && st.intent == "shell") => { s.phase = Phase::AwaitApproval;
-            json!({"cmd":"approval","why": why, "action": {"verb": action.verb, "targetLabel": action.target_label, "app": action.app}}) }
+        policy::Decision::NeedsApproval { why } => {
+            if s.approved { return finish(s, tasks::Status::Failed, "The approved action still requires authorization; it was not dispatched.", "blocked") }
+            s.phase = Phase::AwaitApproval;
+            json!({"cmd":"approval","why": why, "action": {"verb": action.verb, "targetLabel": action.target_label, "app": action.app}})
+        }
         _ => {
             let env: Result<router::Env, _> = serde_json::from_value(s.env.clone());
             let Ok(env) = env else { return finish(s, tasks::Status::Failed, "invalid environment", "blocked") };
             let intent = router::Intent { kind: kind_of(&st.intent), is_web_page: st.intent == "navigate", sensitive: false };
-            match router::route(&intent, &env, &s.tracks, &s.excluded) {
+            let mut excluded = s.excluded.clone();
+            match st.intent.as_str() {
+                "shell" => excluded.extend([router::Engine::McpTool, router::Engine::Codex]),
+                "mcp" => excluded.extend([router::Engine::Shell, router::Engine::Codex]),
+                "code" => excluded.push(router::Engine::Shell),
+                _ => {}
+            }
+            match router::route(&intent, &env, &s.tracks, &excluded) {
                 router::Route::Blocked { why } => { s.history.push(format!("no engine: {why}"));
                     if s.attempts == 0 { finish(s, tasks::Status::Failed, &format!("Blocked: {why}"), "blocked") } else { s.excluded.clear(); s.step = None; s.phase = Phase::Plan; json!({"cmd":"observe","purpose":"plan"}) } }
                 router::Route::Plan { candidates } => {
@@ -129,6 +147,80 @@ fn dispatch(s: &mut Session) -> Value {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn approval_session() -> Session {
+        Session {
+            id: "approval-test".into(), objective: "Send the draft".into(), mode: policy::Mode::Cloud,
+            config: json!({}), env: json!({
+                "mode": "cloud", "accessibilityGranted": true, "screenRecordingGranted": true,
+                "cloudReasoningAvailable": true, "codexAvailable": false, "freeMemoryGb": 8.0
+            }), phase: Phase::Plan, history: vec![],
+            step: Some(Step { intent: "click".into(), target: "Send".into(), app: "Mail".into(), text: String::new(), expect: String::new() }),
+            attempts: 0, excluded: vec![], engine: None, steps_done: 0, plan_fails: 0,
+            paused: false, approved: false, heavy: false, tracks: HashMap::new(),
+        }
+    }
+
+    #[test]
+    fn consequential_action_waits_for_approval_then_dispatches_once() {
+        let mut s = approval_session();
+        assert_eq!(dispatch(&mut s)["cmd"], "approval");
+        s.approved = true;
+        assert_eq!(dispatch(&mut s)["cmd"], "execute");
+        assert!(!s.approved, "approval is consumed when the action is dispatched");
+    }
+
+    #[test]
+    fn task_store_pause_survives_a_concurrent_session_advance() {
+        let id = format!("pause-test-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
+        tasks::create(&id, None, "pause test").unwrap();
+        tasks::update(&id, Some(tasks::Status::Running), None, None, None).unwrap();
+        tasks::update(&id, Some(tasks::Status::Paused), None, None, None).unwrap();
+        let mut s = approval_session(); s.id = id.clone(); s.step = None; s.phase = Phase::Plan;
+        assert_eq!(step(&mut s, &json!({"observation":"fresh"}))["cmd"], "paused");
+        tasks::update(&id, Some(tasks::Status::Running), None, None, None).unwrap();
+        assert_eq!(step(&mut s, &json!({}))["cmd"], "observe");
+        tasks::update(&id, Some(tasks::Status::Cancelled), None, None, None).unwrap();
+    }
+
+    #[test]
+    fn new_task_checkpoint_keeps_reviewed_hints_and_excludes_provider_credentials() {
+        let id = format!("memory-test-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
+        start(&id, "open a blank note", policy::Mode::Offline,
+              json!({"geminiKey":"secret-canary"}),
+              json!({"mode":"offline","accessibilityGranted":true,"screenRecordingGranted":false}),
+              false, Some("Use the stable toolbar button"), None, false).unwrap();
+        let checkpoint = checkpoint_of(&id).unwrap();
+        assert!(checkpoint.contains("reviewed strategy memory"));
+        assert!(!checkpoint.contains("secret-canary"));
+        discard(&id);
+        tasks::cancel(&id);
+    }
+
+    #[test]
+    fn shell_intent_cannot_fall_back_to_mcp_or_codex() {
+        let mut s = approval_session();
+        s.approved = true;
+        s.step = Some(Step { intent: "shell".into(), target: "ls .".into(), app: String::new(), text: String::new(), expect: String::new() });
+        s.env["mcpToolCount"] = json!(1);
+        s.env["codexAvailable"] = json!(true);
+        assert_eq!(dispatch(&mut s)["cmd"], "blocked");
+    }
+
+    #[test]
+    fn mcp_intent_routes_only_to_mcp() {
+        let mut s = approval_session();
+        s.approved = true;
+        s.step = Some(Step { intent: "mcp".into(), target: "mcp:fixture.tool".into(), app: String::new(), text: "{}".into(), expect: String::new() });
+        s.env["mcpToolCount"] = json!(1);
+        s.env["codexAvailable"] = json!(true);
+        assert_eq!(dispatch(&mut s)["engine"], "mcpTool");
     }
 }
 
@@ -152,6 +244,13 @@ pub fn advance(id: &str, input: &Value) -> Result<Value, String> {
 fn step(s: &mut Session, input: &Value) -> Value {
     if stopped() { return finish(s, tasks::Status::Cancelled, "Emergency stop", "cancelled") }
     if tasks::get(&s.id).map_or(false, |t| t.status == tasks::Status::Cancelled) { s.phase = Phase::Finished; return json!({"cmd":"cancelled","summary":"Cancelled"}) }
+    // `advance` temporarily removes this session while calling a provider. A
+    // concurrent pause/resume can miss the in-memory session; reconcile from
+    // durable task state at every step boundary.
+    if let Some(t) = tasks::get(&s.id) {
+        if t.status == tasks::Status::Paused { s.paused = true; }
+        else if t.status == tasks::Status::Running { s.paused = false; }
+    }
     if s.paused { return json!({"cmd":"paused"}) }
     let obs = input["observation"].as_str();
     match s.phase {

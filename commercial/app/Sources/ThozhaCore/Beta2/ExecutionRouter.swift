@@ -19,9 +19,36 @@ public enum ExecutionEngine: String, Codable, CaseIterable, Sendable {
     /// Where this engine sends data, for the privacy boundary.
     public var destination: DataDestination {
         switch self {
-        case .codex: .cloudProvider
+        case .codex, .mcpTool: .cloudProvider
         case .localModel: .localhostRuntime
         default: .onDevice
+        }
+    }
+}
+
+/// Strict decoder for commands returned across the Rust C ABI. Unknown values
+/// must stop the task instead of silently becoming a different action/engine.
+public enum CoreCommandMapping {
+    public static func engine(_ raw: String) -> ExecutionEngine? {
+        if raw == "directApi" { return .directAPI }
+        return ExecutionEngine(rawValue: raw)
+    }
+
+    public static func intent(_ raw: String) -> StepIntent.Kind? {
+        switch raw {
+        case "click": .locateAndActivate
+        case "type": .enterText
+        case "key": .keyboardShortcut
+        case "scroll": .scroll
+        case "drag": .drag
+        case "menu": .menuCommand
+        case "window": .windowManagement
+        case "navigate": .navigateWeb
+        case "shell", "mcp": .runCommand
+        case "file": .fileOperation
+        case "code": .codeChange
+        case "read", "wait": .readState
+        default: nil
         }
     }
 }
@@ -53,17 +80,20 @@ public struct EngineEnvironment: Sendable, Equatable {
     public var localGrounderAvailable: Bool
     public var cloudReasoningAvailable: Bool
     public var codexAvailable: Bool
+    public var shellAvailable: Bool
     public var mcpToolNames: Set<String>
     /// Free unified memory in GB; local model engines are skipped below their floor.
     public var freeMemoryGB: Double
     public init(mode: OperatingMode, accessibilityGranted: Bool, screenRecordingGranted: Bool,
                 browserCompanionConnected: Bool = false, localRuntimeAvailable: Bool = false,
                 localGrounderAvailable: Bool = false, cloudReasoningAvailable: Bool = false,
-                codexAvailable: Bool = false, mcpToolNames: Set<String> = [], freeMemoryGB: Double = 8) {
+                codexAvailable: Bool = false, shellAvailable: Bool = false,
+                mcpToolNames: Set<String> = [], freeMemoryGB: Double = 8) {
         self.mode = mode; self.accessibilityGranted = accessibilityGranted; self.screenRecordingGranted = screenRecordingGranted
         self.browserCompanionConnected = browserCompanionConnected; self.localRuntimeAvailable = localRuntimeAvailable
         self.localGrounderAvailable = localGrounderAvailable; self.cloudReasoningAvailable = cloudReasoningAvailable
-        self.codexAvailable = codexAvailable; self.mcpToolNames = mcpToolNames; self.freeMemoryGB = freeMemoryGB
+        self.codexAvailable = codexAvailable; self.shellAvailable = shellAvailable
+        self.mcpToolNames = mcpToolNames; self.freeMemoryGB = freeMemoryGB
     }
 }
 
@@ -101,7 +131,7 @@ public struct ExecutionRouter: Sendable {
         .menuCommand: [.accessibility: 0.95, .visual: 0.55],
         .scroll: [.accessibility: 0.75, .browserCompanion: 0.9, .visual: 0.8],
         .drag: [.visual: 0.75, .accessibility: 0.4],
-        .runCommand: [.shell: 0.9, .mcpTool: 0.85, .codex: 0.7],
+        .runCommand: [.shell: 0.9, .mcpTool: 0.85],
         .codeChange: [.codex: 0.9, .shell: 0.3],
         .keyboardShortcut: [.visual: 0.8, .accessibility: 0.6],
     ]
@@ -140,6 +170,7 @@ public struct ExecutionRouter: Sendable {
         case .browserNative, .directAPI: return nil
         case .mcpTool: return env.mcpToolNames.isEmpty ? "No MCP tools are configured." : nil
         case .shell:
+            if !env.shellAvailable { return "Shell is unavailable because this host has no OS-enforced command sandbox." }
             return intent.sensitivity == .sensitive ? "Shell is not used for sensitive data." : nil
         case .codex: return env.codexAvailable ? nil : "Codex is not configured."
         case .localModel:

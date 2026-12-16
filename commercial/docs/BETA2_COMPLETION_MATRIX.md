@@ -1,55 +1,33 @@
-# Beta 2 Completion Matrix
+# Thozha Beta 2 — completion and evidence matrix
 
-Branch `beta2/universal-intelligence`. Implementation status (IMPL) is kept separate from testing status (TEST).
-Every TEST entry is **UNVERIFIED (runtime)** until Codex runs it. Nothing in this table has had real-app functional acceptance.
-GREEN requires both columns, so as of this commit **no feature is GREEN**.
+Branch: `beta2/universal-intelligence`, starting checkpoint `98bcdbd`. **Implementation presence is separate from runtime acceptance.** No row is GREEN until its named runtime evidence exists. The latest detailed audit is [BETA2_SOURCE_AUDIT.md](BETA2_SOURCE_AUDIT.md); the personal-Mac procedure is [BETA2_MANUAL_ACCEPTANCE.md](BETA2_MANUAL_ACCEPTANCE.md).
 
-IMPL: DONE = code exists and production routes reach it · PARTIAL = exists, gaps noted · MISSING.
-TEST: UNIT = unit tests exist (last full run at 97e07ac) · BUILD = compiles only · NONE.
+| Feature | Source/route status | Headless evidence | Live status | Remaining gap |
+|---|---|---|---|---|
+| Shared Rust core: policy, privacy, routing, paths, redaction, C ABI | Implemented and linked statically into macOS Preview; Windows consumes the Rust cdylib | Rust 24/24; Swift bridge/full suite passed | Pending | Windows/MSVC build and live app integration |
+| macOS package architecture and linkage | Corrected: arm64, macOS 14 target, no Rust dylib load command; audit rejects the old fault | Exact app bundle audit and strict signature check pass | User opened the prior fixed candidate from mounted DMG; not installed | Latest post-audit remediation still needs its own rebuild; local signature remains non-distributable |
+| Cloud/Hybrid/Offline routing | All modes call the shared Beta 2 objective loop by default; Beta 1 engine remains an explicit compatibility option | Unit coverage for provider/privacy routing | Pending | App-mode and actual egress acceptance |
+| Central authorization and one-shot approval | Connected to macOS gate and Rust policy; approval-resume loop fixed | Swift and Rust approval regressions pass | Pending | Send/Deny/Approve-once fixture acceptance |
+| AX and visual execution | macOS adapters are connected; visual requires AX + Screen Recording and an allowed grounder | Swift tests pass | Pending | Exact app/model, visual and human acceptance |
+| File operations and path confinement | Rust path check plus platform file adapters; home-root and symlink guards | Rust path/symlink tests pass | Pending | Disposable file-fixture acceptance |
+| Shell | Runner source exists, but core routing defaults it unavailable because no OS sandbox or bounded-output guarantee exists | Router test proves shell is omitted | Disabled pending remediation | Implement OS sandbox, output bound and child-process cleanup |
+| MCP | User-configured stdio adapter is connected in Cloud/Hybrid; Offline blocks MCP as a network destination and skips discovery | Router/privacy unit tests; native messaging tests separate | Pending | macOS MCP read can block past advertised timeout; fix teardown and test a hanging fixture |
+| Codex/coding delegation | Connected to the existing workspace-authorized coding agent for code-change intents; Cloud/Hybrid only | Swift/Rust routing tests pass | Pending | Disposable project integration and human review |
+| Browser companion | Connected when paired; scoped observation/action passes through existing browser broker | Node 38/38; fixture Python 4/4; manifest valid | Pending | Fresh isolated browser pairing and live task acceptance |
+| Offline voice | Apple on-device speech source path is wired to Offline mode | Unit coverage only | Pending | Human English/Tamil/Tanglish, interruption and egress acceptance |
+| Task control, approvals, pause/resume/cancel, takeover | UI/core paths implemented; pause race fixed | Swift/Rust tests pass | Pending | Live control, stop and permission-denial acceptance |
+| Strategy/failure/correction memory | Persistent store now feeds fenced hints to Rust planner and records verified outcomes | Swift suite includes memory coverage; Rust checkpoint test passes | Pending | Verify UI visibility, retention and deletion in app |
+| Android approval companion | Not connected to the Beta 2 gate | None | Deferred | Android explicitly deferred |
+| Windows WPF and adapters | Source exists; shell is disabled until sandbox; secure-field typing and task-map concurrency were corrected | Rust source logic tests only; no WPF compile | Pending | Build and test on personal Windows laptop; no toolchain installed here |
+| DMG installation and launch | Candidate can be created build-only and audited; installation replaces the Preview destination | DMG checksum/audit pass for prior candidate | Not installed; prior candidate startup observed from mounted DMG | Managed-device authorization, Developer ID and notarization; no bypass permitted |
 
-| Feature | IMPL | Production route | TEST | Status | Notes |
-|---|---|---|---|---|---|
-| Shared Rust core (policy, routing, paths, redaction, shell risk, concurrency) | DONE | Linked into ThozhaCore via `SharedCore` | UNIT (Rust 13 + Swift bridge) | YELLOW | Windows MSVC cross-compile at 97e07ac only |
-| Central authorization gate | DONE | All Beta 2 engines → `ExecutionGate` | UNIT | YELLOW | Codex: audit for bypass |
-| Execution router + fallback | DONE | `AutonomousLoop` | UNIT | YELLOW | |
-| Autonomous loop / verify / recover / checkpoints | DONE | All modes default to Beta 2; Beta 1 is opt-in | UNIT | YELLOW | |
-| Native AX control, input, Freefall posting | DONE | `NativeStepExecutor` | BUILD | YELLOW | |
-| Visual grounding (Gemini / local Qwen3.5 4B) + OCR | DONE | grounders | BUILD | YELLOW | Deixis weights' licence unverified, so not the default |
-| File ops + symlink/traversal confinement | DONE | Rust `paths.rs` final gate | UNIT | YELLOW | |
-| Shell engine | DONE | Rust risk classification → gate | BUILD | YELLOW | |
-| MCP engine | DONE | stdio client | BUILD | YELLOW | |
-| Codex delegation | DONE | `codexDelegate` | BUILD | YELLOW | |
-| Browser execution | DONE | wraps existing companion broker | BUILD | YELLOW | Only used when the companion is connected |
-| Voice pause/resume/correct/cancel | DONE | `task_control` tool → loops | BUILD | YELLOW | |
-| Offline STT/TTS (Apple on-device) | DONE | startVoice/stopVoice in Offline mode | BUILD | YELLOW | |
-| Offline egress guard | DONE | transport chokepoints | BUILD | YELLOW | |
-| Cloud / Hybrid / Offline modes | DONE | Settings › Intelligence | UNIT | YELLOW | |
-| Background agents (3 when resources permit) | DONE | `AgentSupervisor` ← Rust `recommended_concurrency` (16 GB, ≥6 GB free, cool → 3) | UNIT | YELLOW | |
-| Shared foreground input lock | DONE | delegates to Beta 1 `DesktopInputLock` | UNIT | YELLOW | |
-| Emergency stop / user takeover | DONE | ⌘⇧. ; Esc/mouse → pause | BUILD | YELLOW | |
-| Strategy/failure/correction memory | DONE | `StrategyMemory` | UNIT | YELLOW | |
-| Live progress UI | DONE | Activity strip | BUILD | YELLOW | |
-| In-app approval (approve/deny pending action) | DONE | `approvePending`/`denyPending` | BUILD | YELLOW | |
-| **Android approvals** | **MISSING** | none | NONE | **RED** | Commercial app has no phone pairing/approval channel. Needs a new authenticated relay; Personal `phonegate.py` may not be imported. The gate hook `approveOnce` is ready. |
-| Windows platform adapters | MISSING (out of scope this milestone) | — | — | RED (deferred) | Only the core is portable |
+## Current headless results
 
-## Changes in this milestone
-- Swift 6 `self`-capture warnings in `AppModel+Beta2.swift` fixed (gate/strategies captured before the work closure).
-- `tools/build_core.sh`: rebuilds the Rust core and deletes any Swift product older than `libthozha_core.a`, so a stale core can't be linked. `build_preview.sh` uses it.
-- SBOM and `THIRD_PARTY_COMPONENTS.md` now list the Rust crates.
-- 3-agent concurrency was already implemented in the core (verified by source review; no change needed).
-- Dev DMG: `commercial/release/beta2-dev/` (untracked, not installed).
+- Swift: **531/531**.
+- Rust shared core: **24/24**.
+- Browser extension: **38/38** Node tests and **4/4** Python fixtures; manifest validation passes.
+- Release tooling: **12/12** Python tests.
+- Native messaging: **13/13** Python tests passed against the previously built local native host.
+- Windows Rust cross-build attempt: **blocked** at `ring`'s C compilation because MSVC headers are not present on this Mac. No additional toolchain was installed. Windows runtime remains deferred.
 
-## Windows + shared-core update (commit after 14fa3e7)
-
-| Item | Implementation | Testing |
-|---|---|---|
-| Windows WPF app (`commercial/windows/Thozha.Windows`) — chat, floating pill, agents, activity, memory/privacy, settings, onboarding, tray, hotkeys, approval dialog | IMPLEMENTED (source) | UNVERIFIED — never compiled |
-| Windows adapters: UI Automation, GDI capture + Windows OCR, SendInput + takeover hooks, WASAPI, window/app/file/process, DPAPI, startup | IMPLEMENTED (source) | UNVERIFIED |
-| Windows Graphics Capture (WGC) | MISSING (GDI used) | — |
-| Windows browser DOM companion | MISSING (URL open + UIA/visual only) | — |
-| Gemini Live on Windows (WebSocket, barge-in, voice control via core) | IMPLEMENTED (source) | UNVERIFIED |
-| Offline voice on Windows (System.Speech) | IMPLEMENTED (source) | UNVERIFIED |
-| Installer (`installer/thozha.iss`), `build.ps1`, CI workflow | IMPLEMENTED | UNVERIFIED — Thozha-Beta2-Setup.exe NOT built |
-| macOS `Thozha-Beta2.dmg` (`release/beta2-dev/`) | BUILT | UNVERIFIED |
-| Android companion | DEFERRED to 2.1 | — |
+The exact running process observed from the user's manually opened DMG was `/Volumes/Thozha Preview 98bcdbd-dirty/Thozha Preview.app`, bundle version `98bcdbd-dirty`. This proves that build launched on this host at that time; it does not prove installation, notarization or acceptance of later source changes. The running process was not driven or altered by the agent.

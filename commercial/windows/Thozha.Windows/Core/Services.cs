@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using Thozha.Adapters;
 
@@ -18,7 +19,7 @@ public sealed class Services
     public readonly CodexEngine Codex = new();
     public readonly FileEngine Files;
     public readonly TaskDriver Driver;
-    public readonly Dictionary<string, CancellationTokenSource> Running = new();
+    public readonly ConcurrentDictionary<string, CancellationTokenSource> Running = new();
     public string WorkDir;
     public string Mode => Setting("mode") ?? "hybrid";
 
@@ -52,7 +53,8 @@ public sealed class Services
         return CoreBridge.Obj(("mode", Mode), ("accessibilityGranted", true), ("screenRecordingGranted", true),
             ("browserCompanionConnected", false), ("localRuntimeAvailable", local), ("localGrounderAvailable", local && cfg["groundModel"] != null),
             ("cloudReasoningAvailable", cfg["geminiKey"] != null || cfg["openaiKey"] != null),
-            ("codexAvailable", Codex.Available), ("mcpToolCount", Mcp.ToolCount), ("freeMemoryGb", free));
+            ("codexAvailable", Codex.Available), ("shellAvailable", false),
+            ("mcpToolCount", Mcp.ToolCount), ("freeMemoryGb", free));
     }
 
     /// <summary>Starts a task through the core scheduler (≤ capacity concurrent by memory/power). Returns the task id.</summary>
@@ -65,7 +67,7 @@ public sealed class Services
         Pump();
         return id;
     }
-    private readonly Dictionary<string, (string Obj, bool Heavy, Action<string, string> Done)> pending = new();
+    private readonly ConcurrentDictionary<string, (string Obj, bool Heavy, Action<string, string> Done)> pending = new();
     private readonly object _pumpLock = new();
     public void Pump()
     {
@@ -80,14 +82,21 @@ public sealed class Services
                 {
                     string result;
                     try { result = await Driver.RunAsync(id, p.Obj, p.Heavy, null, cts.Token); }
-                    finally { CoreBridge.Call("schedDone", CoreBridge.Obj(("id", id))); }
-                    Log("task", $"{id}: {result}"); p.Done?.Invoke(id, result);
-                    Running.Remove(id); pending.Remove(id); Pump();
+                    catch (Exception e) { result = "Failed: " + e.Message; }
+                    finally { try { CoreBridge.Call("schedDone", CoreBridge.Obj(("id", id))); } catch (Exception e) { Log("task", $"{id}: scheduler cleanup failed: {e.Message}"); } }
+                    try { Log("task", $"{id}: {result}"); p.Done?.Invoke(id, result); }
+                    finally
+                    {
+                        Running.TryRemove(id, out _);
+                        pending.TryRemove(id, out _);
+                        cts.Dispose();
+                        Pump();
+                    }
                 });
             }
         }
     }
-    public void Cancel(string id) { CoreBridge.Call("taskCancel", CoreBridge.Obj(("id", id))); if (Running.TryGetValue(id, out var c)) c.Cancel(); }
-    public void EmergencyStop() { CoreBridge.Call("stop", CoreBridge.Obj(("on", true))); foreach (var c in Running.Values) c.Cancel(); Audio.StopSpeaking(); Audio.FlushPlayback(); Log("security", "Emergency stop"); }
+    public void Cancel(string id) { CoreBridge.Call("taskCancel", CoreBridge.Obj(("id", id))); if (Running.TryGetValue(id, out var c)) { try { c.Cancel(); } catch (ObjectDisposedException) { } } }
+    public void EmergencyStop() { CoreBridge.Call("stop", CoreBridge.Obj(("on", true))); foreach (var c in Running.Values) { try { c.Cancel(); } catch (ObjectDisposedException) { } } Audio.StopSpeaking(); Audio.FlushPlayback(); Log("security", "Emergency stop"); }
     public void ClearStop() => CoreBridge.Call("stop", CoreBridge.Obj(("on", false)));
 }

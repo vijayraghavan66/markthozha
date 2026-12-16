@@ -70,7 +70,7 @@ enum SSEClient {
         let attempts = max(1, maxAttempts)
         for attempt in 0..<attempts {
             let t0 = Date()
-            var req = req
+            let req = req
             let (bytes, resp) = try await session.bytes(for: req)
             let http = resp as? HTTPURLResponse
             let code = http?.statusCode ?? 0

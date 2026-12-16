@@ -17,17 +17,21 @@ final class CoreLoopDriver: LoopControl, @unchecked Sendable {
     private let config: [String: Any]
     private let env: [String: Any]
     private let heavy: Bool
+    private let strategies: StrategyMemory?
     private let lock = NSLock()
     private var cancelled = false
     var onEvent: (@Sendable (String) -> Void)?
     var onCheckpoint: (@Sendable (String) -> Void)?
 
-    init(id: String, executor: StepExecutor, gate: ExecutionGate, mode: OperatingMode, config: [String: Any], env: EngineEnvironment, heavy: Bool) {
+    init(id: String, executor: StepExecutor, gate: ExecutionGate, mode: OperatingMode, config: [String: Any],
+         env: EngineEnvironment, heavy: Bool, strategies: StrategyMemory? = nil) {
         self.id = id; self.executor = executor; self.gate = gate; self.mode = mode; self.config = config; self.heavy = heavy
+        self.strategies = strategies
         self.env = ["mode": env.mode.rawValue, "accessibilityGranted": env.accessibilityGranted, "screenRecordingGranted": env.screenRecordingGranted,
                     "browserCompanionConnected": env.browserCompanionConnected, "localRuntimeAvailable": env.localRuntimeAvailable,
                     "localGrounderAvailable": env.localGrounderAvailable, "cloudReasoningAvailable": env.cloudReasoningAvailable,
-                    "codexAvailable": env.codexAvailable, "mcpToolCount": env.mcpToolNames.count, "freeMemoryGb": env.freeMemoryGB]
+                    "codexAvailable": env.codexAvailable, "shellAvailable": env.shellAvailable,
+                    "mcpToolCount": env.mcpToolNames.count, "freeMemoryGb": env.freeMemoryGB]
     }
 
     func pause() { SharedCore.call(["op": "enginePause", "id": id, "on": true]) }
@@ -38,16 +42,20 @@ final class CoreLoopDriver: LoopControl, @unchecked Sendable {
 
     private func core(_ req: [String: Any]) async -> [String: Any] { await Task.detached { SharedCore.call(req) }.value }
 
-    private static let kinds: [String: String] = ["click": "locateAndActivate", "type": "enterText", "key": "keyboardShortcut", "scroll": "scroll",
-        "drag": "drag", "menu": "menuCommand", "window": "windowManagement", "navigate": "navigateWeb", "shell": "runCommand", "mcp": "runCommand",
-        "file": "fileOperation", "code": "codeChange", "read": "readState", "wait": "readState"]
-
     func run(objective: String, resume checkpoint: String?, approved: Bool) async -> LoopOutcome {
+        // Sessions keep API credentials in memory (they are deliberately excluded
+        // from checkpoints). Clear the shared-core session on every terminal exit,
+        // including clarification, malformed output, cancellation and approval.
+        defer { _ = SharedCore.call(["op": "engineDiscard", "id": id]) }
         var start: [String: Any] = ["op": "engineStart", "id": id, "objective": objective, "mode": mode.rawValue, "config": config, "env": env,
                                     "heavy": heavy, "approved": approved]
+        let hints = strategies?.hints(for: objective) ?? ""
+        if !hints.isEmpty { start["hints"] = hints }
         if let checkpoint { start["resume"] = checkpoint }
         var r = await core(start)
         var lastApp: String?
+        var executedSteps: [PlannedStep] = []
+        var lastStep: PlannedStep?
         while true {
             if isCancelled { _ = await core(["op": "engineDiscard", "id": id]); return .cancelled }
             guard r["ok"] as? Bool == true else { return .blocked(r["error"] as? String ?? "shared core error") }
@@ -61,12 +69,15 @@ final class CoreLoopDriver: LoopControl, @unchecked Sendable {
             case "execute":
                 guard let sd = r["step"] as? [String: Any], let eng = r["engine"] as? String, let ad = r["action"] as? [String: Any] else { return .blocked("malformed core command") }
                 let intent = sd["intent"] as? String ?? ""
+                guard let kind = CoreCommandMapping.intent(intent), let engine = CoreCommandMapping.engine(eng) else {
+                    return .blocked("shared core returned an unsupported engine or intent")
+                }
                 let app = (sd["app"] as? String).flatMap { $0.isEmpty ? nil : $0 }
                 lastApp = app ?? lastApp
                 let text = (sd["text"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-                let step = PlannedStep(intent: Self.kinds[intent] ?? "locateAndActivate", app: app, target: sd["target"] as? String ?? "", text: text,
+                let step = PlannedStep(intent: kind.rawValue, app: app, target: sd["target"] as? String ?? "", text: text,
                                        expect: sd["expect"] as? String ?? "", done: false, blocker: nil)
-                let engine = ExecutionEngine(rawValue: eng == "directApi" ? "directAPI" : eng) ?? .accessibility
+                lastStep = step
                 let action = ActionDescriptor(verb: ad["verb"] as? String ?? "press", targetLabel: ad["targetLabel"] as? String ?? step.target,
                                               app: ad["app"] as? String ?? "", origin: .plan)
                 onEvent?("Acting on “\(step.target)” via \(eng)")
@@ -76,6 +87,7 @@ final class CoreLoopDriver: LoopControl, @unchecked Sendable {
                 case .proceed(let pass):
                     switch await executor.execute(step, engine: engine, pass: pass) {
                     case .success(let out):
+                        executedSteps.append(step)
                         input["result"] = ["ok": true, "detail": String(out.prefix(500))]
                     case .failure(let f): input["result"] = ["ok": false, "detail": "\(f.category): \(f.detail)"]
                     }
@@ -88,10 +100,21 @@ final class CoreLoopDriver: LoopControl, @unchecked Sendable {
                                               app: ad["app"] as? String ?? "", origin: .plan)
                 onEvent?("Needs approval")
                 return .needsApproval(r["why"] as? String ?? "approval required", action)
-            case "ask": return .blocked(r["say"] as? String ?? "The assistant needs your input.")
-            case "done": return .completed("Verified: \(r["summary"] as? String ?? objective)")
-            case "unverified": return .unverified(r["summary"] as? String ?? "not verified")
-            case "blocked": return .blocked(r["summary"] as? String ?? "blocked")
+            case "ask":
+                let reason = r["say"] as? String ?? "The assistant needs your input."
+                if let lastStep { strategies?.recordFailure(objective: objective, step: lastStep, detail: reason) }
+                return .blocked(reason)
+            case "done":
+                strategies?.recordSuccess(objective: objective, steps: executedSteps)
+                return .completed("Verified: \(r["summary"] as? String ?? objective)")
+            case "unverified":
+                let reason = r["summary"] as? String ?? "not verified"
+                if let lastStep { strategies?.recordFailure(objective: objective, step: lastStep, detail: reason) }
+                return .unverified(reason)
+            case "blocked":
+                let reason = r["summary"] as? String ?? "blocked"
+                if let lastStep { strategies?.recordFailure(objective: objective, step: lastStep, detail: reason) }
+                return .blocked(reason)
             case "cancelled": return .cancelled
             case "paused", "await": try? await Task.sleep(nanoseconds: 300_000_000); r = await core(["op": "engineAdvance", "id": id, "input": [String: Any]()]); continue
             default: return .blocked("unknown core command")

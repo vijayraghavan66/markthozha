@@ -9,7 +9,11 @@ pub enum Engine { Accessibility, BrowserCompanion, BrowserNative, DirectApi, Mcp
 
 impl Engine {
     pub fn destination(self) -> Destination {
-        match self { Engine::Codex => Destination::CloudProvider, Engine::LocalModel => Destination::LocalhostRuntime, _ => Destination::OnDevice }
+        match self {
+            Engine::Codex | Engine::McpTool => Destination::CloudProvider,
+            Engine::LocalModel => Destination::LocalhostRuntime,
+            _ => Destination::OnDevice,
+        }
     }
     pub fn semantic(self) -> bool { matches!(self, Engine::Accessibility | Engine::BrowserCompanion | Engine::DirectApi | Engine::McpTool) }
     pub fn latency(self) -> f64 {
@@ -34,7 +38,7 @@ fn priors(k: Kind) -> &'static [(Engine, f64)] {
         Kind::MenuCommand => &[(Accessibility, 0.95), (Visual, 0.55)],
         Kind::Scroll => &[(Accessibility, 0.75), (BrowserCompanion, 0.9), (Visual, 0.8)],
         Kind::Drag => &[(Visual, 0.75), (Accessibility, 0.4)],
-        Kind::RunCommand => &[(Shell, 0.9), (McpTool, 0.85), (Codex, 0.7)],
+        Kind::RunCommand => &[(Shell, 0.9), (McpTool, 0.85)],
         Kind::CodeChange => &[(Codex, 0.9), (Shell, 0.3)],
         Kind::KeyboardShortcut => &[(Visual, 0.8), (Accessibility, 0.6)],
     }
@@ -51,6 +55,8 @@ pub struct Env {
     #[serde(default)] pub local_grounder_available: bool,
     #[serde(default)] pub cloud_reasoning_available: bool,
     #[serde(default)] pub codex_available: bool,
+    /// Must be true only when the host runs commands inside an OS-enforced sandbox.
+    #[serde(default)] pub shell_available: bool,
     #[serde(default)] pub mcp_tool_count: usize,
     #[serde(default = "eight")] pub free_memory_gb: f64,
 }
@@ -86,7 +92,8 @@ pub fn unavailable(e: Engine, i: &Intent, env: &Env) -> Option<String> {
         Engine::BrowserCompanion => (!env.browser_companion_connected).then(|| "The browser companion is not connected.".into()),
         Engine::BrowserNative | Engine::DirectApi => None,
         Engine::McpTool => (env.mcp_tool_count == 0).then(|| "No MCP tools are configured.".into()),
-        Engine::Shell => i.sensitive.then(|| "Shell is not used for sensitive data.".into()),
+        Engine::Shell => if !env.shell_available { Some("Shell is unavailable because this host has no OS-enforced command sandbox.".into()) }
+            else { i.sensitive.then(|| "Shell is not used for sensitive data.".into()) },
         Engine::Codex => (!env.codex_available).then(|| "Codex is not configured.".into()),
         Engine::LocalModel => if !env.local_runtime_available { Some("No local model runtime is running.".into()) }
             else if env.free_memory_gb < 3.0 { Some("Not enough free memory to load a local model.".into()) } else { None },
@@ -121,7 +128,7 @@ pub fn recommended_concurrency(physical_gb: f64, free_gb: f64, thermal: u8) -> u
 mod tests {
     use super::*;
     fn env(mode: Mode) -> Env { Env { mode, accessibility_granted: true, screen_recording_granted: true, browser_companion_connected: false,
-        local_runtime_available: false, local_grounder_available: false, cloud_reasoning_available: true, codex_available: true, mcp_tool_count: 0, free_memory_gb: 8.0 } }
+        local_runtime_available: false, local_grounder_available: false, cloud_reasoning_available: true, codex_available: true, shell_available: false, mcp_tool_count: 0, free_memory_gb: 8.0 } }
     #[test] fn ax_first_for_activate() {
         let Route::Plan { candidates } = route(&Intent { kind: Kind::LocateAndActivate, is_web_page: false, sensitive: false }, &env(Mode::Cloud), &HashMap::new(), &[]) else { panic!() };
         assert_eq!(candidates[0].engine, Engine::Accessibility);
@@ -130,15 +137,31 @@ mod tests {
     #[test] fn offline_blocks_codex_and_cloud_visual() {
         let e = env(Mode::Offline);
         let r = route(&Intent { kind: Kind::CodeChange, is_web_page: false, sensitive: false }, &e, &HashMap::new(), &[]);
-        let Route::Plan { candidates } = r else { panic!() };
-        assert!(candidates.iter().all(|c| c.engine != Engine::Codex));
-        let Route::Plan { candidates } = route(&Intent { kind: Kind::Drag, is_web_page: false, sensitive: false }, &e, &HashMap::new(), &[]) else { panic!() };
+        assert!(matches!(r, Route::Blocked { .. }));
+        let drag = route(&Intent { kind: Kind::Drag, is_web_page: false, sensitive: false }, &e, &HashMap::new(), &[]);
+        let Route::Plan { candidates } = drag else { panic!() };
         assert!(candidates.iter().all(|c| c.engine != Engine::Visual));
+    }
+    #[test] fn offline_blocks_user_configured_mcp_servers_as_network_destinations() {
+        let mut e = env(Mode::Offline); e.mcp_tool_count = 1; e.codex_available = false;
+        let result = route(&Intent { kind: Kind::RunCommand, is_web_page: false, sensitive: false }, &e, &HashMap::new(), &[]);
+        assert!(matches!(result, Route::Blocked { .. }));
     }
     #[test] fn failures_demote() {
         let mut h = HashMap::new(); h.insert(Engine::Accessibility, Track { successes: 0, failures: 30 });
         let Route::Plan { candidates } = route(&Intent { kind: Kind::LocateAndActivate, is_web_page: false, sensitive: false }, &env(Mode::Cloud), &h, &[]) else { panic!() };
         assert_ne!(candidates[0].engine, Engine::Accessibility);
+    }
+    #[test] fn shell_is_not_routed_without_a_host_sandbox() {
+        let e = env(Mode::Cloud);
+        let result = route(&Intent { kind: Kind::RunCommand, is_web_page: false, sensitive: false }, &e, &HashMap::new(), &[]);
+        assert!(matches!(result, Route::Blocked { .. }));
+    }
+    #[test] fn run_command_never_routes_to_coding_delegation() {
+        let mut e = env(Mode::Cloud); e.mcp_tool_count = 1;
+        let Route::Plan { candidates } = route(&Intent { kind: Kind::RunCommand, is_web_page: false, sensitive: false }, &e, &HashMap::new(), &[]) else { panic!() };
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].engine, Engine::McpTool);
     }
     #[test] fn concurrency() { assert_eq!(recommended_concurrency(16.0, 6.0, 0), 3); assert_eq!(recommended_concurrency(16.0, 1.0, 0), 1); assert_eq!(recommended_concurrency(16.0, 6.0, 2), 1) }
 }

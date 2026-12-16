@@ -44,10 +44,24 @@ final class Beta2Runtime: ObservableObject {
         installTakeoverMonitor()
         CompanionBridge.shared.start(m)
         Task { await probeLocal(m) }
-        Task.detached { [mcp] in
-            let names = Set(mcp.tools().map { "\($0.server).\($0.name)" })
-            await MainActor.run { Beta2Runtime.shared.mcpToolNames = names }
+        refreshMCPServers(mode: m.operatingMode)
+    }
+
+    func refreshMCPServers(mode: OperatingMode) {
+        guard mode != .offline else {
+            mcpToolNames = []
+            Task.detached { [mcp] in mcp.stopAll() }
+            return
         }
+        Task.detached { [weak self, mcp] in
+            let names = Set(mcp.tools().map { "\($0.server).\($0.name)" })
+            await self?.updateMCPToolNames(names, mode: mode)
+        }
+    }
+
+    private func updateMCPToolNames(_ names: Set<String>, mode: OperatingMode) {
+        guard approvalModel?.operatingMode == mode else { return }
+        mcpToolNames = names
     }
 
     func probeLocal(_ m: AppModel) async {
@@ -146,7 +160,7 @@ final class Beta2Runtime: ObservableObject {
             let executor = NativeStepExecutor(owner: id, tools: ComputerToolService(isCancelled: isCancelled), grounders: { groundersSnapshot },
                                               browser: browser, codex: codex, mcp: mcp)
             let loop = CoreLoopDriver(id: id, executor: executor, gate: gateSnapshot, mode: modeSnapshot, config: coreConfig,
-                                      env: envSnapshot, heavy: heavy)
+                                      env: envSnapshot, heavy: heavy, strategies: strategiesSnapshot)
             loop.onEvent = { [weak self] e in Task { @MainActor [weak self] in self?.progress[id] = e } }
             loop.onCheckpoint = { [weak self] cp in
                 Task { @MainActor [weak self] in self?.supervisor?.checkpoint(id, cp, progress: self?.progress[id] ?? "") }
@@ -338,9 +352,14 @@ final class Beta2Runtime: ObservableObject {
 extension AppModel {
     var operatingMode: OperatingMode { config.operatingMode ?? .cloud }
     func setOperatingMode(_ mode: OperatingMode) {
+        let previous = operatingMode
         configure { $0.operatingMode = mode }
         Beta2Runtime.shared.gate.boundary = PrivacyBoundary(mode: mode)
         EgressGuard.mode = mode
+        if previous != mode {
+            for task in tasks.all where task.role == "universal" && !task.state.isTerminal { cancel(task.id) }
+            Beta2Runtime.shared.refreshMCPServers(mode: mode)
+        }
         if voiceOn || OfflineVoice.shared.listening { stopVoice() }   // voice backend depends on mode
     }
 
