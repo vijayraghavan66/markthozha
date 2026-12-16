@@ -41,9 +41,9 @@ struct DownloadRow: View {
                 case .done: Button { if let d = item.dest { NSWorkspace.shared.activateFileViewerSelecting([d]) } } label: { Image(systemName: "magnifyingglass.circle") }.buttonStyle(.plain).help("Show in Finder")
                 }
             }
-            if item.state == .running { ProgressView(value: item.progress).progressViewStyle(.linear).tint(T.pearl).frame(height: 2) }
+            if item.state == .running { ProgressView(value: item.progress).progressViewStyle(.linear).tint(B.text).frame(height: 2) }
             if let e = item.error { Text(e).font(T.caption).foregroundStyle(T.muted).lineLimit(1) }
-        }.foregroundStyle(T.pearl.opacity(0.85))
+        }.foregroundStyle(B.text.opacity(0.85))
     }
     var icon: String {
         switch item.state { case .running: "arrow.down.circle"; case .done: "checkmark.circle"; case .failed: "exclamationmark.circle"; case .cancelled: "stop.circle" }
@@ -89,10 +89,10 @@ struct BrowserVoiceControl: View {
                 if m.voiceOn { Text(m.voiceStatus).font(T.caption).lineLimit(1).frame(maxWidth: 140) }
             }
             .font(.system(size: 13, weight: .medium)).padding(.horizontal, 12).padding(.vertical, 9)
-            .background(.ultraThinMaterial, in: Capsule()).overlay(Capsule().stroke(T.hairline))
+            .background(.ultraThinMaterial, in: Capsule()).overlay(Capsule().stroke(B.hairline))
         }
-        .buttonStyle(.plain).foregroundStyle(T.pearl)
-        .animation(reduceMotion ? nil : T.spring, value: m.voiceOn)
+        .buttonStyle(.plain).foregroundStyle(B.text)
+        .animation(reduceMotion ? nil : B.snappy, value: m.voiceOn)
         .help(m.voiceOn ? "Stop voice" : "Talk to Thozha about this page")
         .accessibilityLabel(m.voiceOn ? "Stop voice conversation" : "Start voice conversation about this page")
     }

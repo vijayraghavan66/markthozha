@@ -16,12 +16,13 @@ struct WebHost: NSViewRepresentable {
             guard let sv = superview, sv.bounds.width > 0 else { return }
             onDrag?(sv.convert(e.locationInWindow, from: nil).x / sv.bounds.width)
         }
-        override func draw(_ r: NSRect) { NSColor.white.withAlphaComponent(0.12).setFill(); NSRect(x: bounds.midX - 0.5, y: 0, width: 1, height: bounds.height).fill() }
+        override func draw(_ r: NSRect) { NSColor.labelColor.withAlphaComponent(0.15).setFill(); NSRect(x: bounds.midX - 0.5, y: 0, width: 1, height: bounds.height).fill() }
     }
     final class Container: NSView {
         var primary: UUID?; var split: UUID?; var fraction: CGFloat = 0.5
         let divider = Divider()
         override var isFlipped: Bool { true }
+        override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); effectiveAppearance.performAsCurrentDrawingAppearance { layer?.backgroundColor = B.bgNS.cgColor } }
         override func layout() {
             super.layout()
             let ids = [primary, split].compactMap { $0 }
@@ -41,7 +42,7 @@ struct WebHost: NSViewRepresentable {
         }
     }
     func makeNSView(context: Context) -> Container {
-        let c = Container(); c.wantsLayer = true; c.layer?.backgroundColor = NSColor.black.cgColor
+        let c = Container(); c.wantsLayer = true; c.effectiveAppearance.performAsCurrentDrawingAppearance { c.layer?.backgroundColor = B.bgNS.cgColor }
         c.addSubview(c.divider)
         c.divider.onDrag = { f in DispatchQueue.main.async { fraction = min(0.8, max(0.2, f)) } }
         return c
@@ -85,16 +86,20 @@ struct BrowserView: View {
             VStack(spacing: 0) {
                 toolbar
                 if showFind { findBar }
-                if let t = store.current, t.isLoading { ProgressView(value: t.progress).progressViewStyle(.linear).tint(T.pearl).frame(height: 2) }
+                if let t = store.current, t.isLoading { ProgressView(value: t.progress).progressViewStyle(.linear).tint(B.text).frame(height: 2) }
                 WebHost(tabs: store.tabs, primary: store.selected, split: store.split, fraction: $store.splitFraction)
                     .overlay { if store.current?.url == nil { newTabPage } }
+                    .overlay { AIGlow(active: ai.busy || ai.agentTask != nil).padding(2) }
                     .overlay(alignment: .bottomTrailing) { BrowserVoiceControl().padding(14) }
                     .sheet(isPresented: $store.showHistory) { HistoryBrowser(store: store) }
             }
-            if store.layout == .intelligence { Rectangle().fill(T.hairline).frame(width: 1); intelligencePanel.frame(width: 320).transition(.move(edge: .trailing).combined(with: .opacity)) }
+            if store.layout == .intelligence { Rectangle().fill(B.hairline).frame(width: 1); intelligencePanel.frame(width: 320).transition(.move(edge: .trailing).combined(with: .opacity)) }
         }
-        .animation(reduceMotion ? nil : T.spring, value: store.layout)
-        .background(T.black)
+        .animation(reduceMotion ? nil : B.smooth, value: store.layout)
+        .animation(reduceMotion ? nil : B.snappy, value: store.tabs.map(\.id))
+        .animation(reduceMotion ? nil : B.smooth, value: store.split)
+        .animation(reduceMotion ? nil : B.smooth, value: sideWidth == 0)
+        .background(B.bg)
         .onChange(of: store.selected) { _, _ in address = store.current?.url?.absoluteString ?? "" }
         .onChange(of: store.current?.url) { _, u in if !addressFocused { address = u?.absoluteString ?? "" } }
         .onChange(of: store.tabs.count) { _, _ in store.save() }
@@ -105,7 +110,7 @@ struct BrowserView: View {
     var sidebar: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(store.activeWorkspace).font(T.caption).foregroundStyle(T.muted)
+                Text(store.activeWorkspace).font(T.caption).foregroundStyle(B.muted)
                 Spacer()
                 Menu {
                     Button("New private tab") { store.newTab(private: true) }
@@ -116,8 +121,8 @@ struct BrowserView: View {
                     Button("Save tabs as workspace") { if !wsName.isEmpty { store.saveWorkspace(wsName); wsName = "" } }
                     Divider()
                     Button("Clear browsing data…") { store.clearBrowsingData() }
-                } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).frame(width: 22).foregroundStyle(T.muted)
-                Button { store.newTab() } label: { Image(systemName: "plus") }.buttonStyle(.plain).foregroundStyle(T.muted)
+                } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).frame(width: 22).foregroundStyle(B.muted)
+                Button { store.newTab() } label: { Image(systemName: "plus") }.buttonStyle(.plain).foregroundStyle(B.muted)
                     .keyboardShortcut("t", modifiers: .command).accessibilityLabel("New tab")
             }.padding(.top, 10)
             ScrollView {
@@ -143,7 +148,7 @@ struct BrowserView: View {
                 SectionHeader(text: "Downloads")
                 ForEach(store.downloads.prefix(4)) { d in DownloadRow(item: d) }
             }
-        }.padding(.horizontal, 10).padding(.bottom, 10).background(T.graphite)
+        }.padding(.horizontal, 10).padding(.bottom, 10).background(B.chrome)
     }
     var groupedTabs: [(String?, [BrowserTab])] {
         let u = store.userTabs
@@ -153,15 +158,16 @@ struct BrowserView: View {
     func tabRow(_ t: BrowserTab) -> some View {
         let sel = store.selected == t.id
         return HStack(spacing: 8) {
-            Image(systemName: t.isPrivate ? "eyeglasses" : t.owner == .agent ? "sparkles" : t.suspended ? "moon.zzz" : "globe").font(.system(size: 11)).frame(width: 14).foregroundStyle(T.muted)
+            Image(systemName: t.isPrivate ? "eyeglasses" : t.owner == .agent ? "sparkles" : t.suspended ? "moon.zzz" : "globe").font(.system(size: 11)).frame(width: 14).foregroundStyle(B.muted)
             Text(t.title).font(.system(size: 12.5)).lineLimit(1)
             Spacer(minLength: 0)
             if t.isLoading { ProgressView().controlSize(.mini) }
-            Button { store.close(t.id) } label: { Image(systemName: "xmark").font(.system(size: 9)) }.buttonStyle(.plain).foregroundStyle(T.muted).opacity(sel ? 1 : 0.4)
+            Button { store.close(t.id) } label: { Image(systemName: "xmark").font(.system(size: 9)) }.buttonStyle(.plain).foregroundStyle(B.muted).opacity(sel ? 1 : 0.4)
                 .accessibilityLabel("Close tab")
         }
         .padding(.vertical, 6).padding(.horizontal, 8).contentShape(Rectangle())
-        .background(sel ? Color.white.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .modifier(HoverFill(selected: sel))
+        .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .opacity.combined(with: .scale(scale: 0.95))))
         .onTapGesture { store.select(t.id) }
         .draggable(t.id.uuidString)
         .dropDestination(for: String.self) { items, _ in
@@ -183,7 +189,7 @@ struct BrowserView: View {
         .accessibilityElement(children: .combine).accessibilityLabel(t.title).accessibilityAddTraits(sel ? .isSelected : [])
     }
     var resizer: some View {
-        Rectangle().fill(T.hairline).frame(width: 1).overlay(Color.clear.frame(width: 8).contentShape(Rectangle())
+        Rectangle().fill(B.hairline).frame(width: 1).overlay(Color.clear.frame(width: 8).contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 1).onChanged { sideWidth = min(360, max(150, sideWidth + $0.translation.width)) }))
             .onHover { if $0 { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
     }
@@ -198,21 +204,21 @@ struct BrowserView: View {
             nav(t?.isLoading == true ? "xmark" : "arrow.clockwise", t?.isLoading == true ? "Stop" : "Reload") {
                 if t?.isLoading == true { t?.webView.stopLoading() } else { t?.webView.reload() } }.keyboardShortcut("r", modifiers: .command)
             HStack(spacing: 6) {
-                Image(systemName: t?.url?.scheme == "https" ? "lock.fill" : "magnifyingglass").font(.system(size: 10)).foregroundStyle(T.muted)
+                Image(systemName: t?.url?.scheme == "https" ? "lock.fill" : "magnifyingglass").font(.system(size: 10)).foregroundStyle(B.muted)
                 TextField("Search or enter address", text: $address).textFieldStyle(.plain).font(.system(size: 13)).focused($addressFocused)
                     .onSubmit { t?.load(address, searchEngine: store.searchEngine); addressFocused = false }
                     .onChange(of: address) { _, v in sugg = addressFocused ? store.suggestions(for: v) : [] }
-            }.padding(.horizontal, 10).padding(.vertical, 6).background(Color.white.opacity(0.06), in: Capsule())
+            }.padding(.horizontal, 10).padding(.vertical, 6).background(B.field, in: Capsule())
             .overlay(alignment: .topLeading) {
                 if addressFocused, !sugg.isEmpty {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(sugg) { s in
                             Button { t?.load(s.url, searchEngine: store.searchEngine); addressFocused = false; sugg = [] } label: {
-                                VStack(alignment: .leading) { Text(s.title).font(.system(size: 12)).lineLimit(1); Text(s.url).font(T.caption).foregroundStyle(T.muted).lineLimit(1) }
+                                VStack(alignment: .leading) { Text(s.title).font(.system(size: 12)).lineLimit(1); Text(s.url).font(T.caption).foregroundStyle(B.muted).lineLimit(1) }
                                     .padding(.horizontal, 10).padding(.vertical, 5).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                             }.buttonStyle(.plain)
                         }
-                    }.background(T.graphite2, in: RoundedRectangle(cornerRadius: 10, style: .continuous)).offset(y: 34).zIndex(10)
+                    }.background(B.chrome2, in: RoundedRectangle(cornerRadius: 10, style: .continuous)).offset(y: 34).zIndex(10)
                 }
             }.zIndex(10)
             nav(store.isBookmarked(t) ? "star.fill" : "star", "Bookmark") { store.toggleBookmark() }.keyboardShortcut("d", modifiers: .command)
@@ -234,18 +240,17 @@ struct BrowserView: View {
                 Button("Close tab") { if let id = store.selected { store.close(id) } }.keyboardShortcut("w", modifiers: .command)
                 Divider()
                 Button("Inspect element (Safari Develop menu)") { t?.webView.isInspectable = true }
-            } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).frame(width: 24).foregroundStyle(T.muted)
+            } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).frame(width: 24).foregroundStyle(B.muted)
             if let t, !t.isPrivate, t.owner == .user, !t.host.isEmpty {
                 let on = store.aiHosts.contains(t.host)
                 nav(on ? "checkmark.shield.fill" : "shield", on ? "Assistant allowed on \(t.host) — click to revoke" : "Allow assistant on \(t.host)") { store.toggleAI(host: t.host) }
             }
-            Picker("", selection: $store.layout) { ForEach(BrowserLayout.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
-                .pickerStyle(.segmented).labelsHidden().frame(width: 230)
-        }.padding(.horizontal, 10).padding(.vertical, 8).background(T.graphite)
+            ModeSwitcher(mode: $store.layout)
+        }.padding(.horizontal, 10).padding(.vertical, 8).background(B.chrome)
     }
     func nav(_ icon: String, _ label: String, enabled: Bool = true, _ action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: icon).font(.system(size: 12, weight: .medium)).frame(width: 24, height: 24).contentShape(Rectangle()) }
-            .buttonStyle(.plain).foregroundStyle(enabled ? T.pearl : T.muted.opacity(0.4)).disabled(!enabled).help(label).accessibilityLabel(label)
+            .buttonStyle(.plain).foregroundStyle(enabled ? B.text : B.muted.opacity(0.4)).disabled(!enabled).help(label).accessibilityLabel(label)
     }
     var findBar: some View {
         HStack {
@@ -253,17 +258,17 @@ struct BrowserView: View {
             Button("Previous") { store.current?.find(find, forward: false) }
             Button("Next") { store.current?.find(find) }
             Button("Done") { showFind = false; store.current?.find("") }
-        }.padding(8).background(T.graphite2)
+        }.padding(8).background(B.chrome2)
     }
     var newTabPage: some View {
         VStack(spacing: 14) {
             Text("Where to?").font(.system(size: 26, weight: .semibold))
             if !store.bookmarks.isEmpty {
                 HStack { ForEach(store.bookmarks.prefix(6)) { b in
-                    Button(b.title) { store.current?.load(b.url, searchEngine: store.searchEngine) }.buttonStyle(PearlButton()) } }
+                    Button(b.title) { store.current?.load(b.url, searchEngine: store.searchEngine) }.buttonStyle(BrowserButton()) } }
             }
-            if store.current?.isPrivate == true { Text("Private tab — history, cookies and the assistant are off.").font(T.caption).foregroundStyle(T.muted) }
-        }.frame(maxWidth: .infinity, maxHeight: .infinity).background(T.black)
+            if store.current?.isPrivate == true { Text("Private tab — history, cookies and the assistant are off.").font(T.caption).foregroundStyle(B.muted) }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).background(B.bg)
     }
 
     // MARK: Intelligence panel
@@ -272,32 +277,32 @@ struct BrowserView: View {
             Text("Ask about this page").font(.system(size: 15, weight: .semibold))
             if let t = store.current, !store.aiAllowed(t) {
                 Text(t.isPrivate ? "Private tabs are never shared with the assistant." : "The assistant can't read \(t.host.isEmpty ? "this page" : t.host) until you allow it with the shield button.")
-                    .font(T.caption).foregroundStyle(T.muted)
+                    .font(T.caption).foregroundStyle(B.muted)
             }
             HStack {
                 TextField("Question or task", text: $question, axis: .vertical).textFieldStyle(.plain).lineLimit(1...4)
-                    .padding(8).background(T.graphite2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .padding(8).background(B.chrome2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             HStack {
-                Button("Ask") { if let t = store.current { ai.ask(question, tab: t, model: m) } }.buttonStyle(PearlButton(prominent: true)).disabled(question.isEmpty || ai.busy)
-                Button("Summarise") { if let t = store.current { ai.ask("Summarise this page in a few bullet points.", tab: t, model: m) } }.buttonStyle(PearlButton()).disabled(ai.busy)
-                Button("Compare tabs") { if let t = store.current { ai.ask(question.isEmpty ? "Compare these pages." : question, tab: t, model: m, allTabs: store.userTabs.filter { !$0.isPrivate }.prefix(4).map { $0 }) } }.buttonStyle(PearlButton()).disabled(ai.busy)
+                Button("Ask") { if let t = store.current { ai.ask(question, tab: t, model: m) } }.buttonStyle(BrowserButton(prominent: true)).disabled(question.isEmpty || ai.busy)
+                Button("Summarise") { if let t = store.current { ai.ask("Summarise this page in a few bullet points.", tab: t, model: m) } }.buttonStyle(BrowserButton()).disabled(ai.busy)
+                Button("Compare tabs") { if let t = store.current { ai.ask(question.isEmpty ? "Compare these pages." : question, tab: t, model: m, allTabs: store.userTabs.filter { !$0.isPrivate }.prefix(4).map { $0 }) } }.buttonStyle(BrowserButton()).disabled(ai.busy)
             }
-            Divider().overlay(T.hairline)
+            Divider().overlay(B.hairline)
             Text("Do it for me").font(.system(size: 13, weight: .semibold))
-            Text("Works in a separate background tab. You keep browsing.").font(T.caption).foregroundStyle(T.muted)
+            Text("Works in a separate background tab. You keep browsing.").font(T.caption).foregroundStyle(B.muted)
             HStack {
-                Button("Start task") { ai.runAgent(question, startURL: nil, model: m) }.buttonStyle(PearlButton()).disabled(question.isEmpty || ai.busy)
-                if ai.agentTask != nil { Button("Stop") { ai.cancelAgent() }.buttonStyle(PearlButton()) }
+                Button("Start task") { ai.runAgent(question, startURL: nil, model: m) }.buttonStyle(BrowserButton()).disabled(question.isEmpty || ai.busy)
+                if ai.agentTask != nil { Button("Stop") { ai.cancelAgent() }.buttonStyle(BrowserButton()) }
             }
-            if ai.busy { HStack { ProgressView().controlSize(.small); Text(ai.status).font(T.caption).foregroundStyle(T.muted) } }
-            else if !ai.status.isEmpty { Text(ai.status).font(T.caption).foregroundStyle(T.muted) }
+            if ai.busy { HStack { ProgressView().controlSize(.small); Text(ai.status).font(T.caption).foregroundStyle(B.muted) } }
+            else if !ai.status.isEmpty { Text(ai.status).font(T.caption).foregroundStyle(B.muted) }
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     if !ai.answer.isEmpty { Text(ai.answer).font(.system(size: 13)).textSelection(.enabled) }
-                    ForEach(Array(ai.agentLog.enumerated()), id: \.offset) { _, l in Text(l).font(.system(size: 11)).foregroundStyle(T.muted) }
+                    ForEach(Array(ai.agentLog.enumerated()), id: \.offset) { _, l in Text(l).font(.system(size: 11)).foregroundStyle(B.muted) }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
-        }.padding(14).background(T.graphite)
+        }.padding(14).background(B.chrome)
     }
 }
