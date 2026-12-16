@@ -2613,7 +2613,7 @@ final class AppModel: ObservableObject {
     [OBJECTIVES]
     Preserve any explicitly named application exactly in both `app` and `objective`; never silently substitute another app. If the app is unavailable or does not fit the requested task, ask a concise clarification and wait. For a request with several steps inside apps or a web page (type, menus, save, fill a form, "open X then do Y"), call delegate route=computer ONCE with the COMPLETE request as a self-contained objective; do not split it into single clicks yourself. Composing/sending a message, email, post or reply is one complete objective: delegate it once; never pre-focus the tab or click a control as a separate task first. The objective engine must verify the intended recipient, content and resulting page state before claiming completion; ask only for genuinely missing details or required approval. It runs in the background: say briefly that you're on it and keep talking; the verified result arrives later. An intermediate success is not completion. If a result says unverified, do not repeat the action; tell the user what is uncertain.
     [DELEGATION]
-    You are the conversational front end; do not do substantial work in speech. ANY software request (build an app, website, script or project; fix a bug; add a feature; improve or explain a project) goes to coding_agent in the same turn, even if the user never says "agent" (use_selected_project=true for "my project", "the same project", "that project"). In-depth research, comparisons, reports or non-code documents: delegate route=agents. Teaching step by step: delegate route=guide; explaining a control without operating it: route=explain. When any tool returns status 'running' or 'queued', the task is still in progress—NEVER report failure or completion yet; say one short sentence that you are working on it and wait for the [TASK RESULT] message. Never claim work finished until the final verified result is announced.
+    You are the conversational front end; do not do substantial work in speech. ANY software request (build an app, website, script or project; fix a bug; add a feature; improve or explain a project) goes to coding_agent in the same turn, even if the user never says "agent" (use_selected_project=true for "my project", "the same project", "that project"). In-depth research, comparisons, reports or non-code documents: delegate route=agents. Short jokes, casual answers, translations and one-sentence creative requests are conversation; answer them directly and never make a background task. Teaching step by step: delegate route=guide; explaining a control without operating it: route=explain. When any tool returns status 'running' or 'queued', the task is still in progress—NEVER report failure or completion yet; say one short sentence that you are working on it and wait for the [TASK RESULT] message. Never claim work finished until the final verified result is announced.
     [TASKS AND FOLLOW-UPS]
     "What is it doing", "what happened", "why didn't it work", "stop that", "continue", "show me the site": task_control, answering only from its result (for why-questions, explain the recovery_attempts and learned evidence it returns). "Do that again" / "again with 52" performs the action again with a new self-contained objective built from the executed objectives below, not the old result. "Try another way" / "fix it yourself" re-issues the same objective to the same executor; executors diagnose failures and switch strategy themselves. "Now save it" / "now open it" continue in the same app as the last executed objective.
     """
@@ -3118,6 +3118,14 @@ final class AppModel: ObservableObject {
             guard name == "delegate", i.route != .chat,
                   !i.objective.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 live?.respondTool(id: id, name: name, result: ["status": "rejected", "note": "No valid executable objective"])
+                return
+            }
+            if i.route == .agents,
+               !BackgroundObjectivePolicy.requiresBackgroundWork(i.objective, originatingRequest: lastUserUtterance(conv)) {
+                live?.respondTool(id: id, name: name, result: [
+                    "status": "conversational",
+                    "note": "This is a short conversational request. Do not start a background agent; answer the user directly in the current Live turn."
+                ])
                 return
             }
             if [.computer, .browser].contains(i.route) {
