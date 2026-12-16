@@ -108,6 +108,14 @@ public struct AXEnvironment: DesktopEnvironment {
         return !Task.isCancelled && !ra.isTerminated && isFrontmost(ra)
     }
 
+    /// Activate an already-running named target before its first observation.
+    /// This is only called after the user selected an app for an objective; it
+    /// never launches a closed app as a side effect of observation.
+    public func activate(app name: String) async -> Bool {
+        guard let target = Self.app(named: name) else { return false }
+        return await Self.activateAndWait(target, timeout: 4)
+    }
+
     @MainActor
     private static func requestActivation(_ ra: NSRunningApplication) async {
         if let url = ra.bundleURL {

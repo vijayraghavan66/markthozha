@@ -53,10 +53,15 @@ final class StabilizationRecoveryTests: XCTestCase {
     final class Keypad: DesktopEnvironment, @unchecked Sendable {
         var acc: Double? = nil; var pending: String? = nil; var input = ""; var display = "0"
         private(set) var pressed: [String] = []
+        private(set) var activationCount = 0
+        private var activated = false
         private let delayedResultObservations: Int
         private var delayedResult: String?
         private var observationsAfterEquals = 0
         init(delayedResultObservations: Int = 0) { self.delayedResultObservations = delayedResultObservations }
+        func activate(app: String) async -> Bool {
+            activationCount += 1; activated = true; return app == "Calculator"
+        }
         func observe(app: String?) async throws -> Observation {
             if let delayedResult {
                 observationsAfterEquals += 1
@@ -68,7 +73,8 @@ final class StabilizationRecoveryTests: XCTestCase {
             let labels = ["All Clear", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "Point", "Add", "Subtract", "Multiply", "Divide", "Equals"]
             return Observation(app: "Calculator", window: "Calculator",
                                elements: [UIElement(id: "display", role: "statictext", label: display, value: display)]
-                                + labels.map { UIElement(id: "b-\($0)", role: "button", label: $0) })
+                                + labels.map { UIElement(id: "b-\($0)", role: "button", label: $0) },
+                               ownedByAssistant: !activated)
         }
         func apply() {
             guard let p = pending, let a = acc, let b = Double(input) else { if let b = Double(input) { acc = b }; return }
@@ -120,6 +126,14 @@ final class StabilizationRecoveryTests: XCTestCase {
             XCTAssertEqual(pad.display, want, objective)
             XCTAssertEqual(r.plannerCalls, 0, objective)
         }
+    }
+
+    func testNamedTargetIsActivatedBeforeInitialObservation() async {
+        let pad = Keypad()
+        let result = await ObjectiveEngine(env: pad, planner: NeverPlanner())
+            .run(objective: "Calculate 21 times 14", app: "Calculator")
+        XCTAssertEqual(result.status, .verified, result.summary)
+        XCTAssertEqual(pad.activationCount, 1)
     }
 
     func testDelayedCalculatorResultIsReobservedWithoutRepeatingEquals() async {

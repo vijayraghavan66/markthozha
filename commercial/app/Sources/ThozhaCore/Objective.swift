@@ -343,8 +343,15 @@ public struct ComputerObjectiveCheckpoint: Codable, Equatable, Sendable {
 }
 
 public protocol DesktopEnvironment: Sendable {
+    /// Bring an already-running, explicitly selected target app forward before
+    /// the first observation. The default keeps synthetic environments inert.
+    func activate(app: String) async -> Bool
     func observe(app: String?) async throws -> Observation
     func perform(_ step: PlanStep, on element: UIElement?, in obs: Observation) async throws -> Bool
+}
+
+public extension DesktopEnvironment {
+    func activate(app: String) async -> Bool { false }
 }
 
 public protocol ObjectivePlanner: Sendable {
@@ -446,6 +453,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
 
     public func run(objective: String, app: String?, context: String = "") async -> ObjectiveResult {
         var app = app   // an open_app step moves observation to the newly fronted app
+        if let target = app { _ = await env.activate(app: target) }
         let arithmetic = ArithmeticObjective.parse(objective)
         var arithmeticVerificationRetries = 0
         var visualRecoveryCalls = 0
@@ -1675,6 +1683,7 @@ extension ObjectiveEngine {
     public func runFixed(_ steps: [PlanStep], app: String?) async -> ObjectiveResult {
         var trace: [TraceEntry] = []; var observations = 0
         let policy = AuthorizationPolicy()
+        if let app { _ = await env.activate(app: app) }
         func finish(_ s: ObjectiveResult.Status, _ m: String) -> ObjectiveResult {
             ObjectiveResult(status: s, summary: m, trace: trace, plannerCalls: 0, observations: observations)
         }
