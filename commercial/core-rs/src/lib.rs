@@ -85,8 +85,9 @@ pub fn handle(req: &Value) -> Result<Value, String> {
         "agentPlan" => agent::plan(field(req, "mode")?, &req.get("config").cloned().unwrap_or(json!({})), &field::<String>(req, "objective")?, &field::<String>(req, "observation")?, req.get("history").and_then(Value::as_str).unwrap_or(""), req.get("heavy").and_then(Value::as_bool).unwrap_or(false))?,
         "agentVerify" => agent::verify(field(req, "mode")?, &req.get("config").cloned().unwrap_or(json!({})), &field::<String>(req, "expect")?, &field::<String>(req, "observation")?)?,
         "agentComplete" => json!({ "text": agent::complete(field(req, "mode")?, &req.get("config").cloned().unwrap_or(json!({})), req.get("heavy").and_then(Value::as_bool).unwrap_or(false), &field::<String>(req, "system")?, &field::<String>(req, "user")?)? }),
-        "engineStart" => engine::start(&field::<String>(req, "id")?, &field::<String>(req, "objective")?, field(req, "mode")?, req.get("config").cloned().unwrap_or(json!({})), field(req, "env")?, req.get("heavy").and_then(Value::as_bool).unwrap_or(false), req.get("resume").and_then(Value::as_str))?,
+        "engineStart" => engine::start(&field::<String>(req, "id")?, &field::<String>(req, "objective")?, field(req, "mode")?, req.get("config").cloned().unwrap_or(json!({})), field(req, "env")?, req.get("heavy").and_then(Value::as_bool).unwrap_or(false), req.get("resume").and_then(Value::as_str), req.get("approved").and_then(Value::as_bool).unwrap_or(false))?,
         "engineAdvance" => engine::advance(&field::<String>(req, "id")?, &req.get("input").cloned().unwrap_or(json!({})))?,
+        "engineCheckpoint" => json!({ "checkpoint": engine::checkpoint_of(&field::<String>(req, "id")?) }),
         "enginePause" => { engine::pause(&field::<String>(req, "id")?, req.get("on").and_then(Value::as_bool).unwrap_or(true)); json!({}) }
         "engineCorrect" => { engine::correct(&field::<String>(req, "id")?, &field::<String>(req, "text")?); json!({}) }
         "engineDiscard" => { engine::discard(&field::<String>(req, "id")?); json!({}) }

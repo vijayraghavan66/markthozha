@@ -1,0 +1,103 @@
+import Foundation
+import ThozhaCore
+import ThozhaAX
+
+/// Common control surface for the Swift loop and the shared-core loop.
+protocol LoopControl: AnyObject { func pause(); func resume(); func cancel(); func amend(_ instruction: String) }
+extension AutonomousLoop: LoopControl {}
+
+/// Drives the cross-platform Rust task engine (`core-rs/src/engine.rs`) on macOS. The engine owns
+/// planning, routing, gating, verification, retries, checkpoints and memory; this driver only
+/// performs OS work: observe the screen and execute a step with the engine the core selected.
+final class CoreLoopDriver: LoopControl, @unchecked Sendable {
+    private let id: String
+    private let executor: StepExecutor
+    private let gate: ExecutionGate
+    private let mode: OperatingMode
+    private let config: [String: Any]
+    private let env: [String: Any]
+    private let heavy: Bool
+    private let lock = NSLock()
+    private var cancelled = false
+    var onEvent: (@Sendable (String) -> Void)?
+    var onCheckpoint: (@Sendable (String) -> Void)?
+
+    init(id: String, executor: StepExecutor, gate: ExecutionGate, mode: OperatingMode, config: [String: Any], env: EngineEnvironment, heavy: Bool) {
+        self.id = id; self.executor = executor; self.gate = gate; self.mode = mode; self.config = config; self.heavy = heavy
+        self.env = ["mode": env.mode.rawValue, "accessibilityGranted": env.accessibilityGranted, "screenRecordingGranted": env.screenRecordingGranted,
+                    "browserCompanionConnected": env.browserCompanionConnected, "localRuntimeAvailable": env.localRuntimeAvailable,
+                    "localGrounderAvailable": env.localGrounderAvailable, "cloudReasoningAvailable": env.cloudReasoningAvailable,
+                    "codexAvailable": env.codexAvailable, "mcpToolCount": env.mcpToolNames.count, "freeMemoryGb": env.freeMemoryGB]
+    }
+
+    func pause() { SharedCore.call(["op": "enginePause", "id": id, "on": true]) }
+    func resume() { SharedCore.call(["op": "enginePause", "id": id, "on": false]) }
+    func cancel() { lock.lock(); cancelled = true; lock.unlock(); SharedCore.call(["op": "taskCancel", "id": id]) }
+    func amend(_ instruction: String) { SharedCore.call(["op": "engineCorrect", "id": id, "text": instruction]) }
+    private var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
+
+    private func core(_ req: [String: Any]) async -> [String: Any] { await Task.detached { SharedCore.call(req) }.value }
+
+    private static let kinds: [String: String] = ["click": "locateAndActivate", "type": "enterText", "key": "keyboardShortcut", "scroll": "scroll",
+        "drag": "drag", "menu": "menuCommand", "window": "windowManagement", "navigate": "navigateWeb", "shell": "runCommand", "mcp": "runCommand",
+        "file": "fileOperation", "code": "codeChange", "read": "readState", "wait": "readState"]
+
+    func run(objective: String, resume checkpoint: String?, approved: Bool) async -> LoopOutcome {
+        var start: [String: Any] = ["op": "engineStart", "id": id, "objective": objective, "mode": mode.rawValue, "config": config, "env": env,
+                                    "heavy": heavy, "approved": approved]
+        if let checkpoint { start["resume"] = checkpoint }
+        var r = await core(start)
+        var lastApp: String?
+        while true {
+            if isCancelled { _ = await core(["op": "engineDiscard", "id": id]); return .cancelled }
+            guard r["ok"] as? Bool == true else { return .blocked(r["error"] as? String ?? "shared core error") }
+            if let say = r["say"] as? String, !say.isEmpty { onEvent?("Next: \(say)") }
+            var input: [String: Any] = [:]
+            switch r["cmd"] as? String {
+            case "observe":
+                onEvent?("Observing the screen")
+                let w = await executor.observe(app: lastApp)
+                input["observation"] = "Front app: \(w.frontApp). Window: \(w.windowTitle)\n" + SensitiveContentFilter.scrub(String(w.summary.prefix(6000)))
+            case "execute":
+                guard let sd = r["step"] as? [String: Any], let eng = r["engine"] as? String, let ad = r["action"] as? [String: Any] else { return .blocked("malformed core command") }
+                let intent = sd["intent"] as? String ?? ""
+                let app = (sd["app"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                lastApp = app ?? lastApp
+                let text = (sd["text"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                let step = PlannedStep(intent: Self.kinds[intent] ?? "locateAndActivate", app: app, target: sd["target"] as? String ?? "", text: text,
+                                       expect: sd["expect"] as? String ?? "", done: false, blocker: nil)
+                let engine = ExecutionEngine(rawValue: eng == "directApi" ? "directAPI" : eng) ?? .accessibility
+                let action = ActionDescriptor(verb: ad["verb"] as? String ?? "press", targetLabel: ad["targetLabel"] as? String ?? step.target,
+                                              app: ad["app"] as? String ?? "", origin: .plan)
+                onEvent?("Acting on “\(step.target)” via \(eng)")
+                switch gate.authorize(action, engine: engine, payload: engine == .visual ? .screenshot : .text, taskID: id) {
+                case .denied(let why): input["result"] = ["ok": false, "detail": "denied: \(why)"]
+                case .needsApproval(let why): input["result"] = ["ok": false, "detail": "needs approval: \(why)"]
+                case .proceed(let pass):
+                    switch await executor.execute(step, engine: engine, pass: pass) {
+                    case .success(let out):
+                        input["result"] = ["ok": true, "detail": String(out.prefix(500))]
+                    case .failure(let f): input["result"] = ["ok": false, "detail": "\(f.category): \(f.detail)"]
+                    }
+                }
+            case "approval":
+                let ad = r["action"] as? [String: Any] ?? [:]
+                let cp = (await core(["op": "engineCheckpoint", "id": id]))["checkpoint"] as? String
+                if let cp { onCheckpoint?(cp) }
+                let action = ActionDescriptor(verb: ad["verb"] as? String ?? "press", targetLabel: ad["targetLabel"] as? String ?? "",
+                                              app: ad["app"] as? String ?? "", origin: .plan)
+                onEvent?("Needs approval")
+                return .needsApproval(r["why"] as? String ?? "approval required", action)
+            case "ask": return .blocked(r["say"] as? String ?? "The assistant needs your input.")
+            case "done": return .completed("Verified: \(r["summary"] as? String ?? objective)")
+            case "unverified": return .unverified(r["summary"] as? String ?? "not verified")
+            case "blocked": return .blocked(r["summary"] as? String ?? "blocked")
+            case "cancelled": return .cancelled
+            case "paused", "await": try? await Task.sleep(nanoseconds: 300_000_000); r = await core(["op": "engineAdvance", "id": id, "input": [String: Any]()]); continue
+            default: return .blocked("unknown core command")
+            }
+            if let cp = (await core(["op": "engineCheckpoint", "id": id]))["checkpoint"] as? String { onCheckpoint?(cp) }
+            r = await core(["op": "engineAdvance", "id": id, "input": input])
+        }
+    }
+}

@@ -3425,7 +3425,7 @@ final class AppModel: ObservableObject {
     func resume(_ id: String) {
         if let t = tasks.get(id), t.role == "universal" {
             if Beta2Runtime.shared.activeLoopIDs.contains(id) { Beta2Runtime.shared.resume(id); tasks.setState(id, .running) }
-            else if let cp = t.checkpoint.flatMap({ try? JSONDecoder().decode(LoopCheckpoint.self, from: Data($0.utf8)) }) {
+            else if let cp = t.checkpoint {
                 Beta2Runtime.shared.runObjective(t.objective, conversation: t.conversationID, model: self, resume: (id, cp))
             }
             refresh(); return

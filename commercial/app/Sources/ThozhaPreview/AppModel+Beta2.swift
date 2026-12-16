@@ -13,13 +13,13 @@ final class Beta2Runtime: ObservableObject {
     private(set) var supervisor: AgentSupervisor?
     @Published var localStatus: LocalRuntimeProbe.Status?
     @Published var progress: [String: String] = [:]
-    @Published var pendingApproval: (task: String, why: String, action: ActionDescriptor, objective: String, checkpoint: LoopCheckpoint?)? {
+    @Published var pendingApproval: (task: String, why: String, action: ActionDescriptor, objective: String, checkpoint: String?)? {
         didSet { if pendingApproval != nil, oldValue?.task != pendingApproval?.task { presentApprovalDialog() } }
     }
     private weak var approvalModel: AppModel?
     private var dialogShown = false
     @Published var emergencyStopped = false
-    private var loops: [String: AutonomousLoop] = [:]
+    private var loops: [String: LoopControl] = [:]
     private var takeoverMonitor: Any?
     private var takeover = Takeover()
     /// User-configured MCP servers (`mcp-servers.json` in the app data folder); started on demand.
@@ -122,7 +122,7 @@ final class Beta2Runtime: ObservableObject {
     /// Runs a general objective through the Beta 2 loop as a supervised background task.
     @discardableResult
     func runObjective(_ objective: String, conversation: String, model m: AppModel,
-                      resume: (id: String, checkpoint: LoopCheckpoint)? = nil) -> String? {
+                      resume: (id: String, checkpoint: String?)? = nil, approved: Bool = false) -> String? {
         guard let planner = reasoning(m), !(planner is UnconfiguredProvider) else {
             m.conversations.append(Message(role: .system, text: m.operatingMode == .offline
                 ? "Offline mode needs a local reasoning model. \(localStatus?.detail ?? "")"
@@ -136,23 +136,23 @@ final class Beta2Runtime: ObservableObject {
         let broker = m.browserCommands
         let mcp = self.mcp
         let gateSnapshot = self.gate
+        let modeSnapshot = m.operatingMode
+        let coreConfig = coreProviderConfig(m)
+        let heavy = Self.isHeavy(objective)
         let strategiesSnapshot = self.strategies
         let work: AgentSupervisor.Work = { [weak self] id, checkpointJSON, isCancelled in
             let browser = browserOn ? Self.browserDelegate(broker: broker, taskID: id, objective: objective) : nil
             let codex = Self.codexDelegate(parent: id, conversation: conversation, model: m, isCancelled: isCancelled)
             let executor = NativeStepExecutor(owner: id, tools: ComputerToolService(isCancelled: isCancelled), grounders: { groundersSnapshot },
                                               browser: browser, codex: codex, mcp: mcp)
-            let loop = AutonomousLoop(planner: planner, executor: executor, gate: gateSnapshot,
-                                      strategies: strategiesSnapshot, environment: { envSnapshot })
-            loop.onEvent = { [weak self] e in Task { @MainActor [weak self] in self?.progress[id] = Self.describe(e) } }
+            let loop = CoreLoopDriver(id: id, executor: executor, gate: gateSnapshot, mode: modeSnapshot, config: coreConfig,
+                                      env: envSnapshot, heavy: heavy)
+            loop.onEvent = { [weak self] e in Task { @MainActor [weak self] in self?.progress[id] = e } }
             loop.onCheckpoint = { [weak self] cp in
-                if let d = try? JSONEncoder().encode(cp), let s = String(data: d, encoding: .utf8) {
-                    Task { @MainActor [weak self] in self?.supervisor?.checkpoint(id, s, progress: "step \(cp.stepIndex)") }
-                }
+                Task { @MainActor [weak self] in self?.supervisor?.checkpoint(id, cp, progress: self?.progress[id] ?? "") }
             }
             await MainActor.run { [weak self] in self?.loops[id] = loop }
-            let cp = resume?.checkpoint ?? checkpointJSON.flatMap { try? JSONDecoder().decode(LoopCheckpoint.self, from: Data($0.utf8)) }
-            let outcome = await loop.run(objective: objective, resumeFrom: cp, taskID: id)
+            let outcome = await loop.run(objective: objective, resume: resume?.checkpoint ?? checkpointJSON, approved: approved)
             await MainActor.run { [weak self] in self?.loops[id] = nil }
             return await MainActor.run { [weak self] in self?.finish(id, outcome, objective: objective, conversation: conversation, model: m) ?? (.failed, "Runtime unavailable.") }
         }
@@ -161,6 +161,21 @@ final class Beta2Runtime: ObservableObject {
         m.conversations.append(Message(role: .task, text: "Started (\(m.operatingMode.displayName) mode): \(objective)", taskID: id), to: conversation)
         m.refresh()
         return id
+    }
+
+    /// Provider credentials/hosts handed to the shared core for this task. Offline mode gets no cloud keys at all.
+    func coreProviderConfig(_ m: AppModel) -> [String: Any] {
+        var c: [String: Any] = [:]
+        if m.operatingMode != .offline {
+            if m.geminiInferenceAllowed, let k = m.secrets.get("gemini"), !k.isEmpty { c["geminiKey"] = k }
+            if let k = m.secrets.get("openai"), !k.isEmpty { c["openaiKey"] = k }
+            if let g = UserDefaults.standard.string(forKey: "geminiModel") { c["geminiModel"] = g }
+        }
+        if let lm = m.config.localReasoningModel ?? localStatus?.reasoningModel { c["localModel"] = lm }
+        return c
+    }
+    static func isHeavy(_ o: String) -> Bool {
+        let l = o.lowercased(); return o.count > 280 || ["code", "refactor", "debug", "analy", "research", "compare", "plan"].contains { l.contains($0) }
     }
 
     nonisolated static func browserDelegate(broker: BrowserCommandBroker, taskID: String, objective: String) -> NativeStepExecutor.Delegate {
@@ -215,7 +230,7 @@ final class Beta2Runtime: ObservableObject {
         case .budgetExhausted(let s): (state, text) = (.unverified, s)
         case .cancelled: (state, text) = (.cancelled, "Cancelled.")
         case .needsApproval(let why, let action):
-            let cp = m.tasks.get(id)?.checkpoint.flatMap { try? JSONDecoder().decode(LoopCheckpoint.self, from: Data($0.utf8)) }
+            let cp = m.tasks.get(id)?.checkpoint
             pendingApproval = (id, why, action, objective, cp)
             (state, text) = (.paused, "Waiting for your approval: \(why)")
         }
@@ -254,7 +269,7 @@ final class Beta2Runtime: ObservableObject {
         // Approved actions carry origin `.user`; re-register under the plan origin key too.
         gate.approveOnce(p.action)
         runObjective(p.objective, conversation: task.conversationID, model: m,
-                     resume: (p.task, p.checkpoint ?? LoopCheckpoint(objective: p.objective, completedSteps: [], failures: [], stepIndex: 0)))
+                     resume: (p.task, p.checkpoint), approved: true)
     }
     func denyPending(_ m: AppModel) {
         guard let p = pendingApproval else { return }

@@ -25,7 +25,9 @@ struct Step { intent: String, target: String, app: String, text: String, expect:
 
 #[derive(Serialize, Deserialize, Clone)]
 struct Session {
-    id: String, objective: String, mode: policy::Mode, config: Value, env: Value, phase: Phase,
+    id: String, objective: String, mode: policy::Mode,
+    #[serde(skip)] config: Value, // never persisted: holds provider credentials
+    #[serde(skip)] env: Value, phase: Phase,
     history: Vec<String>, step: Option<Step>, attempts: u32, excluded: Vec<router::Engine>, engine: Option<router::Engine>,
     steps_done: u32, plan_fails: u32, paused: bool, approved: bool, heavy: bool,
     #[serde(skip)] tracks: HashMap<router::Engine, router::Track>,
@@ -33,10 +35,19 @@ struct Session {
 
 fn sessions() -> &'static Mutex<HashMap<String, Session>> { static S: OnceLock<Mutex<HashMap<String, Session>>> = OnceLock::new(); S.get_or_init(Default::default) }
 
-pub fn start(id: &str, objective: &str, mode: policy::Mode, config: Value, env: Value, heavy: bool, resume: Option<&str>) -> Result<Value, String> {
+pub fn start(id: &str, objective: &str, mode: policy::Mode, config: Value, env: Value, heavy: bool, resume: Option<&str>, approved: bool) -> Result<Value, String> {
     if stopped() { return Err("Emergency stop is engaged.".into()) }
+    if let Some(prev) = resume.and_then(|cp| serde_json::from_str::<Session>(cp).ok()) {
+        // Restore the checkpointed session. Only an explicit approval resumes a pending action;
+        // everything else re-observes from the last safe point.
+        let mut s = prev; s.mode = mode; s.config = config; s.env = env; s.paused = false; s.heavy = heavy; s.engine = None;
+        let _ = tasks::update(id, Some(tasks::Status::Running), None, Some("Resumed"), None);
+        let first = if s.phase == Phase::AwaitApproval && approved { s.approved = true; dispatch(&mut s) }
+            else { s.phase = Phase::Plan; s.step = None; s.attempts = 0; s.excluded.clear(); json!({"cmd":"observe","purpose":"plan"}) };
+        sessions().lock().unwrap().insert(id.into(), s);
+        return Ok(first);
+    }
     let mut history = vec![];
-    if let Some(cp) = resume { if let Ok(s) = serde_json::from_str::<Session>(cp) { history = s.history } }
     // Prior successful strategies / user corrections are context, fenced as untrusted data.
     let recalled = memory::recall(objective, 3);
     if let Some(a) = recalled.as_array() { for e in a { if let Some(t) = e["text"].as_str() { history.push(format!("memory hint: {t}")) } } }
@@ -52,14 +63,26 @@ pub fn pause(id: &str, on: bool) { if let Some(s) = sessions().lock().unwrap().g
 pub fn correct(id: &str, text: &str) { if let Some(s) = sessions().lock().unwrap().get_mut(id) {
     s.history.push(format!("USER CORRECTION (authoritative): {}", text.chars().take(500).collect::<String>())); s.phase = Phase::Plan; s.step = None; s.attempts = 0; s.excluded.clear(); }
     memory::remember("correction", text); }
+pub fn checkpoint_of(id: &str) -> Option<String> { sessions().lock().unwrap().get(id).and_then(|s| serde_json::to_string(s).ok()) }
 pub fn discard(id: &str) { sessions().lock().unwrap().remove(id); }
 
 fn kind_of(intent: &str) -> router::Kind {
     use router::Kind::*;
-    match intent { "type" => EnterText, "key" => KeyboardShortcut, "scroll" => Scroll, "navigate" => NavigateWeb, "shell" => RunCommand,
-        "file" => FileOperation, "wait" => ReadState, "drag" => Drag, "menu" => MenuCommand, _ => LocateAndActivate }
+    match intent { "type" => EnterText, "key" => KeyboardShortcut, "scroll" => Scroll, "navigate" => NavigateWeb, "shell" | "mcp" => RunCommand,
+        "file" => FileOperation, "wait" | "read" => ReadState, "drag" => Drag, "menu" => MenuCommand, "window" => WindowManagement, "code" => CodeChange, _ => LocateAndActivate }
 }
-fn verb_of(intent: &str) -> &'static str { match intent { "type" => "type", "key" => "key", "scroll" => "scroll", "navigate" => "navigate", "shell" => "shell", "file" => "file", "wait" => "observe", _ => "click" } }
+fn mcp_read_only(target: &str) -> bool {
+    let tool = target.trim_start_matches("mcp:").to_lowercase();
+    let last = tool.rsplit('.').next().unwrap_or("");
+    ["get", "list", "read", "search", "find", "fetch", "query", "describe"].iter().any(|p| last.starts_with(p))
+}
+fn verb_of(st: &Step) -> &'static str {
+    match st.intent.as_str() { "type" => "type", "key" => "key", "scroll" => "scroll", "navigate" => "navigate", "shell" => "run", "code" => "code",
+        "mcp" => if mcp_read_only(&st.target) { "observe" } else { "submit" },
+        "file" => match st.target.split_whitespace().next().unwrap_or("") { "trash" => "trash", "move" => "move", "reveal" | "open" => "observe", _ => "press" },
+        "wait" | "read" => "observe", _ => "click" }
+}
+fn shell_cmd(st: &Step) -> String { if st.text.is_empty() { st.target.clone() } else { st.text.clone() } }
 
 fn finish(s: &mut Session, status: tasks::Status, detail: &str, cmd: &str) -> Value {
     s.phase = Phase::Finished;
@@ -75,13 +98,14 @@ fn history_text(s: &Session) -> String { s.history.iter().rev().take(14).rev().c
 
 fn dispatch(s: &mut Session) -> Value {
     let Some(st) = s.step.clone() else { s.phase = Phase::Plan; return json!({"cmd":"observe","purpose":"plan"}) };
-    let action = policy::Action { verb: verb_of(&st.intent).into(), target_label: st.target.clone(), app: st.app.clone(), origin: policy::Origin::Plan };
+    let label = if st.intent == "shell" { shell_cmd(&st) } else { st.target.clone() };
+    let action = policy::Action { verb: verb_of(&st).into(), target_label: label, app: st.app.clone(), origin: policy::Origin::Plan };
     // Shell steps are classified by the shared shell policy before anything else.
     if st.intent == "shell" {
-        match shell::classify(&st.text) {
+        match shell::classify(&shell_cmd(&st)) {
             shell::ShellClass::Forbidden { why } => { s.history.push(format!("DENIED shell: {why}")); s.step = None; s.phase = Phase::Plan; return json!({"cmd":"observe","purpose":"plan"}) }
             shell::ShellClass::Consequential { why, .. } if !s.approved => { s.phase = Phase::AwaitApproval;
-                return json!({"cmd":"approval","why": format!("Run shell command “{}”: {}", st.text, why), "action": {"verb":"shell","targetLabel": st.text,"app":"shell"}}) }
+                return json!({"cmd":"approval","why": format!("Run shell command “{}”: {}", shell_cmd(&st), why), "action": {"verb": action.verb, "targetLabel": action.target_label, "app": action.app}}) }
             _ => {}
         }
     }
@@ -100,7 +124,7 @@ fn dispatch(s: &mut Session) -> Value {
                     if s.attempts == 0 { finish(s, tasks::Status::Failed, &format!("Blocked: {why}"), "blocked") } else { s.excluded.clear(); s.step = None; s.phase = Phase::Plan; json!({"cmd":"observe","purpose":"plan"}) } }
                 router::Route::Plan { candidates } => {
                     let e = candidates[0].engine; s.engine = Some(e); s.phase = Phase::Executing; s.approved = false;
-                    json!({"cmd":"execute","engine": e, "fallbacks": candidates.iter().skip(1).map(|c| c.engine).collect::<Vec<_>>(),
+                    json!({"cmd":"execute","engine": e, "action": {"verb": action.verb, "targetLabel": action.target_label, "app": action.app}, "fallbacks": candidates.iter().skip(1).map(|c| c.engine).collect::<Vec<_>>(),
                         "step": {"intent": st.intent, "target": st.target, "app": st.app, "text": st.text, "expect": st.expect}})
                 }
             }
@@ -121,7 +145,7 @@ fn fail_attempt(s: &mut Session, why: &str) -> Value {
 pub fn advance(id: &str, input: &Value) -> Result<Value, String> {
     let mut s = sessions().lock().unwrap().remove(id).ok_or("unknown session")?;
     let out = step(&mut s, input);
-    if s.phase != Phase::Finished { checkpoint(&s); sessions().lock().unwrap().insert(id.into(), s) }
+    if s.phase != Phase::Finished { checkpoint(&s); sessions().lock().unwrap().insert(id.into(), s); }
     Ok(out)
 }
 
