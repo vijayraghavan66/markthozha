@@ -431,3 +431,20 @@ Source checkpoint `2c8fb62` includes the preserved OpenCode work (`683ab8e` Live
 | Rollback and tests | Previous installed `2a934a2` preserved as `~/Applications/Thozha Preview.rollback-2a934a2-before-9d21ee3.app`; its audit passes. Swift suite **428/428**; provenance **PASS** (151 Swift files, 0 third-party packages). | `rollback-audit.json` |
 
 The held-out run closed its own TextEdit/Calculator fixtures and left no fixture window or process behind. It is a local install with local signing; Developer ID/notarization and Gatekeeper distribution remain open. Human voice/wake-word/ambient acceptance and the broader external gates are unchanged.
+
+## Latest independent local acceptance — 16 December 2026
+
+The 315d503 and 2c8fb62 sections above are historical, not evidence for the current source. The current source is `36109fa`; the current local acceptance and issue-by-issue evidence are recorded in [BETA-1-QA-2026-12-16.md](BETA-1-QA-2026-12-16.md).
+
+| Issue area | Current status | Evidence / remaining action |
+|---|---|---|
+| Natural-language app target preservation | **FIXED; live Calculator objective verified** | Comma-clause parsing could turn “leave the app open” into an app name. Resolver now preserves the user-named Calculator and dispatch checks the target before structured/free-form execution. Tests cover exact phrasing; live `21 × 14 = 294` task was verified in Calculator and independently read by AX. |
+| Native app foreground activation | **FIXED in tested Preview** | Background Calculator actions previously timed out waiting for frontmost focus. LaunchServices activation now waits for system-wide AX focus and revalidates the current target. The held-out Calculator task passed on the updated source. |
+| Fresh onboarding Accessibility probe | **FIXED; fresh-profile UI verified** | Wrong display-origin hit testing made a disposable Thozha control fail despite a successful Finder AX query. The probe now finds its marker inside its uniquely titled own-window AX tree. Automatic check passed in fresh onboarding. |
+| Functional onboarding / Repair Setup | **VERIFIED for text-only setup** | Fresh UI completed ten steps, validated the existing Preview credential, ran one Free-tier Gemini test, verified existing Codex CLI sign-in and reached the workspace. Repair Setup reran Permissions→Ready without clearing setup state. Voice and browser remained optional and explicitly deferred. |
+| Free-tier Gemini and Codex CLI | **LIVE VERIFIED for minimal setup requests** | Gemini catalog validation sent no generation; one explicit `READY` request succeeded after Free-tier confirmation. Codex CLI 0.177.3 answered its minimal request in 5.193s. No paid fallback or credential value exposure. |
+| Browser companion live actions | **OPEN — environment/tooling blocker** | Isolated Preview reports bridge listening but not paired. This chat has no browser surface (`Local browser access is unavailable for this chat`); no Dia tab was read or changed. Existing simulation tests do not count as live acceptance. Pair and run the authorized fixture when a direct browser API surface is available. |
+| Voice hardware / Dynamic Island | **OPEN for this exact candidate** | Permission state is granted, but unattended acceptance did not capture microphone input, play/confirm a speaker tone, test interruptions/wake-word/ambient speech, or capture Dynamic Island states. Human-present testing required. |
+| T-01…T-04 direct tool matrix | **OPEN** | The production Calculator objective passed; direct `ComputerToolService` click/key/menu/scroll/drag/focus coverage remains incomplete. |
+| Regression / local bundle | **PASS** | Swift **470/470**; extension **38/38 Node + 4/4 Python**; release tooling **12/12 Python**; native-messaging **13 total, 8 skipped**; provenance pass; bundle audit zero failures. Local signing only. |
+| Beta 1 / external distribution | **FAIL / deferred** | Do not build or distribute a final DMG while live browser, human voice and other gates remain open. The candidate has no Team ID and no notarization; do not bypass Gatekeeper. |
