@@ -5,11 +5,11 @@ import ThozhaCore
 import ThozhaAX
 
 enum Pane: String, CaseIterable, Identifiable {
-    case chat = "Conversations", activity = "Activity", skills = "Skills", memory = "Memory",
+    case chat = "Home", browser = "Browser", activity = "Activity", skills = "Skills", memory = "Memory",
          routines = "Routines", settings = "Settings", license = "License", diagnostics = "Diagnostics"
     var id: String { rawValue }
     var icon: String {
-        switch self { case .chat: "bubble.left"; case .activity: "bolt"; case .skills: "wand.and.stars"
+        switch self { case .chat: "circle.hexagongrid"; case .browser: "safari"; case .activity: "bolt"; case .skills: "wand.and.stars"
         case .memory: "brain"; case .routines: "calendar.badge.clock"; case .settings: "gearshape"; case .license: "key"; case .diagnostics: "stethoscope" }
     }
 }
@@ -29,9 +29,12 @@ struct Workspace: View {
                 HStack(spacing: 0) {
                     Sidebar(pane: $pane).frame(width: 220)
                     Rectangle().fill(T.hairline).frame(width: 1)
-                    Group {
+                    ZStack {
+                        BrowserView().opacity(pane == .browser ? 1 : 0).allowsHitTesting(pane == .browser).accessibilityHidden(pane != .browser)
+                        Group {
                         switch pane {
                         case .chat: ChatView()
+                        case .browser: Color.clear
                         case .activity: ActivityView()
                         case .skills: SkillsView()
                         case .memory: MemoryView()
@@ -40,13 +43,14 @@ struct Workspace: View {
                         case .license: LicenseView()
                         case .diagnostics: DiagnosticsView()
                         }
+                        }.background(pane == .browser ? Color.clear : T.black).opacity(pane == .browser ? 0 : 1).allowsHitTesting(pane != .browser)
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }
         .background(T.black).foregroundStyle(T.pearl).preferredColorScheme(.dark)
         .frame(minWidth: 860, minHeight: 560)
-        .onAppear { persistenceMessages = PersistenceHealth.shared.messages }
+        .onAppear { persistenceMessages = PersistenceHealth.shared.messages; BrowserStore.shared.configure(root: m.paths.root) }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("ThozhaPersistenceFailure"))) { _ in
             // Store callbacks can happen under a store lock; read asynchronously.
             DispatchQueue.main.async { persistenceMessages = PersistenceHealth.shared.messages }
@@ -141,24 +145,38 @@ struct ChatHeader: View {
 
 struct ChatWelcome: View {
     @EnvironmentObject var m: AppModel
-    let suggestions = ["Summarise what's on this web page", "Show me how to export this as PDF",
-                       "In TextEdit, start a note titled Ideas", "Research the best way to back up my Mac"]
+    var greeting: String {
+        let h = Calendar.current.component(.hour, from: Date())
+        let g = h < 5 ? "Hello" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"
+        return m.config.userName.isEmpty ? g : "\(g), \(m.config.userName)"
+    }
+    var running: [TaskRecord] { _ = m.revision; return m.tasks.all.filter { $0.parentID == nil && !$0.state.isTerminal } }
+    var recent: [Conversation] { _ = m.revision; return Array(m.conversations.search("").filter { !$0.archived && !$0.messages.isEmpty && $0.id != m.currentID }.prefix(3)) }
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text(m.config.userName.isEmpty ? "Hello." : "Hello, \(m.config.userName).").font(.system(size: 30, weight: .semibold))
-            Text("Talk, type, or ask \(m.assistantName) to work in your apps. Long tasks run in the background — you can keep talking.")
-                .font(.system(size: 14)).foregroundStyle(T.muted).frame(maxWidth: 520, alignment: .leading)
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                ForEach(suggestions, id: \.self) { s in
-                    Button { m.draft = s } label: {
-                        Text(s).font(.system(size: 12.5)).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12).background(T.graphite, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(T.hairline))
-                    }.buttonStyle(.plain)
+        VStack(alignment: .leading, spacing: 22) {
+            Text(greeting).font(.system(size: 28, weight: .semibold))
+            Text("Speak, type, or hand off a task. Work continues in the background while you talk.").font(.system(size: 14)).foregroundStyle(T.muted)
+            if !running.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    SectionHeader(text: "Working on")
+                    ForEach(running.prefix(3)) { t in
+                        HStack(spacing: 8) { Circle().fill(stateColour(t.state.rawValue)).frame(width: 6, height: 6); Text(t.objective).lineLimit(1).font(.system(size: 13)) }
+                    }
                 }
-            }.frame(maxWidth: 560)
-            Text("Suggestions fill the composer; nothing runs until you send.").font(T.caption).foregroundStyle(T.muted)
-        }.padding(40).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            }
+            if !recent.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    SectionHeader(text: "Pick up where you left off")
+                    ForEach(recent) { c in
+                        Button { m.select(c.id) } label: { Text(c.title).font(.system(size: 13)).lineLimit(1) }.buttonStyle(.plain).foregroundStyle(T.pearl.opacity(0.85))
+                    }
+                }
+            }
+            if let t = BrowserStore.shared.current, t.url != nil, !t.isPrivate {
+                Button { m.draft = "What is this page about: \(t.title)?" } label: { Label("Ask about “\(t.title.prefix(40))”", systemImage: "safari") }
+                    .buttonStyle(.plain).font(.system(size: 12.5)).foregroundStyle(T.muted)
+            }
+        }.padding(48).frame(maxWidth: 620, maxHeight: .infinity, alignment: .leading).frame(maxWidth: .infinity)
     }
 }
 

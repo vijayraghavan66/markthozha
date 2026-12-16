@@ -1,0 +1,247 @@
+import SwiftUI
+import WebKit
+import AppKit
+
+/// Hosts every live WKWebView in one container so layout/mode changes never recreate or reload a page.
+struct WebHost: NSViewRepresentable {
+    let tabs: [BrowserTab]
+    let primary: UUID?
+    let split: UUID?
+
+    final class Container: NSView {
+        var primary: UUID?; var split: UUID?
+        override var isFlipped: Bool { true }
+        override func layout() {
+            super.layout()
+            let ids = [primary, split].compactMap { $0 }
+            let w = ids.count > 1 ? bounds.width / 2 : bounds.width
+            for v in subviews {
+                guard let wv = v as? WKWebView, let tabID = wv.tag_ else { continue }
+                if let i = ids.firstIndex(of: tabID) { wv.isHidden = false; wv.frame = NSRect(x: CGFloat(i) * w, y: 0, width: w - (ids.count > 1 && i == 0 ? 1 : 0), height: bounds.height) }
+                else { wv.isHidden = true }
+            }
+        }
+    }
+    func makeNSView(context: Context) -> Container { let c = Container(); c.wantsLayer = true; c.layer?.backgroundColor = NSColor.black.cgColor; return c }
+    func updateNSView(_ c: Container, context: Context) {
+        let live = Set(tabs.map { ObjectIdentifier($0.webView) })
+        for v in c.subviews where !live.contains(ObjectIdentifier(v)) { v.removeFromSuperview() }
+        for t in tabs where t.webView.superview !== c { t.webView.tag_ = t.id; c.addSubview(t.webView) }
+        c.primary = primary; c.split = split
+        c.needsLayout = true
+    }
+}
+
+private var tagKey: UInt8 = 0
+extension WKWebView {
+    var tag_: UUID? {
+        get { objc_getAssociatedObject(self, &tagKey) as? UUID }
+        set { objc_setAssociatedObject(self, &tagKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+    }
+}
+
+struct BrowserView: View {
+    @EnvironmentObject var m: AppModel
+    @ObservedObject var store = BrowserStore.shared
+    @ObservedObject var ai = BrowserAI.shared
+    @State private var address = ""
+    @State private var sideWidth: CGFloat = 220
+    @State private var showFind = false
+    @State private var find = ""
+    @State private var question = ""
+    @State private var wsName = ""
+    @FocusState private var addressFocused: Bool
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if store.layout != .focus { sidebar.frame(width: sideWidth).transition(.move(edge: .leading).combined(with: .opacity)) ; resizer }
+            VStack(spacing: 0) {
+                toolbar
+                if showFind { findBar }
+                if let t = store.current, t.isLoading { ProgressView(value: t.progress).progressViewStyle(.linear).tint(T.pearl).frame(height: 2) }
+                WebHost(tabs: store.tabs, primary: store.selected, split: store.split)
+                    .overlay { if store.current?.url == nil { newTabPage } }
+            }
+            if store.layout == .intelligence { Rectangle().fill(T.hairline).frame(width: 1); intelligencePanel.frame(width: 320).transition(.move(edge: .trailing).combined(with: .opacity)) }
+        }
+        .animation(reduceMotion ? nil : T.spring, value: store.layout)
+        .background(T.black)
+        .onChange(of: store.selected) { _, _ in address = store.current?.url?.absoluteString ?? "" }
+        .onChange(of: store.current?.url) { _, u in if !addressFocused { address = u?.absoluteString ?? "" } }
+        .onChange(of: store.tabs.count) { _, _ in store.save() }
+        .onChange(of: store.current?.url) { _, _ in store.save() }
+    }
+
+    // MARK: Sidebar (vertical tabs)
+    var sidebar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(store.activeWorkspace).font(T.caption).foregroundStyle(T.muted)
+                Spacer()
+                Menu {
+                    Button("New private tab") { store.newTab(private: true) }
+                    Divider()
+                    ForEach(store.workspaces) { w in Button("Open “\(w.name)”") { store.openWorkspace(w) } }
+                    Divider()
+                    TextField("Workspace name", text: $wsName)
+                    Button("Save tabs as workspace") { if !wsName.isEmpty { store.saveWorkspace(wsName); wsName = "" } }
+                    Divider()
+                    Button("Clear browsing data…") { store.clearBrowsingData() }
+                } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).frame(width: 22).foregroundStyle(T.muted)
+                Button { store.newTab() } label: { Image(systemName: "plus") }.buttonStyle(.plain).foregroundStyle(T.muted)
+                    .keyboardShortcut("t", modifiers: .command).accessibilityLabel("New tab")
+            }.padding(.top, 10)
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    ForEach(groupedTabs, id: \.0) { group, tabs in
+                        if let g = group { SectionHeader(text: g).padding(.top, 8).frame(maxWidth: .infinity, alignment: .leading) }
+                        ForEach(tabs) { t in tabRow(t) }
+                    }
+                    let agents = store.tabs.filter { $0.owner == .agent }
+                    if !agents.isEmpty {
+                        SectionHeader(text: "Assistant (background)").padding(.top, 10).frame(maxWidth: .infinity, alignment: .leading)
+                        ForEach(agents) { t in tabRow(t) }
+                    }
+                }
+            }
+            if !store.downloads.isEmpty {
+                SectionHeader(text: "Downloads")
+                ForEach(store.downloads.prefix(3), id: \.self) { u in
+                    Button { NSWorkspace.shared.activateFileViewerSelecting([u]) } label: {
+                        Label(u.lastPathComponent, systemImage: "arrow.down.circle").font(.system(size: 11.5)).lineLimit(1)
+                    }.buttonStyle(.plain).foregroundStyle(T.pearl.opacity(0.8))
+                }
+            }
+        }.padding(.horizontal, 10).padding(.bottom, 10).background(T.graphite)
+    }
+    var groupedTabs: [(String?, [BrowserTab])] {
+        let u = store.userTabs
+        let names = Array(Set(u.compactMap { $0.group })).sorted()
+        return [(nil, u.filter { $0.group == nil })] + names.map { n in (n, u.filter { $0.group == n }) }
+    }
+    func tabRow(_ t: BrowserTab) -> some View {
+        let sel = store.selected == t.id
+        return HStack(spacing: 8) {
+            Image(systemName: t.isPrivate ? "eyeglasses" : t.owner == .agent ? "sparkles" : t.suspended ? "moon.zzz" : "globe").font(.system(size: 11)).frame(width: 14).foregroundStyle(T.muted)
+            Text(t.title).font(.system(size: 12.5)).lineLimit(1)
+            Spacer(minLength: 0)
+            if t.isLoading { ProgressView().controlSize(.mini) }
+            Button { store.close(t.id) } label: { Image(systemName: "xmark").font(.system(size: 9)) }.buttonStyle(.plain).foregroundStyle(T.muted).opacity(sel ? 1 : 0.4)
+                .accessibilityLabel("Close tab")
+        }
+        .padding(.vertical, 6).padding(.horizontal, 8).contentShape(Rectangle())
+        .background(sel ? Color.white.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .onTapGesture { store.select(t.id) }
+        .draggable(t.id.uuidString)
+        .dropDestination(for: String.self) { items, _ in
+            guard let s = items.first, let from = store.tabs.firstIndex(where: { $0.id.uuidString == s }), let to = store.tabs.firstIndex(where: { $0.id == t.id }) else { return false }
+            store.move(IndexSet(integer: from), to > from ? to + 1 : to); return true
+        }
+        .contextMenu {
+            Button("Open in split view") { store.split = t.id == store.selected ? nil : t.id }
+            Menu("Group") {
+                Button("Ungroup") { t.group = nil; store.objectWillChange.send() }
+                ForEach(["Research", "Work", "Reading"], id: \.self) { g in Button(g) { t.group = g; store.objectWillChange.send() } }
+            }
+            Button("Suspend") { t.suspend() }
+            Button("Close") { store.close(t.id) }
+        }
+        .accessibilityElement(children: .combine).accessibilityLabel(t.title).accessibilityAddTraits(sel ? .isSelected : [])
+    }
+    var resizer: some View {
+        Rectangle().fill(T.hairline).frame(width: 1).overlay(Color.clear.frame(width: 8).contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 1).onChanged { sideWidth = min(360, max(150, sideWidth + $0.translation.width)) }))
+            .onHover { if $0 { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+    }
+
+    // MARK: Toolbar
+    var toolbar: some View {
+        let t = store.current
+        return HStack(spacing: 6) {
+            nav("sidebar.left", "Toggle sidebar") { store.layout = store.layout == .focus ? .workspace : .focus }
+            nav("chevron.left", "Back", enabled: t?.canGoBack == true) { t?.webView.goBack() }.keyboardShortcut("[", modifiers: .command)
+            nav("chevron.right", "Forward", enabled: t?.canGoForward == true) { t?.webView.goForward() }.keyboardShortcut("]", modifiers: .command)
+            nav(t?.isLoading == true ? "xmark" : "arrow.clockwise", t?.isLoading == true ? "Stop" : "Reload") {
+                if t?.isLoading == true { t?.webView.stopLoading() } else { t?.webView.reload() } }.keyboardShortcut("r", modifiers: .command)
+            HStack(spacing: 6) {
+                Image(systemName: t?.url?.scheme == "https" ? "lock.fill" : "magnifyingglass").font(.system(size: 10)).foregroundStyle(T.muted)
+                TextField("Search or enter address", text: $address).textFieldStyle(.plain).font(.system(size: 13)).focused($addressFocused)
+                    .onSubmit { t?.load(address, searchEngine: store.searchEngine); addressFocused = false }
+            }.padding(.horizontal, 10).padding(.vertical, 6).background(Color.white.opacity(0.06), in: Capsule())
+            nav(store.isBookmarked(t) ? "star.fill" : "star", "Bookmark") { store.toggleBookmark() }.keyboardShortcut("d", modifiers: .command)
+            Menu {
+                Button("Find in page") { showFind.toggle() }.keyboardShortcut("f", modifiers: .command)
+                Button("Zoom in") { t?.setZoom((t?.zoom ?? 1) + 0.1) }
+                Button("Zoom out") { t?.setZoom((t?.zoom ?? 1) - 0.1) }
+                Button("Actual size") { t?.setZoom(1) }
+                if !store.bookmarks.isEmpty { Divider(); ForEach(store.bookmarks) { b in Button(b.title) { t?.load(b.url, searchEngine: store.searchEngine) } } }
+                Divider()
+                Button("Inspect element (Safari Develop menu)") { t?.webView.isInspectable = true }
+            } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).frame(width: 24).foregroundStyle(T.muted)
+            if let t, !t.isPrivate, t.owner == .user, !t.host.isEmpty {
+                let on = store.aiHosts.contains(t.host)
+                nav(on ? "checkmark.shield.fill" : "shield", on ? "Assistant allowed on \(t.host) — click to revoke" : "Allow assistant on \(t.host)") { store.toggleAI(host: t.host) }
+            }
+            Picker("", selection: $store.layout) { ForEach(BrowserLayout.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+                .pickerStyle(.segmented).labelsHidden().frame(width: 230)
+        }.padding(.horizontal, 10).padding(.vertical, 8).background(T.graphite)
+    }
+    func nav(_ icon: String, _ label: String, enabled: Bool = true, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: icon).font(.system(size: 12, weight: .medium)).frame(width: 24, height: 24).contentShape(Rectangle()) }
+            .buttonStyle(.plain).foregroundStyle(enabled ? T.pearl : T.muted.opacity(0.4)).disabled(!enabled).help(label).accessibilityLabel(label)
+    }
+    var findBar: some View {
+        HStack {
+            TextField("Find in page", text: $find).textFieldStyle(.roundedBorder).onSubmit { store.current?.find(find) }
+            Button("Previous") { store.current?.find(find, forward: false) }
+            Button("Next") { store.current?.find(find) }
+            Button("Done") { showFind = false; store.current?.find("") }
+        }.padding(8).background(T.graphite2)
+    }
+    var newTabPage: some View {
+        VStack(spacing: 14) {
+            Text("Where to?").font(.system(size: 26, weight: .semibold))
+            if !store.bookmarks.isEmpty {
+                HStack { ForEach(store.bookmarks.prefix(6)) { b in
+                    Button(b.title) { store.current?.load(b.url, searchEngine: store.searchEngine) }.buttonStyle(PearlButton()) } }
+            }
+            if store.current?.isPrivate == true { Text("Private tab — history, cookies and the assistant are off.").font(T.caption).foregroundStyle(T.muted) }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).background(T.black)
+    }
+
+    // MARK: Intelligence panel
+    var intelligencePanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Ask about this page").font(.system(size: 15, weight: .semibold))
+            if let t = store.current, !store.aiAllowed(t) {
+                Text(t.isPrivate ? "Private tabs are never shared with the assistant." : "The assistant can't read \(t.host.isEmpty ? "this page" : t.host) until you allow it with the shield button.")
+                    .font(T.caption).foregroundStyle(T.muted)
+            }
+            HStack {
+                TextField("Question or task", text: $question, axis: .vertical).textFieldStyle(.plain).lineLimit(1...4)
+                    .padding(8).background(T.graphite2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            HStack {
+                Button("Ask") { if let t = store.current { ai.ask(question, tab: t, model: m) } }.buttonStyle(PearlButton(prominent: true)).disabled(question.isEmpty || ai.busy)
+                Button("Summarise") { if let t = store.current { ai.ask("Summarise this page in a few bullet points.", tab: t, model: m) } }.buttonStyle(PearlButton()).disabled(ai.busy)
+                Button("Compare tabs") { if let t = store.current { ai.ask(question.isEmpty ? "Compare these pages." : question, tab: t, model: m, allTabs: store.userTabs.filter { !$0.isPrivate }.prefix(4).map { $0 }) } }.buttonStyle(PearlButton()).disabled(ai.busy)
+            }
+            Divider().overlay(T.hairline)
+            Text("Do it for me").font(.system(size: 13, weight: .semibold))
+            Text("Works in a separate background tab. You keep browsing.").font(T.caption).foregroundStyle(T.muted)
+            HStack {
+                Button("Start task") { ai.runAgent(question, startURL: nil, model: m) }.buttonStyle(PearlButton()).disabled(question.isEmpty || ai.busy)
+                if ai.agentTask != nil { Button("Stop") { ai.cancelAgent() }.buttonStyle(PearlButton()) }
+            }
+            if ai.busy { HStack { ProgressView().controlSize(.small); Text(ai.status).font(T.caption).foregroundStyle(T.muted) } }
+            else if !ai.status.isEmpty { Text(ai.status).font(T.caption).foregroundStyle(T.muted) }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    if !ai.answer.isEmpty { Text(ai.answer).font(.system(size: 13)).textSelection(.enabled) }
+                    ForEach(Array(ai.agentLog.enumerated()), id: \.offset) { _, l in Text(l).font(.system(size: 11)).foregroundStyle(T.muted) }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }.padding(14).background(T.graphite)
+    }
+}
