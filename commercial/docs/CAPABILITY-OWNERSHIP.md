@@ -554,3 +554,8 @@ Each row reports the highest supported evidence level and the remaining release 
 
 - **Native execution evidence:** a fresh 19 × 19 objective verified `361` in Calculator. The following TextEdit save stage remained **unverified** after 16 steps/6 planner calls; the exact requested `/private/tmp` artifact was absent. This is a failed compound acceptance, not a completed task.
 - **Release state:** source `f394a2b` is pushed; build-only candidate `498a011` passed local bundle audit. Swift 493/493 passed. The local release gate remains **FAIL** until a save-stage fix produces and verifies the requested file while leaving the new document open. No DMG was prepared.
+
+## User-requested local DMG — 16 December 2026
+
+- The official build-only DMG was created from build marker `38f0dd9` and copied to `~/Desktop/thozha-16dec.dmg`. Build provenance, staging and mounted bundle audits, and `hdiutil verify` passed. SHA-256: `55458aba919dc65a9aefc92373f63be2e8b0b81b4a529f3201d8318b7c1e634a`.
+- This local Preview DMG is **not** a completed Beta 1 candidate: the latest 19 × 19 → TextEdit task verified Calculator but did not verify the save stage. It is locally signed only, not Developer ID-signed or notarized. Gatekeeper was not bypassed; the installed app and rollback were not changed.

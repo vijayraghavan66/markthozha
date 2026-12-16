@@ -501,3 +501,8 @@ The 315d503 and 2c8fb62 sections above are historical, not evidence for the curr
 
 - New held-out objective `19 × 19 = 361` plus a disposable TextEdit document reached two stages; Calculator's result verified. The save stage ended unverified after 16 steps/6 planner calls. The requested `/private/tmp/ThozhaBeta1Compound-498a011.txt` did not exist afterward. No completion claim or DMG follows from this run.
 - Source `f394a2b` now prevents visual recovery screenshots while a file panel is active, but the live save interaction still fails. Further acceptance needs a targeted save-stage fix before another live attempt.
+
+### User-requested local DMG — 16 December 2026
+
+- `/Users/vijay-25589/Desktop/thozha-16dec.dmg` was built by the official `--build-only --dmg` pipeline from build marker `38f0dd9` (source tree `f394a2b` plus docs-only commits). Provenance, bundle audit, mounted-bundle audit and `hdiutil verify` passed. SHA-256: `55458aba919dc65a9aefc92373f63be2e8b0b81b4a529f3201d8318b7c1e634a`.
+- This is a local Preview DMG, not a Beta 1 pass, Developer ID-signed or notarized distribution. Do not bypass Gatekeeper. Existing installed Preview, rollback and `commercial/release/` were not changed.
