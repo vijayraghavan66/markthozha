@@ -54,3 +54,13 @@ All are statically linked into `libthozha_core`. Declared licences (from `cargo 
 recorded per crate in `SBOM.json`: MIT / Apache-2.0 dual (majority), Unicode-3.0 (icu_*, tinystr,
 litemap, zerovec family), ISC (rustls-webpki, untrusted, ring: Apache-2.0 AND ISC), BSD-3-Clause
 (subtle), CDLA-Permissive-2.0 (webpki-roots data). No copyleft crates. Android code is deferred to Beta 2.1.
+
+## Windows app NuGet packages (Beta 2; source-only, not yet built)
+
+| Package | Licence | Use |
+|---|---|---|
+| NAudio.Wasapi 2.2.1 (Mark Heath) | MIT | WASAPI capture/playback |
+| System.Speech 8.0.0 (Microsoft) | MIT | Offline STT/TTS (on-device Windows engines) |
+| System.Security.Cryptography.ProtectedData 8.0.0 (Microsoft) | MIT | DPAPI credential storage |
+
+.NET 8 runtime/WPF (MIT) is bundled self-contained. Inno Setup (build tool, not redistributed) has its own licence.
