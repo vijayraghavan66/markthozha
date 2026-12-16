@@ -25,7 +25,7 @@ struct Workspace: View {
                     .font(T.caption).foregroundStyle(T.pearl).padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading).background(T.danger.opacity(0.35))
             }
-            if !m.onboarded { Onboarding() } else {
+            if !m.onboarded { Onboarding().transition(.opacity.combined(with: .scale(scale: 1.02))) } else {
                 HStack(spacing: 0) {
                     Sidebar(pane: $pane).frame(width: 220)
                     Rectangle().fill(T.hairline).frame(width: 1)
@@ -49,6 +49,7 @@ struct Workspace: View {
             }
         }
         .background(T.black).foregroundStyle(T.pearl).preferredColorScheme(.dark)
+        .animation(T.spring, value: m.onboarded)
         .frame(minWidth: 860, minHeight: 560)
         .onAppear { persistenceMessages = PersistenceHealth.shared.messages; BrowserStore.shared.configure(root: m.paths.root) }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("ThozhaPersistenceFailure"))) { _ in

@@ -7,7 +7,7 @@ final class MCPClientTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let script = root.appendingPathComponent("server.py")
         try #"""
-        import json, sys, time
+        __import__("sys"); import_ = __import__; sys = import_("sys"); time = import_("time"); json = import_("json")
         for line in sys.stdin:
             req = json.loads(line)
             if "id" not in req:

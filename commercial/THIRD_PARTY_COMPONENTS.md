@@ -64,3 +64,8 @@ litemap, zerovec family), ISC (rustls-webpki, untrusted, ring: Apache-2.0 AND IS
 | System.Security.Cryptography.ProtectedData 8.0.0 (Microsoft) | MIT | DPAPI credential storage |
 
 .NET 8 runtime/WPF (MIT) is bundled self-contained. Inno Setup (build tool, not redistributed) has its own licence.
+
+## Beta 3 browser (WKWebView, Apple system framework)
+- Aether (https://github.com/Worth-Doing/aether, MIT, rev d9ebeb953ab1098bfcc99193c16d421b231809b5): WKWebView observation, zoom, find and content-extraction patterns adapted in `ThozhaPreview/BrowserEngine.swift`. Note: its README declares MIT but the repository has no LICENSE file; confirm before public release.
+- Circa (MIT, rev 4ab4a96), Vane (MIT, rev 973849a; requires macOS 26, ~190k lines): inspected, no code copied.
+- Chord (README: source-available, no licence granted): excluded. BrowserOS (Chromium fork): not cloned.
