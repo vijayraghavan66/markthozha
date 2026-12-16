@@ -134,7 +134,9 @@ public final class Supervisor: @unchecked Sendable {
     }
 
     private func call(_ taskID: String, _ role: String, _ system: String, _ user: String) async throws -> String {
-        let r = try await provider.complete(system: system + "\n" + memory.contextBlock(forAgent: true, query: user), user: user, effort: "low")
+        // Local, permission-filtered semantic browser state (never raw DOM); page data is untrusted.
+        let browser = BrowserContextStore.shared.supervisorContext().map { "\n[untrusted browser context]\n" + $0 } ?? ""
+        let r = try await provider.complete(system: system + "\n" + memory.contextBlock(forAgent: true, query: user) + browser, user: user, effort: "low")
         tasks.update(taskID) { $0.tokensIn += r.tokensIn; $0.tokensOut += r.tokensOut }
         tasks.event(taskID, "model", "\(role) reply \(r.text.count) chars")
         return r.text

@@ -591,6 +591,29 @@ final class AppModel: ObservableObject {
     var playLevel: Float { levels.play }
     let voice = VoiceEngine()
     var live: LiveSession?
+    var contextFeedTask: Task<Void, Never>?
+    /// Pushes coalesced, permission-filtered semantic browser context to Gemini Live (never raw DOM).
+    /// Event-driven: wakes only on store changes, debounced; idle while the model is mid-turn.
+    func startBrowserContextFeed() {
+        let store = BrowserContextStore.shared
+        store.resetFeed()
+        contextFeedTask?.cancel()
+        let (stream, cont) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        store.setOnChange { cont.yield() }
+        // Deltas from a replaced document were dropped; ask that tab for one fresh scan.
+        store.setOnResyncNeeded { tabID in
+            Task { @MainActor in BrowserStore.all.flatMap(\.tabs).first { $0.contextID == tabID }?.requestResync() }
+        }
+        contextFeedTask = Task { @MainActor [weak self] in
+            if let first = store.takeContextUpdate(force: true) { self?.live?.sendText(first) }
+            await Task.yield()
+            for await _ in stream {
+                try? await Task.sleep(nanoseconds: 800_000_000)   // coalesce bursts
+                guard let self, let live = self.live, live.isOpen, !self.liveInteractionInProgress else { continue }
+                if let u = store.takeContextUpdate() { live.sendText(u) }
+            }
+        }
+    }
     private(set) var lastTransport: LiveSession.TransportStats?
     private var voiceGeneration = UUID()
     private var voiceWatchdog: Task<Void, Never>?
@@ -2877,6 +2900,7 @@ final class AppModel: ObservableObject {
         }
         installPTTMonitorIfNeeded()
         live = s; voiceStatus = "Connecting…"; voiceOn = true
+        startBrowserContextFeed()
         liveUsage = LiveUsageAccumulator(); liveUsageSessionActive = true
         liveInputCharacters = 0; liveOutputCharacters = 0
         firstNativeAudioMS = nil; turnSpeechAt = nil
@@ -2925,6 +2949,7 @@ final class AppModel: ObservableObject {
         voiceWatchdog?.cancel(); voiceRetry?.cancel(); voiceChange?.cancel(); voiceChange = nil
         if voiceOn { flushTurn(voiceConversation) }
         settleLiveUsage()
+        BrowserContextStore.shared.setOnChange(nil); contextFeedTask?.cancel()
         voiceOn = false; live?.close(); if let live { lastTransport = live.transportStats }; live = nil; voice.stop(); voice.onMic = nil
         reconnects = 0; turnSpeechAt = nil; liveInteractionInProgress = false; liveTurnAwaitingIdle = false
         settledLiveToolIDs.removeAll(); cancelledLiveToolIDs.removeAll(); liveCancelRegistry.reset()
@@ -2993,6 +3018,8 @@ final class AppModel: ObservableObject {
             liveOutputCharacters += t.count
             if !t.isEmpty { speechGate.openAttentionWindow() }
         case .interrupted:
+            // The user barged in or changed topic: give the model a fresh, authorized page summary for the next turn.
+            if let u = BrowserContextStore.shared.takeContextUpdate(fresh: true) { live?.sendText(u) }
             voice.interrupt(); voiceStatus = "Listening"; flushTurn(conv)
             voiceTurnAuthorization.interrupt(keepPushToTalk: pushToTalkActive || voiceTurnAuthorization.pushToTalkAuthorized())
         case .turnComplete:

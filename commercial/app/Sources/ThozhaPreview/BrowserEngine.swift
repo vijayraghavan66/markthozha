@@ -48,6 +48,11 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         }
     }
     var navGeneration = 0
+    /// Fingerprints (tag|text|href) of what the model was last shown by `inspect`, per index; a click/type whose
+    /// index now maps to a different element is refused instead of acting on the wrong control.
+    var inspectedFingerprints: [Int: String] = [:]
+    var inspectedURL = ""
+    static func fingerprint(_ e: Element) -> String { "\(e.tag)|\(e.type)|\(e.text)|\(e.href ?? "")" }
     var onNewTab: ((URL) -> Void)?
     var onDownload: ((DownloadItem) -> Void)?
     var onAskSelection: ((String) -> Void)?
@@ -62,6 +67,9 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         let wv = ThozhaWebView(frame: .zero, configuration: c)
         webView = wv
         super.init()
+        BrowserObserverScript.install(on: c.userContentController, handler: BrowserObserverBridge { [weak self] m in
+            Task { @MainActor in self?.observed(m) }
+        })
         wv.onAsk = { [weak self] s in self?.onAskSelection?(s) }
         wv.onOpenTab = { [weak self] u in self?.onNewTab?(u) }
         webView.allowsBackForwardNavigationGestures = true
@@ -70,7 +78,10 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         obs = [
             webView.observe(\.estimatedProgress) { [weak self] w, _ in Task { @MainActor in self?.progress = w.estimatedProgress } },
             webView.observe(\.title) { [weak self] w, _ in Task { @MainActor in if let t = w.title, !t.isEmpty { self?.title = t } } },
-            webView.observe(\.url) { [weak self] w, _ in Task { @MainActor in self?.url = w.url } },
+            webView.observe(\.url) { [weak self] w, _ in Task { @MainActor in
+                self?.url = w.url
+                self?.reportNavigation(kind: (self?.isLoading ?? false) ? "load" : "spa")
+            } },
             webView.observe(\.canGoBack) { [weak self] w, _ in Task { @MainActor in self?.canGoBack = w.canGoBack } },
             webView.observe(\.canGoForward) { [weak self] w, _ in Task { @MainActor in self?.canGoForward = w.canGoForward } },
             webView.observe(\.isLoading) { [weak self] w, _ in Task { @MainActor in self?.isLoading = w.isLoading } },
@@ -141,8 +152,65 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         webView.loadHTMLString("", baseURL: nil)
     }
 
+    // MARK: Browser intelligence (local BrowserContextStore feed)
+    /// Set by `BrowserStore`: true only when the user allowed the assistant on this tab's current host.
+    var isAuthorized: () -> Bool = { false }
+    var contextID: String { id.uuidString }
+    func reportNavigation(kind: String) {
+        guard !isPrivate, let u = webView.url, ["http", "https"].contains(u.scheme ?? "") else { return }
+        let before = BrowserContextStore.shared.isStructureFresh(tab: contextID, maxAge: .infinity)
+        BrowserContextStore.shared.navigated(tab: contextID, url: u.absoluteString, title: webView.title ?? "", kind: kind, authorized: isAuthorized())
+        // Same-document routes keep the page's script alive but invalidate every identifier: rescan once the route settles.
+        if kind != "load", before, isAuthorized() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.requestResync() } }
+    }
+    /// Acts on a stable element id only if the store still considers it current, and the page confirms it is the same live,
+    /// visible, uncovered element. Returns nil on success or a refusal the model can act on.
+    func clickElement(_ eid: String) async -> String? {
+        let chk = BrowserContextStore.shared.checkTarget(tab: contextID, element: eid)
+        guard chk.ok else { return chk.note }
+        let esc = (try? String(data: JSONEncoder().encode(eid), encoding: .utf8)) ?? "\"\""
+        let r = try? await webView.evaluateJavaScript("window.__thozhaClick ? window.__thozhaClick(\(esc)) : 'missing'", in: nil, contentWorld: BrowserObserverScript.world) as? String
+        switch r {
+        case "ok": return nil
+        case "occluded": return "Another element is covering it right now."
+        case "hidden": return "That element is not visible."
+        case "disabled": return "That control is disabled."
+        case "sensitive": return "Sensitive fields are never operated by the assistant."
+        default: return "That element no longer exists. Re-read the page context."
+        }
+    }
+    /// One-off screenshot of this tab's own web content (never private/agent tabs, never sensitive pages).
+    func captureJPEG(maxWidth: CGFloat = 1280) async -> Data? {
+        guard !isPrivate, owner == .user, !suspended, let u = url,
+              !BrowserPrivacyPolicy.isSensitive(url: u.absoluteString, title: title) else { return nil }
+        let cfg = WKSnapshotConfiguration(); cfg.snapshotWidth = NSNumber(value: Double(maxWidth))
+        let img: NSImage? = await withCheckedContinuation { c in webView.takeSnapshot(with: cfg) { i, _ in c.resume(returning: i) } }
+        guard let tiff = img?.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return nil }
+        return rep.representation(using: .jpeg, properties: [.compressionFactor: 0.7])
+    }
+    func observed(_ m: [String: Any]) {
+        guard !isPrivate, isAuthorized() else { return }
+        BrowserContextStore.shared.setAuthorized(tab: contextID, true)
+        BrowserContextStore.shared.ingest(tab: contextID, message: m)
+    }
+    /// Asks the page for a fresh semantic scan (used after permission is granted).
+    func requestResync() {
+        guard !isPrivate, !suspended else { return }
+        // Main frame only; same-origin frames rescan themselves on load.
+        webView.evaluateJavaScript("window.__thozhaResync && window.__thozhaResync()", in: nil, in: BrowserObserverScript.world) { _ in }
+    }
+
+    func webView(_ w: WKWebView, didStartProvisionalNavigation n: WKNavigation!) {
+        BrowserContextStore.shared.setLoading(tab: contextID, true)
+    }
+    func webView(_ w: WKWebView, didCommit n: WKNavigation!) { reportNavigation(kind: "load") }
+    func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { BrowserContextStore.shared.setLoading(tab: contextID, false) }
+    func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { BrowserContextStore.shared.setLoading(tab: contextID, false) }
+
     var onVisit: ((URL, String) -> Void)?
     func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
+        BrowserContextStore.shared.setLoading(tab: contextID, false)
+        reportNavigation(kind: "load")
         refreshFavicon()
         if !isPrivate, owner == .user, let u = w.url, ["http", "https"].contains(u.scheme ?? "") { onVisit?(u, w.title ?? u.host ?? "") }
     }
@@ -358,7 +426,7 @@ final class BrowserStore: ObservableObject {
         let t = BrowserTab(owner: owner, isPrivate: isPrivate, store: dataStore)
         wire(t)
         tabs.append(t)
-        if select, owner == .user { self.selected = t.id }   // agent tabs never steal focus
+        if select, owner == .user { self.selected = t.id; BrowserContextStore.shared.setActive(tab: t.contextID) }   // agent tabs never steal focus
         if let url { t.webView.load(URLRequest(url: url)) }
         return t
     }
@@ -375,6 +443,11 @@ final class BrowserStore: ObservableObject {
     func adopt(_ t: BrowserTab) { wire(t); tabs.append(t); previousSelected = selected; selected = t.id; save() }
 
     private func wire(_ t: BrowserTab) {
+        let ctx = BrowserContextStore.shared
+        ctx.register(tab: t.contextID, window: ObjectIdentifier(self).debugDescription, isPrivate: t.isPrivate || t.owner == .agent)
+        t.isAuthorized = { [weak self, weak t] in guard let self, let t else { return false }; return t.owner == .user && self.aiAllowed(t) }
+        ctx.setAuthorized(tab: t.contextID, t.isAuthorized())
+        if selected == t.id { ctx.setActive(tab: t.contextID) }
         t.onNewTab = { [weak self] u in self?.add(u) }
         t.onDownload = { [weak self] d in self?.downloads.insert(d, at: 0) }
         t.onAskSelection = { [weak self] s in
@@ -390,6 +463,7 @@ final class BrowserStore: ObservableObject {
         guard let i = tabs.firstIndex(where: { $0.id == id }) else { return }
         let gone = tabs[i]
         if gone.owner == .user, !gone.isPrivate, let u = gone.url { closedTabs.append(SavedTab(url: u.absoluteString, title: gone.title, group: gone.group)); if closedTabs.count > 20 { closedTabs.removeFirst() } }
+        BrowserContextStore.shared.closeTab(gone.contextID)
         gone.webView.stopLoading(); tabs.remove(at: i)
         if selected == id { selected = userTabs.last?.id }
         if split == id { split = nil }
@@ -398,7 +472,7 @@ final class BrowserStore: ObservableObject {
     }
     @Published var previousSelected: UUID?
     func togglePin(_ id: UUID) { tabs.first { $0.id == id }?.pinned.toggle(); objectWillChange.send(); save() }
-    func select(_ id: UUID) { if selected != id { previousSelected = selected; current?.capturePreview() }; selected = id; if let t = tabs.first(where: { $0.id == id }) { t.lastActive = Date(); if t.suspended { t.suspended = false; if let u = t.url { t.webView.load(URLRequest(url: u)) } } } }
+    func select(_ id: UUID) { if selected != id { previousSelected = selected; current?.capturePreview() }; selected = id; BrowserContextStore.shared.setActive(tab: id.uuidString); if let t = tabs.first(where: { $0.id == id }) { t.lastActive = Date(); if t.suspended { t.suspended = false; if let u = t.url { t.webView.load(URLRequest(url: u)) } } } }
     func move(_ from: IndexSet, _ to: Int) { tabs.move(fromOffsets: from, toOffset: to); save() }
     func setGroup(_ id: UUID, _ g: String?) { tabs.first { $0.id == id }?.group = g; objectWillChange.send(); save() }
     func reopenClosed() {
@@ -449,6 +523,12 @@ final class BrowserStore: ObservableObject {
         guard !host.isEmpty else { return }
         if aiHosts.contains(host) { aiHosts.remove(host) } else { aiHosts.insert(host) }
         write(Array(aiHosts), "ai-hosts.json")
+        // Permission change takes effect on observed state immediately: revoke purges, grant triggers a scan.
+        for t in tabs where t.host == host {
+            let ok = t.isAuthorized()
+            BrowserContextStore.shared.setAuthorized(tab: t.contextID, ok)
+            if ok { t.reportNavigation(kind: "load"); t.requestResync() }
+        }
     }
     func aiAllowed(_ t: BrowserTab) -> Bool { t.owner == .agent || (!t.isPrivate && aiHosts.contains(t.host)) }
 
