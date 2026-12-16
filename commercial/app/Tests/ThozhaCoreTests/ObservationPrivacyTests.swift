@@ -92,6 +92,15 @@ final class ObservationPrivacyTests: XCTestCase {
             identifier: "customField", existingLabel: "Private document title"), "file panel text field")
     }
 
+    func testNativeFilePanelsNeverUseScreenshotRecovery() {
+        let savePanel = Observation(app: "TextEdit", window: "Untitled",
+                                    elements: [UIElement(id: "name", role: "textfield", label: "file name field")],
+                                    dialog: ModalDialog(title: "File selection dialog", buttons: ["Cancel"], defaultButton: "Cancel", hasTextInput: true))
+        XCTAssertFalse(ObjectiveEngine.allowsVisualRecovery(in: savePanel))
+        let ordinaryWindow = Observation(app: "TextEdit", window: "Untitled", elements: [])
+        XCTAssertTrue(ObjectiveEngine.allowsVisualRecovery(in: ordinaryWindow))
+    }
+
     func testRecentDocumentMenuLabelsAreExcluded() {
         let menus = NativeAXObservationPrivacy.safeMenus([
             "File > Open Recent > Customer Notes.rtf": true,

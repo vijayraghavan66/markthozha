@@ -1145,7 +1145,8 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 }
                 var el = Self.resolve(step.target, in: obs)
                 if (step.action == "press" || step.action == "click" || (step.action == "scroll" && !step.target.isEmpty)) && el == nil {
-                    if visualRecoveryCalls < max(0, maxVisualRecoveryCalls),
+                    if Self.allowsVisualRecovery(in: obs),
+                       visualRecoveryCalls < max(0, maxVisualRecoveryCalls),
                        ["press", "click"].contains(step.action), let visualRecovery, let app {
                         visualRecoveryCalls += 1
                         let descriptor = ActionDescriptor(verb: step.action, targetLabel: step.target, app: obs.app, origin: .plan)
@@ -1577,6 +1578,12 @@ extension ObjectiveEngine {
         case "type": return !step.target.isEmpty
         default: return true
         }
+    }
+
+    /// File panels may contain names and location metadata that the AX filter
+    /// intentionally removed. Never bypass that privacy boundary with pixels.
+    public static func allowsVisualRecovery(in observation: Observation) -> Bool {
+        observation.dialog?.title != "File selection dialog"
     }
 
     /// Same-kind proof that newly holds: "window:untitled …" → a new window whose title shares the
