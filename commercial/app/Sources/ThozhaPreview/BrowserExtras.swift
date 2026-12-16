@@ -9,9 +9,10 @@ final class AppModelHandle { static let shared = AppModelHandle(); weak var mode
 @MainActor
 enum BrowserWindows {
     private static var windows: [NSWindow] = []
-    static func open() {
+    static func open(url: URL? = nil) {
         guard let m = AppModelHandle.shared.model else { return }
         let store = BrowserStore(); store.inherit(from: BrowserStore.shared); store.startEphemeral()
+        if let url, let t = store.current { t.webView.load(URLRequest(url: url)) }
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         w.title = "Thozha Browser"; w.backgroundColor = .black; w.isReleasedWhenClosed = false

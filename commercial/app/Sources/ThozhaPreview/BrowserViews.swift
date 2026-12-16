@@ -65,6 +65,19 @@ extension WKWebView {
     }
 }
 
+struct TabIcon: View {
+    @ObservedObject var tab: BrowserTab
+    var body: some View {
+        Group {
+            if tab.isPrivate { Image(systemName: "eyeglasses") }
+            else if tab.owner == .agent { Image(systemName: "sparkles") }
+            else if tab.suspended { Image(systemName: "moon.zzz") }
+            else if let f = tab.favicon { Image(nsImage: f).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 3)) }
+            else { Image(systemName: "globe") }
+        }.font(.system(size: 11)).frame(width: 14, height: 14).foregroundStyle(B.muted)
+    }
+}
+
 struct BrowserView: View {
     @EnvironmentObject var m: AppModel
     @ObservedObject var store: BrowserStore
@@ -77,6 +90,7 @@ struct BrowserView: View {
     @State private var question = ""
     @State private var wsName = ""
     @State private var sugg: [HistoryEntry] = []
+    @State private var hoverPreview: UUID?
     @FocusState private var addressFocused: Bool
     @Environment(\.accessibilityReduceMotion) var reduceMotion
 
@@ -153,13 +167,13 @@ struct BrowserView: View {
     var groupedTabs: [(String?, [BrowserTab])] {
         let u = store.userTabs
         let names = Array(Set(u.compactMap { $0.group })).sorted()
-        return [(nil, u.filter { $0.group == nil })] + names.map { n in (n, u.filter { $0.group == n }) }
+        return [(nil, u.filter { $0.group == nil }.sorted { $0.pinned && !$1.pinned })] + names.map { n in (n, u.filter { $0.group == n }) }
     }
     func tabRow(_ t: BrowserTab) -> some View {
         let sel = store.selected == t.id
         return HStack(spacing: 8) {
-            Image(systemName: t.isPrivate ? "eyeglasses" : t.owner == .agent ? "sparkles" : t.suspended ? "moon.zzz" : "globe").font(.system(size: 11)).frame(width: 14).foregroundStyle(B.muted)
-            Text(t.title).font(.system(size: 12.5)).lineLimit(1)
+            TabIcon(tab: t)
+            if !t.pinned { Text(t.title).font(.system(size: 12.5)).lineLimit(1) }
             Spacer(minLength: 0)
             if t.isLoading { ProgressView().controlSize(.mini) }
             Button { store.close(t.id) } label: { Image(systemName: "xmark").font(.system(size: 9)) }.buttonStyle(.plain).foregroundStyle(B.muted).opacity(sel ? 1 : 0.4)
@@ -181,10 +195,18 @@ struct BrowserView: View {
                 ForEach(store.groupNames, id: \.self) { g in Button(g) { store.setGroup(t.id, g) } }
                 Button("New group…") { store.setGroup(t.id, "Group \(store.groupNames.count + 1)") }
             }
+            Button(t.pinned ? "Unpin tab" : "Pin tab") { store.togglePin(t.id) }
             Button("Duplicate") { if let u = t.url { store.add(u) } }
             Button("Copy link") { if let u = t.url { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(u.absoluteString, forType: .string) } }
             Button("Suspend") { t.suspend() }
             Button("Close") { store.close(t.id) }
+        }
+        .popover(isPresented: Binding(get: { hoverPreview == t.id && t.preview != nil }, set: { if !$0 { hoverPreview = nil } }), arrowEdge: .trailing) {
+            if let p = t.preview { Image(nsImage: p).resizable().scaledToFit().frame(width: 260).padding(6) }
+        }
+        .onHover { h in
+            if h, store.selected != t.id { t.capturePreview(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { if t.preview != nil { hoverPreview = t.id } } }
+            else if !h, hoverPreview == t.id { hoverPreview = nil }
         }
         .accessibilityElement(children: .combine).accessibilityLabel(t.title).accessibilityAddTraits(sel ? .isSelected : [])
     }
@@ -261,11 +283,22 @@ struct BrowserView: View {
         }.padding(8).background(B.chrome2)
     }
     var newTabPage: some View {
-        VStack(spacing: 14) {
-            Text("Where to?").font(.system(size: 26, weight: .semibold))
+        VStack(spacing: 18) {
+            Text("Where to?").font(.system(size: 28, weight: .semibold, design: .rounded)).foregroundStyle(B.text)
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(B.muted)
+                TextField("Search or enter address", text: $address).textFieldStyle(.plain).font(.system(size: 15))
+                    .onSubmit { store.current?.load(address, searchEngine: store.searchEngine) }
+            }.padding(.horizontal, 16).padding(.vertical, 11).frame(maxWidth: 460).background(B.field, in: Capsule())
             if !store.bookmarks.isEmpty {
-                HStack { ForEach(store.bookmarks.prefix(6)) { b in
-                    Button(b.title) { store.current?.load(b.url, searchEngine: store.searchEngine) }.buttonStyle(BrowserButton()) } }
+                HStack(spacing: 14) { ForEach(store.bookmarks.prefix(8)) { b in
+                    Button { store.current?.load(b.url, searchEngine: store.searchEngine) } label: {
+                        VStack(spacing: 6) {
+                            Text(String(b.title.first ?? "•").uppercased()).font(.system(size: 17, weight: .medium))
+                                .frame(width: 44, height: 44).background(B.chrome2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            Text(b.title).font(T.caption).lineLimit(1).frame(width: 64)
+                        }.foregroundStyle(B.text)
+                    }.buttonStyle(.plain) } }
             }
             if store.current?.isPrivate == true { Text("Private tab — history, cookies and the assistant are off.").font(T.caption).foregroundStyle(B.muted) }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).background(B.bg)

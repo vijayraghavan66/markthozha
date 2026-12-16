@@ -23,7 +23,30 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     @Published var zoom: CGFloat = 1
     @Published var suspended = false
     @Published var group: String?
+    @Published var pinned = false
+    @Published var favicon: NSImage?
+    @Published var preview: NSImage?
     var lastActive = Date()
+
+    /// Low-resolution snapshot for hover previews (never taken for private or agent tabs).
+    func capturePreview() {
+        guard !isPrivate, owner == .user, !suspended, url != nil else { return }
+        let cfg = WKSnapshotConfiguration(); cfg.snapshotWidth = 280
+        webView.takeSnapshot(with: cfg) { [weak self] img, _ in
+            if let img { Task { @MainActor in self?.preview = img } }
+        }
+    }
+    private var faviconHost = ""
+    func refreshFavicon() {
+        guard !isPrivate, owner == .user, let page = url, ["http", "https"].contains(page.scheme ?? ""), faviconHost != host else { return }
+        faviconHost = host
+        webView.evaluateJavaScript("(document.querySelector('link[rel~=\"icon\"]')||{}).href||(location.origin+'/favicon.ico')") { [weak self] r, _ in
+            guard let s = r as? String, let u = URL(string: s), ["http", "https"].contains(u.scheme ?? "") else { return }
+            URLSession(configuration: .ephemeral).dataTask(with: u) { d, _, _ in
+                if let d, let img = NSImage(data: d) { Task { @MainActor in self?.favicon = img } }
+            }.resume()
+        }
+    }
     var navGeneration = 0
     var onNewTab: ((URL) -> Void)?
     var onDownload: ((DownloadItem) -> Void)?
@@ -120,6 +143,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
 
     var onVisit: ((URL, String) -> Void)?
     func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
+        refreshFavicon()
         if !isPrivate, owner == .user, let u = w.url, ["http", "https"].contains(u.scheme ?? "") { onVisit?(u, w.title ?? u.host ?? "") }
     }
 
@@ -174,7 +198,11 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     }
 
     func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration, for a: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let u = a.request.url { if let h = onNewTab { h(u) } else { w.load(a.request) } }
+        guard let u = a.request.url, ["http", "https"].contains(u.scheme ?? "") else { return nil }
+        // window.open() popups with explicit window geometry, and shift-clicks, open a new browser window.
+        let wantsWindow = windowFeatures.width != nil || a.modifierFlags.contains(.shift)
+        if wantsWindow, owner == .user, !isPrivate { BrowserWindows.open(url: u) }
+        else if let h = onNewTab { h(u) } else { w.load(a.request) }
         return nil
     }
     func webView(_ w: WKWebView, requestMediaCapturePermissionFor o: WKSecurityOrigin, initiatedByFrame f: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
@@ -193,6 +221,8 @@ final class ThozhaWebView: WKWebView {
         let ask = NSMenuItem(title: "Ask Thozha about selection", action: #selector(askSelection), keyEquivalent: "")
         ask.target = self; menu.addItem(ask)
         // Redirect WebKit's "Open Link in New Window" to a Thozha tab.
+        // WebKit's "Open Link in New Window" routes through createWebViewWith with shift-like intent;
+        // we present it as a new tab (private tabs never spawn windows).
         for i in menu.items where i.identifier?.rawValue == "WKMenuItemIdentifierOpenLinkInNewWindow" {
             i.title = "Open link in new tab"
         }
@@ -223,7 +253,7 @@ final class DownloadItem: ObservableObject, Identifiable {
     func retry() { tab?.resume(self) }
 }
 
-struct SavedTab: Codable { var url: String; var title: String; var group: String? }
+struct SavedTab: Codable { var url: String; var title: String; var group: String?; var pinned: Bool? }
 struct HistoryEntry: Codable, Identifiable, Hashable { var id: String { url }; var url: String; var title: String; var date: Date }
 struct Bookmark: Codable, Identifiable, Hashable { var id = UUID(); var url: String; var title: String }
 struct WorkspaceSpec: Codable, Identifiable { var id = UUID(); var name: String; var tabs: [SavedTab] }
@@ -252,7 +282,11 @@ final class BrowserStore: ObservableObject {
     var isPrimary = true
     /// Secondary windows copy the primary's bookmarks, history, AI permissions and search engine
     /// (read-only snapshot) and share its cookie store; they never write the profile.
+    /// Normal (non-private) visits and bookmark edits in a secondary window are forwarded to the primary
+    /// store, so the profile stays synchronized across windows.
+    weak var parent: BrowserStore?
     func inherit(from p: BrowserStore) {
+        parent = p
         bookmarks = p.bookmarks; history = p.history; aiHosts = p.aiHosts; searchEngine = p.searchEngine
         workspaces = p.workspaces
     }
@@ -278,7 +312,7 @@ final class BrowserStore: ObservableObject {
         history = read("history.json") ?? []
         aiHosts = Set(read("ai-hosts.json") ?? [String]())
         let saved: [SavedTab] = read("session.json") ?? []
-        for s in saved { if let u = URL(string: s.url) { let t = add(u, select: false); t.group = s.group; t.title = s.title } }
+        for s in saved { if let u = URL(string: s.url) { let t = add(u, select: false); t.group = s.group; t.title = s.title; t.pinned = s.pinned ?? false } }
         if tabs.isEmpty { newTab() } else { selected = tabs.first?.id }
         janitor = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in Task { @MainActor in self?.suspendIdle() } }
     }
@@ -312,7 +346,8 @@ final class BrowserStore: ObservableObject {
         save()
     }
     @Published var previousSelected: UUID?
-    func select(_ id: UUID) { if selected != id { previousSelected = selected }; selected = id; if let t = tabs.first(where: { $0.id == id }) { t.lastActive = Date(); if t.suspended { t.suspended = false; if let u = t.url { t.webView.load(URLRequest(url: u)) } } } }
+    func togglePin(_ id: UUID) { tabs.first { $0.id == id }?.pinned.toggle(); objectWillChange.send(); save() }
+    func select(_ id: UUID) { if selected != id { previousSelected = selected; current?.capturePreview() }; selected = id; if let t = tabs.first(where: { $0.id == id }) { t.lastActive = Date(); if t.suspended { t.suspended = false; if let u = t.url { t.webView.load(URLRequest(url: u)) } } } }
     func move(_ from: IndexSet, _ to: Int) { tabs.move(fromOffsets: from, toOffset: to); save() }
     func setGroup(_ id: UUID, _ g: String?) { tabs.first { $0.id == id }?.group = g; objectWillChange.send(); save() }
     func reopenClosed() {
@@ -342,6 +377,10 @@ final class BrowserStore: ObservableObject {
     // Bookmarks, workspaces, AI permission
     func toggleBookmark() {
         guard let t = current, let u = t.url?.absoluteString, !t.isPrivate else { return }
+        if let p = parent {
+            if let i = p.bookmarks.firstIndex(where: { $0.url == u }) { p.bookmarks.remove(at: i) } else { p.bookmarks.append(Bookmark(url: u, title: t.title)) }
+            p.write(p.bookmarks, "bookmarks.json"); bookmarks = p.bookmarks; return
+        }
         if let i = bookmarks.firstIndex(where: { $0.url == u }) { bookmarks.remove(at: i) } else { bookmarks.append(Bookmark(url: u, title: t.title)) }
         write(bookmarks, "bookmarks.json")
     }
@@ -369,6 +408,7 @@ final class BrowserStore: ObservableObject {
 
     // History (never records private or agent tabs) and address-bar suggestions.
     func recordVisit(_ u: URL, _ title: String) {
+        if let p = parent { p.recordVisit(u, title); history = p.history; return }
         let s = u.absoluteString
         history.removeAll { $0.url == s }
         history.insert(HistoryEntry(url: s, title: title, date: Date()), at: 0)
@@ -384,7 +424,7 @@ final class BrowserStore: ObservableObject {
     }
 
     private func persistable() -> [SavedTab] {
-        userTabs.filter { !$0.isPrivate }.compactMap { t in t.url.map { SavedTab(url: $0.absoluteString, title: t.title, group: t.group) } }
+        userTabs.filter { !$0.isPrivate }.compactMap { t in t.url.map { SavedTab(url: $0.absoluteString, title: t.title, group: t.group, pinned: t.pinned) } }
     }
     func save() { write(persistable(), "session.json") }
 
@@ -392,7 +432,7 @@ final class BrowserStore: ObservableObject {
         guard let d = dir, let data = try? Data(contentsOf: d.appendingPathComponent(f)) else { return nil }
         return try? JSONDecoder().decode(T.self, from: data)
     }
-    private func write<T: Encodable>(_ v: T, _ f: String) {
+    fileprivate func write<T: Encodable>(_ v: T, _ f: String) {
         guard let d = dir, let data = try? JSONEncoder().encode(v) else { return }
         try? data.write(to: d.appendingPathComponent(f), options: [.atomic, .completeFileProtection])
     }
