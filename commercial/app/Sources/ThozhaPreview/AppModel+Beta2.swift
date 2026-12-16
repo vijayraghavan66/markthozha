@@ -13,7 +13,11 @@ final class Beta2Runtime: ObservableObject {
     private(set) var supervisor: AgentSupervisor?
     @Published var localStatus: LocalRuntimeProbe.Status?
     @Published var progress: [String: String] = [:]
-    @Published var pendingApproval: (task: String, why: String, action: ActionDescriptor, objective: String, checkpoint: LoopCheckpoint?)?
+    @Published var pendingApproval: (task: String, why: String, action: ActionDescriptor, objective: String, checkpoint: LoopCheckpoint?)? {
+        didSet { if pendingApproval != nil, oldValue?.task != pendingApproval?.task { presentApprovalDialog() } }
+    }
+    private weak var approvalModel: AppModel?
+    private var dialogShown = false
     @Published var emergencyStopped = false
     private var loops: [String: AutonomousLoop] = [:]
     private var takeoverMonitor: Any?
@@ -30,6 +34,7 @@ final class Beta2Runtime: ObservableObject {
     }
 
     func attach(_ m: AppModel) {
+        approvalModel = m
         if supervisor == nil {
             supervisor = AgentSupervisor(store: m.tasks)
             supervisor?.onProgress = { [weak self] id, p in Task { @MainActor in self?.progress[id] = p; m.refresh() } }
@@ -218,6 +223,26 @@ final class Beta2Runtime: ObservableObject {
         m.announceToVoice(conversation, text)
         m.refresh()
         return (state, text)
+    }
+
+    /// Secure desktop approval dialog. Decisions go through the same `approvePending`/`denyPending`
+    /// path as the in-app strip, so the central gate's one-time approval is the only way through.
+    private func presentApprovalDialog() {
+        guard !dialogShown, let m = approvalModel, let p = pendingApproval else { return }
+        dialogShown = true
+        let a = NSAlert()
+        a.alertStyle = .warning
+        a.messageText = "Thozha needs your approval"
+        a.informativeText = "\(p.why)\n\nAction: \(p.action.verb) “\(p.action.targetLabel)” in \(p.action.app.isEmpty ? "the current app" : p.action.app)"
+        a.addButton(withTitle: "Deny")
+        a.addButton(withTitle: "Approve once")
+        a.buttons.first?.keyEquivalent = "\u{1b}"
+        DispatchQueue.main.async { [weak self] in
+            let r = a.runModal()
+            self?.dialogShown = false
+            guard let self, self.pendingApproval?.task == p.task else { return }
+            if r == .alertSecondButtonReturn { self.approvePending(m) } else { self.denyPending(m) }
+        }
     }
 
     /// Explicit user approval of the pending consequential action; resumes from the checkpoint.

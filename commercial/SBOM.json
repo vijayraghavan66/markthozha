@@ -211,6 +211,7 @@
         "CoreAudio",
         "CoreFoundation",
         "CoreGraphics",
+        "CoreImage",
         "CryptoKit",
         "Darwin",
         "Foundation",
