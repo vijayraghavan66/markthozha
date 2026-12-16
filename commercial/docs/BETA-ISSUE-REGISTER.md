@@ -496,3 +496,8 @@ The 315d503 and 2c8fb62 sections above are historical, not evidence for the curr
 - **PRIV-004:** A CUA attachment to TextEdit returned unrelated iCloud file-list metadata into assistant context. No file was opened or modified, and that CUA operation made no provider request. The metadata was not copied to persistent evidence. No further TextEdit or browser-list inspection should occur; use only an authorized isolated fixture.
 - **Current verification:** Swift **493/493**; focused privacy **12/12**, decomposition **9/9**, intent **5/5**. Latest source is pushed at `f394a2b`; `81bc8e4` was build-audited. `f394a2b` needs its build/audit and one authorized live retry after TextEdit is closed.
 - **Release decision:** Beta 1 is **FAIL / incomplete** until the compound save result is independently verified. No DMG/public installer; Developer ID and notarization remain deferred. Extension remains Beta 2. Rollback and `commercial/release/` are unchanged.
+
+### Latest runtime attempt — build `498a011`
+
+- New held-out objective `19 × 19 = 361` plus a disposable TextEdit document reached two stages; Calculator's result verified. The save stage ended unverified after 16 steps/6 planner calls. The requested `/private/tmp/ThozhaBeta1Compound-498a011.txt` did not exist afterward. No completion claim or DMG follows from this run.
+- Source `f394a2b` now prevents visual recovery screenshots while a file panel is active, but the live save interaction still fails. Further acceptance needs a targeted save-stage fix before another live attempt.

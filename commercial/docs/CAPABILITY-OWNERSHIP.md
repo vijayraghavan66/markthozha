@@ -549,3 +549,8 @@ Each row reports the highest supported evidence level and the remaining release 
 - **Native privacy:** collapsed file panels are identified through attached AX sheets, safe fields are labeled generically with values suppressed, and visual screenshot fallback is forbidden while a file panel is active. Unit tests pass; live save behavior is still unverified.
 - **Evidence state:** Swift 493/493 passed; focused privacy 12/12, decomposition 9/9, intent 5/5. `f394a2b` is the latest pushed source. The earlier `81bc8e4` candidate passed bundle audit; `f394a2b` still needs build/audit and a bounded live retry. Beta 1 remains FAIL; no DMG or release claim.
 - **Boundary:** CUA attachment to TextEdit's restored Open panel exposed iCloud file-list metadata to assistant context. No file was opened or modified and no provider request was made by that CUA call. The list was not persisted. Do not inspect TextEdit or browser tabs until a scoped fixture is safe.
+
+## Final live acceptance — build `498a011`
+
+- **Native execution evidence:** a fresh 19 × 19 objective verified `361` in Calculator. The following TextEdit save stage remained **unverified** after 16 steps/6 planner calls; the exact requested `/private/tmp` artifact was absent. This is a failed compound acceptance, not a completed task.
+- **Release state:** source `f394a2b` is pushed; build-only candidate `498a011` passed local bundle audit. Swift 493/493 passed. The local release gate remains **FAIL** until a save-stage fix produces and verifies the requested file while leaving the new document open. No DMG was prepared.
