@@ -18,6 +18,9 @@ final class Beta2Runtime: ObservableObject {
     private var loops: [String: AutonomousLoop] = [:]
     private var takeoverMonitor: Any?
     private var takeover = Takeover()
+    /// User-configured MCP servers (`mcp-servers.json` in the app data folder); started on demand.
+    let mcp = MCPRegistry(configURL: AppPaths.default().file("mcp-servers.json"))
+    @Published var mcpToolNames: Set<String> = []
 
     private init() {
         let paths = AppPaths.default()
@@ -32,8 +35,13 @@ final class Beta2Runtime: ObservableObject {
             supervisor?.onProgress = { [weak self] id, p in Task { @MainActor in self?.progress[id] = p; m.refresh() } }
         }
         gate.boundary = PrivacyBoundary(mode: m.operatingMode)
+        EgressGuard.mode = m.operatingMode
         installTakeoverMonitor()
         Task { await probeLocal(m) }
+        Task.detached { [mcp] in
+            let names = Set(mcp.tools().map { "\($0.server).\($0.name)" })
+            await MainActor.run { Beta2Runtime.shared.mcpToolNames = names }
+        }
     }
 
     func probeLocal(_ m: AppModel) async {
@@ -77,11 +85,12 @@ final class Beta2Runtime: ObservableObject {
         let mode = m.operatingMode
         return EngineEnvironment(mode: mode, accessibilityGranted: AXEnvironment.trusted,
                                  screenRecordingGranted: CGPreflightScreenCaptureAccess(),
-                                 browserCompanionConnected: false, // companion runs its own tab-scoped executor (Beta 1 path)
+                                 browserCompanionConnected: m.browserPairing.isPaired && m.browserCommands.connected,
                                  localRuntimeAvailable: localStatus?.reasoningModel != nil,
                                  localGrounderAvailable: localStatus?.groundingModel != nil,
                                  cloudReasoningAvailable: mode != .offline && m.hasGeminiKey,
-                                 codexAvailable: false, freeMemoryGB: Self.freeMemoryGB())
+                                 codexAvailable: mode != .offline && m.codingBackend != nil,
+                                 mcpToolNames: mcpToolNames, freeMemoryGB: Self.freeMemoryGB())
     }
 
     static func freeMemoryGB() -> Double {
@@ -117,8 +126,14 @@ final class Beta2Runtime: ObservableObject {
         guard let supervisor else { return nil }
         let groundersSnapshot = grounders(m)
         let envSnapshot = environment(m)
+        let browserOn = envSnapshot.browserCompanionConnected
+        let broker = m.browserCommands
+        let mcp = self.mcp
         let work: AgentSupervisor.Work = { [weak self] id, checkpointJSON, isCancelled in
-            let executor = NativeStepExecutor(owner: id, tools: ComputerToolService(isCancelled: isCancelled), grounders: { groundersSnapshot })
+            let browser = browserOn ? Self.browserDelegate(broker: broker, taskID: id, objective: objective) : nil
+            let codex = Self.codexDelegate(parent: id, conversation: conversation, model: m, isCancelled: isCancelled)
+            let executor = NativeStepExecutor(owner: id, tools: ComputerToolService(isCancelled: isCancelled), grounders: { groundersSnapshot },
+                                              browser: browser, codex: codex, mcp: mcp)
             let loop = AutonomousLoop(planner: planner, executor: executor, gate: await self?.gate ?? ExecutionGate(log: ActivityLog(url: nil), mode: .offline),
                                       strategies: await self?.strategies, environment: { envSnapshot })
             loop.onEvent = { e in Task { @MainActor in self?.progress[id] = Self.describe(e) } }
@@ -138,6 +153,49 @@ final class Beta2Runtime: ObservableObject {
         m.conversations.append(Message(role: .task, text: "Started (\(m.operatingMode.displayName) mode): \(objective)", taskID: id), to: conversation)
         m.refresh()
         return id
+    }
+
+    nonisolated static func browserDelegate(broker: BrowserCommandBroker, taskID: String, objective: String) -> NativeStepExecutor.Delegate {
+        { step in
+            let env = BrowserExtensionEnvironment(broker: broker, taskID: taskID, objective: objective, browserName: step.app ?? "Browser")
+            return await BrowserStepAdapter(env: env).run(step)
+        }
+    }
+    nonisolated static func codexDelegate(parent: String, conversation: String, model: AppModel,
+                                          isCancelled: @escaping @Sendable () -> Bool) -> NativeStepExecutor.Delegate {
+        { step in await delegateCoding(step, parent: parent, conversation: conversation, model: model, isCancelled: isCancelled) }
+    }
+
+    /// Codex delegation as a Beta 2 engine: reuses the app's coding agent (workspace authorization,
+    /// credential isolation, independent build/test verification). Success only when the child
+    /// coding task ends `.done`, i.e. independently verified.
+    nonisolated static func delegateCoding(_ step: PlannedStep, parent: String, conversation: String, model m: AppModel,
+                                           isCancelled: @escaping @Sendable () -> Bool) async -> Result<String, StepFailure> {
+        let instruction = (step.text?.isEmpty == false ? step.text! : step.target)
+        let started: [String: Any] = await MainActor.run {
+            if step.target != "new", step.target.hasPrefix("/") || step.target.hasPrefix("~") {
+                let url = URL(fileURLWithPath: (step.target as NSString).expandingTildeInPath)
+                if let ok = try? WorkspacePolicy.validateExisting(url) { CodingRegistry.shared.projectByConversation[conversation] = ok }
+            }
+            return m.startCoding(instruction, operation: step.target == "new" ? "build" : nil,
+                                 useSelectedProject: step.target != "new", conversation: conversation)
+        }
+        guard let child = started["task_id"] as? String else {
+            return .failure(.init("codex", started["error"] as? String ?? "The coding agent did not start."))
+        }
+        m.tasks.update(child) { $0.parentID = parent }
+        while true {
+            if isCancelled() || EmergencyStop.shared.isEngaged {
+                await MainActor.run { m.cancel(child) }
+                return .failure(.init("cancelled", "Coding task cancelled."))
+            }
+            if let t = m.tasks.get(child), t.state.isTerminal {
+                let files = t.artifacts.prefix(8).map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: ", ")
+                return t.state == .done ? .success("Coding task verified: \(t.result ?? "")\nFiles: \(files)")
+                    : .failure(.init("codex", "Coding task \(t.state.rawValue): \(t.result ?? "")"))
+            }
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+        }
     }
 
     private func finish(_ id: String, _ outcome: LoopOutcome, objective: String, conversation: String, model m: AppModel) -> (TaskRecord.State, String) {
@@ -177,6 +235,39 @@ final class Beta2Runtime: ObservableObject {
         m.refresh()
     }
 
+    /// Offline request handling: deterministic local actions first, then the local model decides
+    /// between a direct answer and a Beta 2 task. No cloud provider is ever consulted.
+    func offlineRequest(_ text: String, conversation conv: String, model m: AppModel) {
+        if m.runLocal(text, conversation: conv) { return }
+        guard let local = localStatus?.reasoningModel.map({ OllamaReasoningProvider(model: m.config.localReasoningModel ?? $0) }) else {
+            m.conversations.append(Message(role: .system, text: "Offline mode needs a local model. \(localStatus?.detail ?? "Start Ollama.")"), to: conv)
+            m.refresh(); return
+        }
+        m.busy = true
+        let history = (m.conversations.get(conv)?.messages.suffix(8) ?? []).map { "\($0.role.rawValue): \(Redactor.redact($0.text))" }.joined(separator: "\n")
+        Task { @MainActor in
+            defer { m.busy = false; m.refresh() }
+            let sys = """
+            You are Thozha, running fully offline on the user's computer. Decide whether the latest user message needs actions on the computer (apps, files, browser, commands) or is conversation.
+            Reply with ONE JSON object: {"task": true|false, "reply": "short spoken answer if task is false, else a one-line acknowledgement"}.
+            """
+            do {
+                let r = try await local.complete(system: sys, user: history, effort: "low")
+                let j = DeixisFormat.firstJSON(r.text) ?? [:]
+                if j["task"] as? Bool == true {
+                    guard AXEnvironment.trusted else { m.conversations.append(Message(role: .system, text: "Accessibility permission is required for computer tasks."), to: conv); return }
+                    self.runObjective(text, conversation: conv, model: m)
+                } else {
+                    let reply = (j["reply"] as? String) ?? r.text
+                    m.conversations.append(Message(role: .assistant, text: reply), to: conv)
+                    m.announceToVoice(conv, reply)
+                }
+            } catch {
+                m.conversations.append(Message(role: .system, text: "The local model did not answer: \(error)"), to: conv)
+            }
+        }
+    }
+
     func pause(_ id: String) { loops[id]?.pause() }
     func resume(_ id: String) { loops[id]?.resume() }
     func cancel(_ id: String) { loops[id]?.cancel(); supervisor?.cancel(id) }
@@ -206,6 +297,52 @@ extension AppModel {
     func setOperatingMode(_ mode: OperatingMode) {
         configure { $0.operatingMode = mode }
         Beta2Runtime.shared.gate.boundary = PrivacyBoundary(mode: mode)
-        if mode == .offline, voiceOn { stopVoice() }   // Gemini Live is a cloud service
+        EgressGuard.mode = mode
+        if voiceOn || OfflineVoice.shared.listening { stopVoice() }   // voice backend depends on mode
+    }
+
+    /// Offline voice: on-device STT → the same typed-request pipeline → on-device TTS.
+    func startOfflineVoice() {
+        Task { @MainActor in
+            let conv = currentID
+            voiceConversation = conv
+            if let problem = await OfflineVoice.shared.start(onUtterance: { [weak self] text in
+                guard let self else { return }
+                if Beta2VoiceControl.handle(text, conversation: conv, model: self) { return }
+                self.draft = text; self.send()
+            }) { voiceStatus = problem; voiceError = problem; return }
+            voiceStatus = "Listening (offline)"
+        }
+    }
+    func stopOfflineVoice() { OfflineVoice.shared.stop(); OfflineVoice.shared.interruptSpeech(); voiceStatus = "Off" }
+}
+
+
+/// Spoken task control that must work without a model round trip (offline voice, barge-in):
+/// "stop", "pause", "resume", "cancel everything", and "actually …"/"no, …" corrections
+/// while a Beta 2 task is running in this conversation.
+@MainActor
+enum Beta2VoiceControl {
+    static func handle(_ raw: String, conversation conv: String, model m: AppModel) -> Bool {
+        let t = raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        if ["stop everything", "emergency stop", "cancel everything", "stop all"].contains(t) {
+            Beta2Runtime.shared.engageEmergencyStop(m); OfflineVoice.shared.speak("Stopped everything."); return true
+        }
+        let running = m.tasks.all.filter { $0.conversationID == conv && $0.role == "universal" && !$0.state.isTerminal }
+            .sorted { $0.updated > $1.updated }.first
+        guard let task = running else { return false }
+        func say(_ s: String) { m.conversations.append(Message(role: .system, text: s), to: conv); OfflineVoice.shared.speak(s); m.refresh() }
+        switch t {
+        case "stop", "cancel", "cancel that", "stop that", "abort": m.cancel(task.id); say("Cancelled."); return true
+        case "pause", "wait", "hold on", "pause that": m.pause(task.id); say("Paused."); return true
+        case "resume", "continue", "go on", "carry on": m.resume(task.id); say("Continuing."); return true
+        default: break
+        }
+        for p in ["actually ", "no, ", "no ", "instead ", "change it to ", "correction "] where t.hasPrefix(p) {
+            let r = m.taskControl("correct", taskID: task.id, conversation: conv, text: raw)
+            say(r["status"] as? String == "applied" ? "Got it, updating the task." : (r["note"] as? String ?? "I couldn't apply that."))
+            return true
+        }
+        return false
     }
 }

@@ -44,8 +44,14 @@ pub fn contains_word(hay: &str, needle: &str) -> bool {
     hay.match_indices(needle).any(|(i, _)| i == 0 || !hay[..i].chars().last().map_or(false, |c| c.is_alphabetic()))
 }
 
+/// Path-like tokens (file paths, URLs) are data, not control labels: a folder called
+/// "acceptance" or a URL containing "/post/" must not make an action consequential.
+fn strip_paths(label: &str) -> String {
+    label.split_whitespace().filter(|t| !(t.contains('/') || t.contains('\\') || t.starts_with('~'))).collect::<Vec<_>>().join(" ")
+}
+
 pub fn risk(a: &Action) -> Risk {
-    let l = format!("{} {}", a.target_label, a.verb).to_lowercase();
+    let l = format!("{} {}", strip_paths(&a.target_label), a.verb).to_lowercase();
     if FORBIDDEN_APPS.contains(&a.app.as_str()) && a.verb != "observe" { return Risk::Forbidden }
     if FORBIDDEN.iter().any(|f| l.contains(f)) { return Risk::Forbidden }
     if ["quit", "close window", "close"].contains(&a.target_label.to_lowercase().as_str()) { return Risk::Consequential }
@@ -134,6 +140,10 @@ mod tests {
         assert_eq!(decide(&a("press", "Delete", "Finder", Origin::User), true), Decision::Allow);
     }
     #[test] fn word_boundary() { assert_eq!(risk(&a("press", "Undelete", "X", Origin::Plan)), Risk::Local); assert_eq!(risk(&a("press", "Repost", "X", Origin::Plan)), Risk::Local) }
+    #[test] fn paths_are_data() {
+        assert_eq!(risk(&a("observe", "wc -l /Users/x/thozha-acceptance/notes.txt", "Files", Origin::Plan)), Risk::Read);
+        assert_eq!(risk(&a("press", "Delete /tmp/x", "Finder", Origin::Plan)), Risk::Consequential);
+    }
     #[test] fn forbidden_apps() { assert!(matches!(decide(&a("press", "OK", "Terminal", Origin::User), true), Decision::Deny { .. })) }
     #[test] fn boundary() {
         assert!(!permits(Mode::Offline, Destination::CloudProvider, Payload::Text));

@@ -39,6 +39,7 @@ public func validateAnthropicKey(_ key: String, session: URLSession = .shared) a
     var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/models?limit=1")!)
     req.setValue(key, forHTTPHeaderField: "x-api-key")
     req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version"); req.timeoutInterval = 15
+    if (try? EgressGuard.check(req.url)) == nil { return "Offline mode: not checked" }
     guard let (_, resp) = try? await session.data(for: req) else { return "Network unavailable" }
     let c = (resp as? HTTPURLResponse)?.statusCode ?? 0
     return c == 200 ? nil : (c == 401 ? "Key rejected by Anthropic" : "Anthropic returned HTTP \(c)")

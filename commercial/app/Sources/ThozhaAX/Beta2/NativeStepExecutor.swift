@@ -8,11 +8,17 @@ public struct NativeStepExecutor: StepExecutor {
     let tools: ComputerToolService
     let grounders: @Sendable () -> [VisualGrounder]
     let owner: String
-    let browser: (@Sendable (PlannedStep) async -> Result<String, StepFailure>)?
+    public typealias Delegate = @Sendable (PlannedStep) async -> Result<String, StepFailure>
+    let browser: Delegate?
+    /// Codex/coding delegation (app-owned: workspace authorization + independent verification).
+    let codex: Delegate?
+    let mcp: MCPRegistry?
+    let shell: ShellRunner
 
     public init(owner: String, tools: ComputerToolService = .init(), grounders: @escaping @Sendable () -> [VisualGrounder],
-                browser: (@Sendable (PlannedStep) async -> Result<String, StepFailure>)? = nil) {
+                browser: Delegate? = nil, codex: Delegate? = nil, mcp: MCPRegistry? = nil, shell: ShellRunner = .init()) {
         self.owner = owner; self.tools = tools; self.grounders = grounders; self.browser = browser
+        self.codex = codex; self.mcp = mcp; self.shell = shell
     }
 
     public func observe(app: String?) async -> WorldState {
@@ -36,10 +42,23 @@ public struct NativeStepExecutor: StepExecutor {
         switch engine {
         case .accessibility: return await accessibility(kind, step)
         case .directAPI: return await direct(kind, step)
-        case .browserCompanion, .browserNative:
-            guard let browser else { return .failure(.init("unavailable", "Browser engine not attached.")) }
+        case .browserCompanion:
+            guard let browser else { return .failure(.init("unavailable", "The browser companion is not connected.")) }
             return await browser(step)
+        case .browserNative:
+            // URL-level browser control through the default browser (no DOM access).
+            return kind == .navigateWeb ? await direct(kind, step) : .failure(.init("unsupported", "URL-level browser control can only navigate."))
         case .visual: return await visual(kind, step)
+        case .shell:
+            if kind == .fileOperation { return await FileStepRunner.run(step, opener: MacFileOpener.handler) }
+            guard kind == .runCommand else { return .failure(.init("unsupported", "Shell runs commands only.")) }
+            return await shell.run(step.target, cwd: step.app.flatMap { $0.hasPrefix("/") || $0.hasPrefix("~") ? ($0 as NSString).expandingTildeInPath : nil }, pass: pass)
+        case .mcpTool:
+            guard let mcp, step.target.hasPrefix("mcp:") else { return .failure(.init("unsupported", "Not an MCP step.")) }
+            return mcp.call(target: String(step.target.dropFirst(4)), argumentsJSON: step.text, pass: pass)
+        case .codex:
+            guard let codex else { return .failure(.init("unavailable", "No coding agent is configured.")) }
+            return await codex(step)
         default: return .failure(.init("unsupported", "\(engine.rawValue) does not execute desktop steps here."))
         }
     }
@@ -79,7 +98,7 @@ public struct NativeStepExecutor: StepExecutor {
         case .windowManagement:
             return await tool(["action": "open_app", "app": s.app ?? s.target])
         case .fileOperation:
-            return FileStepRunner.run(s)
+            return await FileStepRunner.run(s, opener: MacFileOpener.handler)
         case .readState:
             return await tool(["action": "observe", "app": s.app ?? ""])
         default: return .failure(.init("unsupported", "Direct API cannot do \(kind.rawValue)."))
@@ -135,48 +154,12 @@ public struct NativeStepExecutor: StepExecutor {
     }
 }
 
-/// File operations through FileManager, confined to the user's home directory, never destructive
-/// without the gate's approval (deletion goes to Trash only).
-public enum FileStepRunner {
-    static func resolve(_ p: String) -> URL? {
-        let expanded = (p.trimmingCharacters(in: .whitespaces) as NSString).expandingTildeInPath
-        let url = URL(fileURLWithPath: expanded).standardizedFileURL
-        let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
-        guard url.path == home || url.path.hasPrefix(home + "/") else { return nil }
-        let blocked = ["/Library/Keychains", "/.ssh", "/.gnupg", "/Library/Application Support/Thozha Preview"]
-        return blocked.contains(where: { url.path.contains($0) }) ? nil : url
-    }
-
-    /// target forms: "mkdir <path>", "move <src> -> <dst>", "copy <src> -> <dst>", "trash <path>", "reveal <path>", "open <path>"
-    public static func run(_ s: PlannedStep) -> Result<String, StepFailure> {
-        let fm = FileManager.default
-        let t = s.target
-        guard let space = t.firstIndex(of: " ") else { return .failure(.init("plan", "File operation needs a verb and path.")) }
-        let verb = t[..<space].lowercased(), rest = String(t[t.index(after: space)...])
-        let pair = rest.components(separatedBy: " -> ")
-        do {
-            switch verb {
-            case "mkdir":
-                guard let u = resolve(rest) else { return .failure(.init("scope", "Path is outside your home folder or protected.")) }
-                try fm.createDirectory(at: u, withIntermediateDirectories: true)
-                return fm.fileExists(atPath: u.path) ? .success("Created \(u.lastPathComponent)") : .failure(.init("verify", "Folder missing after create."))
-            case "move", "copy":
-                guard pair.count == 2, let a = resolve(pair[0]), var b = resolve(pair[1]) else { return .failure(.init("scope", "Paths must be inside your home folder.")) }
-                var isDir: ObjCBool = false
-                if fm.fileExists(atPath: b.path, isDirectory: &isDir), isDir.boolValue { b.appendPathComponent(a.lastPathComponent) }
-                guard !fm.fileExists(atPath: b.path) else { return .failure(.init("conflict", "\(b.lastPathComponent) already exists; Thozha will not overwrite it.")) }
-                if verb == "move" { try fm.moveItem(at: a, to: b) } else { try fm.copyItem(at: a, to: b) }
-                return fm.fileExists(atPath: b.path) ? .success("\(verb == "move" ? "Moved" : "Copied") to \(b.path)") : .failure(.init("verify", "Destination missing."))
-            case "trash":
-                guard let u = resolve(rest) else { return .failure(.init("scope", "Path is outside your home folder or protected.")) }
-                try fm.trashItem(at: u, resultingItemURL: nil)
-                return fm.fileExists(atPath: u.path) ? .failure(.init("verify", "Item still present.")) : .success("Moved \(u.lastPathComponent) to Trash")
-            case "reveal", "open":
-                guard let u = resolve(rest), fm.fileExists(atPath: u.path) else { return .failure(.init("missing", "No such file in your home folder.")) }
-                if verb == "reveal" { NSWorkspace.shared.activateFileViewerSelecting([u]) } else { NSWorkspace.shared.open(u) }
-                return .success("\(verb == "reveal" ? "Revealed" : "Opened") \(u.lastPathComponent)")
-            default: return .failure(.init("plan", "Unsupported file verb \(verb)."))
-            }
-        } catch { return .failure(.init("io", error.localizedDescription)) }
+/// macOS opener for file reveal/open used by the portable `FileStepRunner`.
+public enum MacFileOpener {
+    public static let handler: FileStepRunner.Opener = { url, reveal in
+        await MainActor.run {
+            if reveal { NSWorkspace.shared.activateFileViewerSelecting([url]); return true }
+            return NSWorkspace.shared.open(url)
+        }
     }
 }

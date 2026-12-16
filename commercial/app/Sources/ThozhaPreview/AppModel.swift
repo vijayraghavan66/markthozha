@@ -608,7 +608,7 @@ final class AppModel: ObservableObject {
     private var liveTurnAwaitingIdle = false
     private var pendingVoiceOutcomes: [String] = []
     private var announcementTask: Task<Void, Never>?
-    private var voiceConversation = ""
+    var voiceConversation = ""
     private var reconnects = 0
     private var liveUsage = LiveUsageAccumulator()
     private var liveUsageSessionActive = false
@@ -1676,6 +1676,8 @@ final class AppModel: ObservableObject {
         // Gemini-first: when a model is configured it interprets the raw request and selects the
         // route. The regex tier runs only as an offline fallback, so it cannot override Gemini's
         // reading of the sentence (e.g. "Thanks. Calculator open ..." was misread locally).
+        // Offline mode never reaches the cloud router: local tier, then the local model.
+        if operatingMode == .offline { Beta2Runtime.shared.offlineRequest(text, conversation: conv, model: self); return }
         if !geminiInferenceAllowed, !reasoningReady, runLocal(text, conversation: conv) { return }
         busy = true
         let history = (conversations.get(conv)?.messages.suffix(16) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n")
@@ -2787,6 +2789,11 @@ final class AppModel: ObservableObject {
             fail("Voice is deferred in Setup. Enable Voice conversation there before starting a microphone session.")
             return
         }
+        // Offline mode: on-device recognition + synthesis only; Gemini Live is never opened.
+        if operatingMode == .offline {
+            guard permissions.microphone == .granted else { fail("Microphone access is not granted."); return }
+            startOfflineVoice(); return
+        }
         guard geminiInferenceAllowed else {
             fail(geminiInferenceBlockReason)
             return
@@ -2911,6 +2918,7 @@ final class AppModel: ObservableObject {
     }
 
     func stopVoice() {
+        if OfflineVoice.shared.listening { stopOfflineVoice() }
         removePTTMonitor()
         voiceGeneration = UUID()
         announcementTask?.cancel(); announcementTask = nil; pendingVoiceOutcomes.removeAll()
@@ -3141,7 +3149,7 @@ final class AppModel: ObservableObject {
         case .toolCall(let id, let name, let args) where name == "task_control":
             flushTurn(conv)
             let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
-            live?.respondTool(id: id, name: name, result: taskControl(o["action"] as? String ?? "status", taskID: o["task_id"] as? String, conversation: conv))
+            live?.respondTool(id: id, name: name, result: taskControl(o["action"] as? String ?? "status", taskID: o["task_id"] as? String, conversation: conv, text: o["text"] as? String))
         case .toolCall(let id, let name, _) where name == "screen_status":
             live?.respondTool(id: id, name: name, result: ScreenVision.capabilities(visionAvailable: visionAvailable).toolResult)
         case .toolCall(let id, let name, let args) where name == "look_at_screen":
@@ -3275,6 +3283,7 @@ final class AppModel: ObservableObject {
     /// Delivers an authoritative task outcome to the live voice session of the *originating*
     /// conversation, so Thozha can say it naturally. Marked as system data, not user speech.
     func announceToVoice(_ conversation: String, _ outcome: String) {
+        if OfflineVoice.shared.listening, voiceConversation == conversation { OfflineVoice.shared.speak(outcome); return }
         guard voiceOn, voiceConversation == conversation else { return }
         // The result is already recorded in its originating chat. Wait for a
         // completed conversation turn rather than injecting into active speech.

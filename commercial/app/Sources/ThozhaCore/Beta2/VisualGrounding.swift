@@ -48,7 +48,7 @@ public enum DeixisFormat {
     }
 
     /// First JSON object in `text`, as localdive's `first_json`.
-    static func firstJSON(_ text: String) -> [String: Any]? {
+    public static func firstJSON(_ text: String) -> [String: Any]? {
         guard let start = text.firstIndex(of: "{") else { return nil }
         var depth = 0, inString = false, escaped = false
         var end: String.Index?
@@ -112,7 +112,7 @@ public struct OllamaGrounder: VisualGrounder {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let body: [String: Any] = ["model": model, "prompt": DeixisFormat.prompt(target: target),
-                                   "images": [frame.jpeg.base64EncodedString()], "stream": false,
+                                   "images": [frame.jpeg.base64EncodedString()], "stream": false, "think": false,
                                    "keep_alive": keepAlive, "options": ["temperature": 0]]
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, resp) = try await session.data(for: req)

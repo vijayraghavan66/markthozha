@@ -33,7 +33,7 @@ if env["THOZHA_USE_PREVIEW_CREDENTIALS"] == "1" {
     if let k = env["THOZHA_OPENAI_KEY"] { try? memory.set(k, for: "openai") }
     secrets = memory
 }
-let offlineModes: Set<String> = ["skills", "browserctl", "guidedetect", "offline", "axprobe", "axfixture", "browserfetch", "awareness", "diaprobe", "scrollclick", "coding", "calculator_keypad", "folders"]
+let offlineModes: Set<String> = ["skills", "browserctl", "guidedetect", "offline", "axprobe", "axfixture", "browserfetch", "awareness", "diaprobe", "scrollclick", "coding", "calculator_keypad", "folders", "beta2-headless"]
 struct NoKey: ReasoningProvider { let name = "none"; func complete(system: String, user: String, effort: String) async throws -> ModelReply { throw ProviderError.missingKey("any") } }
 let cliBase: ReasoningProvider? = env["THOZHA_USE_CODEX"] == "1" ? CLIReasoningProvider(tool: .codex) : nil
 let selectedBase: ReasoningProvider? = requestedMode == "gemini-plan"
@@ -857,6 +857,7 @@ Task {
     if mode == "axfixture" { await axFixture() }
     if mode == "native-textedit-fixture" { await nativeTextEditFixture() }
     if mode == "native-matrix" { report["native_matrix"] = await runNativeMatrix() }
+    if mode == "beta2-headless" { report["beta2_headless"] = await beta2Headless() }
     if mode == "coding" { report["coding"] = await codingAcceptance(paths: tmp) }
     if mode == "browserfetch" {
         do {

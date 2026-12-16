@@ -21,7 +21,7 @@ public struct OllamaReasoningProvider: ReasoningProvider {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: [
-            "model": model, "stream": false, "keep_alive": "5m",
+            "model": model, "stream": false, "keep_alive": "5m", "think": false,
             "messages": [["role": "system", "content": system], ["role": "user", "content": user]],
             "options": ["temperature": 0.2],
         ] as [String: Any])
@@ -52,7 +52,9 @@ public struct LocalRuntimeProbe: Sendable {
 
     /// Recommended models for a 16 GB Apple Silicon Mac (from localdive's `balanced` profile).
     public static let preferredReasoning = ["qwen3.5:4b", "qwen3:4b", "qwen2.5:7b", "llama3.2:3b"]
-    public static let preferredGrounding = ["mertkayacs/deixis-4b:q4_k_m", "mertkayacs/deixis-0.8b:q4_k_m"]
+    /// Qwen3.5 (Apache-2.0 weights, vision-capable) is the commercially-clear default; Deixis
+    /// is used only if the user installs it themselves (weight licence unverified).
+    public static let preferredGrounding = ["qwen3.5:4b", "qwen2.5vl:3b", "mertkayacs/deixis-4b:q4_k_m", "mertkayacs/deixis-0.8b:q4_k_m"]
 
     public static func pick(_ preferred: [String], from installed: [String]) -> String? {
         preferred.first { p in installed.contains { $0 == p || $0.hasPrefix(p.split(separator: ":").first.map(String.init) ?? p) && $0.contains(p.split(separator: ":").last ?? "") } }

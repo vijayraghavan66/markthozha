@@ -67,6 +67,7 @@ public func validateOpenAIKey(_ key: String, session: URLSession = .shared) asyn
     var req = URLRequest(url: URL(string: "https://api.openai.com/v1/models")!)
     req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
     req.timeoutInterval = 15
+    if (try? EgressGuard.check(req.url)) == nil { return "Offline mode: not checked" }
     guard let (_, resp) = try? await session.data(for: req) else { return "Network unavailable" }
     let c = (resp as? HTTPURLResponse)?.statusCode ?? 0
     return c == 200 ? nil : (c == 401 ? "Key rejected by OpenAI" : "OpenAI returned HTTP \(c)")

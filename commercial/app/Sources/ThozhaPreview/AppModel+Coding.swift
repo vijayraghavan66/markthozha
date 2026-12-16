@@ -120,7 +120,7 @@ extension AppModel {
     }
 
     /// Task management for voice and chat: status / cancel / resume / preview.
-    func taskControl(_ action: String, taskID: String?, conversation conv: String) -> [String: Any] {
+    func taskControl(_ action: String, taskID: String?, conversation conv: String, text: String? = nil) -> [String: Any] {
         let mine = tasks.all.filter { $0.conversationID == conv && $0.parentID == nil }.sorted { $0.updated > $1.updated }
         // Explicit IDs must belong to this conversation (strict isolation).
         if let tid = taskID, let t = tasks.get(tid), t.conversationID != conv {
@@ -134,6 +134,20 @@ extension AppModel {
                     "result": String((t.result ?? "").prefix(400)), "files": t.artifacts.prefix(10).map { URL(fileURLWithPath: $0).lastPathComponent }]
         }
         switch action {
+        case "pause":
+            guard let t = target, t.state == .running else { return ["status": "none", "note": "Nothing is running to pause."] }
+            pause(t.id)
+            return ["status": tasks.get(t.id)?.state.rawValue ?? "unknown", "task_id": t.id]
+        case "correct":
+            let c = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !c.isEmpty else { return ["status": "rejected", "note": "No correction text."] }
+            guard let t = target, !t.state.isTerminal, t.role == "universal",
+                  Beta2Runtime.shared.activeLoopIDs.contains(t.id) else {
+                return ["status": "none", "note": "No running Beta 2 task can take a correction; start a new request instead."] }
+            Beta2Runtime.shared.amend(t.id, c)
+            if t.state == .paused { resume(t.id) }
+            tasks.event(t.id, "correction", String(c.prefix(200)))
+            return ["status": "applied", "task_id": t.id, "note": "The running task will replan with this correction on its next step."]
         case "status":
             let active = tasks.running.filter { $0.conversationID == conv && $0.parentID == nil }
             guard let t = target else { return ["status": "none", "note": "No tasks in this conversation."] }

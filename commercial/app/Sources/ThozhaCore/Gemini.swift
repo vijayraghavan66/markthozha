@@ -236,6 +236,9 @@ public func checkGeminiProviderReadiness(key rawKey: String?, session: URLSessio
     req.httpMethod = "GET"
     req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
     req.timeoutInterval = 15
+    if (try? EgressGuard.check(req.url)) == nil {
+        return ProviderReadiness(credential: .unverified, detail: "Offline mode: credential validity was not checked.")
+    }
     guard let (_, response) = try? await session.data(for: req),
           let response = response as? HTTPURLResponse else {
         return ProviderReadiness(credential: .unverified, detail: "Network unavailable; credential validity was not checked.")

@@ -5,6 +5,7 @@ pub mod paths;
 pub mod policy;
 pub mod redact;
 pub mod router;
+pub mod shell;
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -50,6 +51,7 @@ pub fn handle(req: &Value) -> Result<Value, String> {
         "injection" => json!({ "suspicious": policy::looks_like_injection(&field::<String>(req, "text")?) }),
         "fence" => json!({ "text": policy::fence(&field::<String>(req, "text")?, &field::<String>(req, "source")?) }),
         "concurrency" => json!({ "workers": router::recommended_concurrency(field(req, "physicalGB")?, field(req, "freeGB")?, field(req, "thermal")?) }),
+        "classifyShell" => serde_json::to_value(shell::classify(&field::<String>(req, "command")?)).unwrap(),
         other => return Err(format!("unknown op {other}")),
     })
 }

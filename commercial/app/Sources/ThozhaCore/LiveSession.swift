@@ -124,6 +124,7 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
         let t: any LiveSocket
         if let injectedSocket { t = injectedSocket }
         else {
+            if EgressGuard.mode == .offline { return }   // Gemini Live is a cloud service
             var c = URLComponents(string: "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")!
             c.queryItems = [URLQueryItem(name: "key", value: key)] // URL is never logged
             let s = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
@@ -435,9 +436,10 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
     /// Real task lifecycle queries and control.
     public static let taskControlTool: [String: Any] = [
         "name": "task_control",
-        "description": "Inspect or control background work from this conversation using actual task state: status (\"what is the coding agent doing\", \"what happened\", \"why didn't it work\"), cancel (\"stop that\"), resume (\"continue the previous task\"), preview (open the built website locally), select_project (let the user pick an existing project folder). Answer only from the returned state.",
+        "description": "Inspect or control background work from this conversation using actual task state: status (\"what is the coding agent doing\", \"what happened\", \"why didn't it work\"), cancel (\"stop that\"), pause (\"wait\", \"hold on\"), resume (\"continue\"), correct (mid-task change: \"no, use the other file\" — put the user's exact correction in text), preview (open the built website locally), select_project (let the user pick an existing project folder). Answer only from the returned state.",
         "parameters": ["type": "OBJECT", "properties": [
-            "action": ["type": "STRING", "enum": ["status", "cancel", "resume", "preview", "select_project"]],
+            "action": ["type": "STRING", "enum": ["status", "cancel", "pause", "resume", "correct", "preview", "select_project"]],
+            "text": ["type": "STRING", "description": "For correct: the user's correction, verbatim"],
             "task_id": ["type": "STRING", "description": "Omit to use the most recent task in this conversation"]],
             "required": ["action"]],
     ]

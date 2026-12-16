@@ -52,3 +52,23 @@ public struct PrivacyBoundary: Sendable, Equatable {
         return ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host) ? .localhostRuntime : .cloudProvider
     }
 }
+
+
+/// Process-wide egress guard. In Offline mode every provider transport chokepoint
+/// (`ProviderHTTP.send`, Gemini Live connect, credential probes) refuses non-loopback hosts,
+/// so no code path can silently reach a cloud provider.
+public enum EgressGuard {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var current: OperatingMode = .cloud
+    public static var mode: OperatingMode {
+        get { lock.lock(); defer { lock.unlock() }; return current }
+        set { lock.lock(); current = newValue; lock.unlock() }
+    }
+    public struct Blocked: Error, CustomStringConvertible { public let host: String; public var description: String { "Offline mode blocked a connection to \(host)." } }
+    public static func check(_ url: URL?) throws {
+        guard mode == .offline else { return }
+        if PrivacyBoundary.destination(for: url ?? URL(string: "about:blank")!) != .localhostRuntime {
+            throw Blocked(host: url?.host ?? "unknown")
+        }
+    }
+}
