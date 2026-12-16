@@ -1048,6 +1048,7 @@ struct SettingsView: View {
             Button("Reveal data folder") { NSWorkspace.shared.activateFileViewerSelecting([m.paths.root]) }.buttonStyle(PearlButton())
         case .intelligence:
             IntelligenceModePanel()
+            CompanionPanel()
         case .usage:
             Heading(kicker: "USAGE", title: "Spending", sub: "Estimates from token counts; your provider's bill is authoritative.")
             let u = m.ledger.current()

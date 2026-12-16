@@ -9,7 +9,7 @@ public enum SharedCore {
     public static var protocolVersion: UInt32 { thozha_core_protocol_version() }
 
     /// One JSON request/response round trip. Fails closed on any transport or decode error.
-    public static func call(_ request: [String: Any]) -> [String: Any] {
+    @discardableResult public static func call(_ request: [String: Any]) -> [String: Any] {
         var req = request; req["v"] = Int(expectedProtocol)
         guard let data = try? JSONSerialization.data(withJSONObject: req),
               let text = String(data: data, encoding: .utf8) else { return ["ok": false, "error": "encode"] }

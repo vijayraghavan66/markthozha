@@ -1,7 +1,10 @@
 //! Thozha shared core (protocol v1). Portable: no OS-specific dependencies; compiles for
 //! macOS, Windows (MSVC) and Linux. Platform adapters call `thozha_core_call` with a JSON
 //! envelope `{"v":1,"op":"…", …}` and receive `{"ok":true,…}` or `{"ok":false,"error":"…"}`.
+pub mod companion;
+pub mod memory;
 pub mod paths;
+pub mod tasks;
 pub mod policy;
 pub mod redact;
 pub mod router;
@@ -52,6 +55,28 @@ pub fn handle(req: &Value) -> Result<Value, String> {
         "fence" => json!({ "text": policy::fence(&field::<String>(req, "text")?, &field::<String>(req, "source")?) }),
         "concurrency" => json!({ "workers": router::recommended_concurrency(field(req, "physicalGB")?, field(req, "freeGB")?, field(req, "thermal")?) }),
         "classifyShell" => serde_json::to_value(shell::classify(&field::<String>(req, "command")?)).unwrap(),
+        "compStart" => companion::start(&field::<String>(req, "dir")?, req.get("port").and_then(Value::as_u64).unwrap_or(0) as u16)?,
+        "compInvite" => companion::invite(&field::<String>(req, "host")?)?,
+        "compRequest" => json!({ "id": companion::request_approval(&field::<String>(req, "summary")?, req.get("ttlMs").and_then(Value::as_u64).unwrap_or(120_000)) }),
+        "compState" => json!({ "state": companion::approval_state(&field::<String>(req, "id")?) }),
+        "compDevices" => json!({ "devices": companion::devices(), "any": companion::has_devices() }),
+        "compRevoke" => json!({ "revoked": companion::revoke(&field::<String>(req, "id")?) }),
+        "compPublish" => { companion::publish_tasks(req.get("tasks").cloned().unwrap_or(json!([]))); json!({}) }
+        "compCancels" => json!({ "ids": companion::drain_cancels() }),
+        "taskLoad" => { tasks::load(&field::<String>(req, "path")?); json!({}) }
+        "taskCreate" => { tasks::create(&field::<String>(req, "id")?, req.get("parent").and_then(Value::as_str), &field::<String>(req, "title")?)?; json!({}) }
+        "taskUpdate" => {
+            let st: Option<tasks::Status> = req.get("status").cloned().map(serde_json::from_value).transpose().map_err(|e| e.to_string())?;
+            tasks::update(&field::<String>(req, "id")?, st, req.get("progress").and_then(Value::as_f64).map(|x| x as f32), req.get("detail").and_then(Value::as_str), req.get("checkpoint").and_then(Value::as_str))?; json!({})
+        }
+        "taskCancel" => json!({ "cancelled": tasks::cancel(&field::<String>(req, "id")?) }),
+        "taskList" => json!({ "tasks": tasks::list() }),
+        "taskEvents" => json!({ "events": tasks::events_since(req.get("since").and_then(Value::as_u64).unwrap_or(0)) }),
+        "memLoad" => { memory::load(&field::<String>(req, "path")?, req.get("days").and_then(Value::as_u64).unwrap_or(90)); json!({}) }
+        "memRemember" => json!({ "id": memory::remember(&field::<String>(req, "kind")?, &field::<String>(req, "text")?) }),
+        "memForget" => json!({ "removed": memory::forget(req.get("id").and_then(Value::as_u64)) }),
+        "memList" => json!({ "entries": memory::list() }),
+        "memRecall" => json!({ "entries": memory::recall(&field::<String>(req, "query")?, req.get("limit").and_then(Value::as_u64).unwrap_or(5) as usize) }),
         other => return Err(format!("unknown op {other}")),
     })
 }

@@ -37,6 +37,7 @@ final class Beta2Runtime: ObservableObject {
         gate.boundary = PrivacyBoundary(mode: m.operatingMode)
         EgressGuard.mode = m.operatingMode
         installTakeoverMonitor()
+        CompanionBridge.shared.start(m)
         Task { await probeLocal(m) }
         Task.detached { [mcp] in
             let names = Set(mcp.tools().map { "\($0.server).\($0.name)" })
