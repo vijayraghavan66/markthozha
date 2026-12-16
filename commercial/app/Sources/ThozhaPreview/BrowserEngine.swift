@@ -24,6 +24,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     @Published var suspended = false
     @Published var group: String?
     var lastActive = Date()
+    var navGeneration = 0
     var onNewTab: ((URL) -> Void)?
     var onDownload: ((DownloadItem) -> Void)?
     var onAskSelection: ((String) -> Void)?
@@ -87,9 +88,9 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
       var r=e.getBoundingClientRect();if(r.width<2||r.height<2)return;var cs=getComputedStyle(e);if(cs.visibility==='hidden'||cs.display==='none')return;
       e.setAttribute('data-thozha-i',String(i));
       var t=(e.getAttribute('aria-label')||e.innerText||e.value||e.placeholder||e.title||e.name||'').toString().trim().slice(0,80);
-      out.push({i:i,tag:e.tagName.toLowerCase(),type:e.type||'',role:e.getAttribute('role')||'',text:t,secret:(e.type==='password')});i++;if(i>=120)return;});return JSON.stringify(out);})()
+      out.push({i:i,tag:e.tagName.toLowerCase(),type:e.type||'',role:e.getAttribute('role')||'',text:t,secret:(e.type==='password'),href:(e.href||''),submit:(e.type==='submit'||(e.tagName==='BUTTON'&&!!e.form&&(e.type===''||e.type==='submit'))),action:(e.form?e.form.action:'')});i++;if(i>=120)return;});return JSON.stringify(out);})()
     """
-    struct Element: Codable { let i: Int; let tag: String; let type: String; let role: String; let text: String; let secret: Bool }
+    struct Element: Codable { let i: Int; let tag: String; let type: String; let role: String; let text: String; let secret: Bool; let href: String?; let submit: Bool?; let action: String? }
     func snapshot() async -> [Element] {
         guard let s = try? await webView.evaluateJavaScript(Self.snapshotJS) as? String, let d = s.data(using: .utf8) else { return [] }
         return (try? JSONDecoder().decode([Element].self, from: d)) ?? []
@@ -303,7 +304,8 @@ final class BrowserStore: ObservableObject {
         if userTabs.isEmpty { newTab() }
         save()
     }
-    func select(_ id: UUID) { selected = id; if let t = tabs.first(where: { $0.id == id }) { t.lastActive = Date(); if t.suspended { t.suspended = false; if let u = t.url { t.webView.load(URLRequest(url: u)) } } } }
+    @Published var previousSelected: UUID?
+    func select(_ id: UUID) { if selected != id { previousSelected = selected }; selected = id; if let t = tabs.first(where: { $0.id == id }) { t.lastActive = Date(); if t.suspended { t.suspended = false; if let u = t.url { t.webView.load(URLRequest(url: u)) } } } }
     func move(_ from: IndexSet, _ to: Int) { tabs.move(fromOffsets: from, toOffset: to); save() }
     func setGroup(_ id: UUID, _ g: String?) { tabs.first { $0.id == id }?.group = g; objectWillChange.send(); save() }
     func reopenClosed() {
