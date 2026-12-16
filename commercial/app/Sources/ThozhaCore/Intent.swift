@@ -42,6 +42,7 @@ public struct IntentRouter: Sendable {
         - coding: build a software project/app/website/script, fix a bug, add a feature, improve or explain code in a project. A real coding agent edits files in a project folder.
         - task: ask about, stop, cancel, continue or preview running/previous background work ("what is the coding agent doing", "stop that", "continue").
         - agents: in-depth research, documents, multi-part non-code deliverables.
+        - Brief creative requests (for example, a joke, greeting or short translation) are conversational. Answer directly; do not search for existing jokes or delegate unless the user asked for research, sources or a deliverable.
         - guide: the user wants to be taught step by step how to do something themselves.
         - show: the user wants you to point at where something is without doing it.
         - explain: the user asks what an on-screen control does; point to it and explain without operating it.

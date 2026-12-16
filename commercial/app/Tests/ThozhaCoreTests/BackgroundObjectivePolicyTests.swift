@@ -4,6 +4,7 @@ import XCTest
 final class BackgroundObjectivePolicyTests: XCTestCase {
     func testShortConversationalRequestsStayInTheCurrentTurn() {
         XCTAssertFalse(BackgroundObjectivePolicy.requiresBackgroundWork("Tell a joke in Tanglish"))
+        XCTAssertFalse(BackgroundObjectivePolicy.requiresBackgroundWork("Tell a short joke about Prasad in Tanglish"))
         XCTAssertFalse(BackgroundObjectivePolicy.requiresBackgroundWork("What does research mean?"))
         XCTAssertFalse(BackgroundObjectivePolicy.requiresBackgroundWork("Tell me a comprehensive joke"))
         XCTAssertFalse(BackgroundObjectivePolicy.requiresBackgroundWork("What is two plus two?"))
