@@ -19,7 +19,7 @@ Branch: `beta2/universal-intelligence`, starting checkpoint `98bcdbd`. **Impleme
 | Strategy/failure/correction memory | Persistent store now feeds fenced hints to Rust planner and records verified outcomes | Swift suite includes memory coverage; Rust checkpoint test passes | Pending | Verify UI visibility, retention and deletion in app |
 | Android approval companion | Not connected to the Beta 2 gate | None | Deferred | Android explicitly deferred |
 | Windows WPF and adapters | Source exists; shell is disabled until sandbox; secure-field typing and task-map concurrency were corrected | Rust source logic tests only; no WPF compile | Pending | Build and test on personal Windows laptop; no toolchain installed here |
-| DMG installation and launch | Candidate can be created build-only and audited; installation replaces the Preview destination | DMG checksum/audit pass for prior candidate | Not installed; prior candidate startup observed from mounted DMG | Managed-device authorization, Developer ID and notarization; no bypass permitted |
+| DMG installation and launch | Latest `cdb6ad7` candidate is build-only and audited | Exact bundle/DMG checks pass; `spctl` rejects local signature | Not installed/launched; earlier `98bcdbd-dirty` startup was manually observed from mounted DMG | Managed-device authorization, Developer ID and notarization; no bypass permitted |
 
 ## Current headless results
 

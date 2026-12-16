@@ -1,0 +1,28 @@
+{
+  "app": "/var/folders/qg/999j8n7s6rg9w4xmdzv1ywx00000gp/T/thozha-preview-build.dSRmtE/Thozha Preview.app",
+  "checks": {
+    "checkpoint": "cdb6ad7",
+    "edition": "preview",
+    "icon_dimensions": "1024x1024",
+    "icon_sha256": "dfdb6c518423c2edef30dbc922effd9291eab6ae1d9da1d4fea922d2e0d49333",
+    "identifier": "com.vijayraghavan.thozha.preview",
+    "license_public_key_sha256": "c9145d901539673c1d4e1593335e33e6fbd540ac75ff398d223ed0a04b0f26a7",
+    "main_sha256": "672117a291b7b9b0418cd21bf16305c7a59c43e4427a41512f71b1dbcfd3fef0",
+    "native_dependencies_inspected": true,
+    "pointer_sha256": "b8795210becaac1ae7bc6d6aa6abffe1f076fa42b8f9a3305da9856b1237e631",
+    "required_entitlements": {
+      "com.apple.security.automation.apple-events": true,
+      "com.apple.security.device.audio-input": true
+    },
+    "signature_valid": true,
+    "signing_authorities": [
+      "Thozha 3.0 Local Code Signing"
+    ],
+    "team_identifier": "not set"
+  },
+  "failures": [],
+  "warnings": [
+    "No Apple Team ID found; local signing does not establish Developer ID distribution",
+    "This report does not establish notarization, runtime behavior, legal provenance, or absence of embedded secrets"
+  ]
+}

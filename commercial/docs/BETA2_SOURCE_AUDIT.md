@@ -6,7 +6,9 @@ Audited the `beta2/universal-intelligence` source at `98bcdbd` and the current f
 
 The previous Beta 2 DMG was inspected directly. Its arm64 main executable had a load command for a Rust `libthozha_core.dylib` in the developer checkout. The crash report confirms dyld rejected the dylib because its signing Team ID differed from the app. Beta 1's main executable has no such dependency.
 
-After the user opened the prior fixed DMG, a read-only process/path check found Thozha Preview running from `/Volumes/Thozha Preview 98bcdbd-dirty/Thozha Preview.app`, bundle version `98bcdbd-dirty`. The mounted bundle audit has zero failures, and strict signature verification passes. This is startup evidence for that exact user-opened candidate; it was not installed and no task was run. `spctl --assess` still rejects the local signature. Later source-audit changes require a fresh build and are not covered by that launch observation.
+After the user opened the prior fixed DMG, a read-only process/path check found Thozha Preview running from `/Volumes/Thozha Preview 98bcdbd-dirty/Thozha Preview.app`, bundle version `98bcdbd-dirty`. Its main/Pointer hashes are `05fc1f22b8ad131a0a02f3384aec4513a9b591b281765529d881038aa09d5751` / `99d78d69f8f7d33c25f8692c25800aaf80faa2ce2cc59122ead81a465059691e`. This is valid manual startup evidence for that exact earlier Beta 2 candidate; it was not installed and no task was run. `spctl --assess` rejects the local signature. It is distinct from build `76ffcb1` (main/Pointer `1659f811f2618d8cb2da7391cbb508a22d347a575ca8609ff6685ff403e716ce` / `10dd8df0e65401a699b9ba49734e0ca38cd8eb7bf8b2c9a3de88aab4e58ffb45`) and from the latest `cdb6ad7` build (main/Pointer `672117a291b7b9b0418cd21bf16305c7a59c43e4427a41512f71b1dbcfd3fef0` / `b8795210becaac1ae7bc6d6aa6abffe1f076fa42b8f9a3305da9856b1237e631`). Neither newer build was launched.
+
+The user's screenshot of the running window shows the existing Calculator → TextEdit compound task as `unverified` (“Subtask 2 of 2 was not verified; overall objective remains incomplete”). This is manual evidence of that task's failure state, not a passing acceptance result. No file/path proof is visible in the screenshot.
 
 ## Findings fixed in this audit
 
@@ -44,4 +46,4 @@ During the initial protocol-test run, before that isolation fix, the host's `sta
 
 The Windows cross-build attempt failed at the missing MSVC C headers and is not a Windows test.
 
-The detailed personal-Mac procedure is in [BETA2_MANUAL_ACCEPTANCE.md](BETA2_MANUAL_ACCEPTANCE.md). Aside from the one observed startup from the mounted prior candidate, every live interaction row there remains pending.
+The latest build-only DMG is `commercial/release/beta2-audit-fix-cdb6ad7/Thozha-Beta2-cdb6ad7.dmg` (SHA-256 `1c8041ba587152139f4250e6b397af23d7b4a01997eb9dd352a451f3cf623ee3`). Its exact bundle audit has zero failures, strict signature verification and `hdiutil verify` pass, but `spctl --assess` rejects its local signature. It was not installed or launched. The detailed personal-Mac procedure is in [BETA2_MANUAL_ACCEPTANCE.md](BETA2_MANUAL_ACCEPTANCE.md). Aside from the single user-opened startup of the earlier mounted candidate, every live interaction row remains pending.
