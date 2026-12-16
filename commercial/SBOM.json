@@ -18,6 +18,7 @@
         "commercial/app/Sources/ThozhaAX/NativeMatrix.swift",
         "commercial/app/Sources/ThozhaAX/ThirdParty/FreefallDisplays.swift",
         "commercial/app/Sources/ThozhaAX/ThirdParty/FreefallEventPoster.swift",
+        "commercial/app/Sources/ThozhaAcceptance/Beta2Headless.swift",
         "commercial/app/Sources/ThozhaAcceptance/BrowserAcceptanceClient.swift",
         "commercial/app/Sources/ThozhaAcceptance/CodingAcceptance.swift",
         "commercial/app/Sources/ThozhaAcceptance/DiaAcceptance.swift",
@@ -39,8 +40,11 @@
         "commercial/app/Sources/ThozhaCore/Backup.swift",
         "commercial/app/Sources/ThozhaCore/Beta2/AgentSupervisor.swift",
         "commercial/app/Sources/ThozhaCore/Beta2/AutonomousLoop.swift",
+        "commercial/app/Sources/ThozhaCore/Beta2/BrowserStepAdapter.swift",
+        "commercial/app/Sources/ThozhaCore/Beta2/Engines.swift",
         "commercial/app/Sources/ThozhaCore/Beta2/ExecutionGate.swift",
         "commercial/app/Sources/ThozhaCore/Beta2/ExecutionRouter.swift",
+        "commercial/app/Sources/ThozhaCore/Beta2/FileStepRunner.swift",
         "commercial/app/Sources/ThozhaCore/Beta2/LocalRuntime.swift",
         "commercial/app/Sources/ThozhaCore/Beta2/OperatingMode.swift",
         "commercial/app/Sources/ThozhaCore/Beta2/StrategyMemory.swift",
@@ -85,6 +89,7 @@
         "commercial/app/Sources/ThozhaCore/Reliability.swift",
         "commercial/app/Sources/ThozhaCore/Routines.swift",
         "commercial/app/Sources/ThozhaCore/Setup.swift",
+        "commercial/app/Sources/ThozhaCore/SharedCore.swift",
         "commercial/app/Sources/ThozhaCore/Skills.swift",
         "commercial/app/Sources/ThozhaCore/Store.swift",
         "commercial/app/Sources/ThozhaCore/Streaming.swift",
@@ -107,6 +112,7 @@
         "commercial/app/Sources/ThozhaPreview/AppPermissionsPanel.swift",
         "commercial/app/Sources/ThozhaPreview/AudioDevices.swift",
         "commercial/app/Sources/ThozhaPreview/AudioLevels.swift",
+        "commercial/app/Sources/ThozhaPreview/Beta2Companion.swift",
         "commercial/app/Sources/ThozhaPreview/Beta2Views.swift",
         "commercial/app/Sources/ThozhaPreview/Design.swift",
         "commercial/app/Sources/ThozhaPreview/IntelligenceCore.swift",
@@ -114,6 +120,7 @@
         "commercial/app/Sources/ThozhaPreview/MemoryView.swift",
         "commercial/app/Sources/ThozhaPreview/MessageViews.swift",
         "commercial/app/Sources/ThozhaPreview/NativeDiaFixture.swift",
+        "commercial/app/Sources/ThozhaPreview/OfflineVoice.swift",
         "commercial/app/Sources/ThozhaPreview/PointerBridge.swift",
         "commercial/app/Sources/ThozhaPreview/ScreenVision.swift",
         "commercial/app/Sources/ThozhaPreview/SelfTest.swift",
@@ -179,6 +186,7 @@
         "commercial/app/Tests/ThozhaCoreTests/SetupAutoVerificationTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/SetupOptionalExtrasTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/SetupTests.swift",
+        "commercial/app/Tests/ThozhaCoreTests/SharedCoreTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/StabilizationRecoveryTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/StabilizationReviewTests.swift",
         "commercial/app/Tests/ThozhaCoreTests/StepEffectTests.swift",
@@ -217,12 +225,700 @@
         "UserNotifications",
         "Vision"
       ]
+    },
+    {
+      "name": "Thozha shared core (Rust)",
+      "path": "commercial/core-rs",
+      "licence": "Proprietary (Vijay Raghavan P)"
     }
   ],
   "third_party_packages": [
-    {"ecosystem": "cargo", "name": "serde", "version": "1", "licence": "MIT OR Apache-2.0", "used_by": "commercial/core-rs"},
-    {"ecosystem": "cargo", "name": "serde_json", "version": "1", "licence": "MIT OR Apache-2.0", "used_by": "commercial/core-rs"},
-    {"ecosystem": "cargo", "name": "regex", "version": "1", "licence": "MIT OR Apache-2.0", "used_by": "commercial/core-rs", "note": "transitive deps (regex-syntax, regex-automata, memchr, aho-corasick) are MIT/Apache-2.0; exact versions in core-rs/Cargo.lock"}
+    {
+      "name": "adler2",
+      "version": "2.0.1",
+      "ecosystem": "crates.io",
+      "licence": "0BSD OR MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "aead",
+      "version": "0.5.2",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "aho-corasick",
+      "version": "1.1.4",
+      "ecosystem": "crates.io",
+      "licence": "Unlicense OR MIT",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "base64",
+      "version": "0.22.1",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "block-buffer",
+      "version": "0.10.4",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "cc",
+      "version": "1.14.0",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "cfg-if",
+      "version": "1.0.5",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "chacha20",
+      "version": "0.9.1",
+      "ecosystem": "crates.io",
+      "licence": "Apache-2.0 OR MIT",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "chacha20poly1305",
+      "version": "0.10.1",
+      "ecosystem": "crates.io",
+      "licence": "Apache-2.0 OR MIT",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "cipher",
+      "version": "0.4.4",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "cpufeatures",
+      "version": "0.2.17",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "crc32fast",
+      "version": "1.5.6",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "crypto-common",
+      "version": "0.1.7",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "digest",
+      "version": "0.10.7",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "displaydoc",
+      "version": "0.2.7",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "find-msvc-tools",
+      "version": "0.1.18",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "flate2",
+      "version": "1.1.11",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "form_urlencoded",
+      "version": "1.2.3",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "generic-array",
+      "version": "0.14.7",
+      "ecosystem": "crates.io",
+      "licence": "MIT",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "getrandom",
+      "version": "0.2.17",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "hmac",
+      "version": "0.12.1",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "icu_collections",
+      "version": "2.4.0",
+      "ecosystem": "crates.io",
+      "licence": "Unicode-3.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "icu_locale_core",
+      "version": "2.4.0",
+      "ecosystem": "crates.io",
+      "licence": "Unicode-3.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "icu_normalizer",
+      "version": "2.4.0",
+      "ecosystem": "crates.io",
+      "licence": "Unicode-3.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "icu_normalizer_data",
+      "version": "2.4.0",
+      "ecosystem": "crates.io",
+      "licence": "Unicode-3.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "icu_properties",
+      "version": "2.4.0",
+      "ecosystem": "crates.io",
+      "licence": "Unicode-3.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "icu_properties_data",
+      "version": "2.4.0",
+      "ecosystem": "crates.io",
+      "licence": "Unicode-3.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "icu_provider",
+      "version": "2.4.0",
+      "ecosystem": "crates.io",
+      "licence": "Unicode-3.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "idna",
+      "version": "1.1.0",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "idna_adapter",
+      "version": "1.2.2",
+      "ecosystem": "crates.io",
+      "licence": "Apache-2.0 OR MIT",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "inout",
+      "version": "0.1.4",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "itoa",
+      "version": "1.0.19",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "libc",
+      "version": "0.2.191",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "litemap",
+      "version": "0.8.3",
+      "ecosystem": "crates.io",
+      "licence": "Unicode-3.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "log",
+      "version": "0.4.35",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "memchr",
+      "version": "2.8.3",
+      "ecosystem": "crates.io",
+      "licence": "Unlicense OR MIT",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "miniz_oxide",
+      "version": "0.9.1",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Zlib OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "once_cell",
+      "version": "1.21.4",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "opaque-debug",
+      "version": "0.3.1",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "percent-encoding",
+      "version": "2.3.2",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "poly1305",
+      "version": "0.8.0",
+      "ecosystem": "crates.io",
+      "licence": "Apache-2.0 OR MIT",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "potential_utf",
+      "version": "0.1.6",
+      "ecosystem": "crates.io",
+      "licence": "Unicode-3.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "proc-macro2",
+      "version": "1.0.107",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "quote",
+      "version": "1.0.47",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "rand_core",
+      "version": "0.6.4",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "regex",
+      "version": "1.13.1",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "regex-automata",
+      "version": "0.4.18",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "regex-syntax",
+      "version": "0.8.11",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "ring",
+      "version": "0.17.14",
+      "ecosystem": "crates.io",
+      "licence": "Apache-2.0 AND ISC",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "rustls",
+      "version": "0.23.49",
+      "ecosystem": "crates.io",
+      "licence": "Apache-2.0 OR ISC OR MIT",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "rustls-pki-types",
+      "version": "1.16.0",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "rustls-webpki",
+      "version": "0.103.17",
+      "ecosystem": "crates.io",
+      "licence": "ISC",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "serde",
+      "version": "1.0.229",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "serde_core",
+      "version": "1.0.229",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "serde_derive",
+      "version": "1.0.229",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "serde_json",
+      "version": "1.0.154",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "sha2",
+      "version": "0.10.9",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "shlex",
+      "version": "2.0.1",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "simd-adler32",
+      "version": "0.3.10",
+      "ecosystem": "crates.io",
+      "licence": "MIT",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "smallvec",
+      "version": "1.16.6",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "stable_deref_trait",
+      "version": "1.2.1",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "subtle",
+      "version": "2.6.1",
+      "ecosystem": "crates.io",
+      "licence": "BSD-3-Clause",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "syn",
+      "version": "3.0.10",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "synstructure",
+      "version": "0.14.0",
+      "ecosystem": "crates.io",
+      "licence": "MIT",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "tinystr",
+      "version": "0.8.5",
+      "ecosystem": "crates.io",
+      "licence": "Unicode-3.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "typenum",
+      "version": "1.20.1",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "unicode-ident",
+      "version": "1.0.27",
+      "ecosystem": "crates.io",
+      "licence": "(MIT OR Apache-2.0) AND Unicode-3.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "universal-hash",
+      "version": "0.5.1",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "untrusted",
+      "version": "0.9.0",
+      "ecosystem": "crates.io",
+      "licence": "ISC",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "ureq",
+      "version": "2.12.1",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "url",
+      "version": "2.5.9",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "utf8_iter",
+      "version": "1.1.0",
+      "ecosystem": "crates.io",
+      "licence": "Apache-2.0 OR MIT",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "utf_types",
+      "version": "1.0.0",
+      "ecosystem": "crates.io",
+      "licence": "Apache-2.0 OR MIT",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "version_check",
+      "version": "0.9.5",
+      "ecosystem": "crates.io",
+      "licence": "MIT/Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "wasi",
+      "version": "0.11.1+wasi-snapshot-preview1",
+      "ecosystem": "crates.io",
+      "licence": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "webpki-roots",
+      "version": "0.26.11",
+      "ecosystem": "crates.io",
+      "licence": "CDLA-Permissive-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "webpki-roots",
+      "version": "1.0.12",
+      "ecosystem": "crates.io",
+      "licence": "CDLA-Permissive-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "windows-sys",
+      "version": "0.52.0",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "windows-targets",
+      "version": "0.52.6",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "windows_aarch64_gnullvm",
+      "version": "0.52.6",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "windows_aarch64_msvc",
+      "version": "0.52.6",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "windows_i686_gnu",
+      "version": "0.52.6",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "windows_i686_gnullvm",
+      "version": "0.52.6",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "windows_i686_msvc",
+      "version": "0.52.6",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "windows_x86_64_gnu",
+      "version": "0.52.6",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "windows_x86_64_gnullvm",
+      "version": "0.52.6",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "windows_x86_64_msvc",
+      "version": "0.52.6",
+      "ecosystem": "crates.io",
+      "licence": "MIT OR Apache-2.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "writeable",
+      "version": "0.6.4",
+      "ecosystem": "crates.io",
+      "licence": "Unicode-3.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "yoke",
+      "version": "0.8.4",
+      "ecosystem": "crates.io",
+      "licence": "Unicode-3.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "yoke-derive",
+      "version": "0.8.4",
+      "ecosystem": "crates.io",
+      "licence": "Unicode-3.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "zerofrom",
+      "version": "0.1.8",
+      "ecosystem": "crates.io",
+      "licence": "Unicode-3.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "zerofrom-derive",
+      "version": "0.1.8",
+      "ecosystem": "crates.io",
+      "licence": "Unicode-3.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "zeroize",
+      "version": "1.9.2",
+      "ecosystem": "crates.io",
+      "licence": "Apache-2.0 OR MIT",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "zerotrie",
+      "version": "0.2.5",
+      "ecosystem": "crates.io",
+      "licence": "Unicode-3.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "zerovec",
+      "version": "0.11.9",
+      "ecosystem": "crates.io",
+      "licence": "Unicode-3.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "zerovec-derive",
+      "version": "0.11.7",
+      "ecosystem": "crates.io",
+      "licence": "Unicode-3.0",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "zlib-rs",
+      "version": "0.6.10",
+      "ecosystem": "crates.io",
+      "licence": "Zlib",
+      "linkage": "static (Rust shared core)"
+    },
+    {
+      "name": "zmij",
+      "version": "1.0.23",
+      "ecosystem": "crates.io",
+      "licence": "MIT",
+      "linkage": "static (Rust shared core)"
+    }
   ],
   "vendored_sources": [
     {

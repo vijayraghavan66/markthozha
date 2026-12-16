@@ -47,3 +47,10 @@ Exact versions are pinned in `core-rs/Cargo.lock`. Notice obligation is met by t
 | `qwen3.5:4b` (or other user-chosen tag) | local reasoning | Qwen licence of the chosen model; user-installed |
 
 Licence texts: `commercial/licenses/` (`freefall-LICENSE`, `spacedive-LICENSE`, `localdive-LICENSE-Apache-2.0`, `macwork-LICENSE-Apache-2.0`, `open-skydive-LICENSE-Apache-2.0`). None of the Apache projects ship a NOTICE file at the inspected revisions.
+
+## Rust crates added for the shared core (agent HTTP client, companion crypto)
+
+All are statically linked into `libthozha_core`. Declared licences (from `cargo metadata`) are
+recorded per crate in `SBOM.json`: MIT / Apache-2.0 dual (majority), Unicode-3.0 (icu_*, tinystr,
+litemap, zerovec family), ISC (rustls-webpki, untrusted, ring: Apache-2.0 AND ISC), BSD-3-Clause
+(subtle), CDLA-Permissive-2.0 (webpki-roots data). No copyleft crates. Android code is deferred to Beta 2.1.
