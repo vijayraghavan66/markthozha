@@ -85,9 +85,38 @@ public final class WorkspaceLedger: @unchecked Sendable {
     private var outputs: [Output] = []
 
     /// Advisory plan derived from the user's words. It only seeds hand-off hints; Gemini still chooses every tool.
-    public func beginPlan(from utterance: String) {
+    public static let planTTL: TimeInterval = 600
+    private var planAt = Date.distantPast
+
+    /// A new request that routes somewhere supersedes the plan immediately. An utterance that routes nowhere
+    /// ("okay", "go on") keeps a still-fresh plan; an expired plan is always dropped.
+    public func beginPlan(from utterance: String, now: Date = Date()) {
         let steps = SurfaceRouter.route(utterance).steps
-        lock.withLock { plan = steps.count > 1 ? steps : []; done = 0; outputs.removeAll() }
+        lock.withLock {
+            if steps.isEmpty, !plan.isEmpty, now.timeIntervalSince(planAt) <= Self.planTTL { return }
+            plan = steps.count > 1 ? steps : []; done = 0; outputs.removeAll(); planAt = now
+        }
+    }
+
+    /// Restart-safe checkpoint: surfaces, progress and verified outputs only. No page text or credentials, and
+    /// restoring never re-runs anything: `done` steps stay done, so completed (possibly consequential) steps are not repeated.
+    public struct Checkpoint: Codable, Equatable, Sendable { public var plan: [String]; public var done: Int; public var outputs: [String]; public var at: Date }
+    public func checkpoint() -> Checkpoint? {
+        lock.withLock {
+            guard !plan.isEmpty else { return nil }
+            return Checkpoint(plan: plan.map(\.rawValue), done: done, outputs: outputs.map { "\($0.surface.rawValue)|\($0.label)|\($0.value)" }, at: planAt)
+        }
+    }
+    public func restore(_ c: Checkpoint, now: Date = Date()) {
+        guard now.timeIntervalSince(c.at) <= Self.planTTL else { return }
+        let steps = c.plan.compactMap(Surface.init(rawValue:))
+        guard steps.count == c.plan.count, steps.count > 1, c.done >= 0, c.done <= steps.count else { return }
+        let outs: [Output] = c.outputs.prefix(8).compactMap {
+            let p = $0.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+            guard p.count == 3, let s = Surface(rawValue: p[0]) else { return nil }
+            return Output(surface: s, label: BrowserContextStore.clean(p[1], limit: 30), value: BrowserContextStore.clean(p[2], limit: 160))
+        }
+        lock.withLock { plan = steps; done = c.done; outputs = outs; planAt = c.at }
     }
 
     /// Stores a value an executor itself reported (page title, downloaded file name, task result). Never page text or form values.
@@ -105,6 +134,7 @@ public final class WorkspaceLedger: @unchecked Sendable {
     /// Called after a step on `surface` finished. Returns a hand-off for the tool result when the plan has a different surface left.
     public func handoff(after surface: Surface, status: String) -> [String: Any]? {
         lock.withLock {
+            if !plan.isEmpty, Date().timeIntervalSince(planAt) > Self.planTTL { plan = []; done = 0; outputs.removeAll() }
             guard !plan.isEmpty, Self.verifiedStatuses.contains(status.lowercased()) else { return nil }
             if done < plan.count, plan[done] == surface { done += 1 }
             else if let i = plan.firstIndex(of: surface), i >= done { done = i + 1 }

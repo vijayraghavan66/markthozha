@@ -61,6 +61,31 @@ final class UnifiedWorkspaceTests: XCTestCase {
         let l = WorkspaceLedger(); l.setFront(browserVisible: true, nativeApp: nil)
         XCTAssertTrue(l.block()?.contains("Thozha browser") ?? false)
     }
+    func testChangedMindInvalidatesPlan() {
+        let l = WorkspaceLedger(); let t = Date()
+        l.beginPlan(from: "search the web for x then save it in TextEdit", now: t)
+        l.beginPlan(from: "okay", now: t.addingTimeInterval(5))
+        XCTAssertNotNil(l.handoff(after: .browser, status: "ok"), "neutral utterance keeps a fresh plan")
+        l.beginPlan(from: "open youtube", now: Date())
+        XCTAssertNil(l.handoff(after: .browser, status: "ok"), "a new request supersedes the old plan")
+    }
+    func testExpiredPlanDropped() {
+        let l = WorkspaceLedger(); let t = Date()
+        l.beginPlan(from: "search the web for x then save it in TextEdit", now: t.addingTimeInterval(-3600))
+        XCTAssertNil(l.handoff(after: .browser, status: "ok"))
+    }
+    func testCheckpointRoundTripNoRepeat() {
+        let a = WorkspaceLedger(); let t = Date()
+        a.beginPlan(from: "search the web for x then save it in TextEdit", now: t)
+        a.recordOutput(.browser, label: "page title", value: "Lasagna", status: "ok")
+        _ = a.handoff(after: .browser, status: "ok")
+        let c = a.checkpoint()!
+        let b = WorkspaceLedger(); b.restore(c, now: t)
+        XCTAssertEqual(b.checkpoint()?.done, 1, "completed step stays completed")
+        XCTAssertNil(b.handoff(after: .native, status: "ok"), "plan finishes, nothing replays")
+        let s = WorkspaceLedger(); s.restore(c, now: t.addingTimeInterval(4000))
+        XCTAssertNil(s.checkpoint(), "stale checkpoint not restored")
+    }
     func testGuidanceMentionsStopAndVerification() {
         XCTAssertTrue(UnifiedGuidance.text.contains("cancel_all")); XCTAssertTrue(UnifiedGuidance.text.contains("ok or verified"))
     }
