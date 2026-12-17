@@ -18,6 +18,8 @@ enum T {
     static let body = Font.system(size: 13)
     static let caption = Font.system(size: 11, weight: .medium)
     static let spring = Animation.spring(response: 0.38, dampingFraction: 0.82)
+    /// Pane / selection moves: critically damped spring so a re-target mid-flight keeps its velocity (interruptible).
+    static let pane = Animation.interpolatingSpring(stiffness: 300, damping: 32)
 }
 
 /// Real RMS level meter (no decorative animation).
@@ -61,4 +63,18 @@ struct PearlLabel<L: View>: View {
 
 func stateColour(_ s: String) -> Color {
     switch s { case "done": T.ok; case "failed", "interrupted": T.danger; case "running", "verifying": T.amber; default: T.muted }
+}
+
+/// "An agent is working" indicator. It breathes only while visible, and is static under Reduce Motion.
+/// Opacity-only animation, so it never forces layout and costs no main-thread work while idle.
+struct AgentActivityDot: View {
+    @State private var on = false
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    var body: some View {
+        Circle().fill(T.amber).frame(width: 6, height: 6)
+            .opacity(reduce ? 1 : (on ? 1 : 0.4))
+            .onAppear { if !reduce { withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { on = true } } }
+            .onDisappear { on = false }
+            .accessibilityLabel("Agent working")
+    }
 }

@@ -17,6 +17,7 @@ enum Pane: String, CaseIterable, Identifiable {
 struct Workspace: View {
     @EnvironmentObject var m: AppModel
     @State var pane: Pane = .chat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var persistenceMessages: [String] = []
     var body: some View {
         VStack(spacing: 0) {
@@ -27,7 +28,7 @@ struct Workspace: View {
             }
             if !m.onboarded { Onboarding().transition(.opacity.combined(with: .scale(scale: 1.02))) } else {
                 HStack(spacing: 0) {
-                    Sidebar(pane: $pane).frame(width: 220)
+                    Sidebar(pane: $pane).frame(width: 220).zIndex(1)
                     Rectangle().fill(T.hairline).frame(width: 1)
                     ZStack {
                         BrowserView().opacity(pane == .browser ? 1 : 0).allowsHitTesting(pane == .browser).accessibilityHidden(pane != .browser)
@@ -43,14 +44,18 @@ struct Workspace: View {
                         case .license: LicenseView()
                         case .diagnostics: DiagnosticsView()
                         }
-                        }.background(pane == .browser ? Color.clear : T.black).opacity(pane == .browser ? 0 : 1).allowsHitTesting(pane != .browser)
+                        }.id(pane).transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: 4)))
+                        .background(pane == .browser ? Color.clear : T.black).opacity(pane == .browser ? 0 : 1).allowsHitTesting(pane != .browser)
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }
         .background(T.black).foregroundStyle(T.pearl).preferredColorScheme(.dark)
         .animation(T.spring, value: m.onboarded)
+        .animation(reduceMotion ? nil : T.pane, value: pane)
+        .background { if FramePacingMonitor.enabled { FramePacingProbe().frame(width: 0, height: 0) } }
         .onReceive(BrowserStore.shared.$wantsFront.dropFirst()) { _ in pane = .browser }
+        .onChange(of: pane) { _, p in WorkspaceLedger.shared.setFront(browserVisible: p == .browser, nativeApp: p == .browser ? nil : "Thozha \(p.rawValue)") }
         .frame(minWidth: 860, minHeight: 560)
         .onAppear { persistenceMessages = PersistenceHealth.shared.messages; BrowserStore.shared.configure(root: m.paths.root); AppModelHandle.shared.model = m }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("ThozhaPersistenceFailure"))) { _ in
@@ -64,6 +69,9 @@ struct Sidebar: View {
     @EnvironmentObject var m: AppModel
     @Binding var pane: Pane
     @State var query = ""
+    @State private var hoveredPane: Pane?
+    @Namespace private var selectionNS
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
@@ -81,12 +89,16 @@ struct Sidebar: View {
                             Text(p.rawValue).foregroundStyle(pane == p ? T.pearl : T.pearl.opacity(0.75))
                             Spacer()
                             if p == .activity, m.tasks.all.contains(where: { $0.parentID == nil && !$0.state.isTerminal }) {
-                                Circle().fill(T.amber).frame(width: 6, height: 6)
+                                AgentActivityDot()
                             }
                         }
                         .padding(.vertical, 6).padding(.horizontal, 8).contentShape(Rectangle())
-                        .background(pane == p ? Color.white.opacity(0.07) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .background {
+                            if pane == p { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.08)).matchedGeometryEffect(id: "sel", in: selectionNS) }
+                            else if hoveredPane == p { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.04)) }
+                        }
                     }.buttonStyle(.plain).font(.system(size: 13))
+                    .onHover { h in hoveredPane = h ? p : (hoveredPane == p ? nil : hoveredPane) }
                 }
             }
             if pane == .chat {
@@ -118,7 +130,8 @@ struct Sidebar: View {
             }
             Spacer()
         }.padding(.horizontal, 10).padding(.bottom, 12)
-        .background(.ultraThinMaterial.opacity(0.4)).background(T.graphite)
+        .animation(reduceMotion ? nil : T.pane, value: pane)
+        .background(T.graphite)
     }
 }
 

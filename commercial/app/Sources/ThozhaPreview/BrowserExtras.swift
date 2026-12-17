@@ -159,10 +159,12 @@ struct BrowserVoiceControl: View {
         Button { if m.voiceOn { m.stopVoice() } else { m.startVoice() } } label: {
             HStack(spacing: 6) {
                 Image(systemName: m.voiceOn ? "waveform" : "mic.fill").symbolEffect(.pulse, isActive: m.voiceOn && !reduceMotion)
-                if m.voiceOn { Text(m.voiceStatus).font(T.caption).lineLimit(1).frame(maxWidth: 140) }
+                if m.voiceOn { Text(m.voiceStatus).font(T.caption).lineLimit(1).frame(maxWidth: 140).contentTransition(.opacity) }
+                if m.revision >= 0, m.tasks.running.contains(where: { $0.parentID == nil }) { AgentActivityDot() }
             }
             .font(.system(size: 13, weight: .medium)).padding(.horizontal, 12).padding(.vertical, 9)
             .background(.ultraThinMaterial, in: Capsule()).overlay(Capsule().stroke(B.hairline))
+            .scaleEffect(m.voiceOn ? 1.0 : 0.98)
         }
         .buttonStyle(.plain).foregroundStyle(B.text)
         .animation(reduceMotion ? nil : B.snappy, value: m.voiceOn)

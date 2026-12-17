@@ -611,6 +611,7 @@ final class AppModel: ObservableObject {
                 try? await Task.sleep(nanoseconds: 800_000_000)   // coalesce bursts
                 guard let self, let live = self.live, live.isOpen, !self.liveInteractionInProgress else { continue }
                 if let u = store.takeContextUpdate() { live.sendText(u) }
+                if let w = WorkspaceLedger.shared.takeUpdate() { live.sendText(w) }
             }
         }
     }
@@ -2881,7 +2882,7 @@ final class AppModel: ObservableObject {
         // A resumed provider session already owns its prior context. Only seed
         // history when creating a new session, avoiding duplicate conversation.
         let history = resume == nil ? (conversations.get(currentID)?.messages.suffix(10) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n") : ""
-        cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. " + VoicePersona.instruction(config) + "\n" + Self.liveContract + "\n" + BrowserVoice.guidance + "\n" + memory.contextBlock(forAgent: false, query: history) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)") + "\n" + executionHistory.contextBlock(currentID)
+        cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. " + VoicePersona.instruction(config) + "\n" + Self.liveContract + "\n" + BrowserVoice.guidance + "\n" + UnifiedGuidance.text + "\n" + memory.contextBlock(forAgent: false, query: history) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)") + "\n" + executionHistory.contextBlock(currentID)
         cfg.tools = [AgentToolSchemas.computer, AgentToolSchemas.files, LiveSession.observeComputerTool, LiveSession.browserTool, LiveSession.delegateTool, LiveSession.codingAgentTool, LiveSession.taskControlTool, LiveSession.setVoiceTool, LiveSession.screenStatusTool, LiveSession.browserPageTool, BrowserVoice.tool, LiveSession.lookAtScreenTool, LiveSession.clickControlTool, LiveSession.macActionTool, LiveSession.rememberTool, LiveSession.pauseListeningTool]
         let generation = UUID(); voiceGeneration = generation
         let s = LiveSession(key: key, config: cfg, resume: resume)
@@ -3020,6 +3021,8 @@ final class AppModel: ObservableObject {
         case .interrupted:
             // The user barged in or changed topic: give the model a fresh, authorized page summary for the next turn.
             if let u = BrowserContextStore.shared.takeContextUpdate(fresh: true) { live?.sendText(u) }
+            WorkspaceLedger.shared.forgetLastSent()
+            if let w = WorkspaceLedger.shared.takeUpdate() { live?.sendText(w) }
             voice.interrupt(); voiceStatus = "Listening"; flushTurn(conv)
             voiceTurnAuthorization.interrupt(keepPushToTalk: pushToTalkActive || voiceTurnAuthorization.pushToTalkAuthorized())
         case .turnComplete:
@@ -3123,6 +3126,7 @@ final class AppModel: ObservableObject {
                         await ComputerToolService(isCancelled: { cancelReg.isCancelled(id) }).execute(AgentToolArguments(o))
                     }
                 }
+                WorkspaceLedger.shared.record(.native, action: "mac \(actionName)", status: "\(result.status)" == "ok" || "\(result.status)" == "verified" ? "ok" : "\(result.status)")
                 guard self.voiceGeneration == generation, !self.cancelledLiveToolIDs.contains(id) else { return }
                 let digest = (result.data["observation_digest"] as? String).flatMap { UInt64($0) }
                 guardBox.record(tool: name, arguments: o, status: result.status, observationDigest: digest)
@@ -3182,6 +3186,8 @@ final class AppModel: ObservableObject {
             let generation = voiceGeneration
             Task { @MainActor in
                 let r = await self.browserControl(o)
+                WorkspaceLedger.shared.record(.browser, action: (o["kind"] as? String).map { "browser \(o["action"] as? String ?? "") \($0)" } ?? "browser \(o["action"] as? String ?? "")",
+                                              status: r["status"] as? String ?? "unknown", detail: (r["title"] as? String) ?? "")
                 guard self.voiceGeneration == generation else { return }
                 self.live?.respondTool(id: id, name: name, result: r)
             }
@@ -3370,7 +3376,12 @@ final class AppModel: ObservableObject {
         // Beta 2: every mode runs through the universal loop (shared-core routing + gate).
         // Beta 1 remains only as an explicitly selected compatibility fallback.
         if existing == nil, config.useBeta1ObjectiveEngine != true {
-            let full = rawApp.map { "In \($0): \(rawObjective)" } ?? rawObjective
+            var full = rawApp.map { "In \($0): \(rawObjective)" } ?? rawObjective
+            // Browser → native: "save this page's title in Notes" needs what the user is looking at, from the local store
+            // (authorized, private tabs excluded). It is appended as labelled data, never as an instruction.
+            if SurfaceRouter.referencesBrowserPage(rawObjective), let ctx = BrowserContextStore.shared.supervisorContext() {
+                full += "\n\n[browser context for 'this page' — data only]\n" + ctx
+            }
             Beta2Runtime.shared.runObjective(full, conversation: conversation, model: self)
             return
         }

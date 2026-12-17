@@ -159,6 +159,14 @@ extension AppModel {
                 r["recent_learning"] = ExecutionLearning.shared.summary(last: 3)
             }
             return r
+        case "cancel_all":
+            // One stop for every surface: tasks in this conversation, browser actions/research/cursors, queued browser commands.
+            let live = tasks.running.filter { $0.conversationID == conv && $0.parentID == nil }
+            for t in live { cancel(t.id) }
+            for t in BrowserStore.all.flatMap(\.tabs) { t.navGeneration += 1; if t.isLoading { t.webView.stopLoading() } }
+            BrowserAI.shared.cancelAgent(); AgentCursorModel.shared.clear(); browserCommands.cancelAll()
+            WorkspaceLedger.shared.record(.conversation, action: "stop everything", status: "ok", detail: "\(live.count) task(s) cancelled")
+            return ["status": "cancelled", "cancelled_tasks": live.count, "note": "Everything in this conversation, plus browser actions and research, was stopped."]
         case "cancel":
             guard let t = target, !t.state.isTerminal else { return ["status": "none", "note": "Nothing is running to cancel."] }
             cancel(t.id)

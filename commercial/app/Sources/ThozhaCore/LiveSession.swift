@@ -438,7 +438,7 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
         "name": "task_control",
         "description": "Inspect or control background work from this conversation using actual task state: status (\"what is the coding agent doing\", \"what happened\", \"why didn't it work\"), cancel (\"stop that\"), pause (\"wait\", \"hold on\"), resume (\"continue\"), correct (mid-task change: \"no, use the other file\" — put the user's exact correction in text), preview (open the built website locally), select_project (let the user pick an existing project folder). Answer only from the returned state.",
         "parameters": ["type": "OBJECT", "properties": [
-            "action": ["type": "STRING", "enum": ["status", "cancel", "pause", "resume", "correct", "preview", "select_project"]],
+            "action": ["type": "STRING", "enum": ["status", "cancel", "cancel_all", "pause", "resume", "correct", "preview", "select_project"]],
             "text": ["type": "STRING", "description": "For correct: the user's correction, verbatim"],
             "task_id": ["type": "STRING", "description": "Omit to use the most recent task in this conversation"]],
             "required": ["action"]],
