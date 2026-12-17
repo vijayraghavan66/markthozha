@@ -71,6 +71,50 @@ enum VoiceRecoveryUI {
     }
 }
 
+/// Real task progress with the controls valid for its state; shared by the island and main window.
+/// Every button calls the same production handler the Activity view uses.
+struct TaskControlStrip: View {
+    @EnvironmentObject var m: AppModel
+    @ObservedObject var rt = Beta2Runtime.shared
+    let progress: VoiceTaskProgress
+    var body: some View {
+        HStack(spacing: 8) {
+            if progress.paused || progress.needsApproval {
+                Image(systemName: progress.needsApproval ? "exclamationmark.circle.fill" : "pause.circle.fill")
+                    .foregroundStyle(T.amber).font(.system(size: 11))
+            } else {
+                ProgressView().controlSize(.mini)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(progress.title).font(.system(size: 11, weight: .medium)).lineLimit(1)
+                Text(progress.summary).font(.system(size: 10)).foregroundStyle(T.muted).contentTransition(.opacity)
+            }
+            Spacer(minLength: 4)
+            ForEach(progress.controls.filter { $0 != "approve" && $0 != "deny" || rt.pendingApproval?.task == progress.taskID }, id: \.self) { c in
+                Button { act(c) } label: { Image(systemName: icon(c)).font(.system(size: 11, weight: .semibold)) }
+                    .buttonStyle(.plain).foregroundStyle(c == "stop" || c == "deny" ? T.danger : T.pearl)
+                    .help(c.capitalized).accessibilityLabel("\(c.capitalized) task")
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(T.graphite2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(progress.title), \(progress.summary)")
+    }
+    func icon(_ c: String) -> String {
+        switch c { case "pause": "pause.fill"; case "resume": "play.fill"; case "approve": "checkmark"; case "deny": "xmark"; default: "stop.fill" }
+    }
+    func act(_ c: String) {
+        switch c {
+        case "pause": m.pause(progress.taskID)
+        case "resume": m.resume(progress.taskID)
+        case "approve": rt.approvePending(m)
+        case "deny": rt.denyPending(m)
+        default: m.cancel(progress.taskID); m.refresh()
+        }
+    }
+}
+
 /// Voice status line with retry for recoverable failures; used by the main window and browser.
 struct VoiceStatusLine: View {
     @EnvironmentObject var m: AppModel

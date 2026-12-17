@@ -237,6 +237,10 @@ struct ChatView: View {
             .background(T.graphite, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(LiveRim(levels: m.levels, active: m.voiceOn))
             .frame(maxWidth: 760).padding(.horizontal, 28).padding(.bottom, 6)
+            if let p = VoiceTaskProgress.primary(m.tasks.all) {
+                TaskControlStrip(progress: p).frame(maxWidth: 760).padding(.horizontal, 28).padding(.bottom, 6)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
             HStack(spacing: 8) {
                 VoiceStatusLine()
                 Toggle("Listen on launch", isOn: Binding(get: { m.autoListen }, set: { m.setAutoListen($0) }))

@@ -406,6 +406,9 @@ struct MiniThozha: View {
                 .onChange(of: m.streamingText) { _, _ in proxy.scrollTo("end") }
                 .onAppear { proxy.scrollTo("end") }
             }
+            if let p = VoiceTaskProgress.primary(m.tasks.all) {
+                TaskControlStrip(progress: p).transition(.opacity)
+            }
             if tab == .chat {
                 HStack(spacing: 6) {
                     TextField("Message \(m.assistantName)", text: $m.draft).textFieldStyle(.plain).font(.system(size: 12))
