@@ -57,12 +57,58 @@ struct PearlLabel<L: View>: View {
             .padding(.horizontal, 12).padding(.vertical, 6)
             .background(prominent ? T.pearl : T.graphite2, in: RoundedRectangle(cornerRadius: 7))
             .foregroundStyle(prominent ? T.black : T.pearl)
-            .opacity(!enabled ? 0.35 : (pressed ? 0.7 : 1))
+            .scaleEffect(pressed ? 0.97 : 1)
+            .opacity(!enabled ? 0.35 : (pressed ? 0.75 : 1))
+            .animation(.easeOut(duration: 0.12), value: pressed)   // re-targets instantly if released mid-press
     }
 }
 
 func stateColour(_ s: String) -> Color {
     switch s { case "done": T.ok; case "failed", "interrupted": T.danger; case "running", "verifying": T.amber; default: T.muted }
+}
+
+/// Calm empty state: icon, one line of guidance, optional action. Static, so it costs nothing while idle.
+struct EmptyState: View {
+    let icon: String, title: String, detail: String
+    var action: (label: String, run: () -> Void)? = nil
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: icon).font(.system(size: 26, weight: .light)).foregroundStyle(T.muted)
+            Text(title).font(.system(size: 14, weight: .medium))
+            Text(detail).font(T.caption).foregroundStyle(T.muted).multilineTextAlignment(.center).frame(maxWidth: 280)
+            if let a = action { Button(a.label, action: a.run).buttonStyle(PearlButton()).padding(.top, 4) }
+        }
+        .frame(maxWidth: .infinity).padding(40)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Unobtrusive error with a recovery action. Fades in only; no layout-driving animation.
+struct ErrorNotice: View {
+    let message: String
+    var retry: (() -> Void)? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.circle").foregroundStyle(T.danger)
+            Text(message).font(T.caption).foregroundStyle(T.pearl.opacity(0.85)).lineLimit(3)
+            Spacer(minLength: 0)
+            if let retry { Button("Try again", action: retry).buttonStyle(PearlButton()) }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(T.danger.opacity(0.10), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(T.danger.opacity(0.3)))
+        .transition(reduce ? .identity : .opacity)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Skeleton shimmer substitute: a static placeholder bar (no timers) while content loads.
+struct LoadingLine: View {
+    var width: CGFloat = 160
+    var body: some View {
+        Capsule().fill(T.graphite2).frame(width: width, height: 8).accessibilityLabel("Loading")
+    }
 }
 
 /// "An agent is working" indicator. It breathes only while visible, and is static under Reduce Motion.

@@ -444,7 +444,7 @@ struct Onboarding: View {
                 }
             }
         }
-        .animation(reduceMotion ? nil : T.spring, value: stage)
+        .animation(reduceMotion ? nil : T.pane, value: stage)   // velocity-preserving: Back/Continue mid-transition re-targets smoothly
         .onAppear { m.permissions.refresh(); FrameStats.shared.reset() }
         .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in m.dumpFrameStats() }
     }
@@ -616,6 +616,7 @@ struct Onboarding: View {
 /// Compact progress: segmented hairline track plus the current stage name.
 struct StageRail: View {
     let current: SetupStage
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         HStack(spacing: 12) {
             Text("\(current.rawValue + 1)/\(SetupStage.allCases.count)  ·  \(current.title)")
@@ -625,7 +626,7 @@ struct StageRail: View {
                     Capsule().fill(s.rawValue <= current.rawValue ? T.pearl.opacity(s == current ? 0.95 : 0.4) : T.pearl.opacity(0.1))
                         .frame(width: s == current ? 22 : 10, height: 3)
                 }
-            }.animation(T.spring, value: current)
+            }.animation(reduceMotion ? nil : T.pane, value: current)
         }.accessibilityElement(children: .combine).accessibilityLabel("Step \(current.rawValue + 1) of \(SetupStage.allCases.count): \(current.title)")
     }
 }

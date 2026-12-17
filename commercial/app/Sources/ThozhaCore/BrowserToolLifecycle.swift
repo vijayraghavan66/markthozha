@@ -31,9 +31,28 @@ public final class BrowserToolLifecycle: @unchecked Sendable {
     }
 
     public static func fingerprint(action: String, params: [String: Any]) -> String {
-        let keys = ["kind", "id", "element", "index", "url", "query", "text", "key", "keys", "option", "op", "number"]
-        let parts = keys.compactMap { k in params[k].map { "\(k)=\(String(describing: $0).prefix(80))" } }
-        return ([action] + parts).joined(separator: "|")
+        // Every parameter participates, canonicalized (sorted keys, normalized numbers/bools,
+        // recursive), then hashed so typed text never lands in the checkpoint.
+        let canon = canonical(params)
+        var h: UInt64 = 0xcbf29ce484222325           // FNV-1a 64, deterministic across launches
+        for b in (action + "|" + canon).utf8 { h = (h ^ UInt64(b)) &* 0x100000001b3 }
+        return action + "#" + String(h, radix: 16) + "#" + String(canon.utf8.count)
+    }
+
+    static func canonical(_ v: Any) -> String {
+        switch v {
+        case let d as [String: Any]:
+            return "{" + d.keys.sorted().map { "\($0):\(canonical(d[$0]!))" }.joined(separator: ",") + "}"
+        case let a as [Any]:
+            return "[" + a.map(canonical).joined(separator: ",") + "]"
+        case let n as NSNumber:
+            if CFGetTypeID(n) == CFBooleanGetTypeID() { return n.boolValue ? "true" : "false" }
+            return "n" + String(n.doubleValue)
+        case let s as String:
+            return "\"" + s.precomposedStringWithCanonicalMapping + "\""
+        case is NSNull: return "null"
+        default: return "\"" + String(describing: v) + "\""
+        }
     }
 
     /// Marks leftover sessions after launch: never resumed, never replayed.

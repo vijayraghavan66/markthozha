@@ -22,6 +22,30 @@ final class BrowserToolLifecycleTests: XCTestCase {
         XCTAssertEqual(c.n, 2)
     }
 
+    func testFingerprintCanonicalizesAllParametersDeterministically() {
+        let a = BrowserToolLifecycle.fingerprint(action: "interact", params: ["kind": "fill", "id": "e1", "value": "x", "opts": ["b": 1, "a": true]])
+        let b = BrowserToolLifecycle.fingerprint(action: "interact", params: ["opts": ["a": true, "b": 1], "value": "x", "id": "e1", "kind": "fill"])
+        XCTAssertEqual(a, b)
+        // A parameter outside the old fixed list now distinguishes steps.
+        XCTAssertNotEqual(a, BrowserToolLifecycle.fingerprint(action: "interact", params: ["kind": "fill", "id": "e1", "value": "y", "opts": ["b": 1, "a": true]]))
+        // Long values differing only after 80 chars are distinguished; typed text is not stored.
+        let long = String(repeating: "a", count: 100)
+        XCTAssertNotEqual(BrowserToolLifecycle.fingerprint(action: "type", params: ["text": long + "1"]),
+                          BrowserToolLifecycle.fingerprint(action: "type", params: ["text": long + "2"]))
+        XCTAssertFalse(a.contains("x\""))
+    }
+
+    func testCancellingOneConversationLeavesConcurrentOneRunning() async throws {
+        let (l, tasks, _) = try make(); let c = Counter()
+        let idA = try XCTUnwrap(l.session(conversation: "A")?.id)
+        _ = try XCTUnwrap(l.session(conversation: "B")?.id)
+        tasks.setState(idA, .cancelled)
+        let ra = await l.execute(conversation: "A", action: "click", params: ["id": "e1"]) { c.n += 1; return ["status": "ok"] }
+        let rb = await l.execute(conversation: "B", action: "click", params: ["id": "e1"]) { c.n += 1; return ["status": "ok"] }
+        XCTAssertEqual(rb["status"] as? String, "ok")
+        XCTAssertNotEqual(ra["task_id"] as? String, idA)
+    }
+
     func testPausedSessionDispatchesNothingThenResumes() async throws {
         let (l, tasks, _) = try make(); let c = Counter()
         let id = try XCTUnwrap(l.session(conversation: "c1")?.id)

@@ -383,7 +383,10 @@ extension AppModel {
     /// Explicit, per-action user approval (same dialog contract as the ObjectiveEngine).
     func askApproval(action: String, target: String, why: String) async -> Bool {
         let a = NSAlert(); a.messageText = "Allow Thozha to \(action) “\(target.prefix(60))”?"
+        a.alertStyle = .warning
         a.informativeText = why; a.addButton(withTitle: "Allow once"); a.addButton(withTitle: "Deny")
+        // Safe default: Return denies. Allowing needs a deliberate click.
+        a.buttons[0].keyEquivalent = ""; a.buttons[1].keyEquivalent = "\r"
         NSApp.activate(ignoringOtherApps: true)
         return a.runModal() == .alertFirstButtonReturn
     }

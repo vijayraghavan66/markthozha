@@ -269,7 +269,7 @@ struct ActivityView: View {
                     .disabled(m.currentID.isEmpty)
                 List(parents, selection: $selected) { t in
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack { Circle().fill(stateColour(t.state.rawValue)).frame(width: 7, height: 7)
+                    HStack { if t.state == .running { AgentActivityDot() } else { Circle().fill(stateColour(t.state.rawValue)).frame(width: 7, height: 7) }
                         Text(t.objective).lineLimit(1) }
                     Text("\(t.role) · \(t.state.rawValue) · \(m.conversations.get(t.conversationID)?.title ?? "chat")")
                         .font(T.caption).foregroundStyle(T.muted).lineLimit(1)
@@ -307,7 +307,12 @@ struct ActivityView: View {
                         }
                     }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
                 } else {
-                    Text(parents.isEmpty ? "No tasks yet." : "Select a task.").foregroundStyle(T.muted).padding(40)
+                    if parents.isEmpty {
+                        EmptyState(icon: "sparkles", title: "No agent activity",
+                                   detail: "Background research and cross-app tasks appear here with live progress.")
+                    } else {
+                        EmptyState(icon: "list.bullet.rectangle", title: "Select a task", detail: "See its steps, evidence and controls.")
+                    }
                 }
             }
         }

@@ -36,8 +36,11 @@ final class AgentCursorOverlay: NSView {
                 let p = AgentCursorModel.viewPoint(x: c.x, y: c.y, zoom: zoom, originX: frame.minX, originY: frame.minY)
                 let clamped = CGPoint(x: min(max(p.0, frame.minX), frame.maxX), y: min(max(p.1, frame.minY), frame.maxY))
                 CATransaction.begin()
-                CATransaction.setAnimationDuration(reduceMotion ? 0 : 0.16)   // short glide; execution never waits for it
-                CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+                // Distance-scaled glide (0.12–0.30 s); a new target simply retargets from the current presentation position,
+                // so overlapping actions stay interruptible. Execution never waits for it.
+                let dist = e.root.opacity == 0 ? 0 : hypot(clamped.x - e.root.position.x, clamped.y - e.root.position.y)
+                CATransaction.setAnimationDuration(reduceMotion ? 0 : min(0.30, 0.12 + Double(dist) / 4000))
+                CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1))
                 e.root.position = clamped; e.root.opacity = 1
                 if c.rect.count == 4 {
                     let r = CGRect(x: frame.minX + c.rect[0] * zoom, y: frame.minY + c.rect[1] * zoom, width: c.rect[2] * zoom, height: c.rect[3] * zoom)
