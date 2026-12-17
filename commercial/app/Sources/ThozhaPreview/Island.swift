@@ -193,12 +193,16 @@ struct IslandView: View {
                     let wings = IslandLayout.wings(totalWidth: s.width, notchWidth: geo.notch.width, height: s.height)
                     HStack(spacing: 0) {
                         ZStack {
-                            if approvalRequired { Image(systemName: "exclamationmark.circle.fill").font(.system(size: 10)).foregroundStyle(T.amber) }
-                            else if let terminalState { Image(systemName: terminalSymbol(terminalState)).font(.system(size: 10)).foregroundStyle(terminalColour(terminalState)) }
-                            else if thinking { ThinkingDots() }
+                            // Each state cross-fades and scales in place, so a change mid-transition retargets smoothly.
+                            if approvalRequired { Image(systemName: "exclamationmark.circle.fill").font(.system(size: 10)).foregroundStyle(T.amber).transition(indicatorTransition).accessibilityLabel("Approval needed") }
+                            else if let terminalState { Image(systemName: terminalSymbol(terminalState)).font(.system(size: 10)).foregroundStyle(terminalColour(terminalState)).transition(indicatorTransition) }
+                            else if thinking { ThinkingDots().transition(indicatorTransition) }
+                            else if m.voiceOn { VoiceBars(levels: m.levels).transition(indicatorTransition) }
                         }.frame(width: wings.left.width)
+                        .animation(reduceMotion ? nil : T.spring, value: indicatorKey)
                         Spacer(minLength: 0)
-                        ZStack { if working { AgentGlyph(count: activeTaskCount) } }.frame(width: wings.right.width)
+                        ZStack { if working { AgentGlyph(count: activeTaskCount).transition(indicatorTransition) } }.frame(width: wings.right.width)
+                            .animation(reduceMotion ? nil : T.spring, value: working)
                     }.frame(width: s.width, height: s.height).clipped()
                 }
             }
@@ -209,6 +213,7 @@ struct IslandView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onChange(of: working) { _, _ in updateExtra() }
         .onChange(of: thinking) { _, _ in updateExtra() }
+        .onChange(of: m.voiceOn) { _, _ in updateExtra() }
         .onChange(of: approvalRequired) { _, _ in updateExtra() }
         .onChange(of: geo.expanded) { _, _ in geo.onGeometryChanged?() }
         .onChange(of: m.revision) { _, _ in refreshTerminalOutcome() }
@@ -218,6 +223,10 @@ struct IslandView: View {
         .animation(reduceMotion ? nil : T.spring, value: geo.expanded)
         .animation(reduceMotion ? nil : T.spring, value: geo.horizontalExtra)
     }
+
+    var indicatorTransition: AnyTransition { reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.6)) }
+    /// Which left-wing indicator is showing; drives the in-place transition.
+    var indicatorKey: Int { approvalRequired ? 1 : (terminalState != nil ? 2 : (thinking ? 3 : (m.voiceOn ? 4 : 0))) }
 
     func updateExtra() {
         // Symmetric wings (the island is centred on the notch): any indicator opens both.
@@ -325,6 +334,24 @@ struct AgentGlyph: View {
     }
 }
 
+/// Listening/speaking indicator driven only by the real audio level (no timer of its own).
+struct VoiceBars: View {
+    @ObservedObject var levels: AudioLevels
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    var body: some View {
+        let p = CGFloat(min(1, sqrt(Double(levels.peak)) * 2.2))
+        HStack(spacing: 2) {
+            ForEach(0..<3) { i in
+                let scale = [0.7, 1.0, 0.8][i]
+                Capsule().fill(T.pearl).frame(width: 2.5, height: reduceMotion ? 8 : 3 + 9 * p * scale)
+            }
+        }
+        .frame(height: 12)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: p)
+        .accessibilityLabel("Voice active")
+    }
+}
+
 struct ThinkingDots: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     var body: some View {
@@ -346,6 +373,7 @@ struct MiniThozha: View {
     enum Tab { case chat, conversations, activity }
     @State var tab = Tab.chat
     @State var path: [String] = []     // task IDs: parent → child
+    @Namespace private var miniNS
     @FocusState var typing: Bool
 
     var body: some View {
@@ -396,7 +424,11 @@ struct MiniThozha: View {
     }
 
     func tabButton(_ title: String, _ t: Tab) -> some View {
-        Button(title) { tab = t; path = [] }.buttonStyle(.plain).foregroundStyle(tab == t ? T.pearl : T.muted)
+        Button(title) { withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : T.pane) { tab = t; path = [] } }
+            .buttonStyle(.plain).foregroundStyle(tab == t ? T.pearl : T.muted)
+            .overlay(alignment: .bottom) {
+                if tab == t { Capsule().fill(T.pearl).frame(height: 1.5).offset(y: 4).matchedGeometryEffect(id: "miniTab", in: miniNS) }
+            }
     }
 
     @ViewBuilder var chat: some View {
@@ -444,6 +476,7 @@ struct MiniThozha: View {
                 .buttonStyle(.plain).foregroundStyle(T.amber).font(.system(size: 11))
             HStack { Circle().fill(stateColour(t.state.rawValue)).frame(width: 6, height: 6)
                 Text("\(t.role) · \(t.state.rawValue)").font(T.caption).foregroundStyle(stateColour(t.state.rawValue)) }
+            .animation(nil, value: path)
             Text(t.objective).font(.system(size: 12, weight: .semibold)).lineLimit(4)
             if t.conversationID != m.currentID, let c = m.conversations.get(t.conversationID) {
                 Text("↳ \(c.title)").font(.system(size: 10)).foregroundStyle(T.muted).lineLimit(1)
@@ -470,7 +503,13 @@ struct MiniThozha: View {
             }
         } else {
             let ts = Array(m.tasks.all.filter { $0.parentID == nil }.sorted { $0.created > $1.created }.prefix(25))
-            if ts.isEmpty { Text("No tasks yet").foregroundStyle(T.muted).font(T.caption) }
+            if ts.isEmpty {
+                VStack(spacing: 6) {
+                    Image(systemName: "sparkle").font(.system(size: 16, weight: .light)).foregroundStyle(T.muted)
+                    Text("No background tasks").font(.system(size: 11, weight: .medium))
+                    Text("Ask Thozha to research or do something and it appears here.").font(.system(size: 10)).foregroundStyle(T.muted).multilineTextAlignment(.center)
+                }.frame(maxWidth: .infinity, minHeight: 120)
+            }
             ForEach(ts) { t in taskRow(t) }
         }
     }

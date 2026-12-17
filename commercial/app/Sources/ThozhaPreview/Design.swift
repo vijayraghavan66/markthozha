@@ -22,6 +22,47 @@ enum T {
     static let pane = Animation.interpolatingSpring(stiffness: 300, damping: 32)
 }
 
+extension View {
+    /// Applies an animation unless Reduce Motion is on. One place so every surface behaves the same.
+    func motion<V: Equatable>(_ animation: Animation = T.spring, value: V) -> some View {
+        modifier(MotionModifier(animation: animation, value: value))
+    }
+    /// Standard card surface used by Settings, Memory and Activity.
+    func card(padding: CGFloat = 12) -> some View {
+        self.padding(padding)
+            .background(T.graphite2.opacity(0.55), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(T.hairline))
+    }
+}
+
+private struct MotionModifier<V: Equatable>: ViewModifier {
+    let animation: Animation; let value: V
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    func body(content: Content) -> some View { content.animation(reduce ? nil : animation, value: value) }
+}
+
+/// Small state capsule (e.g. "running", "paused"). Colour change cross-fades; no timers.
+struct StateChip: View {
+    let state: String
+    var body: some View {
+        Text(state).font(.system(size: 10, weight: .semibold)).foregroundStyle(stateColour(state))
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .background(stateColour(state).opacity(0.14), in: Capsule())
+            .motion(.easeOut(duration: 0.18), value: state)
+    }
+}
+
+/// Page title block used consistently across Memory, Activity and Settings.
+struct PageHeader: View {
+    let title: String; var subtitle: String? = nil
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(T.title)
+            if let subtitle { Text(subtitle).font(T.caption).foregroundStyle(T.muted).fixedSize(horizontal: false, vertical: true) }
+        }
+    }
+}
+
 /// Real RMS level meter (no decorative animation).
 struct LevelBar: View {
     let level: Float

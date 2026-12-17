@@ -22,8 +22,7 @@ struct MemoryView: View {
             (filter == nil || item.kind == filter) && (search.isEmpty || [item.text, item.topic].contains { $0.localizedCaseInsensitiveContains(search) })
         }.sorted { $0.updated > $1.updated }
         VStack(alignment: .leading, spacing: 12) {
-            Text("Memory & instructions").font(T.title)
-            Text("Saved context is shared across chats. Local-only records are excluded from provider memory context; chat messages are separate. Instructions never grant permissions.").font(T.caption).foregroundStyle(T.muted)
+            PageHeader(title: "Memory & instructions", subtitle: "Saved context is shared across chats. Local-only records are excluded from provider memory context; chat messages are separate. Instructions never grant permissions.")
             HStack {
                 TextField("Search by topic or content", text: $search).textFieldStyle(.roundedBorder)
                 Picker("Kind", selection: $filter) {
@@ -39,8 +38,18 @@ struct MemoryView: View {
                     Button("Dismiss") { m.memoryReview = nil }
                 }
             }
-            if let error { Text(error).foregroundStyle(T.danger) }
-            if records.isEmpty { Text("No matching records").foregroundStyle(T.muted) }
+            if let error { ErrorNotice(message: error, retry: { self.error = nil; m.refresh() }) }
+            if records.isEmpty {
+                if m.memory.all.isEmpty {
+                    EmptyState(icon: "brain", title: "Nothing remembered yet",
+                               detail: "Facts, preferences and instructions you save will appear here. You review everything before it is stored.",
+                               action: (label: "Add record", run: { editor = MemoryReview(kind: .fact, text: "") }))
+                } else {
+                    EmptyState(icon: "magnifyingglass", title: "No matching records",
+                               detail: "Try a different search or clear the kind filter.",
+                               action: (label: "Clear filters", run: { search = ""; filter = nil }))
+                }
+            }
             List(records) { item in
                 VStack(alignment: .leading, spacing: 5) {
                     HStack {
@@ -61,7 +70,9 @@ struct MemoryView: View {
                         }
                     }
                 }.padding(.vertical, 4)
+                .transition(.opacity)
             }.scrollContentBackground(.hidden)
+            .motion(T.spring, value: records.map(\.id))
         }.padding(20)
             .sheet(item: $editor) { review in
                 MemoryEditor(review: review) {

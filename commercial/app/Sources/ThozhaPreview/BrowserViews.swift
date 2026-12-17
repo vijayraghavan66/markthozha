@@ -117,7 +117,15 @@ struct BrowserView: View {
             VStack(spacing: 0) {
                 toolbar
                 if showFind { findBar }
-                if let t = store.current, t.isLoading { ProgressView(value: t.progress).progressViewStyle(.linear).tint(B.text).frame(height: 2) }
+                // Fixed-height slot so the load bar never shifts the page; it fades in/out and retargets on progress.
+                ZStack(alignment: .top) {
+                    Color.clear.frame(height: 2)
+                    if let t = store.current, t.isLoading {
+                        ProgressView(value: t.progress).progressViewStyle(.linear).tint(B.text).frame(height: 2)
+                            .transition(reduceMotion ? .identity : .opacity)
+                    }
+                }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: store.current?.isLoading)
                 WebHost(tabs: store.tabs, primary: store.selected, split: store.split, fraction: $store.splitFraction)
                     .overlay { if store.current?.url == nil { newTabPage } }
                     .overlay { AIGlow(active: ai.busy || ai.agentTask != nil).padding(2) }
@@ -204,6 +212,9 @@ struct BrowserView: View {
         }
         .padding(.vertical, 6).padding(.horizontal, 8).contentShape(Rectangle())
         .modifier(HoverFill(selected: sel))
+        .overlay(alignment: .leading) {
+            if t.owner == .agent { Capsule().fill(T.amber).frame(width: 2, height: 14).offset(x: -4).accessibilityHidden(true) }
+        }
         .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .opacity.combined(with: .scale(scale: 0.95))))
         .onTapGesture { store.select(t.id) }
         .draggable(t.id.uuidString)

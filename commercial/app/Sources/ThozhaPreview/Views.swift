@@ -267,6 +267,10 @@ struct ActivityView: View {
                 Button("New background objective…") { drafting = true }
                     .buttonStyle(PearlButton()).padding([.top, .leading], 14)
                     .disabled(m.currentID.isEmpty)
+                if parents.isEmpty {
+                    EmptyState(icon: "sparkle", title: "No background tasks",
+                               detail: "Research and multi-step work you delegate shows live progress here.")
+                }
                 List(parents, selection: $selected) { t in
                 VStack(alignment: .leading, spacing: 3) {
                     HStack { if t.state == .running { AgentActivityDot() } else { Circle().fill(stateColour(t.state.rawValue)).frame(width: 7, height: 7) }
@@ -281,7 +285,7 @@ struct ActivityView: View {
                 if let id = selected, let t = m.tasks.get(id) {
                     VStack(alignment: .leading, spacing: 12) {
                         Text(t.objective).font(T.title)
-                        HStack { Text(t.state.rawValue).foregroundStyle(stateColour(t.state.rawValue))
+                        HStack { StateChip(state: t.state.rawValue)
                             Text("tokens \(t.tokensIn)/\(t.tokensOut)").foregroundStyle(T.muted)
                             Spacer()
                             if ["supervisor", "universal"].contains(t.role) && t.state == .running { Button("Pause") { m.pause(t.id) }.buttonStyle(PearlButton()) }

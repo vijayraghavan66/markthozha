@@ -963,6 +963,7 @@ struct SettingsView: View {
     @EnvironmentObject var m: AppModel
     @State var section: SettingsSection = .profile
     @State var limit = 10.0
+    @Namespace private var settingsNS
     @AppStorage("pointerSize") var psize = 1.0
     @AppStorage("pointerGlow") var pglow = 0.7
     @AppStorage("pointerSpeed") var pspeed = 1.0
@@ -977,7 +978,12 @@ struct SettingsView: View {
                     Button { section = s } label: {
                         Text(s.rawValue).font(T.body).frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.vertical, 6).padding(.horizontal, 10)
-                            .background(section == s ? T.graphite2 : .clear, in: RoundedRectangle(cornerRadius: 7))
+                            .background {
+                                if section == s {
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.graphite2)
+                                        .matchedGeometryEffect(id: "settingsSel", in: settingsNS)
+                                }
+                            }
                     }.buttonStyle(.plain)
                 }
                 Spacer()
@@ -985,8 +991,12 @@ struct SettingsView: View {
             Rectangle().fill(T.hairline).frame(width: 1)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) { page }.padding(24).frame(maxWidth: 760, alignment: .leading)
+                    .id(section)
+                    .transition(.opacity)
             }.frame(maxWidth: .infinity, alignment: .leading)
-        }.onAppear { limit = m.ledger.limitUSD; m.permissions.refresh() }
+        }
+        .motion(T.pane, value: section)
+        .onAppear { limit = m.ledger.limitUSD; m.permissions.refresh() }
     }
 
     @ViewBuilder var page: some View {
