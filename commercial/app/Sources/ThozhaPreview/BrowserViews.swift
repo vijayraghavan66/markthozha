@@ -184,6 +184,7 @@ struct BrowserView: View {
                         ForEach(agents) { t in tabRow(t) }
                     }
                 }
+                .motion(.interpolatingSpring(stiffness: 260, damping: 28), value: store.tabs.map(\.id))
             }
             .dropDestination(for: String.self) { items, _ in
                 guard let s = items.first else { return false }
