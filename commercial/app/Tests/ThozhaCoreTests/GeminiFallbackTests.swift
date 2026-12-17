@@ -132,6 +132,34 @@ final class GeminiFallbackTests: XCTestCase {
         XCTAssertEqual(state.calls, 1, "a request error is not retried or masked by fallback")
     }
 
+    func testRetiredGeminiModelFallsBackOnExplicitModelNotFound() async throws {
+        let state = LockedQuotaState()
+        GeminiQuotaURLProtocol.install { request in
+            let path = request.url?.path ?? ""
+            state.record(path)
+            if path.contains("gemini-2.5-flash") {
+                return .init(status: 404, headers: ["Content-Type": "application/json"],
+                             body: Data(#"{"error":{"message":"Model gemini-2.5-flash not found for API version v1beta"}}"#.utf8))
+            }
+            return .init(status: 200, headers: ["Content-Type": "application/json"],
+                         body: Data(#"{"candidates":[{"content":{"parts":[{"text":"fallback reply"}]}}]}"#.utf8))
+        }
+        defer { GeminiQuotaURLProtocol.remove() }
+        let secrets = MemorySecretStore(); try secrets.set("fixture-only-key", for: "gemini")
+        let provider = GeminiProvider(secrets: secrets, model: "gemini-2.5-flash", session: session(), allowModelFallback: true)
+        let reply = try await provider.complete(system: "system", user: "fixture", effort: "low")
+        XCTAssertEqual(reply.text, "fallback reply")
+        XCTAssertEqual(state.paths.count, 2)
+        XCTAssertTrue(state.paths[0].contains("gemini-2.5-flash"))
+        XCTAssertTrue(state.paths[1].contains("gemini-3.5-flash-lite"))
+    }
+
+    func testGenericNotFoundDoesNotFallBackAsModelFailure() async throws {
+        let error = ProviderError.http(404, #"{"error":{"message":"Resource not found"}}"#)
+        XCTAssertFalse(GeminiProvider.isUnavailableModel(error, candidate: "gemini-2.5-flash"))
+        XCTAssertFalse(GeminiProvider.isUnavailableModel(.http(400, "API key not valid"), candidate: "gemini-2.5-flash"))
+    }
+
     func testStreamingServerOverloadRetriesThenFallsBack() async throws {
         let state = LockedQuotaState()
         GeminiQuotaURLProtocol.install { request in

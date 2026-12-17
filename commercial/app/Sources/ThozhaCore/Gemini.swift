@@ -63,6 +63,15 @@ public struct GeminiProvider: ReasoningProvider {
         for m in compatibleFallbackModels where !out.contains(m) { out.append(m) }
         return out
     }
+    /// A retired or unavailable model must not disable the whole Gemini provider.
+    /// Keep this narrow: credential, permission, and malformed-request errors must
+    /// remain visible rather than being disguised as a model fallback.
+    static func isUnavailableModel(_ error: ProviderError, candidate: String) -> Bool {
+        guard case .http(let code, let detail) = error, code == 404 || code == 400 else { return false }
+        let text = detail.lowercased()
+        let mentionsModel = text.contains(candidate.lowercased()) || text.contains("model")
+        return mentionsModel && (text.contains("not found") || text.contains("not supported") || text.contains("no longer available"))
+    }
     public init(secrets: SecretStore, model: String = GeminiProvider.defaultModel, session: URLSession = .shared, allowModelFallback: Bool = true) {
         self.secrets = secrets; self.model = model; self.session = session; self.allowModelFallback = allowModelFallback
     }
@@ -110,6 +119,9 @@ public struct GeminiProvider: ReasoningProvider {
                 // A per-model server overload is not a credential failure: try the
                 // next compatible Gemini model before reporting the provider down.
                 lastError = ProviderError.http(code, detail)
+                continue
+            } catch let error as ProviderError where Self.isUnavailableModel(error, candidate: candidate) {
+                lastError = error
                 continue
             } catch let e as URLError where Self.transientNetworkCodes.contains(e.code) {
                 lastError = e
@@ -159,6 +171,8 @@ public struct GeminiProvider: ReasoningProvider {
                 lastError = ProviderError.rateLimited; continue
             } catch ProviderError.http(let code, let detail) where code >= 500 {
                 lastError = ProviderError.http(code, detail); continue
+            } catch let error as ProviderError where Self.isUnavailableModel(error, candidate: candidate) {
+                lastError = error; continue
             } catch let e as URLError where Self.transientNetworkCodes.contains(e.code) {
                 lastError = e; continue
             }
