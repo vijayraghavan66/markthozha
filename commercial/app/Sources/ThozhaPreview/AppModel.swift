@@ -83,6 +83,8 @@ final class AppModel: ObservableObject {
     let routines: RoutineStore
     let browserPairing: BrowserPairingState
     let browserCommands = BrowserCommandBroker()
+    /// Browser tool calls share the task lifecycle (pause/resume/cancel/checkpoint) with native control.
+    lazy var browserLifecycle = BrowserToolLifecycle(tasks: tasks)
     private let browserAcceptanceSubmission = BrowserAcceptanceSubmission()
     private let browserAcceptanceBridgeControl = BrowserAcceptanceBridgeControl()
     private(set) var browserAcceptanceAuthorization: LocalAcceptanceAuthorization? = nil
@@ -275,6 +277,7 @@ final class AppModel: ObservableObject {
         if setup.state.primary == nil, (secrets.get("openai") ?? "").isEmpty == false {
             setup.update { $0.primary = ReasoningChoice(vendor: .openai, method: .api) }
         }
+        browserLifecycle.recoverAfterRestart()
         recovered = tasks.recoverAfterRestart()
         if let acceptanceConversationID = browserAcceptanceConversationID {
             for task in tasks.all where task.role == "browser" && task.conversationID == acceptanceConversationID && !task.state.isTerminal {
@@ -3187,7 +3190,9 @@ final class AppModel: ObservableObject {
             let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
             let generation = voiceGeneration
             Task { @MainActor in
-                var r = await self.browserControl(o)
+                var r = await self.browserLifecycle.execute(conversation: conv, action: (o["action"] as? String ?? "state").lowercased(), params: o) {
+                    await self.browserControl(o)
+                }
                 WorkspaceLedger.shared.record(.browser, action: (o["kind"] as? String).map { "browser \(o["action"] as? String ?? "") \($0)" } ?? "browser \(o["action"] as? String ?? "")",
                                               status: r["status"] as? String ?? "unknown", detail: (r["title"] as? String) ?? "")
                 let st = r["status"] as? String ?? "unknown"
@@ -3488,10 +3493,16 @@ final class AppModel: ObservableObject {
     }
 
     func pause(_ id: String) {
+        if tasks.get(id)?.role == BrowserToolLifecycle.role { tasks.setState(id, .paused); refresh(); return }
         if tasks.get(id)?.role == "universal" { Beta2Runtime.shared.pause(id); tasks.setState(id, .paused); refresh(); return }
         tasks.requestPause(id); refresh()
     }
     func resume(_ id: String) {
+        if let t = tasks.get(id), t.role == BrowserToolLifecycle.role {
+            // Resumes dispatching only; earlier steps are never replayed (see BrowserToolLifecycle).
+            if t.state == .paused { tasks.setState(id, .running) }
+            refresh(); return
+        }
         if let t = tasks.get(id), t.role == "universal" {
             if Beta2Runtime.shared.activeLoopIDs.contains(id) { Beta2Runtime.shared.resume(id); tasks.setState(id, .running) }
             else if let cp = t.checkpoint {
@@ -3560,6 +3571,10 @@ final class AppModel: ObservableObject {
     func cancel(_ id: String) {
         if tasks.get(id)?.role == "universal" { Beta2Runtime.shared.cancel(id) }
         if tasks.get(id)?.role == "browser" { browserCommands.cancel(taskID: id) }
+        if tasks.get(id)?.role == BrowserToolLifecycle.role {
+            for t in BrowserStore.all.flatMap(\.tabs) { t.navGeneration += 1; if t.isLoading { t.webView.stopLoading() } }
+            AgentCursorModel.shared.clear(); browserCommands.cancel(taskID: id)
+        }
         tasks.setState(id, .cancelled)
         // Reach the real executor: kill the coding CLI's process group.
         CodingRegistry.shared.handles[id]?.cancel()

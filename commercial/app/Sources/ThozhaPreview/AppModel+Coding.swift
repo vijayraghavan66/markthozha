@@ -207,6 +207,11 @@ extension AppModel {
                 launchCoding(agent, n.id, req, h)
                 return ["status": "queued", "task_id": n.id, "resumes": t.id, "note": "Continues in the same workspace; existing files are kept."]
             }
+            if t.role == BrowserToolLifecycle.role {
+                guard t.state == .paused else { return ["status": "refused", "note": "That browser task is \(t.state.rawValue); start a new browser request instead of replaying steps."] }
+                resume(t.id)
+                return ["status": "running", "task_id": t.id, "note": "Browser work resumed; earlier steps are not replayed."]
+            }
             if t.role == "supervisor" {
                 resume(t.id)
                 return ["status": "submitted", "task_id": t.id]
