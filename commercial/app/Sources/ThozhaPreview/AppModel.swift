@@ -3193,16 +3193,7 @@ final class AppModel: ObservableObject {
                 var r = await self.browserLifecycle.execute(conversation: conv, action: (o["action"] as? String ?? "state").lowercased(), params: o) {
                     await self.browserControl(o)
                 }
-                WorkspaceLedger.shared.record(.browser, action: (o["kind"] as? String).map { "browser \(o["action"] as? String ?? "") \($0)" } ?? "browser \(o["action"] as? String ?? "")",
-                                              status: r["status"] as? String ?? "unknown", detail: (r["title"] as? String) ?? "")
-                let st = r["status"] as? String ?? "unknown"
-                if let title = r["title"] as? String, !title.isEmpty {
-                    WorkspaceLedger.shared.recordOutput(.browser, label: "page title", value: title, status: st)
-                }
-                if let f = r["file"] as? String ?? r["filename"] as? String {
-                    WorkspaceLedger.shared.recordOutput(.browser, label: "downloaded file", value: URL(fileURLWithPath: f).lastPathComponent, status: st)
-                }
-                if let h = WorkspaceLedger.shared.handoff(after: .browser, status: st) { r["handoff"] = h }
+                r = WorkspaceLedger.shared.finishBrowserCall(params: o, result: r)
                 guard self.voiceGeneration == generation else { return }
                 self.live?.respondTool(id: id, name: name, result: r)
             }

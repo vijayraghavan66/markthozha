@@ -108,3 +108,20 @@ final class WorkspacePersistenceTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
     }
 }
+
+final class BrowserCallIntegrationTests: XCTestCase {
+    func testVerifiedCallRecordsAndHandsOff() {
+        let l = WorkspaceLedger()
+        l.beginPlan(from: "search the web for lasagna then save it in TextEdit")
+        let r = l.finishBrowserCall(params: ["action": "navigate"], result: ["status": "ok", "title": "Lasagna"])
+        XCTAssertNotNil(r["handoff"])
+        XCTAssertEqual(l.recent().last?.verified, true)
+    }
+    func testUnverifiedCallHandsOffNothing() {
+        let l = WorkspaceLedger()
+        l.beginPlan(from: "search the web for lasagna then save it in TextEdit")
+        let r = l.finishBrowserCall(params: ["action": "interact", "kind": "click"], result: ["status": "unverified", "title": "X"])
+        XCTAssertNil(r["handoff"])
+        XCTAssertEqual(l.recent().last?.verified, false)
+    }
+}
