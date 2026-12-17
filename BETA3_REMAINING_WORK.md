@@ -45,3 +45,9 @@ Status key: DONE = source + build/tests. PENDING = not started. Nothing here is 
 6. Cinematic single-screen onboarding (resume, detection, no mandatory Ollama): PENDING
 Blocked: passkeys/autofill (Apple docs unreachable). Runtime verification: pending VM (Codex).
 Final DMG from 2e4e6ad is current; no newer build exists.
+
+## Session after ed3146a (source + automated tests; NOT runtime-verified)
+- [x] `ComputerResume.prepare`: fresh AX observation → `ObjectiveRecoveryPolicy.decide` → step-count-guarded atomic claim; used by `AppModel.resumeRateLimitedComputerTask` (task_control resume + Activity resume). Uncertain steps with checkable postconditions are now preserved as resumable; review outcome marks task unverified, non-resumable.
+- [x] `VoiceRecoveryPlan` wired: `AppModel.voiceRecovery` + `performVoiceRecovery`; quota/auth/permission closures stop reconnect loop; window status line and island show plan action button.
+- [x] `VoiceTaskProgress.primary` + `TaskControlStrip` (pause/resume/stop/approve/deny → real handlers) in main conversation and island.
+- [ ] STILL PENDING: cinematic voice view, island morph redesign, app-wide design system, cinematic onboarding, browser passkey investigation, perf measurement (needs VM GUI).
