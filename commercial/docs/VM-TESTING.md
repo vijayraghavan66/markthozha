@@ -35,3 +35,24 @@ Measure with `FramePacingMonitor` output and Activity Monitor; record CPU, RAM a
 ## Limits
 Guest GPU is paravirtualized, so frame-rate and 120 Hz numbers from a VM are **not** representative; take them on real hardware.
 Microphone and camera passthrough to guests is limited; voice tests may need a real device.
+
+## Runtime acceptance checklist (macOS Tahoe VM, authorized host only)
+
+Status of every item is **NOT RUN** until a human records it in `docs/evidence/vm-<date>/`. Source-level tests do not count.
+Setup per run: fresh clone, copy DMG, `shasum -a 256` equals the delivery hash, drag-install, launch.
+
+1. Onboarding: one-time browser consent appears once; "Not now" persists across relaunch.
+2. Browser access: open 3 sites, no per-site prompts; toggle off in Settings → assistant refused immediately; exclude one site via shield → purged.
+3. Private tab: never shared with Gemini Live/Supervisor; context empty.
+4. Cursor: ask "click that button" → cursor glides, pulses only after the click happened; failed click → no pulse; Settings toggle hides it; Reduce Motion on → no animation; two background agents → two colours.
+5. Interaction: dropdown, checkbox, slider, contenteditable, drag-drop, keyboard shortcut on a test page.
+6. Dialogs: alert/confirm/prompt sheet; answer by voice; destructive confirm asks.
+7. Upload: file chooser, approval names the file; `.ssh`/`.env` refused. Download: status/cancel/retry.
+8. Popups/windows: `window.open` → window; `windows`, `focus_window`, `close_window`; main window not closable.
+9. Scroll/zoom/wait_for: scroll a little, `to=bottom` at edge reports `moved=false`; zoom in/out/reset; wait_for text.
+10. Gemini Live: interrupt mid-browse → fresh context; "stop" → everything cancelled and cursors cleared.
+11. Emergency stop: running background research stops, checkpoint removed, no consequential action repeated on restart.
+12. Restart recovery: kill app mid-task → resume offers continue; completed purchase/send not repeated.
+13. Privacy: password/OTP/card fields never appear in context; prompt-injection page cannot change policy.
+14. Performance: record CPU, RAM and FramePacingMonitor output while scrolling a heavy page with observation on. Record numbers; do not claim 120 FPS without them.
+15. Computer control: grant Accessibility/Screen Recording by hand in the guest; run one app-launch + one AX click task; confirm emergency stop halts it.

@@ -334,9 +334,18 @@ extension BrowserTab {
             case .media: p["op"] = spec.op ?? "status"; p["n"] = spec.number ?? 0
             default: break
             }
+            // Cursor for background agents: glide to the measured target, pulse only if the page reports the action ran.
+            let agent = (o["agent"] as? String).map { String($0.prefix(24)) } ?? "agent"
+            if spec.kind.needsElement, spec.kind != .key, spec.kind != .shortcut {
+                var rp: [String: Any] = ["k": "rect"]; if let i = spec.index { rp["idx"] = i } else if let e = spec.element { rp["id"] = e }
+                let rr = await domCall(rp)
+                if rr["r"] as? String == "ok", let x = rr["x"] as? Double, let y = rr["y"] as? Double { AgentCursorModel.shared.target(agent: agent, tab: contextID, x: x, y: y) }
+            }
             let r = await domCall(p)
             switch r["r"] as? String ?? "" {
-            case "ok": return ["status": (r["rb"] as? Bool) == false ? "unverified" : "verified"]
+            case "ok":
+                AgentCursorModel.shared.executed(agent: agent, AgentCursorModel.pulse(forKind: spec.kind.rawValue))
+                return ["status": (r["rb"] as? Bool) == false ? "unverified" : "verified"]
             case "sensitive": return ["status": "refused", "note": "Sensitive fields are never operated."]
             default: return ["status": "failed", "error": r["m"] as? String ?? (r["r"] as? String ?? "failed")]
             }

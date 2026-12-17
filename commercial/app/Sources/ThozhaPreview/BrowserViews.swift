@@ -55,6 +55,7 @@ struct WebHost: NSViewRepresentable {
     func makeNSView(context: Context) -> Container {
         let c = Container(); c.wantsLayer = true; c.effectiveAppearance.performAsCurrentDrawingAppearance { c.layer?.backgroundColor = B.bgNS.cgColor }
         c.addSubview(c.divider)
+        BrowserWindows.restoreCursorPreference()
         AgentCursorModel.shared.onChange = { [weak c] in DispatchQueue.main.async { c?.refreshCursors() } }
         c.divider.onDrag = { f in DispatchQueue.main.async { fraction = min(0.8, max(0.2, f)) } }
         return c

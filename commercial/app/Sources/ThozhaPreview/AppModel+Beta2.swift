@@ -100,6 +100,8 @@ final class Beta2Runtime: ObservableObject {
         pendingApproval = nil; pendingClarification = nil
         for l in loops.values { l.cancel() }
         supervisor?.cancelAll()
+        BrowserAI.shared.cancelAgent()          // browser agents: stop, drop checkpoint, clear their cursors
+        AgentCursorModel.shared.clear()
         InputLease.shared.revokeForUser()
         m.refresh()
     }

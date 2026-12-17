@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import ThozhaCore
 
 /// Lets browser code (which has no SwiftUI environment) reach the single AppModel.
 @MainActor
@@ -9,6 +10,13 @@ final class AppModelHandle { static let shared = AppModelHandle(); weak var mode
 @MainActor
 enum BrowserWindows {
     private static var windows: [NSWindow] = []
+    /// Restores the saved cursor preference (default on).
+    static func restoreCursorPreference() {
+        if UserDefaults.standard.object(forKey: "thozha.agentCursor.enabled") != nil { AgentCursorModel.shared.enabled = UserDefaults.standard.bool(forKey: "thozha.agentCursor.enabled") }
+    }
+    static var windowList: [[String: Any]] { windows.enumerated().map { ["window": $0.offset + 2, "title": $0.element.title, "tabs": stores[ObjectIdentifier($0.element)]?.userTabs.count ?? 0, "key": $0.element.isKeyWindow] } }
+    static func focus(window n: Int) -> Bool { guard n >= 2, n - 2 < windows.count else { return false }; windows[n - 2].makeKeyAndOrderFront(nil); return true }
+    static func closeWindow(_ n: Int) -> Bool { guard n >= 2, n - 2 < windows.count else { return false }; windows[n - 2].close(); return true }
     private static var stores: [ObjectIdentifier: BrowserStore] = [:]
     /// Brings the window hosting `s` forward; false when `s` is the main window's store.
     static func raise(_ s: BrowserStore) -> Bool {
@@ -113,6 +121,8 @@ struct HistoryBrowser: View {
                             }.pickerStyle(.segmented).frame(width: 280)
                             Toggle("Let Thozha's assistant use this browser", isOn: Binding(get: { store.policy.browserWide }, set: { store.setBrowserWide($0) }))
                             Text("Browsing, reading, clicking, typing, tabs, media and downloads need no per-site prompts. Passwords, codes and payment details stay protected; purchases, payments, sending and deletions still ask. Private tabs are never shared.").font(T.caption).foregroundStyle(B.muted)
+                            Toggle("Show the AI cursor while Thozha works in the browser", isOn: Binding(get: { AgentCursorModel.shared.enabled }, set: { AgentCursorModel.shared.enabled = $0; UserDefaults.standard.set($0, forKey: "thozha.agentCursor.enabled") }))
+                            Text("A separate on-screen pointer that appears only for actions that really ran. It never moves your own mouse.").font(T.caption).foregroundStyle(B.muted)
                             Text(store.policy.browserWide ? "Excluded sites" : "Sites the assistant may read").font(.system(size: 12, weight: .semibold))
                             let hosts = store.policy.browserWide ? store.policy.excludedHosts : store.policy.allowedHosts
                             if hosts.isEmpty { Text("None.").font(T.caption).foregroundStyle(B.muted) }

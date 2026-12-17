@@ -60,7 +60,7 @@ final class BrowserAI: ObservableObject {
 
     func cancelAgent() {
         if let id = agentTask { Beta2Runtime.shared.supervisor?.cancel(id) }
-        clearCheckpoint()
+        clearCheckpoint(); AgentCursorModel.shared.clear()
         agentTask = nil; busy = false; status = "Cancelled."; log("Cancelled by user.")
     }
     private func log(_ s: String) { agentLog.append(s); if agentLog.count > 60 { agentLog.removeFirst() } }
@@ -155,7 +155,7 @@ final class BrowserAI: ObservableObject {
                 case "scroll": tab.scroll(by: 600)
                 case "key", "select", "check", "uncheck", "hover", "dblclick", "rightclick", "media":
                     // Same interaction runtime and policy as Gemini Live; consequential targets and sensitive fields are still gated.
-                    var o: [String: Any] = ["action": "interact"]
+                    var o: [String: Any] = ["action": "interact", "agent": "agent-\(String((agentTask ?? "bg").suffix(4)))"]
                     switch s.action {
                     case "key": o["kind"] = "key"; o["keys"] = s.keys ?? s.text ?? ""
                     case "select": o["kind"] = "select_option"; o["value"] = s.text ?? ""
@@ -186,7 +186,7 @@ final class BrowserAI: ObservableObject {
         }
     }
 
-    private func finish(_ text: String, ok: Bool) { clearCheckpoint(); agentOK = ok; answer = text; status = ok ? "Done" : "Stopped"; busy = false; log(ok ? "Finished." : "Stopped.") }
+    private func finish(_ text: String, ok: Bool) { clearCheckpoint(); AgentCursorModel.shared.clear(); agentOK = ok; answer = text; status = ok ? "Done" : "Stopped"; busy = false; log(ok ? "Finished." : "Stopped.") }
 
     static func parse(_ raw: String) -> Step? {
         guard let a = raw.firstIndex(of: "{"), let b = raw.lastIndex(of: "}"), a < b else { return nil }
