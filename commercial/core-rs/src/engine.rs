@@ -6,6 +6,7 @@ use crate::{agent, memory, policy, router, shell, tasks};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -39,12 +40,20 @@ struct Session {
 
 fn sessions() -> &'static Mutex<HashMap<String, Session>> { static S: OnceLock<Mutex<HashMap<String, Session>>> = OnceLock::new(); S.get_or_init(Default::default) }
 
+fn valid_file_proof_path(path: &str) -> bool {
+    Path::new(path).is_absolute()
+        && !path.is_empty()
+        && path.len() <= 4096
+        && !path.chars().any(char::is_control)
+        && !path.split('/').any(|part| part == "." || part == "..")
+}
+
 pub fn start(id: &str, objective: &str, mode: policy::Mode, config: Value, env: Value, heavy: bool,
              hints: Option<&str>, file_proof: Option<FileProofRequest>, clarification: Option<&str>,
              resume: Option<&str>, approved: bool) -> Result<Value, String> {
     if stopped() { return Err("Emergency stop is engaged.".into()) }
     if let Some(proof) = &file_proof {
-        if !proof.path.starts_with('/') || proof.path.len() > 4096 || proof.path.contains('\n') { return Err("invalid exact file-proof path".into()); }
+        if !valid_file_proof_path(&proof.path) { return Err("exact file-proof path must be normalized, absolute, and free of control characters".into()); }
     }
     if let Some(prev) = resume.and_then(|cp| serde_json::from_str::<Session>(cp).ok()) {
         // Restore the checkpointed session. Only an explicit approval resumes a pending action;
@@ -248,6 +257,17 @@ mod tests {
         assert!(!file_proof_matches(&s, &json!({"fileProof":{"path":"/private/tmp/result.txt","pathMatches":true,"contentMatches":false}})));
         assert!(!file_proof_matches(&s, &json!({"fileProof":{"path":"/private/tmp/other.txt","pathMatches":true,"contentMatches":true}})));
         assert!(file_proof_matches(&s, &json!({"fileProof":{"path":"/private/tmp/result.txt","pathMatches":true,"contentMatches":true}})));
+    }
+
+    #[test]
+    fn exact_file_proof_path_validator_accepts_resolved_user_destinations() {
+        for path in ["/home/test/Documents/result.txt", "/private/tmp/result.txt"] {
+            assert!(valid_file_proof_path(path), "{path}");
+        }
+        for path in ["", "~/Documents/result.txt", "Documents/result.txt", "relative.txt",
+                     "/home/test/../outside/result.txt", "/home/test/result\n.txt", "/home/test/\u{0000}result.txt"] {
+            assert!(!valid_file_proof_path(path), "{path:?}");
+        }
     }
 
     #[test]

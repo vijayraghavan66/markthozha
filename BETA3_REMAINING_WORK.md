@@ -26,3 +26,6 @@ Status key: DONE = source + build/tests. PENDING = not started. Nothing here is 
 - [ ] Full regression suite (PENDING, run at end)
 - [ ] Credential-file audit (PENDING, run at end)
 - [ ] Final Desktop DMG (PENDING; current DMG is from 153aad7)
+
+## Codex integration
+- [x] Path-proof fix 9251bbe applied as source patch (absolute, ~, $HOME, quoted, Desktop/Documents/Downloads destinations; confinement via SharedCore; Rust validator; extension test counting). Swift 659 / Rust 28 / ext 38+4 / runtime 45 pass. Runtime-verified: only by Codex in VM, not here.

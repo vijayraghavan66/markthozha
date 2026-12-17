@@ -2,6 +2,39 @@ import XCTest
 @testable import ThozhaCore
 
 final class FileProofTests: XCTestCase {
+    func testExactFileRequestResolvesGeneralDestinationForms() throws {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let cases: [(String, String)] = [
+            ("Save it to ~/Documents/acceptance.txt containing exactly ‘Result: 361’", home.appendingPathComponent("Documents/acceptance.txt").path),
+            ("Save it to \"$HOME/Downloads/Research Notes.txt\" containing exactly ‘finding’", home.appendingPathComponent("Downloads/Research Notes.txt").path),
+            ("Save it to Documents/summary.md containing exactly ‘summary’", home.appendingPathComponent("Documents/summary.md").path),
+            ("Save it to Reports/summary.md containing exactly ‘summary’", home.appendingPathComponent("Reports/summary.md").path),
+            ("Save it to summary.md containing exactly ‘summary’", home.appendingPathComponent("summary.md").path),
+            ("Save the document in my Documents folder as ‘report.txt’ containing exactly ‘report’", home.appendingPathComponent("Documents/report.txt").path),
+            ("Save it to \"\(home.appendingPathComponent("Documents/notes with spaces.txt").path)\" containing exactly ‘notes’", home.appendingPathComponent("Documents/notes with spaces.txt").path),
+            ("Save it to /tmp/thozha-proof.txt containing exactly ‘temporary’", "/private/tmp/thozha-proof.txt")
+        ]
+        for (objective, expectedPath) in cases {
+            let request = try XCTUnwrap(ExactFileProofRequest.parse(objective), objective)
+            XCTAssertEqual(request.path, expectedPath, objective)
+        }
+    }
+
+    func testExactFileRequestDoesNotGuessAmbiguousOrUnsafePaths() throws {
+        for objective in [
+            "Save it to ~/Documents/my report.txt containing exactly ‘text’",
+            "Save it to ~/../outside/report.txt containing exactly ‘text’",
+            "Save it to /etc/hosts containing exactly ‘text’",
+            "Save the notes in Documents containing exactly ‘text’"
+        ] {
+            let unresolved = try XCTUnwrap(ExactFileProofRequest.parse(objective), objective)
+            XCTAssertTrue(unresolved.path.isEmpty, "Unresolved destinations must stop before planning or mutation: \(objective)")
+            XCTAssertEqual(unresolved.expectedText, "text")
+        }
+        XCTAssertNil(ExactFileProofRequest.parse("Create a note containing exactly ‘text’"),
+                     "An exact-content request without a save objective must not be treated as a file save.")
+    }
+
     func testExactFileRequestChecksPathAndRawContents() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("thz-proof-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

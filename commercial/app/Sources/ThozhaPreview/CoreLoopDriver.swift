@@ -53,7 +53,12 @@ final class CoreLoopDriver: LoopControl, @unchecked Sendable {
         let hints = strategies?.hints(for: objective) ?? ""
         if !hints.isEmpty { start["hints"] = hints }
         let fileProofRequest = ExactFileProofRequest.parse(objective)
-        if let fileProofRequest { start["fileProof"] = ["path": fileProofRequest.path] }
+        if let fileProofRequest {
+            guard !fileProofRequest.path.isEmpty else {
+                return .blocked("I couldn't resolve the requested save destination safely. Give a filename and a quoted absolute path, a ~/ path, or a Desktop, Documents, or Downloads folder destination.")
+            }
+            start["fileProof"] = ["path": fileProofRequest.path]
+        }
         if let checkpoint { start["resume"] = checkpoint }
         var r = await core(start)
         var lastApp: String?

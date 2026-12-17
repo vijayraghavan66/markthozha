@@ -1,8 +1,8 @@
 import Foundation
 
-/// A typed completion check for explicit "save to this exact path with these
-/// exact contents" objectives. It reads only the path extracted from the user's
-/// request, and only under the home or temporary roots.
+/// A typed completion check for explicit exact-content save objectives. It reads
+/// only a destination resolved from the user's request and confined to the home
+/// or temporary roots.
 public struct ExactFileProofRequest: Codable, Equatable, Sendable {
     public var path: String
     public var expectedText: String
@@ -11,31 +11,71 @@ public struct ExactFileProofRequest: Codable, Equatable, Sendable {
 
     public static func parse(_ objective: String) -> ExactFileProofRequest? {
         let ns = objective as NSString
-        let pathPattern = try? NSRegularExpression(pattern: #"(?i)\bsave(?: it)? to\s+(?:“([^”]+)”|'([^']+)'|"([^"]+)"|(\/[^\s,;]+))"#)
-        let textPattern = try? NSRegularExpression(pattern: #"(?i)containing exactly\s+[“‘\"']([^”’\"']+)[”’\"']"#)
-        let pathMatch = pathPattern?.firstMatch(in: objective, range: NSRange(location: 0, length: ns.length))
-        let textMatch = textPattern?.firstMatch(in: objective, range: NSRange(location: 0, length: ns.length))
-        let mentionsExactSave = objective.range(of: "save", options: .caseInsensitive) != nil
-            && objective.range(of: "containing exactly", options: .caseInsensitive) != nil
-        guard let pathMatch, let textMatch, pathMatch.numberOfRanges > 1, textMatch.numberOfRanges > 1 else {
-            return mentionsExactSave ? ExactFileProofRequest(path: "", expectedText: "") : nil
-        }
-        let pathRange = (1..<pathMatch.numberOfRanges).map { pathMatch.range(at: $0) }.first { $0.location != NSNotFound }
-        guard let pathRange, let textRange = Range(textMatch.range(at: 1), in: objective) else {
-            return ExactFileProofRequest(path: "", expectedText: "")
-        }
-        let expected = String(objective[textRange])
-        var path = ns.substring(with: pathRange)
-        while let last = path.last, [",", ";", ":", ")", "!", "?"].contains(String(last)) { path.removeLast() }
+        let range = NSRange(location: 0, length: ns.length)
+        let isSaveObjective = objective.range(of: #"\b(save|write|export|create)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+        let exactPatterns = [
+            #"(?i)\bcontaining exactly\s+[“‘\"']([^”’\"']+)[”’\"']"#,
+            #"(?i)\bwith exactly\s+[“‘\"']([^”’\"']+)[”’\"']"#,
+            #"(?i)\bexactly\s+(?:the\s+)?(?:text|contents?)\s*[:=]\s*[“‘\"']([^”’\"']+)[”’\"']"#
+        ]
+        guard let expectedMatch = exactPatterns.lazy.compactMap({ try? NSRegularExpression(pattern: $0).firstMatch(in: objective, range: range) }).first,
+              let expectedRange = Range(expectedMatch.range(at: 1), in: objective), isSaveObjective else { return nil }
+        let expected = String(objective[expectedRange])
         guard !expected.isEmpty else { return nil }
-        if pathMatch.numberOfRanges > 4, pathMatch.range(at: 4).location != NSNotFound {
-            let tailStart = pathRange.location + pathRange.length
-            let tail = ns.substring(from: tailStart).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let unambiguous = tail.isEmpty || tail.hasPrefix(",") || tail.hasPrefix(".") || tail.hasPrefix(";")
-                || ["and ", "then ", "independently ", "while "].contains { tail.hasPrefix($0) }
-            if !unambiguous { return ExactFileProofRequest(path: "", expectedText: expected) }
+        let unresolved = ExactFileProofRequest(path: "", expectedText: expected)
+
+        // Natural destination form: "save it in my Documents folder as report.txt".
+        // The folder is an allow-listed home location; the filename is still treated
+        // as user data and passed through the same confinement checks as any path.
+        let folderPattern = #"(?i)\b(?:save|write|create)\b[^.!?]{0,100}?\b(?:to|in|into|under)\s+(?:my\s+|the\s+)?(Desktop|Documents|Downloads)(?:\s+folder)?\s+(?:as|named|called)\s+(?:“([^”]+)”|‘([^’]+)’|'([^']+)'|"([^"]+)"|([A-Za-z0-9][^\s,;!?]*))"#
+        if let match = try? NSRegularExpression(pattern: folderPattern).firstMatch(in: objective, range: range),
+           let folderRange = Range(match.range(at: 1), in: objective),
+           let nameCapture = (2..<match.numberOfRanges).map({ match.range(at: $0) }).first(where: { $0.location != NSNotFound }),
+           let nameRange = Range(nameCapture, in: objective) {
+            var name = String(objective[nameRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+            while let last = name.last, [".", ":", ")"].contains(String(last)) { name.removeLast() }
+            guard !name.isEmpty, !name.contains("/"), name != ".", name != ".." else { return unresolved }
+            let folder = String(objective[folderRange])
+            guard let path = resolveDestination("~/\(folder)/\(name)") else { return unresolved }
+            return ExactFileProofRequest(path: path, expectedText: expected)
         }
-        return ExactFileProofRequest(path: URL(fileURLWithPath: path).standardizedFileURL.path, expectedText: expected)
+
+        // Explicit destinations may be absolute, home-relative, or relative to a
+        // standard home folder. Paths containing spaces must be quoted so prose
+        // after the destination cannot silently become part of (or truncate) it.
+        let pathPattern = #"(?i)\b(?:save|write|export|create)(?:\s+it)?\s+(?:to|in|into|under)\s+(?:“([^”]+)”|‘([^’]+)’|'([^']+)'|"([^"]+)"|(~/[^\s,;]+)|(\$HOME/[^\s,;]+)|(/[^\s,;]+)|([A-Za-z0-9][^\s,;]*))"#
+        guard let pathMatch = try? NSRegularExpression(pattern: pathPattern).firstMatch(in: objective, range: range),
+              let pathCapture = (1..<pathMatch.numberOfRanges).first(where: { pathMatch.range(at: $0).location != NSNotFound }) else { return unresolved }
+        let pathRange = pathMatch.range(at: pathCapture)
+        var rawPath = ns.substring(with: pathRange)
+        while let last = rawPath.last, [",", ";", ":", ")", "!", "?", "."].contains(String(last)) { rawPath.removeLast() }
+        guard !rawPath.isEmpty else { return unresolved }
+
+        let tailStart = pathRange.location + pathRange.length
+        var tailText = ns.substring(from: tailStart).trimmingCharacters(in: .whitespacesAndNewlines)
+        if pathCapture <= 4, !tailText.isEmpty { tailText.removeFirst() } // closing quote belongs to the destination syntax
+        let tail = tailText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let followsDestination = tail.isEmpty || tail.hasPrefix(",") || tail.hasPrefix(";") || tail.hasPrefix(".")
+            || ["containing exactly", "with exactly", "and ", "then ", "independently ", "while "].contains { tail.hasPrefix($0) }
+        guard followsDestination, let path = resolveDestination(rawPath) else { return unresolved }
+        return ExactFileProofRequest(path: path, expectedText: expected)
+    }
+
+    /// Normalize syntactic path forms, then ask the portable shared-core resolver
+    /// to reject traversal and symlink escapes. Existing symlink aliases are rejected
+    /// rather than silently changing the requested destination.
+    private static func resolveDestination(_ raw: String) -> String? {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser.standardizedFileURL
+        var path = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if path.hasPrefix("~") { path = (path as NSString).expandingTildeInPath }
+        if path.hasPrefix("$HOME/") { path = home.appendingPathComponent(String(path.dropFirst(6))).path }
+        if !path.hasPrefix("/") { path = home.appendingPathComponent(path).path }
+        if path == "/tmp" || path.hasPrefix("/tmp/") { path = "/private" + path }
+        let candidate = URL(fileURLWithPath: path).standardizedFileURL
+        let roots = [home, URL(fileURLWithPath: "/private/tmp", isDirectory: true), fm.temporaryDirectory]
+        guard case .success(let confined) = SharedCore.confine(candidate.path, roots: roots), confined.standardizedFileURL.path == candidate.path else { return nil }
+        return candidate.path
     }
 
     public struct Evidence: Codable, Equatable, Sendable {
