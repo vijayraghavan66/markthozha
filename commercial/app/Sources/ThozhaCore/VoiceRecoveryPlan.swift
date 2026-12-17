@@ -11,6 +11,10 @@ public struct VoiceRecoveryPlan: Sendable, Equatable {
     public var autoRetry: Bool
     public var retryDelay: TimeInterval
 
+    public init(action: VoiceRecoveryAction, message: String, autoRetry: Bool, retryDelay: TimeInterval) {
+        self.action = action; self.message = message; self.autoRetry = autoRetry; self.retryDelay = retryDelay
+    }
+
     /// `attempt` counts automatic reconnects already made; automatic retry is bounded and
     /// never applies to permission failures (the user must grant access).
     public static func plan(error: String?, status: String, attempt: Int, maxAttempts: Int = 3) -> VoiceRecoveryPlan {

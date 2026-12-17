@@ -201,7 +201,9 @@ public final class TaskStore: @unchecked Sendable {
     /// Claims a quota-paused computer objective only when the persisted checkpoint
     /// proves no action step ran. Replaying a partially executed objective could
     /// duplicate clicks, typing, sends, or other side effects, so those stay review-only.
-    public func claimComputerResume(_ id: String) -> TaskRecord? {
+    /// `approvedSteps` is the number of recorded steps the recovery policy approved after a fresh
+    /// observation; the claim fails if the checkpoint changed since that decision.
+    public func claimComputerResume(_ id: String, approvedSteps: Int = 0) -> TaskRecord? {
         lock.lock()
         guard persistenceProblem == nil, let i = tasks.firstIndex(where: { task in
             guard task.id == id, task.role == "computer", [.paused, .queued].contains(task.state),
@@ -209,12 +211,13 @@ public final class TaskStore: @unchecked Sendable {
                   let data = raw.data(using: .utf8),
                   let cp = try? JSONDecoder().decode(ComputerObjectiveCheckpoint.self, from: data)
             else { return false }
-            return !cp.objective.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && cp.steps == 0
+            return !cp.objective.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && ComputerResume.recordedSteps(cp).count == approvedSteps
         }) else { lock.unlock(); return nil }
         var next = tasks
         next[i].state = .running
         next[i].updated = Date()
-        next[i].events.append(.init(at: next[i].updated, kind: "resume-claimed", detail: "zero-action checkpoint"))
+        next[i].events.append(.init(at: next[i].updated, kind: "resume-claimed", detail: approvedSteps == 0 ? "zero-action checkpoint" : "\(approvedSteps)-step checkpoint after fresh observation"))
         do { try store.save(next) }
         catch {
             persistenceProblem = store.lastFailure ?? "Task changes could not be saved."

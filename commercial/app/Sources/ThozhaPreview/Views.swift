@@ -29,6 +29,7 @@ struct Workspace: View {
             if !m.onboarded { Onboarding().transition(.opacity.combined(with: .scale(scale: 1.02))) } else {
                 HStack(spacing: 0) {
                     Sidebar(pane: $pane).frame(width: 220).zIndex(1)
+                        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("ThozhaOpenSettings"))) { _ in pane = .settings }
                     Rectangle().fill(T.hairline).frame(width: 1)
                     ZStack {
                         BrowserView().opacity(pane == .browser ? 1 : 0).allowsHitTesting(pane == .browser).accessibilityHidden(pane != .browser)

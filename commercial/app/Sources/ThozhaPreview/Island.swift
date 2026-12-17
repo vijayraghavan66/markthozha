@@ -418,9 +418,15 @@ struct MiniThozha: View {
                     }.buttonStyle(.plain).help(m.voiceStatus)
                         .accessibilityLabel(m.voiceOn ? "Stop listening" : "Start listening")
                 }
-                Text(m.voiceError.flatMap { m.voiceOn ? nil : $0 } ?? "Voice: \(m.voiceStatus)")
-                    .font(.system(size: 10)).lineLimit(2)
-                    .foregroundStyle(m.voiceError != nil && !m.voiceOn ? T.danger : T.muted)
+                HStack(spacing: 6) {
+                    Text(m.voiceError.flatMap { m.voiceOn ? nil : (m.voiceRecovery?.message ?? $0) } ?? "Voice: \(m.voiceStatus)")
+                        .font(.system(size: 10)).lineLimit(2)
+                        .foregroundStyle(m.voiceError != nil && !m.voiceOn ? T.danger : T.muted)
+                    if m.voiceError != nil && !m.voiceOn {
+                        Button(VoiceRecoveryUI.title(m.voiceRecovery)) { m.performVoiceRecovery() }
+                            .buttonStyle(.plain).font(.system(size: 10, weight: .semibold)).foregroundStyle(T.amber)
+                    }
+                }
             }
         }.foregroundStyle(T.pearl)
     }

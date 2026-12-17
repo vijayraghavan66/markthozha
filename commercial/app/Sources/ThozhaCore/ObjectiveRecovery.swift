@@ -49,6 +49,11 @@ public enum ObjectiveRecoveryPolicy {
     /// True only when every recorded step is certain, so a resumed run cannot duplicate an effect.
     public static func isSafeToContinue(_ steps: [CheckpointStep]) -> Bool { steps.allSatisfy(isCertain) }
 
+    /// True when every uncertain step carries a postcondition a fresh observation can check.
+    public static func isCheckable(_ steps: [CheckpointStep]) -> Bool {
+        steps.allSatisfy { isCertain($0) || !($0.expect ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
+    }
+
     public static func decide(steps: [CheckpointStep], observation: Observation?) -> Decision {
         let uncertain = steps.filter { !isCertain($0) }
         let done = steps.filter { $0.outcome == .verified }

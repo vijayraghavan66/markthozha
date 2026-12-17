@@ -2811,7 +2811,7 @@ final class AppModel: ObservableObject {
     }
 
     func startVoice() {
-        voiceError = nil
+        voiceError = nil; voiceRecovery = nil
         permissions.refresh()
         guard !voiceOn, !voiceConnecting else { return }
         guard config.selectedCapabilities.contains(.voice) else {
@@ -2834,8 +2834,29 @@ final class AppModel: ObservableObject {
         Task { @MainActor in await connectVoice() }
     }
 
+    /// The single concrete recovery action for the current voice failure (shared by window and island).
+    @Published var voiceRecovery: VoiceRecoveryPlan?
+
+    /// Performs the recovery action the plan recommends. Never claims the fix worked;
+    /// a retry re-runs the real permission and connection checks.
+    func performVoiceRecovery() {
+        guard let plan = voiceRecovery else { startVoice(); return }
+        switch plan.action {
+        case .openMicrophoneSettings:
+            if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") { NSWorkspace.shared.open(u) }
+        case .switchProvider:
+            NotificationCenter.default.post(name: Notification.Name("ThozhaOpenSettings"), object: nil)
+        case .retryConnection, .checkNetwork, .none:
+            voiceRecovery = nil; reconnects = 0; startVoice()
+        }
+    }
+
     private func fail(_ message: String) {
         voiceStatus = message; voiceError = message
+        let plan = VoiceRecoveryPlan.plan(error: message, status: voiceStatus, attempt: reconnects)
+        // A terminal failure is never retried automatically; the user picks the offered action.
+        voiceRecovery = plan.action == .none ? nil
+            : VoiceRecoveryPlan(action: plan.action, message: plan.message, autoRetry: false, retryDelay: 0)
         NSLog("Thozha voice: %@", message)
     }
 
@@ -3286,7 +3307,10 @@ final class AppModel: ObservableObject {
             let resume = voiceChange == nil ? live?.resumptionHandle : nil
             let attempt = reconnects
             reconnects += 1
-            guard reconnects <= 3 else { stopVoice(); fail("Gemini Live disconnected: \(why)"); return }
+            // Quota / auth / permission closures are not fixed by reconnecting; stop and offer the real fix.
+            let plan = VoiceRecoveryPlan.plan(error: why, status: "", attempt: attempt)
+            if [.openMicrophoneSettings, .switchProvider].contains(plan.action) { stopVoice(); fail("Gemini Live stopped: \(why)"); return }
+            guard reconnects <= 3 else { stopVoice(); fail("Gemini Live disconnected: \(why) (network)"); return }
             voiceWatchdog?.cancel(); voiceRetry?.cancel(); voiceChange?.cancel(); voiceChange = nil
             voiceGeneration = UUID(); let generation = voiceGeneration
             flushTurn(conv); liveInteractionInProgress = false; liveTurnAwaitingIdle = false
@@ -3457,7 +3481,10 @@ final class AppModel: ObservableObject {
                                                          completed: ObjectiveRecoveryPolicy.checkpointSteps(from: r.trace))
                     let retry = r.retryAfterSeconds ?? 30
                     let waitMsg: String
+                    // Resumable when every step is certain, or every uncertain step has a checkable
+                    // postcondition (the resume path re-observes the app before deciding).
                     let safeSteps = ObjectiveRecoveryPolicy.isSafeToContinue(cp.completed ?? [])
+                        || ObjectiveRecoveryPolicy.isCheckable(cp.completed ?? [])
                     if r.trace.isEmpty || safeSteps, let data = try? JSONEncoder().encode(cp), let encoded = String(data: data, encoding: .utf8) {
                         tasks.update(t.id) { rec in
                             rec.state = .paused
@@ -3530,10 +3557,7 @@ final class AppModel: ObservableObject {
 
     func resumeRateLimitedComputerTask(_ task: TaskRecord) -> [String: Any] {
         guard task.role == "computer", task.resumable, [.paused, .queued].contains(task.state),
-              let cpText = task.checkpoint,
-              let cp = try? JSONDecoder().decode(ComputerObjectiveCheckpoint.self, from: Data(cpText.utf8)),
-              (cp.steps == 0 || ObjectiveRecoveryPolicy.isSafeToContinue(cp.completed ?? [ .init(action: "unknown", target: "", outcome: .unverified) ])),
-              !cp.objective.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+              ComputerResume.decodeCheckpoint(task.checkpoint) != nil else {
             return ["status": "refused", "note": "This task may already have changed the app or has no safe checkpoint. Review its current state and submit a fresh request instead of replaying actions."]
         }
         guard AXEnvironment.trusted else {
@@ -3545,15 +3569,24 @@ final class AppModel: ObservableObject {
         guard tasks.persistenceFailure == nil else {
             return ["status": "unavailable", "note": "Task storage is unavailable; the paused task was not resumed."]
         }
-        guard tasks.claimComputerResume(task.id) != nil else {
-            return ["status": "refused", "note": "The task is no longer safely resumable or another request already claimed it."]
+        // Fresh observation → postcondition-gated decision → atomic claim (ComputerResume).
+        let store = tasks, conv = task.conversationID
+        Task { @MainActor in
+            let outcome = await ComputerResume.prepare(task: task, store: store, env: AXEnvironment())
+            switch outcome {
+            case .resume(let id, let objective, let app, let context):
+                self.startObjective(objective, app: app, conversation: conv, continuing: id, recoveryContext: context)
+            case .retryIdempotent(let id, let objective, let app, let step, let context):
+                let retry = "The last step (\(step.action) \(step.target)) did not take effect; it is safe to perform it once more."
+                self.startObjective(objective, app: app, conversation: conv, continuing: id,
+                                    recoveryContext: [context, retry].filter { !$0.isEmpty }.joined(separator: "\n"))
+            case .refused(let why), .unavailable(let why):
+                self.conversations.append(Message(role: .system, text: why), to: conv)
+                self.refresh(); self.announceToVoice(conv, why)
+            }
         }
-        let skip: [CheckpointStep]
-        if case .continueFresh(let done) = ObjectiveRecoveryPolicy.decide(steps: cp.completed ?? [], observation: nil) { skip = done } else { skip = [] }
-        startObjective(cp.objective, app: cp.app, conversation: task.conversationID, continuing: task.id,
-                       recoveryContext: ObjectiveRecoveryPolicy.planningContext(skip: skip))
         return ["status": "queued", "task_id": task.id,
-                "note": "Resuming the same task from its zero-action checkpoint; no earlier action is replayed."]
+                "note": "Checking the app's current state before resuming; verified steps are not repeated and uncertain ones are never replayed blindly. Do not claim success."]
     }
 
     // MARK: routines (explicitly configured; notify only)

@@ -60,6 +60,17 @@ struct VoiceOrb: View {
     }
 }
 
+enum VoiceRecoveryUI {
+    static func title(_ plan: VoiceRecoveryPlan?) -> String {
+        switch plan?.action {
+        case .openMicrophoneSettings: return "Open Settings"
+        case .switchProvider: return "Provider Settings"
+        case .checkNetwork: return "Retry"
+        default: return "Retry"
+        }
+    }
+}
+
 /// Voice status line with retry for recoverable failures; used by the main window and browser.
 struct VoiceStatusLine: View {
     @EnvironmentObject var m: AppModel
@@ -69,8 +80,10 @@ struct VoiceStatusLine: View {
         HStack(spacing: 8) {
             if m.voiceOn { LiveLevelBar(levels: m.levels) }
             if let err = m.voiceError, phase == .error || !m.voiceOn {
-                Text(err).font(T.caption).foregroundStyle(T.danger).lineLimit(2)
-                Button("Retry") { m.startVoice() }.buttonStyle(.plain).font(T.caption).foregroundStyle(T.amber)
+                Text(m.voiceRecovery?.message ?? err).font(T.caption).foregroundStyle(T.danger).lineLimit(2)
+                    .help(err)
+                Button(VoiceRecoveryUI.title(m.voiceRecovery)) { m.performVoiceRecovery() }
+                    .buttonStyle(.plain).font(T.caption).foregroundStyle(T.amber)
             } else {
                 Text(m.voiceOn ? phase.label : "Return to send · ⇧Return for a new line · mic button to talk")
                     .font(T.caption).foregroundStyle(T.muted).contentTransition(.opacity)
