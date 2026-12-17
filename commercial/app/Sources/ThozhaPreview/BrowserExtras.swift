@@ -15,8 +15,8 @@ enum BrowserWindows {
         if UserDefaults.standard.object(forKey: "thozha.agentCursor.enabled") != nil { AgentCursorModel.shared.enabled = UserDefaults.standard.bool(forKey: "thozha.agentCursor.enabled") }
     }
     static var windowList: [[String: Any]] { windows.enumerated().map { ["window": $0.offset + 2, "title": $0.element.title, "tabs": stores[ObjectIdentifier($0.element)]?.userTabs.count ?? 0, "key": $0.element.isKeyWindow] } }
-    static func focus(window n: Int) -> Bool { guard n >= 2, n - 2 < windows.count else { return false }; windows[n - 2].makeKeyAndOrderFront(nil); return true }
-    static func closeWindow(_ n: Int) -> Bool { guard n >= 2, n - 2 < windows.count else { return false }; windows[n - 2].close(); return true }
+    static func focus(window n: Int) -> Bool { guard let i = BrowserControlMath.extraWindowIndex(n, extraCount: windows.count) else { return false }; windows[i].makeKeyAndOrderFront(nil); return true }
+    static func closeWindow(_ n: Int) -> Bool { guard let i = BrowserControlMath.extraWindowIndex(n, extraCount: windows.count) else { return false }; windows[i].close(); return true }
     private static var stores: [ObjectIdentifier: BrowserStore] = [:]
     /// Brings the window hosting `s` forward; false when `s` is the main window's store.
     static func raise(_ s: BrowserStore) -> Bool {

@@ -56,3 +56,8 @@ Setup per run: fresh clone, copy DMG, `shasum -a 256` equals the delivery hash, 
 13. Privacy: password/OTP/card fields never appear in context; prompt-injection page cannot change policy.
 14. Performance: record CPU, RAM and FramePacingMonitor output while scrolling a heavy page with observation on. Record numbers; do not claim 120 FPS without them.
 15. Computer control: grant Accessibility/Screen Recording by hand in the guest; run one app-launch + one AX click task; confirm emergency stop halts it.
+
+## Added acceptance items (all NOT RUN)
+16. Cancel a paused agent from the UI; confirm it does not resume and no cursor remains.
+17. `windows`/`focus_window`/`close_window` with two browser windows; main window cannot be closed.
+18. Toggle the AI cursor in Settings, relaunch, confirm persistence.

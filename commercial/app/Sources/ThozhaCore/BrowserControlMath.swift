@@ -2,6 +2,11 @@ import Foundation
 
 /// Pure decision logic behind `browser_control` scroll, zoom, downloads and wait_for, so it can be tested without a web view.
 public enum BrowserControlMath {
+    /// Window numbers: 1 is the main window; extra windows are 2...(extraCount+1). Returns the index into the extra-window list, or nil.
+    public static func extraWindowIndex(_ n: Int, extraCount: Int) -> Int? {
+        guard n >= 2, n - 2 < extraCount else { return nil }
+        return n - 2
+    }
     public struct ScrollPlan: Equatable, Sendable { public var js: String; public var dx: Double; public var dy: Double }
 
     /// `page` is the visible height in CSS px. Default step is 60% of a page; an explicit amount is clamped to 20,000 px.

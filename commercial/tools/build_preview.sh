@@ -110,7 +110,15 @@ if [ "$MAKE_DMG" = 1 ]; then
   rm -f "$OUT/Thozha-Preview-$VERSION.dmg"
   # Use a unique volume name per checkpoint; repeated DMG create/verify cycles
   # with a reused name previously failed with Resource busy on this host.
-  hdiutil create -volname "Thozha Preview $BUILD" -srcfolder "$APP" -ov -format UDZO "$OUT/Thozha-Preview-$VERSION.dmg" >/dev/null
+  # Stage into a private folder and retry: Spotlight/diskarbitration can briefly hold the source ("Resource busy").
+  STAGE="$(mktemp -d)"; cp -R "$APP" "$STAGE/"; ln -s /Applications "$STAGE/Applications"
+  ok=0
+  for i in 1 2 3 4 5; do
+    if hdiutil create -volname "Thozha Preview $BUILD" -srcfolder "$STAGE" -ov -format UDZO "$OUT/Thozha-Preview-$VERSION.dmg" >/dev/null 2>&1; then ok=1; break; fi
+    sleep $((i*2)); rm -f "$OUT/Thozha-Preview-$VERSION.dmg"
+  done
+  rm -rf "$STAGE"
+  [ "$ok" = 1 ] || { echo "DMG creation failed after retries" >&2; exit 1; }
   shasum -a 256 "$OUT/Thozha-Preview-$VERSION.dmg" > "$OUT/Thozha-Preview-$VERSION.dmg.sha256"
   echo "DMG: $OUT/Thozha-Preview-$VERSION.dmg"
 fi

@@ -86,6 +86,8 @@ public final class AgentSupervisor: @unchecked Sendable {
     private func schedule(_ id: String, work: @escaping Work) {
         lock.lock()
         guard handles[id] == nil, !finishing.contains(id) else { lock.unlock(); return }
+        // Never re-run a finished or cancelled task (prevents duplicate execution of completed consequential steps).
+        if let st = store.get(id)?.state, st == .cancelled || st == .done { lock.unlock(); return }
         let t = Task { [weak self] in
             guard let self else { return }
             while self.activeRunningCount() >= max(1, self.effectiveLimit) && !self.isCancelled(id) {
@@ -138,9 +140,13 @@ public final class AgentSupervisor: @unchecked Sendable {
             let h = handles[next]
             let waitingToStart = record?.state == .queued || record?.state == .paused
             guard h != nil || finishing.contains(next) || waitingToStart else { lock.unlock(); continue }
-            cancelled.insert(next)
             pendingResumes.removeValue(forKey: next)
+            // A paused/queued task with no live worker would never reach finish(): cancel it directly so it can't stay
+            // "paused" forever or leak a cancelled marker (and so a later resume can't re-run it).
+            let orphan = h == nil && !finishing.contains(next)
+            if !orphan { cancelled.insert(next) }
             lock.unlock()
+            if orphan { store.setState(next, .cancelled, result: "Cancelled."); store.update(next) { $0.resumable = false; $0.checkpoint = nil }; onProgress?(next, TaskRecord.State.cancelled.rawValue) }
             h?.cancel()
             InputLease.shared.release(next)
             stack += store.children(of: next).map(\.id)

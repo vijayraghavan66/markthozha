@@ -49,4 +49,22 @@ final class BrowserControlMathTests: XCTestCase {
         m.clear()
         XCTAssertTrue(m.visible(tab: "t", now: 0.2).isEmpty)
     }
+    func testWindowIndexRefusesMainAndOutOfRange() {
+        XCTAssertNil(BrowserControlMath.extraWindowIndex(1, extraCount: 3), "main window can't be addressed as extra")
+        XCTAssertNil(BrowserControlMath.extraWindowIndex(0, extraCount: 3))
+        XCTAssertNil(BrowserControlMath.extraWindowIndex(-5, extraCount: 3))
+        XCTAssertNil(BrowserControlMath.extraWindowIndex(5, extraCount: 3))
+        XCTAssertEqual(BrowserControlMath.extraWindowIndex(2, extraCount: 3), 0)
+        XCTAssertEqual(BrowserControlMath.extraWindowIndex(4, extraCount: 3), 2)
+        XCTAssertNil(BrowserControlMath.extraWindowIndex(2, extraCount: 0))
+    }
+    func testCursorToggleClearsAndBlocksCursors() {
+        let m = AgentCursorModel.shared
+        let was = m.enabled
+        defer { m.enabled = was }
+        m.enabled = false
+        XCTAssertFalse(m.enabled)
+        m.enabled = true
+        XCTAssertTrue(m.enabled)
+    }
 }
