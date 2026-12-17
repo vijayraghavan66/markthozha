@@ -6,7 +6,8 @@ extension AppModel {
     var voicePhase: VoicePhase {
         _ = revision
         return VoicePhase.derive(voiceOn: voiceOn, status: voiceStatus, error: voiceError,
-                                 speaking: voice.isSpeaking, executing: tasks.agentsWorking)
+                                 speaking: voice.isSpeaking, executing: tasks.agentsWorking,
+                                 interruptedRecently: lastVoiceInterruptAt.map { Date().timeIntervalSince($0) < 1.5 } ?? false)
     }
 }
 

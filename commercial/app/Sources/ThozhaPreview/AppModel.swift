@@ -587,6 +587,8 @@ final class AppModel: ObservableObject {
     // Voice
     @Published var voiceOn = false
     @Published var voiceStatus = "Off"
+    /// Set when Gemini reports a real barge-in; drives the `interrupted` voice phase for ~1.5 s.
+    var lastVoiceInterruptAt: Date?
     /// Audio levels live in their own observable: publishing them on AppModel re-rendered the
     /// entire workspace (chat transcript included) 30×/s — ~60% CPU while listening.
     let levels = AudioLevels()
@@ -3027,6 +3029,11 @@ final class AppModel: ObservableObject {
             WorkspaceLedger.shared.forgetLastSent()
             if let w = WorkspaceLedger.shared.takeUpdate() { live?.sendText(w) }
             voice.interrupt(); voiceStatus = "Listening"; flushTurn(conv)
+            lastVoiceInterruptAt = Date(); revision += 1
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 1_600_000_000)
+                self?.revision += 1   // expire the transient phase
+            }
             voiceTurnAuthorization.interrupt(keepPushToTalk: pushToTalkActive || voiceTurnAuthorization.pushToTalkAuthorized())
         case .turnComplete:
             reconnects = 0
