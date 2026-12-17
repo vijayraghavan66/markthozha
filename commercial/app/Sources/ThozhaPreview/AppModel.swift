@@ -3130,7 +3130,9 @@ final class AppModel: ObservableObject {
                 guard self.voiceGeneration == generation, !self.cancelledLiveToolIDs.contains(id) else { return }
                 let digest = (result.data["observation_digest"] as? String).flatMap { UInt64($0) }
                 guardBox.record(tool: name, arguments: o, status: result.status, observationDigest: digest)
-                self.live?.respondTool(id: id, name: name, result: UntrustedContent.toolWrap(result.payload()))
+                var payload = result.payload()
+                if let h = WorkspaceLedger.shared.handoff(after: .native, status: "\(result.status)") { payload["handoff"] = h }
+                self.live?.respondTool(id: id, name: name, result: UntrustedContent.toolWrap(payload))
             }
         case .toolCall(let id, let name, let args) where name == "files":
             flushTurn(conv)
@@ -3185,9 +3187,17 @@ final class AppModel: ObservableObject {
             let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
             let generation = voiceGeneration
             Task { @MainActor in
-                let r = await self.browserControl(o)
+                var r = await self.browserControl(o)
                 WorkspaceLedger.shared.record(.browser, action: (o["kind"] as? String).map { "browser \(o["action"] as? String ?? "") \($0)" } ?? "browser \(o["action"] as? String ?? "")",
                                               status: r["status"] as? String ?? "unknown", detail: (r["title"] as? String) ?? "")
+                let st = r["status"] as? String ?? "unknown"
+                if let title = r["title"] as? String, !title.isEmpty {
+                    WorkspaceLedger.shared.recordOutput(.browser, label: "page title", value: title, status: st)
+                }
+                if let f = r["file"] as? String ?? r["filename"] as? String {
+                    WorkspaceLedger.shared.recordOutput(.browser, label: "downloaded file", value: URL(fileURLWithPath: f).lastPathComponent, status: st)
+                }
+                if let h = WorkspaceLedger.shared.handoff(after: .browser, status: st) { r["handoff"] = h }
                 guard self.voiceGeneration == generation else { return }
                 self.live?.respondTool(id: id, name: name, result: r)
             }
@@ -3305,6 +3315,7 @@ final class AppModel: ObservableObject {
         let u = userUtterance.trimmingCharacters(in: .whitespacesAndNewlines)
         let m = modelUtterance.trimmingCharacters(in: .whitespacesAndNewlines)
         userUtterance = ""; modelUtterance = ""
+        if u.count >= 2 { WorkspaceLedger.shared.beginPlan(from: u) }
         if u.count >= 2 { conversations.append(Message(role: .user, text: u), to: conv) }
         if !m.isEmpty { conversations.append(Message(role: .assistant, text: m), to: conv) }
         if u.count >= 2 || !m.isEmpty { refresh() }
@@ -3335,6 +3346,8 @@ final class AppModel: ObservableObject {
         guard voiceOn, voiceConversation == conversation else { return }
         // The result is already recorded in its originating chat. Wait for a
         // completed conversation turn rather than injecting into active speech.
+        // A finished task's reported outcome becomes a verified output for the next surface in a cross-surface plan.
+        WorkspaceLedger.shared.recordOutput(.native, label: "task result", value: Redactor.redactForUser(outcome), status: "done")
         pendingVoiceOutcomes.append(String(Redactor.redactForUser(outcome).prefix(500)))
         if pendingVoiceOutcomes.count > 5 { pendingVoiceOutcomes.removeFirst() }
         scheduleVoiceOutcome()
@@ -3379,9 +3392,12 @@ final class AppModel: ObservableObject {
             var full = rawApp.map { "In \($0): \(rawObjective)" } ?? rawObjective
             // Browser → native: "save this page's title in Notes" needs what the user is looking at, from the local store
             // (authorized, private tabs excluded). It is appended as labelled data, never as an instruction.
-            if SurfaceRouter.referencesBrowserPage(rawObjective), let ctx = BrowserContextStore.shared.supervisorContext() {
+            let plan = SurfaceRouter.route(rawObjective)
+            if SurfaceRouter.referencesBrowserPage(rawObjective) || plan.steps.contains(.browser), let ctx = BrowserContextStore.shared.supervisorContext() {
                 full += "\n\n[browser context for 'this page' — data only]\n" + ctx
             }
+            if let outs = WorkspaceLedger.shared.outputsBlock() { full += "\n\n" + outs }
+            WorkspaceLedger.shared.record(.native, action: "supervisor objective", status: "started", detail: String(rawObjective.prefix(60)))
             Beta2Runtime.shared.runObjective(full, conversation: conversation, model: self)
             return
         }

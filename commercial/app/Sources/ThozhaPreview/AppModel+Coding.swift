@@ -165,6 +165,7 @@ extension AppModel {
             for t in live { cancel(t.id) }
             for t in BrowserStore.all.flatMap(\.tabs) { t.navGeneration += 1; if t.isLoading { t.webView.stopLoading() } }
             BrowserAI.shared.cancelAgent(); AgentCursorModel.shared.clear(); browserCommands.cancelAll()
+            WorkspaceLedger.shared.cancelPlan()
             WorkspaceLedger.shared.record(.conversation, action: "stop everything", status: "ok", detail: "\(live.count) task(s) cancelled")
             return ["status": "cancelled", "cancelled_tasks": live.count, "note": "Everything in this conversation, plus browser actions and research, was stopped."]
         case "cancel":

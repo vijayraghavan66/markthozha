@@ -34,6 +34,29 @@ final class UnifiedWorkspaceTests: XCTestCase {
         XCTAssertNotNil(l.takeUpdate(now: t)); XCTAssertNil(l.takeUpdate(now: t), "unchanged context is not re-sent")
         l.forgetLastSent(); XCTAssertNotNil(l.takeUpdate(now: t), "interruption forces a fresh copy")
     }
+    func testHandoffCarriesOnlyVerifiedOutputs() {
+        let l = WorkspaceLedger()
+        l.beginPlan(from: "search the web for a lasagna recipe then save it in TextEdit")
+        l.recordOutput(.browser, label: "page title", value: "Best Lasagna", status: "unverified")
+        XCTAssertNil(l.handoff(after: .browser, status: "unverified"), "an unverified step never hands off")
+        l.recordOutput(.browser, label: "page title", value: "Best Lasagna", status: "ok")
+        let h = l.handoff(after: .browser, status: "ok")
+        XCTAssertEqual(h?["next_surface"] as? String, "native")
+        XCTAssertEqual((h?["verified_outputs"] as? [String])?.count, 1)
+        XCTAssertTrue(l.outputsBlock()?.contains("Best Lasagna") ?? false)
+        XCTAssertNil(l.handoff(after: .native, status: "ok"), "plan complete")
+    }
+    func testCancelDropsPlanAndOutputs() {
+        let l = WorkspaceLedger()
+        l.beginPlan(from: "search the web for x then save it in TextEdit")
+        l.recordOutput(.browser, label: "t", value: "v", status: "ok")
+        l.cancelPlan()
+        XCTAssertNil(l.handoff(after: .browser, status: "ok")); XCTAssertNil(l.outputsBlock())
+    }
+    func testSingleSurfaceRequestHasNoHandoff() {
+        let l = WorkspaceLedger(); l.beginPlan(from: "open youtube")
+        XCTAssertNil(l.handoff(after: .browser, status: "ok"))
+    }
     func testFrontSurface() {
         let l = WorkspaceLedger(); l.setFront(browserVisible: true, nativeApp: nil)
         XCTAssertTrue(l.block()?.contains("Thozha browser") ?? false)
