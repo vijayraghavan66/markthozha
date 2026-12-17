@@ -281,7 +281,7 @@ final class Beta2Runtime: ObservableObject {
         let a = NSAlert()
         a.alertStyle = .warning
         a.messageText = "Thozha needs your approval"
-        a.informativeText = "\(p.why)\n\nAction: \(p.action.verb) “\(p.action.targetLabel)” in \(p.action.app.isEmpty ? "the current app" : p.action.app)"
+        a.informativeText = "\(p.why)\n\nThis runs once. Thozha will not repeat it without asking again.\n\nAction: \(p.action.verb) “\(p.action.targetLabel)” in \(p.action.app.isEmpty ? "the current app" : p.action.app)"
         a.addButton(withTitle: "Deny")
         a.addButton(withTitle: "Approve once")
         a.buttons.first?.keyEquivalent = "\u{1b}"

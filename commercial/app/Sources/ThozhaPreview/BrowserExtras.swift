@@ -168,6 +168,8 @@ struct BrowserVoiceControl: View {
         }
         .buttonStyle(.plain).foregroundStyle(B.text)
         .animation(reduceMotion ? nil : B.snappy, value: m.voiceOn)
+        .contentTransition(.opacity)
+        .accessibilityValue(m.voiceOn ? m.voiceStatus : "Off")
         .help(m.voiceOn ? "Stop voice" : "Talk to Thozha about this page")
         .accessibilityLabel(m.voiceOn ? "Stop voice conversation" : "Start voice conversation about this page")
     }

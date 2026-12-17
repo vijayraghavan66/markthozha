@@ -269,6 +269,8 @@ struct BrowserView: View {
                     .onSubmit { t?.load(address, searchEngine: store.searchEngine); addressFocused = false }
                     .onChange(of: address) { _, v in sugg = addressFocused ? store.suggestions(for: v) : [] }
             }.padding(.horizontal, 10).padding(.vertical, 6).background(B.field, in: Capsule())
+            .overlay(Capsule().stroke(B.text.opacity(addressFocused ? 0.35 : 0), lineWidth: 1))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: addressFocused)
             .overlay(alignment: .topLeading) {
                 if addressFocused, !sugg.isEmpty {
                     VStack(alignment: .leading, spacing: 0) {
@@ -279,6 +281,7 @@ struct BrowserView: View {
                             }.buttonStyle(.plain)
                         }
                     }.background(B.chrome2, in: RoundedRectangle(cornerRadius: 10, style: .continuous)).offset(y: 34).zIndex(10)
+                    .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: -4)))
                 }
             }.zIndex(10)
             nav(store.isBookmarked(t) ? "star.fill" : "star", "Bookmark") { store.toggleBookmark() }.keyboardShortcut("d", modifiers: .command)
