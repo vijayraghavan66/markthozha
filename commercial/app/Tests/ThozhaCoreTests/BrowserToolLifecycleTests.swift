@@ -124,4 +124,25 @@ final class BrowserToolLifecycleTests: XCTestCase {
         let r = await l.execute(conversation: "c1", action: "open", params: ["url": "https://d.test"]) { c.n += 1; return ["status": "ok"] }
         XCTAssertEqual(r["status"] as? String, "unavailable"); XCTAssertEqual(c.n, 0)
     }
+
+    func testStaleReadOnlyFailureRetriesOnceWithCause() async throws {
+        let (l, _, _) = try make(); let c = Counter()
+        let r = await l.execute(conversation: "r", action: "inspect", params: [:]) { c.n += 1; return ["status": "failed", "error": "stale_target"] }
+        XCTAssertEqual(c.n, 2); XCTAssertEqual(r["attempts"] as? Int, 2)
+        XCTAssertEqual(r["failure_cause"] as? String, "stale_reference")
+        XCTAssertNotNil(r["recovery_hint"])
+    }
+
+    func testSideEffectFailureIsNeverAutoRetried() async throws {
+        let (l, _, _) = try make(); let c = Counter()
+        let r = await l.execute(conversation: "r2", action: "click", params: ["id": "e1"]) { c.n += 1; return ["status": "failed", "error": "timeout"] }
+        XCTAssertEqual(c.n, 1); XCTAssertNil(r["attempts"])
+        XCTAssertEqual(r["failure_cause"] as? String, "network_or_timeout")
+    }
+
+    func testPolicyFailureIsNotRetriedAndNotWorkedAround() async throws {
+        let (l, _, _) = try make(); let c = Counter()
+        let r = await l.execute(conversation: "r3", action: "state", params: [:]) { c.n += 1; return ["status": "failed", "error": "private tab"] }
+        XCTAssertEqual(c.n, 1); XCTAssertEqual(r["failure_cause"] as? String, "policy")
+    }
 }

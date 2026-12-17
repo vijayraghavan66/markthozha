@@ -93,6 +93,37 @@ public final class BrowserToolLifecycle: @unchecked Sendable {
         tasks.update(id) { $0.checkpoint = s }
     }
 
+    /// Idempotent actions: repeating them cannot duplicate a consequential side effect.
+    static let idempotent: Set<String> = ["navigate", "reload", "scroll", "switch_tab", "focus_window", "zoom", "reopen_tab"]
+
+    static func canAutoRetry(action: String) -> Bool { readOnly.contains(action) || idempotent.contains(action) }
+
+    public struct Failure: Equatable, Sendable { public var cause: String; public var retryable: Bool; public var hint: String }
+
+    /// Maps a failed tool result to a cause and a concrete next step for the model.
+    public static func classify(_ r: [String: Any]) -> Failure {
+        let text = ((r["status"] as? String ?? "") + " " + (r["error"] as? String ?? "") + " " + (r["note"] as? String ?? "")).lowercased()
+        func has(_ k: [String]) -> Bool { k.contains { text.contains($0) } }
+        if has(["stale_target", "stale", "no longer", "not found", "missing"]) {
+            return Failure(cause: "stale_reference", retryable: true,
+                           hint: "The element changed. Re-read the page context, resolve the target again, then act once.")
+        }
+        if has(["timeout", "timed out", "network", "offline", "connection", "could not connect", "failed to load"]) {
+            return Failure(cause: "network_or_timeout", retryable: true,
+                           hint: "Loading failed or timed out. Check the page state; try again or use another source.")
+        }
+        if has(["covered", "occluded", "overlay", "dialog", "hidden", "disabled"]) {
+            return Failure(cause: "blocked_target", retryable: false,
+                           hint: "Something blocks the target. Handle the dialog or overlay, scroll it into view, or try another interaction method.")
+        }
+        if has(["private", "excluded", "consent", "denied", "approval", "refused", "sensitive"]) {
+            return Failure(cause: "policy", retryable: false,
+                           hint: "A safety rule applies. Do not work around it; tell the user what is blocked.")
+        }
+        return Failure(cause: "unknown", retryable: false,
+                       hint: "Re-observe the page, then choose a different method. Do not claim success.")
+    }
+
     static func normalise(_ status: String) -> String {
         switch status { case "ok", "verified", "done", "started", "queued": return "ok"
         case "unverified", "pending": return "unverified"
@@ -135,6 +166,21 @@ public final class BrowserToolLifecycle: @unchecked Sendable {
             }
         }
         var r = await body()
+        // Bounded recovery: one automatic retry, only for read-only or idempotent actions whose
+        // failure is transient or caused by stale references. Never for side-effecting actions.
+        var attempts = 1
+        if Self.normalise(r["status"] as? String ?? "failed") == "failed",
+           Self.canAutoRetry(action: action), Self.classify(r).retryable,
+           tasks.get(task.id).map({ $0.state == .running }) ?? false {
+            attempts = 2
+            r = await body()
+        }
+        if Self.normalise(r["status"] as? String ?? "failed") == "failed" {
+            let c = Self.classify(r)
+            r["failure_cause"] = c.cause
+            r["recovery_hint"] = c.hint
+        }
+        if attempts > 1 { r["attempts"] = attempts }
         let norm = Self.normalise(r["status"] as? String ?? "failed")
         if sideEffect { mutate(task.id) { cp in if let i = cp.steps.lastIndex(where: { $0.n == step }) { cp.steps[i].phase = norm } } }
         tasks.event(task.id, "browser", "\(action) \(norm)")
