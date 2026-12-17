@@ -15,7 +15,7 @@ struct IntelligenceModePanel: View {
         GlassCard {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Local runtime").font(T.body)
-                Text(rt.localStatus?.detail ?? "Checking…").font(T.caption).foregroundStyle(T.muted)
+                Text(rt.localStatus?.detail ?? (LocalRuntimePolicy.shouldAutoProbe(mode: m.operatingMode) ? "Checking…" : LocalRuntimePolicy.cloudModeDetail)).font(T.caption).foregroundStyle(T.muted)
                 if let s = rt.localStatus, s.reachable {
                     Text("Reasoning: \(s.reasoningModel ?? "none") · Grounding: \(s.groundingModel ?? "none")").font(T.caption)
                 }

@@ -44,7 +44,7 @@ final class Beta2Runtime: ObservableObject {
         EgressGuard.mode = m.operatingMode
         installTakeoverMonitor()
         CompanionBridge.shared.start(m)
-        Task { await probeLocal(m) }
+        if LocalRuntimePolicy.shouldAutoProbe(mode: m.operatingMode) { Task { await probeLocal(m) } }
         refreshMCPServers(mode: m.operatingMode)
     }
 
@@ -394,6 +394,7 @@ extension AppModel {
     func setOperatingMode(_ mode: OperatingMode) {
         let previous = operatingMode
         configure { $0.operatingMode = mode }
+        if LocalRuntimePolicy.shouldAutoProbe(mode: mode) { Task { await Beta2Runtime.shared.probeLocal(self) } }
         Beta2Runtime.shared.gate.boundary = PrivacyBoundary(mode: mode)
         EgressGuard.mode = mode
         if previous != mode {

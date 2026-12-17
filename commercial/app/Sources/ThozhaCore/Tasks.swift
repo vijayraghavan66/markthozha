@@ -267,3 +267,21 @@ public final class TaskStore: @unchecked Sendable {
     /// Island summary: derived only from real records.
     public var agentsWorking: Bool { running.contains { $0.state == .running || $0.state == .verifying } }
 }
+
+/// Real execution progress for the voice UI, derived only from task records and their recorded events.
+public enum ExecutionProgress {
+    public struct Line: Equatable, Sendable { public var surface: String; public var text: String; public var running: Int; public var paused: Int }
+
+    public static func line(from tasks: [TaskRecord]) -> Line? {
+        let active = tasks.filter { !$0.state.isTerminal }
+        guard !active.isEmpty else { return nil }
+        let working = active.filter { $0.state == .running || $0.state == .verifying || $0.state == .awaitingApproval }
+        let pick = (working.isEmpty ? active : working).max { $0.updated < $1.updated }!
+        let surface = pick.role == "browser_live" ? "Browser" : (pick.role == "research" ? "Research" : "Mac")
+        var detail = pick.events.last(where: { !$0.detail.isEmpty })?.detail ?? pick.objective
+        detail = String(detail.replacingOccurrences(of: "\n", with: " ").prefix(70))
+        if pick.state == .awaitingApproval { detail = "Waiting for your approval" }
+        if pick.state == .paused { detail = "Paused" }
+        return Line(surface: surface, text: detail, running: working.count, paused: active.filter { $0.state == .paused }.count)
+    }
+}

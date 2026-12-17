@@ -23,7 +23,7 @@ run() { # name, command...
     else RESULTS+=("SKIP  $name: $(echo "$out" | grep '^SKIP' | head -1)"); fi
   else RESULTS+=("PASS  $name: $(summarize "$name")"); fi
 }
-run "Swift"             bash -c 'cd app && swift test 2>&1 | tee /tmp/thozha-swift.log | tail -n 5; grep -q "with 0 failures" /tmp/thozha-swift.log'
+run "Swift"             bash -c 'set -o pipefail; cd app && swift test 2>&1 | tee /tmp/thozha-swift.log | tail -n 5; ! grep -Eq "error: -\[|Executed [0-9]+ tests?, with [1-9][0-9]* failures?|\(unexpected\)? *: *failed" /tmp/thozha-swift.log && grep -Eq "Executed [0-9]+ tests?, with 0 failures \(0 unexpected\)" /tmp/thozha-swift.log'
 run "Rust"              bash -c 'cd core-rs && cargo test --quiet 2>&1 | tee /tmp/thozha-rust.log | tail -n 5; ! grep -Eq "FAILED|[1-9][0-9]* failed" /tmp/thozha-rust.log && grep -q "test result: ok" /tmp/thozha-rust.log'
 run "Browser extension" bash -c 'cd browser-extension && set -o pipefail; npm test --silent 2>&1 | tee /tmp/thozha-ext.log | tail -n 8; grep -Eq "^ℹ fail 0|^# fail 0$" /tmp/thozha-ext.log'
 run "Page-side runtime" bash -c 'node app/Tests/BrowserRuntime/runtime.test.js 2>&1 | tee /tmp/thozha-rt.log; exit ${PIPESTATUS[0]}'

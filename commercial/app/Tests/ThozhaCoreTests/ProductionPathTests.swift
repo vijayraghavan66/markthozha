@@ -65,3 +65,40 @@ final class ProductionPathTests: XCTestCase {
         XCTAssertEqual(c.n, 1)
     }
 }
+
+final class LocalRuntimePolicyTests: XCTestCase {
+    func testCloudModeNeverAutoProbesLocalRuntime() {
+        XCTAssertFalse(LocalRuntimePolicy.shouldAutoProbe(mode: .cloud))
+        XCTAssertTrue(LocalRuntimePolicy.shouldAutoProbe(mode: .hybrid))
+        XCTAssertTrue(LocalRuntimePolicy.shouldAutoProbe(mode: .offline))
+    }
+    func testCloudRoutingWorksWithoutLocalModel() {
+        struct P: ReasoningProvider {
+            var name: String { "cloud" }; var modelIdentifier: String { "m" }
+            func complete(system: String, user: String, effort: String) async throws -> ModelReply { fatalError("unused") }
+        }
+        XCTAssertNotNil(ModeProviderPolicy.reasoning(mode: .cloud, cloud: P(), local: nil))
+        XCTAssertNil(ModeProviderPolicy.reasoning(mode: .cloud, cloud: nil, local: nil), "No cloud key and no local model yields nil, not a crash")
+        XCTAssertNil(ModeProviderPolicy.reasoning(mode: .offline, cloud: nil, local: nil))
+    }
+}
+
+final class ExecutionProgressTests: XCTestCase {
+    private func rec(_ id: String, _ role: String, _ st: TaskRecord.State, _ detail: String, at: TimeInterval) -> TaskRecord {
+        TaskRecord(id: id, parentID: nil, conversationID: "c", role: role, objective: "obj \(id)", state: st, dependsOn: [],
+                   created: Date(timeIntervalSince1970: 0), updated: Date(timeIntervalSince1970: at),
+                   events: [.init(at: Date(), kind: "step", detail: detail)], result: nil, artifacts: [], checkpoint: nil,
+                   resumable: true, tokensIn: 0, tokensOut: 0)
+    }
+    func testReportsOnlyRealActiveWork() {
+        XCTAssertNil(ExecutionProgress.line(from: []))
+        XCTAssertNil(ExecutionProgress.line(from: [rec("a", "browser_live", .done, "x", at: 1)]))
+        let l = ExecutionProgress.line(from: [rec("a", "browser_live", .running, "click Buy", at: 5), rec("b", "computer", .running, "open Finder", at: 2)])
+        XCTAssertEqual(l?.surface, "Browser"); XCTAssertEqual(l?.text, "click Buy"); XCTAssertEqual(l?.running, 2)
+    }
+    func testApprovalAndPauseAreNotShownAsWork() {
+        XCTAssertEqual(ExecutionProgress.line(from: [rec("a", "computer", .awaitingApproval, "x", at: 1)])?.text, "Waiting for your approval")
+        let p = ExecutionProgress.line(from: [rec("a", "computer", .paused, "x", at: 1)])
+        XCTAssertEqual(p?.text, "Paused"); XCTAssertEqual(p?.running, 0); XCTAssertEqual(p?.paused, 1)
+    }
+}

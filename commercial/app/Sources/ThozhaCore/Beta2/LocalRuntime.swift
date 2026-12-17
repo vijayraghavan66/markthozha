@@ -82,6 +82,12 @@ public struct LocalRuntimeProbe: Sendable {
     }
 }
 
+/// Local inference is optional: Cloud mode never contacts a local runtime on its own.
+public enum LocalRuntimePolicy {
+    public static func shouldAutoProbe(mode: OperatingMode) -> Bool { mode != .cloud }
+    public static let cloudModeDetail = "Not needed in Cloud mode. Thozha uses Gemini and works without Ollama. Switch to Hybrid or Offline to use a local model."
+}
+
 /// Chooses the reasoning provider for the selected mode. Offline never returns a cloud provider.
 public enum ModeProviderPolicy {
     public static func reasoning(mode: OperatingMode, cloud: ReasoningProvider?, local: ReasoningProvider?) -> ReasoningProvider? {

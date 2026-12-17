@@ -44,8 +44,10 @@ public struct ExactFileProofRequest: Codable, Equatable, Sendable {
         // standard home folder. Paths containing spaces must be quoted so prose
         // after the destination cannot silently become part of (or truncate) it.
         let pathPattern = #"(?i)\b(?:save|write|export|create)(?:\s+it)?\s+(?:to|in|into|under)\s+(?:“([^”]+)”|‘([^’]+)’|'([^']+)'|"([^"]+)"|(~/[^\s,;]+)|(\$HOME/[^\s,;]+)|(/[^\s,;]+)|([A-Za-z0-9][^\s,;]*))"#
+        // "create" alone (no save/write/export and no destination) is not a file-save objective.
+        let hasSaveVerb = objective.range(of: #"\b(save|write|export)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
         guard let pathMatch = try? NSRegularExpression(pattern: pathPattern).firstMatch(in: objective, range: range),
-              let pathCapture = (1..<pathMatch.numberOfRanges).first(where: { pathMatch.range(at: $0).location != NSNotFound }) else { return unresolved }
+              let pathCapture = (1..<pathMatch.numberOfRanges).first(where: { pathMatch.range(at: $0).location != NSNotFound }) else { return hasSaveVerb ? unresolved : nil }
         let pathRange = pathMatch.range(at: pathCapture)
         var rawPath = ns.substring(with: pathRange)
         while let last = rawPath.last, [",", ";", ":", ")", "!", "?", "."].contains(String(last)) { rawPath.removeLast() }
@@ -71,7 +73,8 @@ public struct ExactFileProofRequest: Codable, Equatable, Sendable {
         if path.hasPrefix("~") { path = (path as NSString).expandingTildeInPath }
         if path.hasPrefix("$HOME/") { path = home.appendingPathComponent(String(path.dropFirst(6))).path }
         if !path.hasPrefix("/") { path = home.appendingPathComponent(path).path }
-        if path == "/tmp" || path.hasPrefix("/tmp/") { path = "/private" + path }
+        // macOS system aliases (/tmp, /var -> /private/...) are normalized, not treated as user symlinks.
+        for alias in ["/tmp", "/var"] where path == alias || path.hasPrefix(alias + "/") { path = "/private" + path; break }
         let candidate = URL(fileURLWithPath: path).standardizedFileURL
         let roots = [home, URL(fileURLWithPath: "/private/tmp", isDirectory: true), fm.temporaryDirectory]
         guard case .success(let confined) = SharedCore.confine(candidate.path, roots: roots), confined.standardizedFileURL.path == candidate.path else { return nil }

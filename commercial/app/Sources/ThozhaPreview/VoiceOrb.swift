@@ -74,8 +74,9 @@ struct VoiceStatusLine: View {
             } else {
                 Text(m.voiceOn ? phase.label : "Return to send · ⇧Return for a new line · mic button to talk")
                     .font(T.caption).foregroundStyle(T.muted).contentTransition(.opacity)
-                if m.voiceOn && m.tasks.agentsWorking {
-                    Text("· task running in background").font(T.caption).foregroundStyle(T.amber)
+                if m.voiceOn, let p = ExecutionProgress.line(from: m.tasks.running) {
+                    Text("· \(p.surface): \(p.text)\(p.running > 1 ? " (+\(p.running - 1))" : "")")
+                        .font(T.caption).foregroundStyle(T.amber).lineLimit(1).contentTransition(.opacity)
                 }
             }
         }
