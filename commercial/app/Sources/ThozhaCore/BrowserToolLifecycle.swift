@@ -94,9 +94,23 @@ public final class BrowserToolLifecycle: @unchecked Sendable {
     }
 
     /// Idempotent actions: repeating them cannot duplicate a consequential side effect.
-    static let idempotent: Set<String> = ["navigate", "reload", "scroll", "switch_tab", "focus_window", "zoom", "reopen_tab"]
+    static let idempotent: Set<String> = ["navigate", "reload", "switch_tab", "focus_window", "reopen_tab"]
 
-    static func canAutoRetry(action: String) -> Bool { readOnly.contains(action) || idempotent.contains(action) }
+    /// Relative scroll/zoom are NOT idempotent (a failed call may have partly moved the page), so
+    /// they retry only when they target an absolute position.
+    static func canAutoRetry(action: String, params: [String: Any] = [:]) -> Bool {
+        if readOnly.contains(action) || idempotent.contains(action) { return true }
+        if action == "scroll" { return params["to"] != nil }
+        return false
+    }
+
+    /// Stale references are never retried with the same parameters for acting calls: the model must
+    /// re-read context and resolve the target again. Only pure reads may retry on staleness.
+    static func shouldRetry(action: String, params: [String: Any], failure: Failure) -> Bool {
+        guard failure.retryable, canAutoRetry(action: action, params: params) else { return false }
+        if failure.cause == "stale_reference" { return readOnly.contains(action) }
+        return true
+    }
 
     public struct Failure: Equatable, Sendable { public var cause: String; public var retryable: Bool; public var hint: String }
 
@@ -170,7 +184,7 @@ public final class BrowserToolLifecycle: @unchecked Sendable {
         // failure is transient or caused by stale references. Never for side-effecting actions.
         var attempts = 1
         if Self.normalise(r["status"] as? String ?? "failed") == "failed",
-           Self.canAutoRetry(action: action), Self.classify(r).retryable,
+           Self.shouldRetry(action: action, params: params, failure: Self.classify(r)),
            tasks.get(task.id).map({ $0.state == .running }) ?? false {
             attempts = 2
             r = await body()

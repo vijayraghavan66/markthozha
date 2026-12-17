@@ -140,6 +140,31 @@ final class BrowserToolLifecycleTests: XCTestCase {
         XCTAssertEqual(r["failure_cause"] as? String, "network_or_timeout")
     }
 
+    func testRelativeScrollIsNotRetriedButAbsoluteScrollIs() async throws {
+        let (l, _, _) = try make(); let c = Counter()
+        _ = await l.execute(conversation: "s1", action: "scroll", params: ["direction": "down"]) { c.n += 1; return ["status": "failed", "error": "timeout"] }
+        XCTAssertEqual(c.n, 1)
+        let d = Counter()
+        let r = await l.execute(conversation: "s2", action: "scroll", params: ["to": "top"]) { d.n += 1; return ["status": "failed", "error": "timeout"] }
+        XCTAssertEqual(d.n, 2); XCTAssertEqual(r["attempts"] as? Int, 2)
+    }
+
+    func testStaleActingCallIsNotRetriedWithSameParameters() async throws {
+        let (l, _, _) = try make(); let c = Counter()
+        let r = await l.execute(conversation: "s3", action: "navigate", params: ["url": "https://a.test"]) { c.n += 1; return ["status": "failed", "error": "stale_target"] }
+        XCTAssertEqual(c.n, 1); XCTAssertEqual(r["failure_cause"] as? String, "stale_reference")
+    }
+
+    func testCancelledDuringFirstAttemptStopsRetry() async throws {
+        let (l, tasks, _) = try make(); let c = Counter()
+        let r = await l.execute(conversation: "s4", action: "inspect", params: [:]) {
+            c.n += 1
+            if let t = tasks.all.first(where: { $0.state == .running }) { tasks.update(t.id) { $0.state = .cancelled } }
+            return ["status": "failed", "error": "stale_target"]
+        }
+        XCTAssertEqual(c.n, 1); XCTAssertNil(r["attempts"])
+    }
+
     func testPolicyFailureIsNotRetriedAndNotWorkedAround() async throws {
         let (l, _, _) = try make(); let c = Counter()
         let r = await l.execute(conversation: "r3", action: "state", params: [:]) { c.n += 1; return ["status": "failed", "error": "private tab"] }
