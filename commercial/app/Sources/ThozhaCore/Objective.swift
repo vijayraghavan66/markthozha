@@ -482,9 +482,12 @@ public struct ComputerObjectiveCheckpoint: Codable, Equatable, Sendable {
     public let app: String?
     public let steps: Int
     public let savedAt: Date
+    /// Content-free record of steps that ran (absent in older checkpoints). Preserved so recovery
+    /// can tell certain from uncertain steps; never used to replay anything blindly.
+    public let completed: [CheckpointStep]?
 
-    public init(objective: String, app: String?, steps: Int, savedAt: Date = Date()) {
-        self.objective = objective; self.app = app; self.steps = steps; self.savedAt = savedAt
+    public init(objective: String, app: String?, steps: Int, savedAt: Date = Date(), completed: [CheckpointStep]? = nil) {
+        self.objective = objective; self.app = app; self.steps = steps; self.savedAt = savedAt; self.completed = completed
     }
 }
 

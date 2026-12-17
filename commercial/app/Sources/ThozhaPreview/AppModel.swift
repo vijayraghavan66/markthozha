@@ -3452,7 +3452,8 @@ final class AppModel: ObservableObject {
                 let timing = "first action \(r.firstActionMs.map { "\($0) ms" } ?? "–") · planner \(r.plannerMs) ms" + (inter.isEmpty ? "" : " · median gap \(inter[inter.count / 2]) ms")
                 let tiers = tiered.map { t in t.tiersUsed.isEmpty ? "" : " · tiers " + t.tiersUsed.map { $0.rawValue }.joined(separator: ",") } ?? ""
                 if r.suspendedByRateLimit {
-                    let cp = ComputerObjectiveCheckpoint(objective: objective, app: target, steps: r.trace.count)
+                    let cp = ComputerObjectiveCheckpoint(objective: objective, app: target, steps: r.trace.count,
+                                                         completed: ObjectiveRecoveryPolicy.checkpointSteps(from: r.trace))
                     let retry = r.retryAfterSeconds ?? 30
                     let waitMsg: String
                     if r.trace.isEmpty, let data = try? JSONEncoder().encode(cp), let encoded = String(data: data, encoding: .utf8) {
@@ -3464,6 +3465,10 @@ final class AppModel: ObservableObject {
                         }
                         waitMsg = "Paused before acting because the planner is rate-limited (retry in ~\(retry)s). This task can safely resume."
                     } else {
+                        if let data = try? JSONEncoder().encode(cp) {
+                            let encoded = String(decoding: data, as: UTF8.self)
+                            tasks.update(t.id) { $0.checkpoint = encoded }   // preserved for review; not auto-resumable
+                        }
                         tasks.setState(t.id, .unverified,
                                        result: "Planner rate-limited after \(r.trace.count) recorded steps. Automatic replay was disabled because earlier actions may already have changed the app; review its current state before starting a fresh request.")
                         waitMsg = "The planner was rate-limited after some steps. I stopped without replaying them; check the app before asking me to continue."

@@ -1,0 +1,80 @@
+import Foundation
+
+/// Checkpoint preservation and postcondition-gated retry for native objectives.
+///
+/// Rules (never relaxed):
+/// - a step that was dispatched and not independently verified is *uncertain* and is never replayed
+///   unless its postcondition is observed absent AND the action is idempotent;
+/// - an uncertain step whose postcondition is observed present is treated as completed;
+/// - anything else requires user review.
+public struct CheckpointStep: Codable, Equatable, Sendable {
+    public var action: String
+    public var target: String
+    public var expect: String?
+    public var outcome: StepOutcome
+    public init(action: String, target: String, expect: String? = nil, outcome: StepOutcome) {
+        self.action = action; self.target = target; self.expect = expect; self.outcome = outcome
+    }
+}
+
+public enum ObjectiveRecoveryPolicy {
+    /// Actions whose repetition cannot duplicate a consequential effect.
+    public static let idempotentActions: Set<String> = ["navigate", "activate_tab", "open_app", "wait", "scroll_absolute"]
+
+    public enum Decision: Equatable, Sendable {
+        /// Continue with a fresh plan; the listed verified steps must not be repeated.
+        case continueFresh(skip: [CheckpointStep])
+        /// Uncertain steps are proven complete by the fresh observation; continue after them.
+        case continueAfterProven(skip: [CheckpointStep])
+        /// Safe to re-dispatch the uncertain idempotent step (its postcondition is absent).
+        case retryIdempotent(CheckpointStep)
+        case requireReview(String)
+    }
+
+    /// Reduces a run trace to the durable, content-free checkpoint steps (typed text is never stored).
+    public static func checkpointSteps(from trace: [TraceEntry]) -> [CheckpointStep] {
+        trace.suffix(40).map { CheckpointStep(action: $0.step.action, target: String($0.step.target.prefix(120)),
+                                              expect: $0.step.expect.map { String($0.prefix(200)) }, outcome: $0.outcome) }
+    }
+
+    /// A step is *certain* when we know whether it took effect.
+    static func isCertain(_ s: CheckpointStep) -> Bool {
+        switch s.outcome {
+        case .verified, .refused, .cancelled, .planned, .awaitingApproval: return true
+        case .failed: return true            // rejected by the platform; never dispatched
+        case .dispatched, .executed, .unverified: return false
+        }
+    }
+
+    /// True only when every recorded step is certain, so a resumed run cannot duplicate an effect.
+    public static func isSafeToContinue(_ steps: [CheckpointStep]) -> Bool { steps.allSatisfy(isCertain) }
+
+    public static func decide(steps: [CheckpointStep], observation: Observation?) -> Decision {
+        let uncertain = steps.filter { !isCertain($0) }
+        let done = steps.filter { $0.outcome == .verified }
+        if uncertain.isEmpty { return .continueFresh(skip: done) }
+        guard let observation else { return .requireReview("The current app state could not be observed, so earlier uncertain steps cannot be checked.") }
+        if observation.ownedByAssistant { return .requireReview("Thozha's own window is in front of the target app.") }
+        var proven: [CheckpointStep] = []
+        var absentIdempotent: [CheckpointStep] = []
+        for step in uncertain {
+            guard let expect = step.expect, !expect.isEmpty else {
+                return .requireReview("A step (\(step.action)) ran without a checkable result, so it was not repeated. Review the app and start a fresh request.")
+            }
+            if observation.has(expect) { proven.append(step); continue }
+            if idempotentActions.contains(step.action) { absentIdempotent.append(step); continue }
+            return .requireReview("A \(step.action) step may have taken effect but its result is not visible. It was not repeated; review the app first.")
+        }
+        // Only a single, final idempotent uncertain step may be re-dispatched.
+        if absentIdempotent.count == 1, let last = absentIdempotent.first, steps.last == last { return .retryIdempotent(last) }
+        if absentIdempotent.isEmpty { return .continueAfterProven(skip: done + proven) }
+        return .requireReview("More than one earlier step is unconfirmed; nothing was repeated.")
+    }
+
+    /// Human-readable context handed to the planner so completed steps are not repeated.
+    public static func planningContext(skip: [CheckpointStep]) -> String {
+        guard !skip.isEmpty else { return "" }
+        return "Already completed before recovery (do not repeat):\n" + skip.suffix(12)
+            .map { "- \($0.action) \($0.target)" }.joined(separator: "\n")
+    }
+}
