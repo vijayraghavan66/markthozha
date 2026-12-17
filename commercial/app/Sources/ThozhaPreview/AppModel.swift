@@ -3387,7 +3387,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func startObjective(_ rawObjective: String, app rawApp: String?, conversation: String, continuing existing: String? = nil) {
+    func startObjective(_ rawObjective: String, app rawApp: String?, conversation: String, continuing existing: String? = nil, recoveryContext: String = "") {
         guard AXEnvironment.trusted else { needAX(conversation); return }
         // Beta 2: every mode runs through the universal loop (shared-core routing + gate).
         // Beta 1 remains only as an explicitly selected compatibility fallback.
@@ -3440,6 +3440,7 @@ final class AppModel: ObservableObject {
             let ctx = (conversations.get(conversation)?.messages.suffix(6) ?? [])
                 .map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n")
                 + "\n" + executionHistory.contextBlock(conversation)
+                + (recoveryContext.isEmpty ? "" : "\n" + recoveryContext)
             let history = executionHistory
             Task.detached { [tasks, conversations, skills] in
                 defer { DesktopInputLock.shared.release(t.id) }
@@ -3456,7 +3457,8 @@ final class AppModel: ObservableObject {
                                                          completed: ObjectiveRecoveryPolicy.checkpointSteps(from: r.trace))
                     let retry = r.retryAfterSeconds ?? 30
                     let waitMsg: String
-                    if r.trace.isEmpty, let data = try? JSONEncoder().encode(cp), let encoded = String(data: data, encoding: .utf8) {
+                    let safeSteps = ObjectiveRecoveryPolicy.isSafeToContinue(cp.completed ?? [])
+                    if r.trace.isEmpty || safeSteps, let data = try? JSONEncoder().encode(cp), let encoded = String(data: data, encoding: .utf8) {
                         tasks.update(t.id) { rec in
                             rec.state = .paused
                             rec.resumable = true
@@ -3530,7 +3532,8 @@ final class AppModel: ObservableObject {
         guard task.role == "computer", task.resumable, [.paused, .queued].contains(task.state),
               let cpText = task.checkpoint,
               let cp = try? JSONDecoder().decode(ComputerObjectiveCheckpoint.self, from: Data(cpText.utf8)),
-              cp.steps == 0, !cp.objective.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+              (cp.steps == 0 || ObjectiveRecoveryPolicy.isSafeToContinue(cp.completed ?? [ .init(action: "unknown", target: "", outcome: .unverified) ])),
+              !cp.objective.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return ["status": "refused", "note": "This task may already have changed the app or has no safe checkpoint. Review its current state and submit a fresh request instead of replaying actions."]
         }
         guard AXEnvironment.trusted else {
@@ -3545,7 +3548,10 @@ final class AppModel: ObservableObject {
         guard tasks.claimComputerResume(task.id) != nil else {
             return ["status": "refused", "note": "The task is no longer safely resumable or another request already claimed it."]
         }
-        startObjective(cp.objective, app: cp.app, conversation: task.conversationID, continuing: task.id)
+        let skip: [CheckpointStep]
+        if case .continueFresh(let done) = ObjectiveRecoveryPolicy.decide(steps: cp.completed ?? [], observation: nil) { skip = done } else { skip = [] }
+        startObjective(cp.objective, app: cp.app, conversation: task.conversationID, continuing: task.id,
+                       recoveryContext: ObjectiveRecoveryPolicy.planningContext(skip: skip))
         return ["status": "queued", "task_id": task.id,
                 "note": "Resuming the same task from its zero-action checkpoint; no earlier action is replayed."]
     }
