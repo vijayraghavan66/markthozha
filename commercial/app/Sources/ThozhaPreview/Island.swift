@@ -197,7 +197,11 @@ struct IslandView: View {
                             if approvalRequired { Image(systemName: "exclamationmark.circle.fill").font(.system(size: 10)).foregroundStyle(T.amber).transition(indicatorTransition).accessibilityLabel("Approval needed") }
                             else if let terminalState { Image(systemName: terminalSymbol(terminalState)).font(.system(size: 10)).foregroundStyle(terminalColour(terminalState)).transition(indicatorTransition) }
                             else if thinking { ThinkingDots().transition(indicatorTransition) }
-                            else if m.voiceOn { VoiceBars(levels: m.levels).transition(indicatorTransition) }
+                            else if m.voiceOn {
+                                if m.voicePhase == .executing || m.voicePhase == .connecting || m.voicePhase == .reconnecting || m.voicePhase == .error {
+                                    VoiceOrb(levels: m.levels, phase: m.voicePhase, size: 14).transition(indicatorTransition)
+                                } else { VoiceBars(levels: m.levels).transition(indicatorTransition) }
+                            }
                         }.frame(width: wings.left.width)
                         .animation(reduceMotion ? nil : T.spring, value: indicatorKey)
                         Spacer(minLength: 0)
@@ -226,7 +230,7 @@ struct IslandView: View {
 
     var indicatorTransition: AnyTransition { reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.6)) }
     /// Which left-wing indicator is showing; drives the in-place transition.
-    var indicatorKey: Int { approvalRequired ? 1 : (terminalState != nil ? 2 : (thinking ? 3 : (m.voiceOn ? 4 : 0))) }
+    var indicatorKey: Int { approvalRequired ? 1 : (terminalState != nil ? 2 : (thinking ? 3 : (m.voiceOn ? 4 + (m.voicePhase == .listening || m.voicePhase == .speaking || m.voicePhase == .interrupted ? 0 : 1) : 0))) }
 
     func updateExtra() {
         // Symmetric wings (the island is centred on the notch): any indicator opens both.
@@ -410,9 +414,7 @@ struct MiniThozha: View {
                         .onSubmit { m.send() }
                         .onChange(of: typing) { _, t in if t { geo.pinned = true } }   // typing keeps the island open
                     Button { m.toggleVoice() } label: {
-                        Image(systemName: m.voiceOn ? "waveform" : "mic").font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(m.voiceOn ? T.black : T.pearl).frame(width: 28, height: 28)
-                            .background(m.voiceOn ? T.pearl : T.graphite2, in: Circle())
+                        VoiceOrb(levels: m.levels, phase: m.voicePhase, size: 28)
                     }.buttonStyle(.plain).help(m.voiceStatus)
                         .accessibilityLabel(m.voiceOn ? "Stop listening" : "Start listening")
                 }

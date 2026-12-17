@@ -229,21 +229,15 @@ struct ChatView: View {
                     .background(m.draft.isEmpty ? T.graphite2 : T.pearl, in: Circle()).foregroundStyle(m.draft.isEmpty ? T.muted : T.black) }
                     .buttonStyle(.plain).keyboardShortcut(.return, modifiers: []).disabled(m.draft.isEmpty || m.busy).accessibilityLabel("Send")
                 Button { m.toggleVoice() } label: {
-                    Image(systemName: m.voiceOn ? "waveform" : "mic").font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(m.voiceOn ? T.black : T.pearl).frame(width: 30, height: 30)
-                        .background(m.voiceOn ? T.pearl : T.graphite2, in: Circle())
+                    VoiceOrb(levels: m.levels, phase: m.voicePhase)
                 }.buttonStyle(.plain).help(m.voiceStatus)
+                    .accessibilityLabel(m.voiceOn ? "Stop voice" : "Start voice")
             }.padding(.horizontal, 16).padding(.vertical, 12)
             .background(T.graphite, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(LiveRim(levels: m.levels, active: m.voiceOn))
             .frame(maxWidth: 760).padding(.horizontal, 28).padding(.bottom, 6)
             HStack(spacing: 8) {
-                if m.voiceOn { LiveLevelBar(levels: m.levels) }
-                if let err = m.voiceError, !m.voiceOn {
-                    Text(err).font(T.caption).foregroundStyle(T.danger)
-                } else {
-                    Text(m.voiceOn ? m.voiceStatus : "Return to send · ⇧Return for a new line · mic button to talk").font(T.caption).foregroundStyle(T.muted)
-                }
+                VoiceStatusLine()
                 Toggle("Listen on launch", isOn: Binding(get: { m.autoListen }, set: { m.setAutoListen($0) }))
                     .toggleStyle(.switch).controlSize(.mini).font(T.caption).foregroundStyle(T.muted)
             }.padding(.bottom, 12)
