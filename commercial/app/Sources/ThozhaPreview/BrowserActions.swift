@@ -239,6 +239,12 @@ extension AppModel {
             }
         }
 
+        // Cursor: glide to the real, measured target. Purely visual; execution does not wait for it.
+        let agentName = (o["agent"] as? String).map { String($0.prefix(24)) } ?? "assistant"
+        if kind.needsElement, kind != .key, kind != .shortcut, let (cx, cy) = await coords() {
+            AgentCursorModel.shared.target(agent: agentName, tab: t.contextID, x: cx, y: cy)
+        }
+
         let ladder = BrowserInteraction.ladder(kind, hasCoordinates: hasXY || kind == .click || kind == .doubleClick || kind == .hover)
         let outcome = await BrowserInteraction.run(kind: kind, strategies: ladder, consequential: consequential,
             execute: { strat in
@@ -295,6 +301,7 @@ extension AppModel {
         if t.navGeneration != gen { return ["status": "cancelled"] }
 
         if outcome.status == "verified" || outcome.status == "unverified" {
+            AgentCursorModel.shared.executed(agent: agentName, AgentCursorModel.pulse(forKind: kind.rawValue))
             ctx.recordInteraction(tab: t.contextID, "\(kind.rawValue.replacingOccurrences(of: "_", with: " ")) \(label.isEmpty ? "" : label)".trimmingCharacters(in: .whitespaces), element: spec.element)
         }
         var r = outcome.dictionary

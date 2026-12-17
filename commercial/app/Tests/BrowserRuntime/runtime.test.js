@@ -1,6 +1,8 @@
 // Runs the real page-side observer/interaction script against fixture pages in a headless, throwaway browser profile.
 // No desktop input, no screen capture, no network (data: URL fixture). Usage: node runtime.test.js
-const { chromium } = require('/opt/homebrew/lib/node_modules/playwright');
+let chromium;
+try { ({ chromium } = require('playwright')); }
+catch (e) { try { ({ chromium } = require('/opt/homebrew/lib/node_modules/playwright')); } catch (e2) { console.log('SKIP: playwright not installed (npm i -g playwright)'); process.exit(process.env.REQUIRE_RUNTIME ? 1 : 0); } }
 const { execFileSync } = require('child_process');
 const path = require('path');
 const script = execFileSync('python3', [path.join(__dirname, 'extract.py')]).toString();

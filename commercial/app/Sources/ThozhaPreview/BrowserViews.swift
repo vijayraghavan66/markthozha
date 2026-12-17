@@ -1,6 +1,7 @@
 import SwiftUI
 import WebKit
 import AppKit
+import ThozhaCore
 
 /// Hosts every live WKWebView in one container so layout/mode changes never recreate or reload a page.
 struct WebHost: NSViewRepresentable {
@@ -39,17 +40,28 @@ struct WebHost: NSViewRepresentable {
             divider.isHidden = !two
             divider.frame = NSRect(x: leftW - 3, y: 0, width: 6, height: bounds.height)
             if divider.superview === self { addSubview(divider, positioned: .above, relativeTo: nil) }
+            refreshCursors()
+        }
+        let cursors = AgentCursorOverlay()
+        func refreshCursors() {
+            if cursors.superview !== self { addSubview(cursors, positioned: .above, relativeTo: nil); cursors.needsRefresh = { [weak self] in self?.refreshCursors() } }
+            else if subviews.last !== cursors { addSubview(cursors, positioned: .above, relativeTo: nil) }
+            cursors.frame = bounds
+            var f: [String: (NSRect, Double)] = [:]
+            for v in subviews { if let wv = v as? WKWebView, let id = wv.tag_, !wv.isHidden { f[id.uuidString] = (wv.frame, Double(wv.pageZoom)) } }
+            cursors.refresh(frames: f)
         }
     }
     func makeNSView(context: Context) -> Container {
         let c = Container(); c.wantsLayer = true; c.effectiveAppearance.performAsCurrentDrawingAppearance { c.layer?.backgroundColor = B.bgNS.cgColor }
         c.addSubview(c.divider)
+        AgentCursorModel.shared.onChange = { [weak c] in DispatchQueue.main.async { c?.refreshCursors() } }
         c.divider.onDrag = { f in DispatchQueue.main.async { fraction = min(0.8, max(0.2, f)) } }
         return c
     }
     func updateNSView(_ c: Container, context: Context) {
         let live = Set(tabs.map { ObjectIdentifier($0.webView) })
-        for v in c.subviews where v !== c.divider && !live.contains(ObjectIdentifier(v)) { v.removeFromSuperview() }
+        for v in c.subviews where v !== c.divider && v !== c.cursors && !live.contains(ObjectIdentifier(v)) { v.removeFromSuperview() }
         for t in tabs where t.webView.superview !== c { t.webView.tag_ = t.id; c.addSubview(t.webView) }
         c.primary = primary; c.split = split; c.fraction = fraction
         c.divider.onDrag = { f in DispatchQueue.main.async { fraction = min(0.8, max(0.2, f)) } }
