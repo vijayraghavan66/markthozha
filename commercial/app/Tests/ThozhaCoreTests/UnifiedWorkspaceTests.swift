@@ -90,3 +90,21 @@ final class UnifiedWorkspaceTests: XCTestCase {
         XCTAssertTrue(UnifiedGuidance.text.contains("cancel_all")); XCTAssertTrue(UnifiedGuidance.text.contains("ok or verified"))
     }
 }
+
+final class WorkspacePersistenceTests: XCTestCase {
+    func testPlanSurvivesRestartWithoutReplayAndCancelRemovesFile() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("wp-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let a = WorkspaceLedger(); a.persistURL = url
+        a.beginPlan(from: "research this in the browser and then save it in a Pages document on my Mac")
+        a.recordOutput(.browser, label: "page title", value: "Result", status: "verified")
+        _ = a.handoff(after: .browser, status: "verified")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        let b = WorkspaceLedger(); b.persistURL = url; b.restoreFromDisk()
+        // The restored plan already counted the browser step, so repeating it must not move the plan back.
+        let h = b.handoff(after: .native, status: "verified")
+        XCTAssertNil(h, "plan finished; nothing is replayed")
+        a.cancelPlan()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+}

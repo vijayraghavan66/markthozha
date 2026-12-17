@@ -39,6 +39,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ note: Notification) {
         NSApp.mainMenu = Self.buildMainMenu()
+        WorkspaceLedger.shared.persistURL = AppPaths.default().root.appendingPathComponent("workspace-plan.json")
+        WorkspaceLedger.shared.restoreFromDisk()
         if CommandLine.arguments.contains("--offline-smoke") {
             SelfTest.offline(model: model); return
         }

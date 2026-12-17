@@ -96,6 +96,7 @@ public final class WorkspaceLedger: @unchecked Sendable {
             if steps.isEmpty, !plan.isEmpty, now.timeIntervalSince(planAt) <= Self.planTTL { return }
             plan = steps.count > 1 ? steps : []; done = 0; outputs.removeAll(); planAt = now
         }
+        persist()
     }
 
     /// Restart-safe checkpoint: surfaces, progress and verified outputs only. No page text or credentials, and
@@ -129,11 +130,13 @@ public final class WorkspaceLedger: @unchecked Sendable {
             outputs.append(Output(surface: surface, label: BrowserContextStore.clean(label, limit: 30), value: v))
             if outputs.count > 8 { outputs.removeFirst(outputs.count - 8) }
         }
+        persist()
     }
 
     /// Called after a step on `surface` finished. Returns a hand-off for the tool result when the plan has a different surface left.
     public func handoff(after surface: Surface, status: String) -> [String: Any]? {
-        lock.withLock {
+        defer { persist() }
+        return lock.withLock {
             if !plan.isEmpty, Date().timeIntervalSince(planAt) > Self.planTTL { plan = []; done = 0; outputs.removeAll() }
             guard !plan.isEmpty, Self.verifiedStatuses.contains(status.lowercased()) else { return nil }
             if done < plan.count, plan[done] == surface { done += 1 }
@@ -153,7 +156,24 @@ public final class WorkspaceLedger: @unchecked Sendable {
     }
 
     /// Stop/cancel: drop the pending plan and handed-off outputs so nothing continues on a cancelled request.
-    public func cancelPlan() { lock.withLock { plan = []; done = 0; outputs.removeAll() } }
+    public func cancelPlan() { lock.withLock { plan = []; done = 0; outputs.removeAll() }; persist() }
+
+    /// Where the checkpoint lives. nil (tests, default) means nothing is written. A write failure is ignored: the plan is advisory.
+    public var persistURL: URL?
+    public func persist() {
+        guard let url = persistURL else { return }
+        if let c = checkpoint(), let d = try? JSONEncoder().encode(c) {
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? d.write(to: url, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        } else { try? FileManager.default.removeItem(at: url) }
+    }
+    /// Launch-time recovery: loads a fresh checkpoint (never replaying completed steps) and always consumes the file.
+    public func restoreFromDisk(now: Date = Date()) {
+        guard let url = persistURL, let d = try? Data(contentsOf: url) else { return }
+        if let c = try? JSONDecoder().decode(Checkpoint.self, from: d) { restore(c, now: now) }
+        persist()
+    }
 
     public func clear() { lock.withLock { entries.removeAll(); lastDigest = 0; plan = []; done = 0; outputs.removeAll() } }
     public func recent(maxAge: TimeInterval = 1800, limit: Int = 6, now: Date = Date()) -> [Entry] {
