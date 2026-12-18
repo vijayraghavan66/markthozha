@@ -257,3 +257,67 @@ Order: A → B → C → D → E → F. A–C are small, low-risk changes; D–E
 - **Gemini Live input transcription** for Tamil–English mixing is not measured; we have no evidence either way.
 - **Trusted events through `NSEvent` → `WKWebView`** are believed to work but aren't verified live on Amazon or YouTube.
 - **Live acceptance** is blocked on this managed Mac; every phase needs an eligible device.
+
+---
+
+## 8. Addendum: Predictive Intelligence Engine (research, not implemented)
+
+### 8.1 Freefall source inspected (MIT, `commercial/licenses/freefall-LICENSE`)
+Clone of https://github.com/walidboulanouar/freefall at commit `67d375713405aab12cea4bc5eadab121d822af71`, read directly.
+
+| Concern | File | What it actually does |
+|---|---|---|
+| Instant commands | `src/freefall/instant.py` (444 lines) | Exact-phrase regex grammar (scroll N / page, next/prev tab, zoom, back/forward/reload/find/new tab/undo, press, click-at-pointer, "again"/"a little more" within 15 s). **Any connective word** (`and, then, to, with, that, ...`) rejects the match and sends it to the model. Browser-only shortcuts run locally only when the target app is a known browser. Output is ordinary command lines that still pass the safety gate. English + Spanish only. |
+| Partial / early transcription | `src/freefall/audio/early.py` | Not streaming partials: once the speaker pauses for `pause_ms`, transcribes what was said so far; if no further speech arrives, that transcript is used, saving one STT round trip after the hangover. Any louder sound discards it. Default on only for local STT, because a cloud STT may be billed twice. |
+| End of speech | `src/freefall/audio/vad.py` | Energy VAD, adaptive noise floor, 500 ms hangover. Shorter hangovers were measured and rejected because they cut words. Steady-noise escape ends utterances over fans/hum. |
+| Change-gated perception | `app/Sources/FreefallClient/FrameGate.swift` (58 lines) | 256×160 luma grid, threshold 6; returns the changed rect or nil. Baseline kept until a change, so small edits accumulate. Grid was enlarged from 32×20 after it missed typed characters. |
+| Duplicate prevention | `app/Sources/FreefallCore/SeenCommands.swift`; `src/freefall/live/agent.py` `_answered` | Bounded set of executed command ids per session; Live tool calls re-delivered after reconnect get the stored answer, never re-run. |
+| Cancellation | `src/freefall/live/agent.py` `cancel_tools`, `heard_stop`; `server/session.py` stop | Cancel every running tool *before* waiting for any (so the planner can't slip in another); barge-in cancels calls; spoken "stop" refuses further tool calls until the user speaks again. A denied action bumps a counter so queued calls behind it don't run. |
+| Decision routing / safety | `src/freefall/decide/local.py` | Offline conservative decider: risky-verb regex (send, delete, pay, sign in, ...), back-out button list, mild list. Used when no remote decider or it times out. |
+| Instrumentation | `src/freefall/telemetry.py`, `BENCHMARKS.md`, `scripts/bench_speed.py` | Local JSONL with session-clock `t`; clocks measured from end of speech: endpoint, feedback, pointer, action, answer, done; planner calls and frames-to-model per run. |
+
+**Freefall's own measured numbers (their machine, simulated app, from `BENCHMARKS.md`):** with a 0 ms model, instant `scroll` action p50 4 ms after release; with a 1200 ms model stand-in, a model-planned `search` reaches first action at ~2.06 s p50 versus `scroll` at ~0.88 s (hands-free, incl. 500 ms hangover + 300 ms STT). That ~1.2 s gap per command is exactly what an instant path removes. These are **not** Thozha measurements.
+
+Things Freefall does **not** have, despite the request assuming it: no speculative target preparation from streaming partials, no Tamil, no browser DOM world model (it works on whole-screen frames + AX element tables).
+
+### 8.2 Thozha's current pipeline (for comparison)
+Mic → Gemini Live (server VAD, `inputAudioTranscription`, `LiveSession.swift:142–146`) → model decides → one large `browser_control` tool call → Swift resolves target from a ≤25-element text list → JS action → fixed sleeps → result → model speaks. **Every** command, including "scroll down", costs a full Live turn; page context is injected as user turns; nothing happens before Gemini finishes its turn.
+
+### 8.3 Proposed engine
+Deterministic Swift in `ThozhaCore`; no local LLM.
+
+1. **Transcript stream tap.** Gemini Live already streams `inputTranscription` fragments during speech. Feed them into a local `IntentPredictor`. No second STT needed; Gemini Live remains the conversation. Optional fallback: Apple `SFSpeechRecognizer` with `requiresOnDeviceRecognition` (Freefall's `OnDeviceSpeech.swift` pattern) for English; **Tamil on-device support must be checked per macOS version before relying on it** — not verified.
+2. **Instant grammar (port of `instant.py` ideas, rewritten in Swift, attributed).** Closed vocabulary: scroll up/down/page/again, back, forward, reload, next/prev/close tab, switch to tab N, pause/play, mute, zoom, find, open result N / "open it" when one link is highlighted. Tamil + Tanglish lexicon (e.g. "கீழே போ / keezha po", "மேலே / mela", "பின்னாடி / pinnadi", "நிறுத்து / niruthu", "அடுத்த tab / adutha tab"), normalised Unicode + romanised forms. Freefall's connective-word rejection rule is kept and extended to Tamil connectives (e.g. "அப்புறம்/appuram", "அப்படியே", "ஆனா") so compound requests always go to Gemini. Note: this is a closed grammar, not general NL routing.
+3. **Speculative preparation, no speculative side effects.** On a stable partial (unchanged for ~250 ms) the predictor may only: resolve the target in the world model, pre-compute geometry, highlight a ghost cursor, prefetch an element description. It never clicks, types or navigates until the final transcript (or Gemini's turn-complete) confirms the same intent. Any new partial that changes the intent cancels the preparation (generation counter, like Freefall's `denials`).
+4. **Gemini suppression for handled turns.** When an instant command executes, send Gemini a short `clientContent` note ("[local] scrolled down") with `turnComplete: false` so it stays aware but doesn't plan. Risk: Gemini Live may still respond to the audio turn itself; mitigation options are (a) ignore/cancel its tool call for that turn via the existing withdrawn-call path, (b) instruct it that `[local]` notes mean "already done, reply briefly or not at all". **Needs live verification**; this is the biggest unknown.
+5. **Incremental world model.** Reuse `BrowserContextStore` + MutationObserver deltas already in the page runtime: per tab, an element table (stable ids, role, name, nearby text, bbox, visibility), ordered result lists, last user click, media state, freshness timestamp. Local reference resolver (already have `BrowserEntityMatcher`, ordinal, "this/that") answers "the third one", "the black one", "open it" without Gemini when exactly one candidate matches; else escalate.
+6. **Adaptive visual context.** FrameGate-style luma grid over the WKWebView snapshot (`takeSnapshot`, tab only, no Screen Recording needed); send a frame to Gemini Live only when changed **and** the turn needs vision (unresolved reference, image/colour question), ≤1 fps, ~768 px, secure/payment fields masked, private tabs never.
+7. **Streaming execution.** Validated commands enter the existing executor queue (one foreground queue, per-tab serialisation). Each result carries `{navigated, changed, unchanged}` from a page signature, replacing fixed sleeps with mutation-quiet waits.
+8. **Deterministic local verification.** URL/title/DOM-signature postconditions per action type (scroll → scrollY changed; back → history index changed; open result → URL matches href). No model call to verify.
+9. **Budgets and quota.** Per-session context budget (element table capped, deltas only), session compression (summarise older turns locally into objective + constraints + last referents), one in-flight Gemini request per turn, call-id dedupe (`SeenCommands` port), exponential backoff with a retry cap of 1 for transient errors and 0 for side-effecting calls, background-agent token/minute caps and a global "agents paused when quota low" switch. Never circumvents provider quotas.
+10. **Instrumentation first.** Monotonic clocks per turn: speech-start, first partial, end-of-speech (Gemini activity-end), final transcript, route decision (instant/local-resolve/model), dispatch, page change observed, verification, response audio start. Local JSONL like `telemetry.py`; p50/p95 reports.
+
+### 8.4 Reuse and licensing decision
+- **Port, with attribution in `THIRD_PARTY_COMPONENTS.md`:** FrameGate algorithm (58 lines), SeenCommands (31 lines), instant-grammar structure and connective-rejection rule, cancel-all-then-wait ordering, early-transcription idea, telemetry clock schema. All MIT; keep the copyright notice.
+- **Don't reuse:** Freefall's Python brain/server (different runtime), its whole-screen capture (we only need the tab), its model routing (we stay Gemini-first).
+- No new dependencies, no paid services.
+
+### 8.5 Expected vs measured
+| Command class | Today (expected, unmeasured) | With engine (expected) | Measured |
+|---|---|---|---|
+| "scroll down", back, next tab | Gemini turn + tool + sleep, est. 1.5–3 s | end-of-speech + local dispatch, est. <300 ms after Gemini's activity-end | none |
+| "open the third result" | 1–2 Gemini turns | local resolve if unambiguous, <500 ms | none |
+| "open the rose gold one" (text-visible) | 1–3 turns | local match; else 1 turn with one frame | none |
+| Complex/multi-step | N turns | unchanged count, fewer retries | none |
+| Gemini calls per simple command | ≥1 | 0 (plus one non-planning note) | none |
+
+The ~1.2 s/turn saving is inferred from Freefall's benchmark, not from Thozha. Thozha's actual end-of-speech latency depends on Gemini Live's server VAD, which we can tune but not replace without losing natural conversation.
+
+### 8.6 Risks specific to this design
+- Gemini Live may answer or act on a turn we already handled (8.3 #4). Must be tested before rollout.
+- Partial transcripts for Tamil/Tanglish may be unstable; speculation must tolerate rewrites (prepare-only, so harmless).
+- Closed grammar must stay small; anything uncertain goes to Gemini. Mis-routing a compound request locally is worse than a slow turn.
+- Ghost-cursor previews must not move the real pointer or steal focus.
+
+### 8.7 Suggested order (pending approval)
+Instrumentation → instant grammar + dedupe + `[local]` note (verify Gemini behaviour live) → local reference resolution → FrameGate-gated frames → speculative preparation → budgets/compression.
