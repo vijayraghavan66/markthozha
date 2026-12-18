@@ -59,8 +59,78 @@ extension View {
     /// Standard card surface used by Settings, Memory and Activity.
     func card(padding: CGFloat = 12) -> some View {
         self.padding(padding)
-            .background(T.graphite2.opacity(0.55), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(T.hairline))
+            .background(LinearGradient(colors: [T.graphite2.opacity(0.70), T.graphite2.opacity(0.45)], startPoint: .top, endPoint: .bottom),
+                        in: RoundedRectangle(cornerRadius: T.cardRadius + 3, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: T.cardRadius + 3, style: .continuous).strokeBorder(T.hairline))
+            .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+    }
+}
+
+extension View {
+    /// Elevated glass surface: native vibrancy material, hairline rim, soft ambient shadow.
+    /// Falls back to an opaque tint when Reduce Transparency is on.
+    func glassSurface(radius: CGFloat = 16, elevation: CGFloat = 1) -> some View {
+        modifier(GlassSurface(radius: radius, elevation: elevation))
+    }
+}
+
+private struct GlassSurface: ViewModifier {
+    let radius: CGFloat; let elevation: CGFloat
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content
+            .background {
+                if reduceTransparency { shape.fill(T.graphite) }
+                else { shape.fill(.regularMaterial).overlay(shape.fill(T.graphite.opacity(scheme == .dark ? 0.35 : 0.15))) }
+            }
+            .overlay(shape.strokeBorder(LinearGradient(colors: [T.wash(0.14), T.wash(0.04)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
+            .shadow(color: .black.opacity(scheme == .dark ? 0.45 : 0.10), radius: 18 * elevation, y: 8 * elevation)
+    }
+}
+
+/// Sidebar navigation row with a shared sliding selection pill.
+struct NavRow: View {
+    let title: String, icon: String, selected: Bool
+    var badge: Bool = false
+    let ns: Namespace.ID
+    let action: () -> Void
+    @State private var hover = false
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: icon).font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    .frame(width: 18).foregroundStyle(selected ? T.pearl : T.muted)
+                Text(title).font(selected ? T.bodyMedium : T.body).foregroundStyle(selected ? T.pearl : T.pearl.opacity(0.72))
+                Spacer(minLength: 0)
+                if badge { AgentActivityDot() }
+            }
+            .padding(.vertical, 6).padding(.horizontal, 10).contentShape(Rectangle())
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous).fill(T.wash(0.09))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(T.wash(0.06)))
+                        .matchedGeometryEffect(id: "nav.sel", in: ns)
+                } else if hover { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(T.wash(0.04)) }
+            }
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// Status capsule used in headers (provider, voice, running work).
+struct HeaderChip: View {
+    let text: String, icon: String
+    var tint: Color = T.muted
+    var body: some View {
+        Label(text, systemImage: icon).font(T.caption).foregroundStyle(tint)
+            .padding(.horizontal, 9).padding(.vertical, 4)
+            .background(tint == T.muted ? T.wash(0.05) : tint.opacity(0.12), in: Capsule())
+            .overlay(Capsule().strokeBorder(T.wash(0.05)))
     }
 }
 

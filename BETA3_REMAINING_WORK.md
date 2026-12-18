@@ -128,3 +128,12 @@ Still open: per-person diarization, LLM summaries (opt-in), bot participation (n
 - [x] Pointer-helper stale cache fixed permanently: `build_preview.sh` fingerprints the resolved pointer source set and clears only that cache on change.
 - [ ] NOT DONE this session (still pending): perception/OCR improvements in ObjectiveEngine, voice latency work, main-UI redesign, island morph, frame-pacing instrumentation, passkeys/autofill (Apple platform: requires associated-domains entitlement + Developer ID — blocked), live 100-task benchmark (managed Mac).
 - [ ] Native desktop remains serialized by the input lease — no isolation claimed.
+
+## Session after 62e82d1 (source + automated tests; NOT live-verified)
+- [x] Voice: local barge-in `BargeInDetector` (ThozhaCore) on the realtime capture path — ducks playback to 12% after 120 ms of sustained speech above ambient gate and learned AEC echo residue; server `interrupted` remains authoritative (flush), auto-restore after 1.2 s without confirmation. Counter `localBargeIns` in voice stats. Tap buffer 1600 → 960 frames (lower capture latency). Level meters: fast-attack/slow-release, no per-tick Task hop. Tests: `BargeInDetectorTests` (5). Latency improvement NOT measured (needs live mic, managed Mac).
+- [x] UI: `glassSurface` (native material, rim, shadow, Reduce Transparency fallback), grouped sidebar with vibrancy + sliding `NavRow` pill, `HeaderChip`s, redesigned welcome (live orb, rounded display type, prompt starters that only fill the composer), glass composer, elevated cards app-wide (via `card()`).
+- [x] Island: 5-bar voice visual distinguishing listening (mic) vs speaking (playback) from real levels; ThinkingDots moved off per-frame TimelineView to render-server animations.
+- Regression: Swift 774/774, Rust 28, ext 38+4, runtime 45, harness self-test — PASS.
+### RESUME HERE
+- Remaining: Activity/Memory/Settings/Browser page-level layout redesign beyond shared components; island notification cards; live benchmark (authorized Mac only); passkeys (entitlement-blocked); perf measurements (frame pacing env-gated, no authorized GUI run); Codex patches unavailable.
+- Release: `commercial/tools/build_preview.sh --build-only`, then DMG + bundle to Desktop.

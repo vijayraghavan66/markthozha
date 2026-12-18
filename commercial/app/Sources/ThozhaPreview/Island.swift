@@ -368,31 +368,42 @@ struct VoiceBars: View {
     @ObservedObject var levels: AudioLevels
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     var body: some View {
-        let p = CGFloat(min(1, sqrt(Double(levels.peak)) * 2.2))
-        HStack(spacing: 2) {
-            ForEach(0..<3) { i in
-                let scale = [0.7, 1.0, 0.8][i]
-                Capsule().fill(T.pearl).frame(width: 2.5, height: reduceMotion ? 8 : 3 + 9 * p * scale)
+        // Listening shows the real mic; speaking shows real playback (distinct shape + tint).
+        let speaking = levels.play > levels.mic
+        let p = CGFloat(min(1, sqrt(Double(speaking ? levels.play : levels.mic)) * 2.2))
+        let shape: [CGFloat] = speaking ? [0.55, 0.85, 1.0, 0.85, 0.55] : [0.8, 0.6, 1.0, 0.6, 0.8]
+        HStack(spacing: 1.8) {
+            ForEach(0..<5) { i in
+                Capsule().fill(speaking ? T.pearl : T.pearl.opacity(0.78))
+                    .frame(width: 2.2, height: reduceMotion ? 6 : 2.5 + 9.5 * p * shape[i])
             }
         }
         .frame(height: 12)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: p)
-        .accessibilityLabel("Voice active")
+        .animation(reduceMotion ? nil : .interpolatingSpring(stiffness: 420, damping: 26), value: p)
+        .accessibilityLabel(speaking ? "Speaking" : "Listening")
     }
 }
 
 struct ThinkingDots: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     var body: some View {
-        TimelineView(.animation(paused: reduceMotion)) { ctx in
-            let t = ctx.date.timeIntervalSinceReferenceDate
-            HStack(spacing: 3) {
-                ForEach(0..<3) { i in
-                    Circle().fill(T.pearl).frame(width: 3.5, height: 3.5)
-                        .opacity(reduceMotion ? 0.8 : 0.3 + 0.7 * max(0, sin(t * 5 - Double(i) * 0.7)))
-                }
-            }
+        // Render-server repeat animations (staggered) instead of a per-frame TimelineView body rebuild.
+        HStack(spacing: 3) {
+            ForEach(0..<3) { i in ThinkingDot(delay: Double(i) * 0.16, reduceMotion: reduceMotion) }
         }.accessibilityLabel("Thinking")
+    }
+}
+
+private struct ThinkingDot: View {
+    let delay: Double; let reduceMotion: Bool
+    @State private var on = false
+    var body: some View {
+        Circle().fill(T.pearl).frame(width: 3.5, height: 3.5)
+            .opacity(reduceMotion ? 0.8 : (on ? 1 : 0.3)).scaleEffect(reduceMotion ? 1 : (on ? 1 : 0.75))
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 0.5).repeatForever(autoreverses: true).delay(delay)) { on = true }
+            }
     }
 }
 

@@ -1690,9 +1690,11 @@ final class AppModel: ObservableObject {
     private func startMeters() {
         meterTimer?.invalidate()
         meterTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
-            Task { @MainActor in guard let self else { return }
-                self.levels.update(mic: self.levels.mic * 0.6 + self.voice.micLevel * 0.4,
-                                   play: self.levels.play * 0.6 + self.voice.playLevel * 0.4)
+            MainActor.assumeIsolated { [weak self] in guard let self else { return }
+                // Asymmetric smoothing: fast attack so speech onset shows immediately, slower release.
+                let mic = self.voice.micLevel, play = self.voice.playLevel
+                self.levels.update(mic: mic > self.levels.mic ? self.levels.mic * 0.25 + mic * 0.75 : self.levels.mic * 0.6 + mic * 0.4,
+                                   play: play > self.levels.play ? self.levels.play * 0.25 + play * 0.75 : self.levels.play * 0.6 + play * 0.4)
                 guard self.micTesting else { return }
                 let threshold = max(self.voice.gateLevel * 0.45, 0.025)
                 self.micTestInputSamples = self.voice.micLevel >= threshold ? self.micTestInputSamples + 1 : 0

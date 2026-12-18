@@ -83,24 +83,13 @@ struct Sidebar: View {
                 Button { m.newConversation(); pane = .chat } label: { Image(systemName: "square.and.pencil") }
                     .buttonStyle(.plain).foregroundStyle(T.muted).help("New conversation (⌘N)").keyboardShortcut("n", modifiers: .command)
             }.padding(.top, 40).padding(.horizontal, 6)
-            VStack(spacing: 1) {
-                ForEach(Pane.allCases) { p in
-                    Button { pane = p } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: p.icon).frame(width: 16).foregroundStyle(pane == p ? T.pearl : T.muted)
-                            Text(p.rawValue).foregroundStyle(pane == p ? T.pearl : T.pearl.opacity(0.75))
-                            Spacer()
-                            if p == .activity, m.tasks.all.contains(where: { $0.parentID == nil && !$0.state.isTerminal }) {
-                                AgentActivityDot()
-                            }
-                        }
-                        .padding(.vertical, 6).padding(.horizontal, 8).contentShape(Rectangle())
-                        .background {
-                            if pane == p { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(T.wash(0.08)).matchedGeometryEffect(id: "sel", in: selectionNS) }
-                            else if hoveredPane == p { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(T.wash(0.04)) }
-                        }
-                    }.buttonStyle(.plain).font(T.body)
-                    .onHover { h in hoveredPane = h ? p : (hoveredPane == p ? nil : hoveredPane) }
+            let working = m.tasks.all.contains(where: { $0.parentID == nil && !$0.state.isTerminal })
+            ForEach(Self.groups, id: \.0) { group in
+                VStack(alignment: .leading, spacing: 1) {
+                    if !group.0.isEmpty { SectionHeader(text: group.0).padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 3) }
+                    ForEach(group.1) { p in
+                        NavRow(title: p.rawValue, icon: p.icon, selected: pane == p, badge: p == .activity && working, ns: selectionNS) { pane = p }
+                    }
                 }
             }
             if pane == .chat {
@@ -133,8 +122,31 @@ struct Sidebar: View {
             Spacer()
         }.padding(.horizontal, 10).padding(.bottom, 12)
         .animation(reduceMotion ? nil : T.pane, value: pane)
-        .background(T.graphite)
+        .background { SidebarMaterial() }
     }
+    static let groups: [(String, [Pane])] = [
+        ("", [.chat, .browser, .activity]),
+        ("Intelligence", [.memory, .skills, .routines, .meetings]),
+        ("System", [.settings, .license, .diagnostics]),
+    ]
+}
+
+/// Native sidebar vibrancy behind navigation; opaque under Reduce Transparency.
+private struct SidebarMaterial: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    var body: some View {
+        if reduceTransparency { T.graphite } else {
+            VisualEffect(material: .sidebar).overlay(T.graphite.opacity(0.35))
+        }
+    }
+}
+
+struct VisualEffect: NSViewRepresentable {
+    var material: NSVisualEffectView.Material
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView(); v.material = material; v.blendingMode = .behindWindow; v.state = .followsWindowActiveState; return v
+    }
+    func updateNSView(_ v: NSVisualEffectView, context: Context) { v.material = material }
 }
 
 struct ChatHeader: View {
@@ -145,18 +157,14 @@ struct ChatHeader: View {
             Text(m.current?.title ?? "New conversation").font(T.headlineLarge).lineLimit(1)
             Spacer()
             if running > 0 {
-                Label("\(running) running", systemImage: "bolt.fill").font(T.caption).foregroundStyle(T.amber)
-                    .padding(.horizontal, 8).padding(.vertical, 3).background(T.amber.opacity(0.10), in: Capsule())
+                HeaderChip(text: "\(running) running", icon: "bolt.fill", tint: T.amber).transition(.opacity.combined(with: .scale(scale: 0.9)))
             }
             // Real provider currently answering (from the configured, verified provider object).
-            Label(m.providerName, systemImage: "cpu").font(T.caption).foregroundStyle(T.muted)
-                .padding(.horizontal, 8).padding(.vertical, 3).background(T.graphite2, in: Capsule())
-                .help("Reasoning engine answering in this chat")
-            Label(m.hasGeminiKey ? "Gemini Live" : "Voice off", systemImage: m.voiceOn ? "waveform" : "mic.slash")
-                .font(T.caption).foregroundStyle(m.voiceOn ? T.pearl : T.muted)
-                .padding(.horizontal, 8).padding(.vertical, 3).background(T.graphite2, in: Capsule())
-        }.padding(.horizontal, 24).padding(.vertical, 12)
-        .overlay(alignment: .bottom) { Rectangle().fill(T.hairline).frame(height: 1) }
+            HeaderChip(text: m.providerName, icon: "cpu").help("Reasoning engine answering in this chat")
+            HeaderChip(text: m.hasGeminiKey ? "Gemini Live" : "Voice off", icon: m.voiceOn ? "waveform" : "mic.slash", tint: m.voiceOn ? T.pearl : T.muted)
+        }.padding(.horizontal, 28).padding(.vertical, 14)
+        .motion(T.morph, value: running)
+        .overlay(alignment: .bottom) { LinearGradient(colors: [T.hairline, .clear], startPoint: .leading, endPoint: .trailing).frame(height: 1) }
     }
 }
 
@@ -171,8 +179,16 @@ struct ChatWelcome: View {
     var recent: [Conversation] { _ = m.revision; return Array(m.conversations.search("").filter { !$0.archived && !$0.messages.isEmpty && $0.id != m.currentID }.prefix(3)) }
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            Text(greeting).font(.system(size: 28, weight: .semibold))
-            Text("Speak, type, or hand off a task. Work continues in the background while you talk.").font(.system(size: 14)).foregroundStyle(T.muted)
+            VoiceOrb(levels: m.levels, phase: m.voicePhase, size: 44).padding(.bottom, 4)
+            Text(greeting).font(.system(size: 34, weight: .semibold, design: .rounded)).tracking(-0.6)
+                .foregroundStyle(LinearGradient(colors: [T.pearl, T.pearl.opacity(0.6)], startPoint: .leading, endPoint: .trailing))
+            Text("Speak, type, or hand off a task. Work continues in the background while you talk.").font(.system(size: 15)).foregroundStyle(T.muted)
+            HStack(spacing: 8) {
+                ForEach(Self.starters, id: \.0) { s in
+                    Button { m.draft = s.1 } label: { Label(s.0, systemImage: s.2).font(T.calloutMedium).padding(.horizontal, 12).padding(.vertical, 8).glassSurface(radius: 10, elevation: 0.3) }
+                        .buttonStyle(.plain)
+                }
+            }
             if !running.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     SectionHeader(text: "Working on")
@@ -193,8 +209,14 @@ struct ChatWelcome: View {
                 Button { m.draft = "What is this page about: \(t.title)?" } label: { Label("Ask about “\(t.title.prefix(40))”", systemImage: "safari") }
                     .buttonStyle(.plain).font(T.callout).foregroundStyle(T.muted)
             }
-        }.padding(48).frame(maxWidth: 620, maxHeight: .infinity, alignment: .leading).frame(maxWidth: .infinity)
+        }.padding(48).frame(maxWidth: 640, maxHeight: .infinity, alignment: .leading).frame(maxWidth: .infinity)
     }
+    /// Prompt starters only fill the composer; nothing runs until the user sends.
+    static let starters: [(String, String, String)] = [
+        ("Research", "Research and summarise ", "doc.text.magnifyingglass"),
+        ("Do on my Mac", "On my Mac, ", "macwindow"),
+        ("Browse", "Open the browser and ", "safari"),
+    ]
 }
 
 struct ChatView: View {
@@ -235,7 +257,7 @@ struct ChatView: View {
                 }.buttonStyle(.plain).help(m.voiceStatus)
                     .accessibilityLabel(m.voiceOn ? "Stop voice" : "Start voice")
             }.padding(.horizontal, 16).padding(.vertical, 12)
-            .background(T.graphite, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .glassSurface(radius: 18, elevation: 0.8)
             .overlay(LiveRim(levels: m.levels, active: m.voiceOn))
             .frame(maxWidth: 760).padding(.horizontal, 28).padding(.bottom, 6)
             if let p = VoiceTaskProgress.primary(m.tasks.all) {

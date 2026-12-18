@@ -166,7 +166,7 @@ final class VoiceEngine: @unchecked Sendable {
                     guard let format else {
                         throw StageFailure(stage: "Microphone tap", error: CocoaError(.fileReadCorruptFile))
                     }
-                    input.installTap(onBus: 0, bufferSize: 1600, format: format) { [weak self] buf, _ in self?.capture(buf) }
+                    input.installTap(onBus: 0, bufferSize: 960, format: format) { [weak self] buf, _ in self?.capture(buf) }
                     tapInstalled = true
                 },
                 prepareCaptureGraph: { self.engine.prepare() },
@@ -322,7 +322,8 @@ final class VoiceEngine: @unchecked Sendable {
     }
 
     /// Capture/conversion counters only; the WebSocket reports writes separately.
-    struct Stats: Sendable { var buffers = 0, sentChunks = 0, gatedChunks = 0, sentBytes = 0; var inChannels = 0, inRate = 0.0; var lastSentRMS: Float = 0; var playedBuffers = 0 }
+    struct Stats: Sendable { var buffers = 0, sentChunks = 0, gatedChunks = 0, sentBytes = 0; var inChannels = 0, inRate = 0.0; var lastSentRMS: Float = 0; var playedBuffers = 0; var localBargeIns = 0 }
+    private var bargeIn = BargeInDetector()
     private(set) var stats = Stats()
 
     private func capture(_ buf: AVAudioPCMBuffer) {
@@ -348,7 +349,18 @@ final class VoiceEngine: @unchecked Sendable {
         }
         guard out.frameLength > 0, let p = out.int16ChannelData?[0] else { return }
         let n = Int(out.frameLength)
-        let gain = l.withLock { filter.gain(rms: rms, seconds: Double(n) / 16_000, sensitivity: micSensitivity, playing: pending > 0) }
+        let (gain, barge) = l.withLock { () -> (Float, BargeInDetector.Decision) in
+            let secs = Double(n) / 16_000
+            let g = filter.gain(rms: rms, seconds: secs, sensitivity: micSensitivity, playing: pending > 0)
+            let d = bargeIn.feed(micRMS: rms, playRMS: playbackRMS, gate: filter.threshold, seconds: secs, playing: pending > 0)
+            if d == .duck { stats.localBargeIns += 1 }
+            return (g, d)
+        }
+        if barge != .none {
+            // Duck instantly on local speech; the server's `interrupted` event flushes the queue.
+            let vol: Float = barge == .duck ? 0.12 : 1
+            DispatchQueue.main.async { [weak self] in self?.player.volume = vol }
+        }
         var r: Float = 0
         for i in 0..<n {
             if gain < 1 { p[i] = Int16(Float(p[i]) * gain) }
@@ -412,8 +424,9 @@ final class VoiceEngine: @unchecked Sendable {
     /// Barge-in: drop queued speech immediately.
     @MainActor
     func interrupt() {
-        l.withLock { playbackGeneration += 1; pending = 0; playbackRMS = 0 }
+        l.withLock { playbackGeneration += 1; pending = 0; playbackRMS = 0; bargeIn.confirmed() }
         player.stop()
+        player.volume = 1
         if running { player.play() }
     }
 }
