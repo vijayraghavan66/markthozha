@@ -13,7 +13,7 @@ import hashlib, json, pathlib, re, sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 COMMERCIAL = [ROOT / "commercial/app", ROOT / "commercial/pointer"]
 ALLOWED_IMPORTS = {"Foundation", "SwiftUI", "AppKit", "ApplicationServices", "Security", "CryptoKit", "UserNotifications",
-                   "XCTest", "QuartzCore", "CoreGraphics", "Combine", "AVFoundation", "Speech", "ScreenCaptureKit",
+                   "XCTest", "QuartzCore", "CoreGraphics", "Combine", "AVFoundation", "Speech", "ScreenCaptureKit", "EventKit",
                    "CoreAudio", "AudioToolbox", "SceneKit", "Vision", "Darwin", "LocalAuthentication", "CoreFoundation",
                    "UniformTypeIdentifiers", "ThozhaCore", "ThozhaAX", "ThozhaPreview", "PackageDescription",
                    "CThozhaCore", "CoreImage", "WebKit"}  # CThozhaCore = first-party Rust shared core (commercial/core-rs)
