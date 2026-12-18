@@ -885,19 +885,36 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 obs = carried.obs
                 onDiagnostic?(.init(stage: "observation", outcome: "reused"))
             } else {
-                do { obs = try await observeTraced(app: app) }
-                catch { return finish(.failed, "Could not observe the target application: \(error)") }
-                observations += 1
+                do {
+                    let target = app
+                    obs = try await ObservationRetry.observe(isCancelled: isCancelled, onRetry: { [onDiagnostic] n, err in
+                        onDiagnostic?(.init(stage: "recovery", outcome: "observation_retry", failureCategory: "observation_failed",
+                                            retryCount: n, detail: String(describing: err)))
+                    }) { try await self.observeTraced(app: target) }
+                    observations += 1
+                } catch {
+                    if isCancelled() { return finish(.cancelled, "Cancelled") }
+                    return finish(.failed, "Could not observe the target application: \(error)")
+                }
             }
             carriedObservation = nil
             if obs.ownedByAssistant { return finish(.failed, "Thozha's own window is in front of the target; refusing to act") }
             // Actions ran, yet the screen keeps returning to the same state with no new verified
-            // step: the plan is cycling. Stop honestly instead of burning budget or repeating effects.
-            if acted, !deterministicKeypad,
-               stateLoop.isStuck(obs, verifiedSteps: trace.filter { $0.outcome == .verified }.count) {
-                onDiagnostic?(.init(stage: "recovery", outcome: "loop_detected", failureCategory: "no_progress",
-                                    retryCount: consecutiveFailures, detail: trace.last?.note))
-                return finish(.unverified, "The app kept returning to the same state without verified progress, so I stopped instead of repeating actions.")
+            // step: the plan is cycling. The first repeat feeds self-correction guidance to the
+            // planner; the limit stops honestly instead of burning budget or repeating effects.
+            var roundHint = ""
+            if acted, !deterministicKeypad {
+                let seenCount = stateLoop.record(obs, verifiedSteps: trace.filter { $0.outcome == .verified }.count)
+                if seenCount >= stateLoop.maxRepeats {
+                    onDiagnostic?(.init(stage: "recovery", outcome: "loop_detected", failureCategory: "no_progress",
+                                        retryCount: consecutiveFailures, detail: trace.last?.note))
+                    return finish(.unverified, "The app kept returning to the same state without verified progress, so I stopped instead of repeating actions.")
+                }
+                if seenCount >= 2 {
+                    roundHint = ScreenStateLoopDetector.noProgressHint
+                    onDiagnostic?(.init(stage: "recovery", outcome: "self_correction_replan", failureCategory: "no_progress",
+                                        retryCount: seenCount))
+                }
             }
             if initialObs == nil {
                 initialObs = obs
@@ -921,7 +938,8 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 attempt += 1
                 plannerCalls += 1
                 do {
-                    let ctx = feedback.isEmpty ? context : context + "\nYour previous reply was rejected: \(feedback). Reply again with valid JSON."
+                    let base = roundHint.isEmpty ? context : context + "\n" + roundHint
+                    let ctx = feedback.isEmpty ? base : base + "\nYour previous reply was rejected: \(feedback). Reply again with valid JSON."
                     let pt = Date()
                     defer { plannerMs += Int(Date().timeIntervalSince(pt) * 1000) }
                     // Recognized arithmetic in an app exposing a standard keypad: one deterministic

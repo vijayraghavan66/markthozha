@@ -105,9 +105,39 @@ public struct ScreenStateLoopDetector: Sendable {
     /// Records the state observed at the start of a planning round. Returns true when the same
     /// state has now been seen `maxRepeats` times with no additional verified steps.
     public mutating func isStuck(_ o: Observation, verifiedSteps: Int) -> Bool {
+        record(o, verifiedSteps: verifiedSteps) >= maxRepeats
+    }
+
+    /// Records the state and returns how many times it has now been seen without new verified progress.
+    @discardableResult
+    public mutating func record(_ o: Observation, verifiedSteps: Int) -> Int {
         let key = "\(Self.fingerprint(o))#\(verifiedSteps)"
         let n = seen[key, default: 0] + 1
         seen[key] = n
-        return n >= maxRepeats
+        return n
+    }
+
+    /// Self-correction guidance given to the planner once a state repeats (before the hard stop).
+    public static let noProgressHint = "The screen is identical to an earlier round and no new step was verified. Your previous approach did not work: do NOT repeat the same steps. Choose a different control, menu path, or keyboard route, or return fail if the objective is not achievable."
+}
+
+/// Bounded retry for transient observation failures (Accessibility timeouts, a window
+/// mid-transition). Never retries after cancellation.
+public enum ObservationRetry {
+    public static let delaysNs: [UInt64] = [250_000_000, 700_000_000]
+
+    public static func observe(attempts delays: [UInt64] = delaysNs, isCancelled: () -> Bool,
+                               onRetry: (Int, Error) -> Void = { _, _ in },
+                               _ body: () async throws -> Observation) async throws -> Observation {
+        var lastError: Error?
+        for i in 0...delays.count {
+            do { return try await body() } catch {
+                lastError = error
+                if i == delays.count || isCancelled() { break }
+                onRetry(i + 1, error)
+                try? await Task.sleep(nanoseconds: delays[i])
+            }
+        }
+        throw lastError ?? CancellationError()
     }
 }
