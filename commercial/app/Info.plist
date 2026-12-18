@@ -22,6 +22,8 @@
     <string>14.0</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Thozha Preview uses your microphone for natural voice conversation.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Thozha Preview reads your calendar to name meetings and list attendees. It never changes your events.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>Thozha Preview uses speech recognition to understand your voice commands.</string>
     <key>NSAppleEventsUsageDescription</key>
