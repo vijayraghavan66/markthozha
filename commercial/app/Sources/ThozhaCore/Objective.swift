@@ -1159,6 +1159,19 @@ public final class ObjectiveEngine: @unchecked Sendable {
                     replan = true; break
                 }
                 var el = Self.resolve(step.target, in: obs)
+                // Stale-reference recovery: the plan may have been built from an observation the
+                // UI has since moved past (async load, re-render, prior batch step). Re-observe once
+                // and re-resolve semantically before declaring the target missing. Same app/window only.
+                if (step.action == "press" || step.action == "click" || (step.action == "scroll" && !step.target.isEmpty)) && el == nil,
+                   let app, let fresh = try? await observeTraced(app: app), !fresh.ownedByAssistant, fresh.app == obs.app {
+                    observations += 1
+                    if fresh != obs { obs = fresh }
+                    if let again = Self.resolve(step.target, in: fresh) {
+                        el = again
+                        onDiagnostic?(.init(stage: "stale_target_recovered", durationMs: 0, outcome: "resolved",
+                                            failureCategory: nil, detail: step.action))
+                    }
+                }
                 if (step.action == "press" || step.action == "click" || (step.action == "scroll" && !step.target.isEmpty)) && el == nil {
                     if Self.allowsVisualRecovery(in: obs),
                        visualRecoveryCalls < max(0, maxVisualRecoveryCalls),
