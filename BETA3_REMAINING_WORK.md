@@ -120,7 +120,8 @@ Still open: per-person diarization, LLM summaries (opt-in), bot participation (n
 - [x] D Voice: real-transition spoken progress (`ProgressAnnouncer`: approval/paused/resumed, baseline on first snapshot, once each, queued behind user speech, never final results); measured latency rolling p50/p95 (`LatencyStats`) shown in voice diagnostics.
 - [x] E Performance: per-surface frame pacing (main, browser, island) with 120 Hz preferred range and hitch count (`FramePacingSummary`); still env-gated `THOZHA_FRAME_PACING=1`; no measurements taken on this managed Mac.
 - [x] Browser auth: user-initiated hand-off of https pages to the default browser for passkeys/iCloud Keychain. In-app WebKit passkeys/autofill remain blocked (associated-domains entitlement + Developer ID).
-- [ ] Next: light appearance; island idle/notification polish; barge-in latency tuning needs runtime; live benchmark.
+- [x] Light/dark appearance: `T` colour tokens now resolve dynamically per effective appearance; forced dark scheme removed (build verified; 60 hard-coded `.white` usages in views still need visual audit; island should stay dark). Not visually verified.
+- [ ] Next: island idle/notification polish; barge-in latency tuning needs runtime; live benchmark.
 - [ ] Live acceptance on an authorized Mac (concurrent browser agents, worktree integration with a real Codex run, voice `agents`/`ghost`); Codex patches 9bd159c..c31d986 still missing.
 - [x] Browser agent per-run pause/resume (`BrowserAI.setPaused`; decisions made while paused are discarded and the page re-observed) wired into `AppModel.pause/resume` (session after ca04395).
 - [x] Supervisor dynamic replanning: a failed agent is revised once by the planner using the failure as evidence (never for rate limits, never unchanged); unrecoverable failures skip only dependents, independent agents finish and keep results, objective reported failed with counts (`AgentReplanTests`).

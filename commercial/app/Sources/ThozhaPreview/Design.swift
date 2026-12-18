@@ -2,16 +2,23 @@ import SwiftUI
 
 /// Thozha design tokens (original). Pitch black, graphite, pearl, restrained amber.
 enum T {
-    static let black = Color(red: 0, green: 0, blue: 0)
-    static let graphite = Color(red: 0.075, green: 0.078, blue: 0.086)
-    static let graphite2 = Color(red: 0.12, green: 0.125, blue: 0.135)
-    static let hairline = Color.white.opacity(0.08)
-    static let pearl = Color(red: 0.95, green: 0.94, blue: 0.92)
-    static let muted = Color(red: 0.95, green: 0.94, blue: 0.92).opacity(0.55)
-    static let amber = Color(red: 1.0, green: 0.72, blue: 0.30)
-    static let danger = Color(red: 1.0, green: 0.42, blue: 0.38)
-    static let ok = Color(red: 0.55, green: 0.85, blue: 0.62)
-
+    /// Appearance-adaptive colour: resolves per effective appearance (light/dark).
+    static func dyn(_ dark: (CGFloat, CGFloat, CGFloat, CGFloat), _ light: (CGFloat, CGFloat, CGFloat, CGFloat)) -> Color {
+        Color(nsColor: NSColor(name: nil) { ap in
+            let isDark = ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let c = isDark ? dark : light
+            return NSColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: c.3)
+        })
+    }
+    static let black = dyn((0, 0, 0, 1), (0.965, 0.963, 0.957, 1))
+    static let graphite = dyn((0.075, 0.078, 0.086, 1), (0.925, 0.922, 0.914, 1))
+    static let graphite2 = dyn((0.12, 0.125, 0.135, 1), (0.875, 0.872, 0.864, 1))
+    static let hairline = dyn((1, 1, 1, 0.08), (0, 0, 0, 0.10))
+    static let pearl = dyn((0.95, 0.94, 0.92, 1), (0.09, 0.09, 0.10, 1))
+    static let muted = dyn((0.95, 0.94, 0.92, 0.55), (0.09, 0.09, 0.10, 0.58))
+    static let amber = dyn((1.0, 0.72, 0.30, 1), (0.74, 0.44, 0.02, 1))
+    static let danger = dyn((1.0, 0.42, 0.38, 1), (0.78, 0.18, 0.14, 1))
+    static let ok = dyn((0.55, 0.85, 0.62, 1), (0.15, 0.50, 0.26, 1))
     static let space: CGFloat = 8
     static let radius: CGFloat = 10
     static let title = Font.system(size: 20, weight: .semibold, design: .default)

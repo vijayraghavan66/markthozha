@@ -52,7 +52,7 @@ struct Workspace: View {
                 }
             }
         }
-        .background(T.black).foregroundStyle(T.pearl).preferredColorScheme(.dark)
+        .background(T.black).foregroundStyle(T.pearl)
         .animation(T.spring, value: m.onboarded)
         .animation(reduceMotion ? nil : T.pane, value: pane)
         .background { if FramePacingMonitor.enabled { FramePacingProbe().frame(width: 0, height: 0) } }
