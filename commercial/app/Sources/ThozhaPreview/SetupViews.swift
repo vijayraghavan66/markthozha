@@ -979,6 +979,20 @@ enum SettingsSection: String, CaseIterable, Identifiable {
          pointer = "Pointer", browser = "Browser companion", permissions = "Permissions", privacy = "Privacy & memory", usage = "Usage & limits",
          intelligence = "Intelligence mode"
     var id: String { rawValue }
+    var icon: String {
+        switch self {
+        case .profile: "person.crop.circle"; case .conversation: "sparkles"; case .reasoning: "cpu"; case .voice: "waveform"
+        case .pointer: "cursorarrow.motionlines"; case .browser: "puzzlepiece.extension"; case .permissions: "lock.shield"
+        case .privacy: "hand.raised"; case .usage: "gauge.with.dots.needle.33percent"; case .intelligence: "dial.medium"
+        }
+    }
+    var group: String {
+        switch self {
+        case .profile, .conversation, .reasoning, .intelligence: "General"
+        case .voice, .pointer, .browser: "Experience"
+        case .permissions, .privacy, .usage: "Trust"
+        }
+    }
 }
 
 struct SettingsView: View {
@@ -995,28 +1009,25 @@ struct SettingsView: View {
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Settings").font(T.title).padding(.bottom, 10)
-                ForEach(SettingsSection.allCases) { s in
-                    Button { section = s } label: {
-                        Text(s.rawValue).font(T.body).frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 6).padding(.horizontal, 10)
-                            .background {
-                                if section == s {
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.graphite2)
-                                        .matchedGeometryEffect(id: "settingsSel", in: settingsNS)
-                                }
-                            }
-                    }.buttonStyle(.plain)
+                Text("Settings").font(.system(size: 22, weight: .semibold, design: .rounded)).padding(.bottom, 12).padding(.horizontal, 6)
+                ForEach(["General", "Experience", "Trust"], id: \.self) { g in
+                    SectionHeader(text: g).padding(.horizontal, 10).padding(.top, 10).padding(.bottom, 3)
+                    ForEach(SettingsSection.allCases.filter { $0.group == g }) { s in
+                        NavRow(title: s.rawValue, icon: s.icon, selected: section == s, ns: settingsNS) { section = s }
+                    }
                 }
                 Spacer()
-            }.frame(width: 190).padding(18)
+            }.frame(width: 230).padding(.horizontal, 12).padding(.top, 30).padding(.bottom, 14)
+            .background(T.graphite.opacity(0.35))
             Rectangle().fill(T.hairline).frame(width: 1)
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) { page }.padding(24).frame(maxWidth: 760, alignment: .leading)
+                VStack(alignment: .leading, spacing: 16) { page }.padding(28).frame(maxWidth: 760, alignment: .leading)
+                    .glassSurface(radius: 20, elevation: 0.5).padding(24)
                     .id(section)
                     .transition(.opacity)
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
+        .background(PageCanvas())
         .motion(T.pane, value: section)
         .onAppear { limit = m.ledger.limitUSD; m.permissions.refresh() }
     }

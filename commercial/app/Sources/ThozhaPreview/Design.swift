@@ -162,6 +162,101 @@ struct PageHeader: View {
     }
 }
 
+/// Premium page scaffold shared by Activity, Memory, Projects and Settings content:
+/// large rounded title with icon, subtitle, trailing actions, then content on the app canvas.
+struct PageScaffold<Actions: View, Content: View>: View {
+    let icon: String, title: String
+    var subtitle: String? = nil
+    @ViewBuilder var actions: () -> Actions
+    @ViewBuilder var content: () -> Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous).fill(T.wash(0.06))
+                        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(T.wash(0.08)))
+                    Image(systemName: icon).font(.system(size: 16, weight: .medium)).foregroundStyle(T.pearl)
+                }.frame(width: 38, height: 38)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 22, weight: .semibold, design: .rounded))
+                    if let subtitle { Text(subtitle).font(T.callout).foregroundStyle(T.muted).lineLimit(2).fixedSize(horizontal: false, vertical: true) }
+                }
+                Spacer(minLength: 12)
+                HStack(spacing: 8) { actions() }
+            }
+            .padding(.horizontal, 28).padding(.top, 30).padding(.bottom, 18)
+            content()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(PageCanvas())
+    }
+}
+
+/// App canvas: flat base with a faint top light so glass surfaces read with depth. Static (no cost while idle).
+struct PageCanvas: View {
+    var body: some View {
+        ZStack {
+            T.black
+            LinearGradient(colors: [T.wash(0.035), .clear], startPoint: .top, endPoint: .center)
+        }.ignoresSafeArea()
+    }
+}
+
+/// Selectable list row on glass: hover wash, selected rim, no layout-driving animation.
+struct GlassRow<Content: View>: View {
+    let selected: Bool
+    @ViewBuilder var content: () -> Content
+    @State private var hover = false
+    var body: some View {
+        content()
+            .padding(.vertical, 10).padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(selected ? T.wash(0.09) : (hover ? T.wash(0.045) : .clear)))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(selected ? T.wash(0.10) : .clear))
+            .contentShape(Rectangle())
+            .onHover { hover = $0 }
+            .animation(.easeOut(duration: 0.14), value: hover)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// Compact metric tile (real counts only).
+struct StatTile: View {
+    let value: String, label: String
+    var tint: Color = T.pearl
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value).font(.system(size: 20, weight: .semibold, design: .rounded)).foregroundStyle(tint).monospacedDigit()
+                .contentTransition(.numericText())
+            Text(label).font(T.footnote).foregroundStyle(T.muted)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .frame(minWidth: 96, alignment: .leading)
+        .glassSurface(radius: 12, elevation: 0.3)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Search field styled for glass toolbars.
+struct GlassSearchField: View {
+    let prompt: String
+    @Binding var text: String
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass").font(T.subhead).foregroundStyle(T.muted)
+            TextField(prompt, text: $text).textFieldStyle(.plain).font(T.callout)
+            if !text.isEmpty {
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(T.muted) }
+                    .buttonStyle(.plain).accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(T.wash(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(T.wash(0.06)))
+    }
+}
+
 /// Real RMS level meter (no decorative animation).
 struct LevelBar: View {
     let level: Float

@@ -167,10 +167,13 @@ final class BrowserAI: ObservableObject {
         }
         func note(_ s: String) { run.note(s); syncSummary() }
         if let s = startURL { tab.load(s, searchEngine: store.searchEngine) }
-        var lastSignature = ""; var stalls = 0; var failures = 0
+        var stall = BrowserAgentRecovery.StallTracker(limit: 3); var failures = 0
         for step in 1...20 {
             if Task.isCancelled || run.cancelled() || run.finished { break }
-            while run.paused, !(Task.isCancelled || run.cancelled() || run.finished) { try? await Task.sleep(for: .milliseconds(200)) }
+            if run.paused {
+                while run.paused, !(Task.isCancelled || run.cancelled() || run.finished) { try? await Task.sleep(for: .milliseconds(200)) }
+                stall.resetAfterResume()
+            }
             try? await Task.sleep(for: .milliseconds(900))
             if Task.isCancelled || run.cancelled() || run.finished { break }
             // Fresh observation every step: a stale element list is never acted on.
@@ -179,8 +182,7 @@ final class BrowserAI: ObservableObject {
             let list = els.map { "[\($0.i)] \($0.tag)\($0.type.isEmpty ? "" : ":" + $0.type) \"\($0.text)\"" }.joined(separator: "\n")
             if BrowserVoice.looksLikeInjection(text) { note("   ! page contains instruction-like text; treated as data only") }
             let sig = "\(tab.url?.absoluteString ?? "")|\(text.count)|\(els.count)"
-            stalls = sig == lastSignature ? stalls + 1 : 0; lastSignature = sig
-            if stalls >= 3 { finish("I stopped: the page isn't changing after my actions.", ok: false); break }
+            if stall.record(sig) == .stopStalled { finish("I stopped: the page isn't changing after my actions.", ok: false); break }
             let prompt = """
             Objective: \(objective)
             Current URL: \(tab.url?.absoluteString ?? "(blank)")
@@ -202,9 +204,13 @@ final class BrowserAI: ObservableObject {
             guard let s = Self.parse(reply.text) else {
                 failures += 1; if failures >= 3 { finish("The model didn't return usable actions.", ok: false); break }; continue
             }
+            // Paused/cancelled while the model was deciding: discard that decision; re-observe after resume.
+            switch BrowserAgentRecovery.decide(paused: run.paused, cancelled: run.cancelled() || run.finished, consequential: false, done: [], host: "", label: "") {
+            case .stopCancelled: break
+            case .discardPaused: note("   decision discarded: paused while planning"); continue
+            default: break
+            }
             if run.cancelled() || run.finished { break }
-            // Paused while the model was deciding: discard that decision; re-observe after resume.
-            if run.paused { note("   decision discarded: paused while planning"); continue }
             note("\(step). \(s.action) \(s.reason ?? "")")
             run.checkpoint.step = step; run.checkpoint.lastURL = tab.url?.absoluteString ?? run.checkpoint.lastURL; persist()
             var err: String?
@@ -217,7 +223,7 @@ final class BrowserAI: ObservableObject {
                 guard let i = s.index else { err = "no index"; break }
                 let label = els.first { $0.i == i }?.text.lowercased() ?? ""
                 if BrowserVoice.isConsequential(els.first { $0.i == i }) {
-                    if run.checkpoint.alreadyDid(host: tab.host, label: label) {
+                    if BrowserAgentRecovery.decide(paused: false, cancelled: false, consequential: true, done: run.checkpoint.done, host: tab.host, label: label) == .skipAlreadyDone {
                         note("   skipped “\(label)”: already done before the interruption"); err = "already performed"; break
                     }
                     let ok = await m.askApproval(action: "click", target: label, why: "This may be a consequential action on \(tab.host).")

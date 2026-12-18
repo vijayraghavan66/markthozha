@@ -31,10 +31,9 @@ struct VoiceOrb: View {
     var body: some View {
         ZStack {
             if phase.ambient && !reduceMotion {
-                TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
-                    let p = 0.5 + 0.5 * sin(ctx.date.timeIntervalSinceReferenceDate * (phase == .executing ? 4 : 2.4))
-                    orb(scale: 0.86 + 0.14 * p)
-                }
+                // Render-server breathing (Core Animation interpolates at the display's native rate);
+                // replaces a 30 Hz TimelineView that rebuilt this body every frame.
+                AmbientOrbPulse(period: phase == .executing ? 0.78 : 1.3) { scale in orb(scale: scale) }.id(phase)
             } else if phase.levelDriven {
                 let l = CGFloat(min(1, sqrt(Double(levels.peak)) * 2.2))
                 orb(scale: reduceMotion ? 1 : 0.9 + 0.2 * l)
@@ -138,5 +137,17 @@ struct VoiceStatusLine: View {
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: phase)
+    }
+}
+
+/// Repeating scale pulse driven by a single `repeatForever` animation (no per-frame body work).
+private struct AmbientOrbPulse<Content: View>: View {
+    let period: Double
+    @ViewBuilder let content: (CGFloat) -> Content
+    @State private var up = false
+    var body: some View {
+        content(up ? 1.0 : 0.86)
+            .onAppear { withAnimation(.easeInOut(duration: period).repeatForever(autoreverses: true)) { up = true } }
+            .onDisappear { up = false }
     }
 }

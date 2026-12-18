@@ -269,8 +269,9 @@ struct BrowserView: View {
                 TextField("Search or enter address", text: $address).textFieldStyle(.plain).font(T.body).focused($addressFocused)
                     .onSubmit { t?.load(address, searchEngine: store.searchEngine); addressFocused = false }
                     .onChange(of: address) { _, v in sugg = addressFocused ? store.suggestions(for: v) : [] }
-            }.padding(.horizontal, 10).padding(.vertical, 6).background(B.field, in: Capsule())
-            .overlay(Capsule().stroke(B.text.opacity(addressFocused ? 0.35 : 0), lineWidth: 1))
+            }.padding(.horizontal, 12).padding(.vertical, 7).background(B.field, in: Capsule())
+            .overlay(Capsule().strokeBorder(B.text.opacity(addressFocused ? 0.30 : 0.06), lineWidth: 1))
+            .shadow(color: .black.opacity(addressFocused ? 0.18 : 0), radius: 10, y: 3)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: addressFocused)
             .overlay(alignment: .topLeading) {
                 if addressFocused, !sugg.isEmpty {
@@ -281,7 +282,7 @@ struct BrowserView: View {
                                     .padding(.horizontal, 10).padding(.vertical, 5).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                             }.buttonStyle(.plain)
                         }
-                    }.background(B.chrome2, in: RoundedRectangle(cornerRadius: 10, style: .continuous)).offset(y: 34).zIndex(10)
+                    }.padding(4).glassSurface(radius: 12, elevation: 0.8).offset(y: 36).zIndex(10)
                     .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: -4)))
                 }
             }.zIndex(10)
@@ -385,20 +386,67 @@ struct BrowserView: View {
                 Button("Compare tabs") { if let t = store.current { ai.ask(question.isEmpty ? "Compare these pages." : question, tab: t, model: m, allTabs: store.userTabs.filter { !$0.isPrivate }.prefix(4).map { $0 }) } }.buttonStyle(BrowserButton()).disabled(ai.busy)
             }
             Divider().overlay(B.hairline)
-            Text("Do it for me").font(T.headline)
-            Text("Works in a separate background tab. You keep browsing.").font(T.caption).foregroundStyle(B.muted)
             HStack {
-                Button("Start task") { ai.runAgent(question, startURL: nil, model: m) }.buttonStyle(BrowserButton()).disabled(question.isEmpty || ai.busy)
-                if ai.agentTask != nil { Button("Stop") { ai.cancelAgent() }.buttonStyle(BrowserButton()) }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Do it for me").font(T.headline)
+                    Text("Each task runs in its own private background tab.").font(T.caption).foregroundStyle(B.muted)
+                }
+                Spacer()
+                if ai.activeRuns.count > 1 { Button("Stop all") { ai.cancelAgent() }.buttonStyle(BrowserButton()) }
             }
-            if ai.busy { HStack { ProgressView().controlSize(.small); Text(ai.status).font(T.caption).foregroundStyle(B.muted) } }
-            else if !ai.status.isEmpty { Text(ai.status).font(T.caption).foregroundStyle(B.muted) }
+            // Concurrent agents are started here; each may run while you keep browsing.
+            Button { ai.runAgent(question, startURL: nil, model: m) } label: { Label("Start background task", systemImage: "sparkles") }
+                .buttonStyle(BrowserButton(prominent: true)).disabled(question.isEmpty)
+            if !ai.status.isEmpty && ai.runs.isEmpty { Text(ai.status).font(T.caption).foregroundStyle(B.muted) }
             ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    if !ai.answer.isEmpty { Text(ai.answer).font(T.body).textSelection(.enabled) }
-                    ForEach(Array(ai.agentLog.enumerated()), id: \.offset) { _, l in Text(l).font(T.subhead).foregroundStyle(B.muted) }
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(ai.runs.reversed()) { r in BrowserRunCard(run: r, ai: ai) }
+                    if ai.runs.isEmpty, !ai.answer.isEmpty { Text(ai.answer).font(T.body).textSelection(.enabled) }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
-        }.padding(14).background(B.chrome)
+        }.padding(16).background(B.chrome)
+    }
+}
+
+/// One concurrent browser agent with individual pause / resume / stop and its live step log.
+struct BrowserRunCard: View {
+    @ObservedObject var run: BrowserAI.Run
+    let ai: BrowserAI
+    @State private var showLog = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                if !run.finished && !run.paused { AgentActivityDot() }
+                else { Image(systemName: run.finished ? (run.ok ? "checkmark.circle.fill" : "xmark.circle.fill") : "pause.circle.fill")
+                        .foregroundStyle(run.finished ? (run.ok ? T.ok : T.danger) : B.muted).font(T.callout) }
+                Text(run.objective).font(T.calloutStrong).lineLimit(2)
+                Spacer(minLength: 4)
+            }
+            Text(run.status).font(T.caption).foregroundStyle(B.muted)
+            if !run.answer.isEmpty { Text(run.answer).font(T.callout).textSelection(.enabled).lineLimit(showLog ? nil : 4) }
+            HStack(spacing: 6) {
+                if !run.finished {
+                    Button(run.paused ? "Resume" : "Pause") { ai.setPaused(run, !run.paused) }.buttonStyle(BrowserButton())
+                        .accessibilityLabel(run.paused ? "Resume browser agent" : "Pause browser agent")
+                    Button("Stop") { ai.cancel(run) }.buttonStyle(BrowserButton()).accessibilityLabel("Stop browser agent")
+                }
+                if let tab = run.tab, !run.finished, BrowserStore.shared.tabs.contains(where: { $0.id == tab.id }) {
+                    Button("Watch") { BrowserStore.shared.selected = tab.id }.buttonStyle(BrowserButton())
+                }
+                Spacer()
+                if !run.log.isEmpty {
+                    Button(showLog ? "Hide steps" : "Steps (\(run.log.count))") { withAnimation(B.snappy) { showLog.toggle() } }
+                        .buttonStyle(.plain).font(T.caption).foregroundStyle(B.muted)
+                }
+            }
+            if showLog {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(Array(run.log.suffix(30).enumerated()), id: \.offset) { _, l in Text(l).font(T.mono).foregroundStyle(B.muted).lineLimit(2) }
+                }.transition(.opacity)
+            }
+        }
+        .padding(12)
+        .glassSurface(radius: 14, elevation: 0.35)
+        .accessibilityElement(children: .contain)
     }
 }

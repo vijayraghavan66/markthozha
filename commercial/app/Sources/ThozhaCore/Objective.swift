@@ -1283,9 +1283,36 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 if firstActionMs == nil { firstActionMs = Int(t0.timeIntervalSince(runStart) * 1000) }
                 if let l = lastActionEnd { interActionMs.append(Int(t0.timeIntervalSince(l) * 1000)) }
                 var dispatchError: Error?
-                let ok: Bool
+                var ok: Bool
                 do { ok = try await env.perform(step, on: el, in: obs) }
                 catch { dispatchError = error; ok = false }
+                // Dynamic method selection: only when the failure proves nothing reached the app,
+                // try a different delivery method (fresh AX rebind, then the same-named menu
+                // command). Each method at most once; every attempt is re-authorized.
+                if !ok, ["press", "click"].contains(step.action), let app {
+                    var tried: [InteractionMethod] = [.accessibility]
+                    var category = dispatchError.map(Self.actionFailureCategory) ?? "action_rejected_by_target"
+                    while !ok, tried.count < 4, !isCancelled() {
+                        guard let fresh = try? await observeTraced(app: app), !fresh.ownedByAssistant, fresh.app == beforeStep.app else { break }
+                        observations += 1
+                        let method = InteractionStrategy.next(after: tried, step: step, failureCategory: category, fresh: fresh, element: el)
+                        guard method == .rebind || method == .menu else { break }
+                        tried.append(method)
+                        var alt = step; var altEl: UIElement? = nil
+                        if method == .rebind {
+                            guard let r = Self.resolve(step.target, in: fresh), r.role == el?.role, r.label == el?.label else { continue }
+                            altEl = r
+                        } else if let path = InteractionStrategy.menuEquivalent(for: step.target, in: fresh) {
+                            alt = PlanStep(action: "menu", target: path, text: nil, expect: step.expect)
+                        }
+                        guard case .allow = policy.decide(ActionDescriptor(verb: alt.action, targetLabel: alt.target, app: fresh.app, origin: .plan)) else { break }
+                        obs = fresh
+                        do { ok = try await env.perform(alt, on: altEl, in: fresh); if ok { dispatchError = nil } }
+                        catch { dispatchError = error; category = Self.actionFailureCategory(error); ok = false }
+                        onDiagnostic?(.init(stage: "method_fallback", durationMs: 0, outcome: ok ? "accepted" : "rejected",
+                                            failureCategory: ok ? nil : category, detail: method.rawValue))
+                    }
+                }
                 lastActionEnd = Date()
                 let ms = Int(Date().timeIntervalSince(t0) * 1000)
                 let dispatchFailure = dispatchError.map(Self.actionFailureCategory)
@@ -1338,7 +1365,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
                         if i > 0 || step.expect == nil { try? await Task.sleep(nanoseconds: 120_000_000) }
                         guard let after = try? await observeTraced(app: app) else { continue }
                         observations += 1
-                        if let ev = Self.stepEffect(before: beforeStep, after: after, step: step) {
+                        if case .verified(let ev) = OutcomeVerifier.verify(step: step, before: beforeStep, after: after) {
                             obs = after; actedObservations.append(after); outcome = .verified; note = "effect: \(ev)"; break
                         }
                     }

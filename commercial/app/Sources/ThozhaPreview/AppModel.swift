@@ -649,6 +649,7 @@ final class AppModel: ObservableObject {
     private(set) var voiceLatency = LatencyStats()
     private var turnSpeechAt: Date?
     private var meterTimer: Timer?
+    private var meterCadence = ResourcePolicy.MeterCadence()
     private var userUtterance = "", modelUtterance = ""
     /// Stable authorization snapshot for all tool calls in one Live turn. `flushTurn`
     /// may persist the visible transcript before parallel tool calls finish.
@@ -1687,10 +1688,16 @@ final class AppModel: ObservableObject {
         voice.inputDeviceUID = s.inputDeviceUID
         voice.outputDeviceUID = s.outputDeviceUID
     }
-    private func startMeters() {
+    private func startMeters(interval: TimeInterval = ResourcePolicy.MeterCadence.active) {
         meterTimer?.invalidate()
-        meterTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+        if interval == ResourcePolicy.MeterCadence.active, meterTimer == nil { meterCadence = ResourcePolicy.MeterCadence() }
+        let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { [weak self] in guard let self else { return }
+                // Adaptive cadence: 30 Hz with signal, 10 Hz in sustained silence (fewer main-thread wakeups).
+                if self.meterCadence.tick(mic: self.voice.micLevel, play: self.voice.playLevel, testing: self.micTesting) {
+                    let next = self.meterCadence.interval
+                    DispatchQueue.main.async { [weak self] in self?.startMeters(interval: next) }
+                }
                 // Asymmetric smoothing: fast attack so speech onset shows immediately, slower release.
                 let mic = self.voice.micLevel, play = self.voice.playLevel
                 self.levels.update(mic: mic > self.levels.mic ? self.levels.mic * 0.25 + mic * 0.75 : self.levels.mic * 0.6 + mic * 0.4,
@@ -1706,6 +1713,10 @@ final class AppModel: ObservableObject {
                 }
             }
         }
+        // Tolerance lets the system coalesce wakeups (battery) without visible meter lag.
+        t.tolerance = interval * 0.2
+        RunLoop.main.add(t, forMode: .common)
+        meterTimer = t
     }
     private func stopMeters() { meterTimer?.invalidate(); meterTimer = nil; levels.update(mic: 0, play: 0) }
 

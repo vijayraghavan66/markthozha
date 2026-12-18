@@ -5,11 +5,11 @@ import ThozhaCore
 import ThozhaAX
 
 enum Pane: String, CaseIterable, Identifiable {
-    case chat = "Home", browser = "Browser", activity = "Activity", skills = "Skills", memory = "Memory", meetings = "Meetings",
+    case chat = "Home", browser = "Browser", activity = "Activity", projects = "Projects", skills = "Skills", memory = "Memory", meetings = "Meetings",
          routines = "Routines", settings = "Settings", license = "License", diagnostics = "Diagnostics"
     var id: String { rawValue }
     var icon: String {
-        switch self { case .chat: "circle.hexagongrid"; case .browser: "safari"; case .activity: "bolt"; case .skills: "wand.and.stars"
+        switch self { case .chat: "circle.hexagongrid"; case .browser: "safari"; case .activity: "bolt"; case .projects: "folder"; case .skills: "wand.and.stars"
         case .memory: "brain"; case .meetings: "person.2.wave.2"; case .routines: "calendar.badge.clock"; case .settings: "gearshape"; case .license: "key"; case .diagnostics: "stethoscope" }
     }
 }
@@ -30,6 +30,7 @@ struct Workspace: View {
                 HStack(spacing: 0) {
                     Sidebar(pane: $pane).frame(width: 220).zIndex(1)
                         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("ThozhaOpenSettings"))) { _ in pane = .settings }
+                        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("ThozhaOpenActivity"))) { _ in pane = .activity }
                     Rectangle().fill(T.hairline).frame(width: 1)
                     ZStack {
                         BrowserView().opacity(pane == .browser ? 1 : 0).allowsHitTesting(pane == .browser).accessibilityHidden(pane != .browser)
@@ -38,6 +39,7 @@ struct Workspace: View {
                         case .chat: ChatView()
                         case .browser: Color.clear
                         case .activity: ActivityView()
+                        case .projects: ProjectsView()
                         case .skills: SkillsView()
                         case .memory: MemoryView()
                         case .meetings: MeetingView()
@@ -125,7 +127,7 @@ struct Sidebar: View {
         .background { SidebarMaterial() }
     }
     static let groups: [(String, [Pane])] = [
-        ("", [.chat, .browser, .activity]),
+        ("", [.chat, .browser, .activity, .projects]),
         ("Intelligence", [.memory, .skills, .routines, .meetings]),
         ("System", [.settings, .license, .diagnostics]),
     ]
@@ -281,32 +283,54 @@ struct ActivityView: View {
     var body: some View {
         let all = m.revision >= 0 ? m.tasks.all.sorted { $0.created > $1.created } : []
         let parents = all.filter { $0.parentID == nil }
+        let running = all.filter { $0.state == .running || $0.state == .verifying }.count
+        PageScaffold(icon: "bolt", title: "Activity", subtitle: "Background objectives and the agents working on them. Every result is independently verified before it's reported.") {
+            Button { drafting = true } label: { Label("New objective", systemImage: "plus") }
+                .buttonStyle(PearlButton(prominent: true)).disabled(m.currentID.isEmpty)
+        } content: {
         VStack(spacing: 0) {
+        HStack(spacing: 10) {
+            StatTile(value: "\(running)", label: "Working now", tint: running > 0 ? T.amber : T.pearl)
+            StatTile(value: "\(all.filter { $0.state == .awaitingApproval || $0.state == .paused }.count)", label: "Waiting on you")
+            StatTile(value: "\(parents.filter { $0.state == .done }.count)", label: "Verified done", tint: T.ok)
+            StatTile(value: "\(parents.filter { [.failed, .unverified, .interrupted].contains($0.state) }.count)", label: "Need attention")
+            Spacer()
+        }.padding(.horizontal, 28).padding(.bottom, 14)
         AgentControlStrip()
         Rectangle().fill(T.hairline).frame(height: 1)
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                Button("New background objective…") { drafting = true }
-                    .buttonStyle(PearlButton()).padding([.top, .leading], 14)
-                    .disabled(m.currentID.isEmpty)
                 if parents.isEmpty {
                     EmptyState(icon: "sparkle", title: "No background tasks",
                                detail: "Research and multi-step work you delegate shows live progress here.")
                 }
-                List(parents, selection: $selected) { t in
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack { if t.state == .running { AgentActivityDot() } else { Circle().fill(stateColour(t.state.rawValue)).frame(width: 7, height: 7) }
-                        Text(t.objective).lineLimit(1) }
-                    Text("\(t.role) · \(t.state.rawValue) · \(m.conversations.get(t.conversationID)?.title ?? "chat")")
-                        .font(T.caption).foregroundStyle(T.muted).lineLimit(1)
-                }.tag(t.id)
-                }.scrollContentBackground(.hidden)
-            }.frame(width: 320)
+                ScrollView {
+                    LazyVStack(spacing: 4) {
+                        ForEach(parents) { t in
+                            Button { withAnimation(T.pane) { selected = t.id } } label: {
+                                GlassRow(selected: selected == t.id) {
+                                    HStack(alignment: .top, spacing: 10) {
+                                        Group { if t.state == .running { AgentActivityDot() } else { Circle().fill(stateColour(t.state.rawValue)).frame(width: 7, height: 7) } }
+                                            .frame(width: 10, height: 16)
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(t.objective).font(T.bodyMedium).lineLimit(2).multilineTextAlignment(.leading)
+                                            HStack(spacing: 6) {
+                                                StateChip(state: t.state.rawValue)
+                                                Text("\(t.role) · \(t.updated.formatted(.relative(presentation: .named)))").font(T.footnote).foregroundStyle(T.muted).lineLimit(1)
+                                            }
+                                        }
+                                    }
+                                }
+                            }.buttonStyle(.plain)
+                        }
+                    }.padding(10)
+                }
+            }.frame(width: 340)
             Rectangle().fill(T.hairline).frame(width: 1)
             ScrollView {
                 if let id = selected, let t = m.tasks.get(id) {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text(t.objective).font(T.title)
+                        Text(t.objective).font(.system(size: 19, weight: .semibold, design: .rounded)).textSelection(.enabled)
                         HStack { StateChip(state: t.state.rawValue)
                             Text("tokens \(t.tokensIn)/\(t.tokensOut)").foregroundStyle(T.muted)
                             Spacer()
@@ -315,9 +339,9 @@ struct ActivityView: View {
                                 Button("Resume") { m.resume(t.id) }.buttonStyle(PearlButton(prominent: true))
                             }
                             if !t.state.isTerminal { Button("Cancel") { m.cancel(t.id) }.buttonStyle(PearlButton()) } }
-                        if let r = t.result { Text(r).textSelection(.enabled).font(T.body) }
+                        if let r = t.result { Text(r).textSelection(.enabled).font(T.body).frame(maxWidth: .infinity, alignment: .leading).card(padding: 14) }
                         let kids = m.tasks.children(of: t.id)
-                        SectionHeader(text: "Agents · \(kids.filter { $0.state == .running }.count) working in parallel")
+                        SectionHeader(text: "Agents · \(kids.filter { $0.state == .running }.count) working in parallel").padding(.top, 6)
                         ForEach(kids) { c in
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
@@ -353,13 +377,19 @@ struct ActivityView: View {
                                     Button(URL(fileURLWithPath: a).lastPathComponent) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: a)]) }
                                         .buttonStyle(.link)
                                 }
+                            }.card(padding: 12)
+                        }
+                        SectionHeader(text: "Timeline").padding(.top, 6)
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(t.events.suffix(80).enumerated()), id: \.offset) { _, e in
+                                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                    Text(e.at.formatted(date: .omitted, time: .standard)).font(T.mono).foregroundStyle(T.muted).frame(width: 74, alignment: .leading)
+                                    Text(e.kind).font(T.footnoteStrong).foregroundStyle(T.pearl.opacity(0.8)).frame(width: 84, alignment: .leading)
+                                    Text(e.detail).font(T.callout).foregroundStyle(T.muted).lineLimit(3).textSelection(.enabled)
+                                }.padding(.vertical, 4)
                             }
-                        }
-                        SectionHeader(text: "Events")
-                        ForEach(Array(t.events.enumerated()), id: \.offset) { _, e in
-                            Text("\(e.at.formatted(date: .omitted, time: .standard))  \(e.kind)  \(e.detail)").font(T.mono).foregroundStyle(T.muted)
-                        }
-                    }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+                        }.card(padding: 12)
+                    }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     if parents.isEmpty {
                         EmptyState(icon: "sparkles", title: "No agent activity",
@@ -369,6 +399,7 @@ struct ActivityView: View {
                     }
                 }
             }
+        }
         }
         }.sheet(isPresented: $drafting) {
             VStack(alignment: .leading, spacing: 12) {

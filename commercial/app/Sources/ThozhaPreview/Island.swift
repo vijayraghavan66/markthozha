@@ -152,6 +152,9 @@ final class IslandGeometry: ObservableObject {
     @Published var hovering = false
     @Published var pinned = false
     @Published var horizontalExtra: CGFloat = 0
+    /// A contextual notification card is showing (island morphs into a compact card).
+    @Published var noticeShown = false
+    static let noticeSize = CGSize(width: 380, height: 92)
     var panelFrame: NSRect = .zero
     var notchRect: NSRect = .zero
     var onGeometryChanged: (@MainActor () -> Void)?
@@ -159,7 +162,9 @@ final class IslandGeometry: ObservableObject {
 
     var expanded: Bool { hovering || pinned }
     var size: CGSize {
-        expanded ? Self.expanded : CGSize(width: notch.width + horizontalExtra, height: notch.height)
+        if expanded { return Self.expanded }
+        if noticeShown { return CGSize(width: max(Self.noticeSize.width, notch.width + horizontalExtra), height: notch.height + Self.noticeSize.height - 32) }
+        return CGSize(width: notch.width + horizontalExtra, height: notch.height)
     }
 
     func setHover(_ h: Bool) {
@@ -184,23 +189,39 @@ struct IslandView: View {
     @State private var lastSeenTerminalID: String?
     @State private var terminalState: TaskRecord.State?
     @State private var terminalClearTask: Task<Void, Never>?
+    @State private var notices = IslandNoticeQueue()
+    @State private var shownNotice: IslandNotice?
+    @State private var noticeExpiry: Task<Void, Never>?
+    @ObservedObject private var runtime = Beta2Runtime.shared
 
     var working: Bool { _ = m.revision; return m.tasks.agentsWorking }
     var thinking: Bool { m.busy }
     var body: some View {
         let s = geo.size
-        let radius: CGFloat = geo.expanded ? 24 : min(10, geo.notch.height * 0.32)
+        let radius: CGFloat = geo.expanded ? 24 : (geo.noticeShown ? 22 : min(10, geo.notch.height * 0.32))
         let shape = UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius, style: .continuous)
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
                 IslandGlow(levels: m.levels, shape: shape, size: s, colour: m.glowColour,
                            intensity: m.glowIntensity, spread: m.glowSpread, softness: m.glowSoftness,
                            activity: activityGlow)
+                if !geo.expanded, let n = shownNotice {
+                    IslandNoticeCard(notice: n, approvable: runtime.pendingApproval?.task == n.taskID,
+                                     approve: { runtime.approvePending(m); notices.resolve(taskID: n.taskID); refreshNotice() },
+                                     deny: { runtime.denyPending(m); notices.resolve(taskID: n.taskID); refreshNotice() },
+                                     open: { notices.dismiss(n.id); refreshNotice(); NSApp.activate(ignoringOtherApps: true)
+                                             NotificationCenter.default.post(name: Notification.Name("ThozhaOpenActivity"), object: nil) },
+                                     dismiss: { notices.dismiss(n.id); refreshNotice() })
+                        .frame(width: s.width - 24, height: s.height - geo.notch.height - 6)
+                        .padding(.top, geo.notch.height)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92, anchor: .top)).combined(with: .offset(y: -6)))
+                        .id(n.id)
+                }
                 if geo.expanded {
                     MiniThozha().frame(width: s.width - 28, height: s.height - geo.notch.height - 14)
                         .padding(.top, geo.notch.height + 4)
                         .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
-                } else {
+                } else if shownNotice == nil {
                     // Indicators live only in the wings outside the physical notch. Each wing is
                     // IslandGeometry.wing wide and the indicator is centred in it, so no part can
                     // sit under the camera housing. (Root cause of the clipping: the extension was
@@ -235,14 +256,42 @@ struct IslandView: View {
         .onChange(of: thinking) { _, _ in updateExtra() }
         .onChange(of: m.voiceOn) { _, _ in updateExtra() }
         .onChange(of: approvalRequired) { _, _ in updateExtra() }
-        .onChange(of: geo.expanded) { _, _ in geo.onGeometryChanged?() }
+        .onChange(of: geo.expanded) { _, _ in refreshNotice(); geo.onGeometryChanged?() }
         .onChange(of: m.revision) { _, _ in refreshTerminalOutcome() }
+        .onChange(of: runtime.pendingApproval?.task) { _, id in
+            if let id, let p = runtime.pendingApproval {
+                notices.post(IslandNotice(taskID: id, kind: .approval, title: String(p.objective.prefix(60)),
+                                          detail: "\(p.action.verb) “\(p.action.targetLabel)” — \(p.why)", posted: Date()))
+            } else { for n in notices.pending where n.kind == .approval { notices.resolve(taskID: n.taskID) } }
+            refreshNotice()
+        }
         .onAppear { initializeTerminalOutcome(); updateExtra() }
-        .onDisappear { terminalClearTask?.cancel(); terminalClearTask = nil }
+        .onDisappear { terminalClearTask?.cancel(); terminalClearTask = nil; noticeExpiry?.cancel(); noticeExpiry = nil }
         .background { if FramePacingMonitor.enabled { FramePacingProbe(surface: "island").frame(width: 0, height: 0) } }
 
         .animation(reduceMotion ? nil : T.morph, value: geo.expanded)
         .animation(reduceMotion ? nil : T.morph, value: geo.horizontalExtra)
+        .animation(reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.8), value: shownNotice?.id)
+    }
+
+    /// Recomputes the visible card from real state; schedules one wake-up at the next expiry (no polling).
+    func refreshNotice() {
+        notices.expire(now: Date())
+        let ctx = IslandNoticeQueue.Context(userSpeaking: m.voicePhase == .listening && m.levels.mic > 0.03,
+                                            islandExpanded: geo.expanded, appFrontmost: NSApp.isActive)
+        let next = notices.current(ctx)
+        if next?.id != shownNotice?.id { shownNotice = next }
+        if geo.noticeShown != (next != nil) { geo.noticeShown = next != nil; geo.onGeometryChanged?() }
+        noticeExpiry?.cancel()
+        let deadlines = notices.pending.compactMap { n in n.lifetime.map { n.posted.addingTimeInterval($0) } }
+        guard let soonest = deadlines.min() else { return }
+        // Deferred cards (user speaking) are re-evaluated at least every 1.5 s until they expire.
+        let wait = max(0.2, min(soonest.timeIntervalSinceNow, next == nil ? 1.5 : .infinity))
+        noticeExpiry = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled else { return }
+            refreshNotice()
+        }
     }
 
     var indicatorTransition: AnyTransition { reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.6)) }
@@ -282,6 +331,10 @@ struct IslandView: View {
         guard let latest = m.tasks.all.filter(\.state.isTerminal).max(by: { $0.updated < $1.updated }),
               latest.id != lastSeenTerminalID else { return }
         lastSeenTerminalID = latest.id
+        if let card = IslandNoticeQueue.notice(taskID: latest.id, parent: latest.parentID, objective: latest.objective,
+                                               state: latest.state, result: latest.result, now: Date()) {
+            notices.post(card); refreshNotice()
+        }
         terminalTaskID = latest.id
         terminalState = latest.state
         terminalClearTask?.cancel()
@@ -582,5 +635,61 @@ struct MiniThozha: View {
                 Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(T.muted)
             }.contentShape(Rectangle())
         }.buttonStyle(.plain)
+    }
+}
+
+/// Contextual card shown by the island for real task outcomes and approvals.
+struct IslandNoticeCard: View {
+    let notice: IslandNotice
+    let approvable: Bool
+    let approve: () -> Void, deny: () -> Void, open: () -> Void, dismiss: () -> Void
+    @State private var appeared = false
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            ZStack {
+                Circle().fill(tint.opacity(0.16)).frame(width: 30, height: 30)
+                Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(tint)
+                    .scaleEffect(appeared || reduceMotion ? 1 : 0.4)
+                // Completion: a single ring settles outward once (not a loop).
+                if notice.kind == .completed && !reduceMotion {
+                    Circle().stroke(tint.opacity(appeared ? 0 : 0.6), lineWidth: 1.5)
+                        .frame(width: 30, height: 30).scaleEffect(appeared ? 1.6 : 0.9)
+                }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(notice.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                Text(notice.detail).font(.system(size: 10.5)).foregroundStyle(.white.opacity(0.62)).lineLimit(2)
+            }
+            Spacer(minLength: 4)
+            if notice.kind == .approval && approvable {
+                Button("Deny", action: deny).buttonStyle(IslandPill(prominent: false)).keyboardShortcut(.cancelAction)
+                Button("Approve once", action: approve).buttonStyle(IslandPill(prominent: true))
+            } else if notice.kind == .failed {
+                Button("Review", action: open).buttonStyle(IslandPill(prominent: false))
+            }
+            Button(action: dismiss) { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
+                .buttonStyle(.plain).foregroundStyle(.white.opacity(0.45)).accessibilityLabel("Dismiss")
+        }
+        .padding(.horizontal, 12)
+        .environment(\.colorScheme, .dark)
+        .onAppear { withAnimation(reduceMotion ? nil : .spring(response: 0.55, dampingFraction: 0.62)) { appeared = true } }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(kindLabel): \(notice.title)")
+    }
+    var kindLabel: String { switch notice.kind { case .approval: "Approval needed"; case .completed: "Completed"; case .failed: "Needs attention"; case .cancelled: "Cancelled" } }
+    var symbol: String { switch notice.kind { case .approval: "hand.raised.fill"; case .completed: "checkmark"; case .failed: "exclamationmark"; case .cancelled: "xmark" } }
+    var tint: Color { switch notice.kind { case .approval: Color(red: 1, green: 0.72, blue: 0.3); case .completed: Color(red: 0.55, green: 0.85, blue: 0.62); case .failed: Color(red: 1, green: 0.42, blue: 0.38); case .cancelled: .white.opacity(0.6) } }
+}
+
+struct IslandPill: ButtonStyle {
+    let prominent: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.system(size: 10.5, weight: .semibold))
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .foregroundStyle(prominent ? Color.black : Color.white)
+            .background(prominent ? Color.white : Color.white.opacity(0.12), in: Capsule())
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
+            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
     }
 }

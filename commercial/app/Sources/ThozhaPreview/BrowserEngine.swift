@@ -461,6 +461,8 @@ final class BrowserStore: ObservableObject {
     private var dir: URL?
     private let dataStore = WKWebsiteDataStore.default()
     private var janitor: Timer?
+    private var pressureSource: DispatchSourceMemoryPressure?
+    private var memoryPressure: ResourcePolicy.Pressure = .normal
 
     var current: BrowserTab? { tabs.first { $0.id == selected } }
     var userTabs: [BrowserTab] { tabs.filter { $0.owner == .user } }
@@ -483,6 +485,17 @@ final class BrowserStore: ObservableObject {
         for s in saved { if let u = URL(string: s.url) { let t = add(u, select: false); t.group = s.group; t.title = s.title; t.pinned = s.pinned ?? false } }
         if tabs.isEmpty { newTab() } else { selected = tabs.first?.id }
         janitor = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in Task { @MainActor in self?.suspendIdle() } }
+        janitor?.tolerance = 10
+        // Memory pressure: suspend hidden tabs' WebKit processes immediately instead of waiting for the janitor.
+        let src = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical, .normal], queue: .main)
+        src.setEventHandler { [weak self, weak src] in
+            guard let ev = src?.data else { return }
+            MainActor.assumeIsolated {
+                self?.memoryPressure = ev.contains(.critical) ? .critical : (ev.contains(.warning) ? .warning : .normal)
+                self?.suspendIdle()
+            }
+        }
+        src.resume(); pressureSource = src
     }
 
     @discardableResult
@@ -560,7 +573,10 @@ final class BrowserStore: ObservableObject {
     }
 
     func suspendIdle() {
-        for t in tabs where t.id != selected && t.id != split && Date().timeIntervalSince(t.lastActive) > 600 { t.suspend() }
+        let limit = ResourcePolicy.tabIdleThreshold(pressure: memoryPressure, thermal: ProcessInfo.processInfo.thermalState,
+                                                    lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
+        // Agent tabs are owned by running browser agents and are never suspended under them.
+        for t in tabs where t.owner == .user && t.id != selected && t.id != split && Date().timeIntervalSince(t.lastActive) > limit { t.suspend() }
     }
 
     // Bookmarks, workspaces, AI permission

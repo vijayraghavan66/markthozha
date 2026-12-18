@@ -20,15 +20,24 @@ struct MemoryView: View {
 
     var body: some View {
         let records = m.memory.search(search).filter { filter == nil || $0.kind == filter }
+        PageScaffold(icon: "brain", title: "Memory", subtitle: "Saved context is shared across chats. Local-only records never reach a provider; instructions never grant permissions.") {
+            Button { editor = MemoryReview(kind: .fact, text: "") } label: { Label("Add record", systemImage: "plus") }.buttonStyle(PearlButton(prominent: true))
+        } content: {
         VStack(alignment: .leading, spacing: 12) {
-            PageHeader(title: "Memory & instructions", subtitle: "Saved context is shared across chats. Local-only records are excluded from provider memory context; chat messages are separate. Instructions never grant permissions.")
-            HStack {
-                TextField("Search by topic or content", text: $search).textFieldStyle(.roundedBorder)
+            HStack(spacing: 10) {
+                StatTile(value: "\(m.memory.all.filter { $0.kind == .fact && !$0.revoked }.count)", label: "Facts")
+                StatTile(value: "\(m.memory.all.filter { $0.kind == .preference && !$0.revoked }.count)", label: "Preferences")
+                StatTile(value: "\(m.memory.all.filter { $0.kind == .instruction && !$0.revoked }.count)", label: "Instructions")
+                StatTile(value: "\(m.memory.all.filter(\.sensitive).count)", label: "Local only")
+                Spacer()
+            }
+            HStack(spacing: 10) {
+                GlassSearchField(prompt: "Search by topic or content", text: $search).frame(maxWidth: 360)
                 Picker("Kind", selection: $filter) {
                     Text("All").tag(nil as MemoryItem.Kind?)
                     ForEach([MemoryItem.Kind.fact, .preference, .instruction], id: \.self) { Text($0.rawValue.capitalized).tag(Optional($0)) }
-                }
-                Button("Add record") { editor = MemoryReview(kind: .fact, text: "") }.buttonStyle(PearlButton(prominent: true))
+                }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 320)
+                Spacer()
             }
             HStack {
                 Picker("Keep records", selection: Binding(get: { m.memory.retention.days ?? 0 },
@@ -46,10 +55,12 @@ struct MemoryView: View {
             }
             if let review = m.memoryReview {
                 HStack {
-                    Text("A chat request is waiting for review.")
+                    Image(systemName: "tray.and.arrow.down").foregroundStyle(T.amber)
+                    Text("A chat request is waiting for review.").font(T.callout)
+                    Spacer()
                     Button("Review") { editor = review }
                     Button("Dismiss") { m.memoryReview = nil }
-                }
+                }.card(padding: 10)
             }
             if let error { ErrorNotice(message: error, retry: { self.error = nil; m.refresh() }) }
             if records.isEmpty {
@@ -63,10 +74,12 @@ struct MemoryView: View {
                                action: (label: "Clear filters", run: { search = ""; filter = nil }))
                 }
             }
-            List(records) { item in
+            ScrollView {
+            LazyVStack(spacing: 10) {
+            ForEach(records) { item in
                 VStack(alignment: .leading, spacing: 5) {
                     HStack {
-                        Text(item.topic).font(.headline)
+                        Text(item.topic).font(T.headlineLarge)
                         Text([item.kind.rawValue, item.sensitive ? "local only" : "provider context", item.revoked ? "revoked" : nil].compactMap { $0 }.joined(separator: " · ")).font(T.caption).foregroundStyle(T.muted)
                         Spacer()
                         Button(item.revoked ? "Review restore" : "Edit") { editor = MemoryReview(kind: item.kind, text: item.text, original: item) }
@@ -82,11 +95,15 @@ struct MemoryView: View {
                             }
                         }
                     }
-                }.padding(.vertical, 4)
+                }.frame(maxWidth: .infinity, alignment: .leading).card(padding: 14)
+                .opacity(item.revoked ? 0.6 : 1)
                 .transition(.opacity)
-            }.scrollContentBackground(.hidden)
+            }
+            }.padding(.vertical, 2)
+            }
             .motion(T.spring, value: records.map(\.id))
-        }.padding(20)
+        }.padding(.horizontal, 28).padding(.bottom, 20)
+        }
             .sheet(item: $editor) { review in
                 MemoryEditor(review: review) {
                     if m.memoryReview?.id == review.id { m.memoryReview = nil }
