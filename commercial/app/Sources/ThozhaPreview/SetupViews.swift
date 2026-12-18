@@ -502,19 +502,22 @@ struct Onboarding: View {
             }
         }
         if stage == .done { m.finishOnboarding(); return }
-        var next = SetupNavigation.next(after: stage, skipping: skipping)
-        // Low-friction: never re-ask what is already satisfied, and keep optional demos out of the way.
-        while next == .pointer || (next == .authentication && (m.reasoningReady || m.config.primary == nil))
-                || (next == .voice && m.config.conversationSkipped == true) {
-            next = SetupStage(rawValue: next.rawValue + 1) ?? .done
+        // Low-friction: skip stages already satisfied by real, detected state (verified
+        // Gemini, signed-in reasoning, granted permissions) and keep optional demos out of the way.
+        // `.checks` is never skipped, so readiness is always re-verified before finishing.
+        let satisfied = SetupScan.satisfied(m.setupEnvironment, capabilities: m.config.selectedCapabilities)
+        let next = SetupScan.next(after: stage, skipping: skipping, satisfied: satisfied) { s in
+            s == .pointer || (s == .authentication && m.config.primary == nil)
+                || (s == .voice && m.config.conversationSkipped == true)
         }
-        go(next)
+        withAnimation(reduceMotion ? nil : T.pane) { go(next) }
     }
 
     @ViewBuilder var content: some View {
         switch stage {
         case .welcome:
-            Heading(kicker: "WELCOME", title: "Meet \(m.assistantName).", sub: "A personal intelligence for your Mac — it talks with you, works in your apps, and learns the way you work. Setup takes about three minutes; everything is saved as you go.")
+            Heading(kicker: "WELCOME", title: "Meet \(m.assistantName).", sub: "Your personal intelligence for the Mac. It talks with you, works in your apps, and learns how you work. Anything already set up is skipped, and your progress is saved as you go.")
+            SetupScanPanel()
             Picker("Intelligence", selection: Binding(get: { m.operatingMode }, set: { m.setOperatingMode($0) })) {
                 ForEach(OperatingMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
             }.pickerStyle(.segmented).help(m.operatingMode.limitation)
