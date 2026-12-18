@@ -81,3 +81,11 @@ Final DMG from 2e4e6ad is current; no newer build exists.
   for Meet/Teams, org admin approval); capturing remote participants' audio (needs ScreenCaptureKit
   system-audio capture + Screen Recording permission); speaker diarization; LLM summaries (deliberately local).
 - LIVE ACCEPTANCE: required on an authorized Mac (microphone + speech recognition).
+
+## Checkpoint 4c4753b+ (Meeting Intelligence phase 2)
+Done (source + unit tests, not live-verified):
+- System-audio capture of remote participants via ScreenCaptureKit, opt-in per meeting ("Include call audio"), Screen Recording permission required, Thozha's own audio excluded, on-device transcription only.
+- Source-based speaker attribution ("Me" = microphone, "Others" = system audio). Not voice biometrics; individual remote speakers are not separated.
+- Calendar (EventKit, read-only, full-access requested on demand): current event title, attendees, HTTPS call links for Zoom/Meet/Teams/Webex with exact host matching. "Join call" opens the meeting's own app; Thozha does not join as a bot.
+- Summaries include attendees and talk share.
+Still open: per-person diarization, LLM summaries (opt-in), bot participation (needs per-vendor app registration), core execution/voice/agent/UI workstreams, Codex patches 9bd159c..c31d986, live acceptance on authorized Mac.
