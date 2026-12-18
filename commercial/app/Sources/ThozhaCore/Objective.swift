@@ -474,6 +474,8 @@ public struct ObjectiveResult: Equatable, Sendable {
     public var plannerMs: Int = 0
     public var suspendedByRateLimit: Bool = false
     public var retryAfterSeconds: Int? = nil
+    /// Sanitized self-correction state (diagnoses, failed approaches, verified progress).
+    public var recovery: RecoveryMemory? = nil
 }
 
 /// Durable state for an objective stopped by provider quota before any action
@@ -486,9 +488,13 @@ public struct ComputerObjectiveCheckpoint: Codable, Equatable, Sendable {
     /// Content-free record of steps that ran (absent in older checkpoints). Preserved so recovery
     /// can tell certain from uncertain steps; never used to replay anything blindly.
     public let completed: [CheckpointStep]?
+    /// Sanitized recovery memory so a restarted run avoids failed strategies (absent in older checkpoints).
+    public let recovery: RecoveryMemory?
 
-    public init(objective: String, app: String?, steps: Int, savedAt: Date = Date(), completed: [CheckpointStep]? = nil) {
+    public init(objective: String, app: String?, steps: Int, savedAt: Date = Date(), completed: [CheckpointStep]? = nil,
+                recovery: RecoveryMemory? = nil) {
         self.objective = objective; self.app = app; self.steps = steps; self.savedAt = savedAt; self.completed = completed
+        self.recovery = recovery
     }
 }
 
@@ -559,6 +565,11 @@ public final class ObjectiveEngine: @unchecked Sendable {
     /// Optional AX-miss recovery. The app implementation must require screen permission,
     /// explicit target authorization, fresh hit-testing, and an app-scoped capture.
     public var visualRecovery: VisualRecoveryHandler?
+    /// Recovery memory restored from a checkpoint (failed approaches and verified steps survive restart).
+    public var seedRecovery: RecoveryMemory?
+    public var recoveryBudget = RecoveryBudget()
+    /// Fired whenever recovery memory changes, so the host can persist a sanitized checkpoint.
+    public var onRecoveryMemory: (@Sendable (RecoveryMemory) -> Void)?
 
     public init(env: DesktopEnvironment, planner: ObjectivePlanner) { self.env = env; self.planner = planner }
 
@@ -642,6 +653,10 @@ public final class ObjectiveEngine: @unchecked Sendable {
         let runStartFile = Date()
         var preRunFileMtimes: [String: Date] = [:]
         var preRunFileContents: [String: Data] = [:]
+        var memory = seedRecovery ?? RecoveryMemory()
+        var revisionRejections = 0
+        var lastPlanObservation: Observation? = nil
+        var focusAnchor: String? = nil   // app the run is acting in; moves only with a verified open_app
         var doneSignatures = Set<String>()
         var executedCounts: [String: Int] = [:]
         var arithmeticEqualsAttempted = false
@@ -717,11 +732,16 @@ public final class ObjectiveEngine: @unchecked Sendable {
             }
             onDiagnostic?(.init(stage: "task_finish", durationMs: Int(Date().timeIntervalSince(runStart) * 1000),
                                 outcome: s.rawValue, failureCategory: failure, detail: m))
+            if s != .verified, memory.stopReason == nil { memory.stopReason = String(Redactor.redact(m).prefix(200)) }
+            onRecoveryMemory?(memory)
             return ObjectiveResult(status: s, summary: m, trace: trace, plannerCalls: plannerCalls, observations: observations,
-                                   firstActionMs: firstActionMs, interActionMs: interActionMs, plannerMs: plannerMs)
+                                   firstActionMs: firstActionMs, interActionMs: interActionMs, plannerMs: plannerMs,
+                                   recovery: memory)
         }
         func record(_ e: TraceEntry) {
             trace.append(e); onStep?(e)
+            if e.outcome == .verified { memory.noteVerified(e); onRecoveryMemory?(memory) }
+            else if [.executed, .unverified, .dispatched].contains(e.outcome), e.step.action != "done" { memory.noteUncertain(e); onRecoveryMemory?(memory) }
             let category: String? = switch e.outcome {
             case .failed: e.note.contains("target") || e.note.contains("menu") ? "target_discovery_failed" : "action_rejected"
             case .unverified: "postcondition_unverified"
@@ -900,6 +920,37 @@ public final class ObjectiveEngine: @unchecked Sendable {
             }
             carriedObservation = nil
             if obs.ownedByAssistant { return finish(.failed, "Thozha's own window is in front of the target; refusing to act") }
+            // Incorrect focus: another app came to the front. Re-activate the target once and
+            // re-observe; never act inside the wrong application.
+            // Anchored on the app observed at run start (observers may report a display name that
+            // differs from the requested one); only a focus change during the run triggers this.
+            if focusAnchor == nil { focusAnchor = obs.app }
+            if let target = app, let anchor = focusAnchor, obs.appTerminated != true,
+               !FailureDiagnoser.sameApp(obs.app, anchor) {
+                let wrong = obs.app
+                memory.recordFailure(step: nil, diagnosis: .init(kind: .wrongApplication, evidence: "front app is \(wrong), expected \(target)", undelivered: true), state: obs)
+                onDiagnostic?(.init(stage: "recovery", outcome: "refocus", failureCategory: FailureKind.wrongApplication.rawValue, detail: wrong))
+                _ = await env.activate(app: target)
+                if isCancelled() { return finish(.cancelled, "Cancelled") }
+                guard let refocused = try? await observeTraced(app: target), !refocused.ownedByAssistant,
+                      FailureDiagnoser.sameApp(refocused.app, anchor) else {
+                    return finish(acted ? .unverified : .failed, "\(target) is not the active app (found \(wrong)) and could not be brought forward; I stopped without acting in the wrong app.")
+                }
+                obs = refocused; observations += 1
+            }
+            // Structured diagnosis of the previous round's failure against this fresh observation.
+            if let last = trace.last, let signal = Self.failureSignal(from: last) {
+                let diagnosis = FailureDiagnoser.diagnose(signal, step: last.step, before: lastPreAction ?? lastPlanObservation,
+                                                          fresh: obs, expectedApp: focusAnchor)
+                memory.recordFailure(step: last.step, diagnosis: diagnosis, method: last.note.contains("visual") ? "visual" : "accessibility", state: lastPlanObservation ?? obs)
+                memory.noteState(obs)
+                onDiagnostic?(.init(stage: "diagnosis", outcome: diagnosis.kind.rawValue, failureCategory: diagnosis.kind.rawValue,
+                                    action: last.step.action, detail: diagnosis.evidence))
+                onRecoveryMemory?(memory)
+                if let why = recoveryBudget.stopReason(memory) {
+                    return finish(diagnosis.kind == .permission || !acted ? .failed : .unverified, why)
+                }
+            }
             // Actions ran, yet the screen keeps returning to the same state with no new verified
             // step: the plan is cycling. The first repeat feeds self-correction guidance to the
             // planner; the limit stops honestly instead of burning budget or repeating effects.
@@ -939,7 +990,9 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 attempt += 1
                 plannerCalls += 1
                 do {
-                    let base = roundHint.isEmpty ? context : context + "\n" + roundHint
+                    let recoveryContext = memory.plannerContext()
+                    var base = roundHint.isEmpty ? context : context + "\n" + roundHint
+                    if !recoveryContext.isEmpty { base += "\n" + recoveryContext }
                     let ctx = feedback.isEmpty ? base : base + "\nYour previous reply was rejected: \(feedback). Reply again with valid JSON."
                     let pt = Date()
                     defer { plannerMs += Int(Date().timeIntervalSince(pt) * 1000) }
@@ -962,6 +1015,10 @@ public final class ObjectiveEngine: @unchecked Sendable {
                     else { plan = try await planner.plan(objective: objective, observation: obs, trace: trace, context: ctx) }
                     try PlanValidator.validate(plan, objective: objective, allowSubtasks: allowSubtaskDecomposition,
                                                requireDecomposition: allowSubtaskDecomposition)
+                    if deterministic == nil, !memory.diagnoses.isEmpty || !memory.verified.isEmpty,
+                       let why = PlanRevisionCheck.problem(plan, memory: memory, state: obs, requestedRepeats: Self.requestedRepeatCount(objective)) {
+                        throw RevisionRejected(why: why)
+                    }
                     if !plan.subtasks.isEmpty, plan.subtasks.count > max(0, plannerLimit - plannerCalls) {
                         throw PlanProblem.invalidSubtasks("merge stages to fit the remaining provider-call budget")
                     }
@@ -971,6 +1028,15 @@ public final class ObjectiveEngine: @unchecked Sendable {
                                         providerLatencyMs: latency,
                                         detail: plan.steps.map { "\($0.action) \($0.target)" }.joined(separator: "; ")))
                     break
+                } catch let r as RevisionRejected {
+                    revisionRejections += 1
+                    onDiagnostic?(.init(stage: "planning", outcome: "revision_rejected", failureCategory: FailureKind.noProgress.rawValue,
+                                        retryCount: revisionRejections, detail: r.why))
+                    feedback = r.why
+                    if revisionRejections > recoveryBudget.maxRejectedRevisions || attempt >= 3 {
+                        return finish(acted ? .unverified : .failed, "Recovery stopped: the planner kept proposing an approach that had already failed on this screen. Verified steps were kept and nothing was repeated.")
+                    }
+                    if isCancelled() { return finish(.cancelled, "Cancelled during replanning") }
                 } catch let p as PlanProblem {
                     onDiagnostic?(.init(stage: "planning", outcome: "rejected", failureCategory: "invalid_plan",
                                         retryCount: attempt, detail: p.description))
@@ -995,6 +1061,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
                         case .malformed: category = "malformed_response"
                         }
                     } else { category = "provider_or_planner_error" }
+                    memory.recordFailure(step: nil, diagnosis: FailureDiagnoser.diagnose(.planner(category: category), step: nil, before: nil, fresh: nil, expectedApp: nil), state: nil)
                     onDiagnostic?(.init(stage: "planning", outcome: "failed", failureCategory: category,
                                         retryCount: attempt, detail: String(describing: error)))
                     if category == "provider_rate_limited" {
@@ -1009,6 +1076,10 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 }
             }
 
+            // Cancellation during planning: never act on a plan that arrived after cancel.
+            if isCancelled() { return finish(.cancelled, "Cancelled during replanning; no action from the late plan was taken") }
+            lastPlanObservation = obs
+            memory.setRemaining(([plan.completion] + (requiredCompletionFacts ?? []).map { Optional($0) }).compactMap { $0 })
             if !plan.subtasks.isEmpty {
                 guard allowSubtaskDecomposition, trace.isEmpty, !acted else {
                     return finish(.failed, "The planner proposed a new decomposition after actions began; no further action was taken.")
@@ -1283,6 +1354,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 if firstActionMs == nil { firstActionMs = Int(t0.timeIntervalSince(runStart) * 1000) }
                 if let l = lastActionEnd { interActionMs.append(Int(t0.timeIntervalSince(l) * 1000)) }
                 var dispatchError: Error?
+                var usedVisual = false
                 var ok: Bool
                 do { ok = try await env.perform(step, on: el, in: obs) }
                 catch { dispatchError = error; ok = false }
@@ -1296,8 +1368,22 @@ public final class ObjectiveEngine: @unchecked Sendable {
                         guard let fresh = try? await observeTraced(app: app), !fresh.ownedByAssistant, fresh.app == beforeStep.app else { break }
                         observations += 1
                         let method = InteractionStrategy.next(after: tried, step: step, failureCategory: category, fresh: fresh, element: el)
-                        guard method == .rebind || method == .menu else { break }
+                        guard method != .none, method != .accessibility else { break }
                         tried.append(method)
+                        memory.noteMethod(method.rawValue)
+                        if method == .visual {
+                            // Safe visual targeting: only after proven non-delivery, re-authorized, never if
+                            // approval is required (that path stays with the user), bounded per objective.
+                            guard let visualRecovery, visualRecoveryCalls < max(0, maxVisualRecoveryCalls),
+                                  case .allow = policy.decide(ActionDescriptor(verb: step.action, targetLabel: step.target, app: fresh.app, origin: .plan)) else { break }
+                            visualRecoveryCalls += 1
+                            obs = fresh
+                            let r = await visualRecovery(step, fresh, objective, isCancelled)
+                            onDiagnostic?(.init(stage: "method_fallback", durationMs: r?.durationMs ?? 0,
+                                                outcome: r?.actionDispatched == true ? "accepted" : "rejected", detail: "visual"))
+                            if r?.actionDispatched == true { ok = true; dispatchError = nil; usedVisual = true }
+                            break
+                        }
                         var alt = step; var altEl: UIElement? = nil
                         if method == .rebind {
                             guard let r = Self.resolve(step.target, in: fresh), r.role == el?.role, r.label == el?.label else { continue }
@@ -1315,6 +1401,11 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 }
                 lastActionEnd = Date()
                 let ms = Int(Date().timeIntervalSince(t0) * 1000)
+                if ok, isCancelled() {
+                    executedCounts[sig, default: 0] += 1; acted = true
+                    record(.init(step: step, outcome: .cancelled, ms: ms, note: "dispatched before cancellation; never replayed"))
+                    return finish(.cancelled, "Cancelled after “\(step.action)” was sent; it may have taken effect and was not repeated.")
+                }
                 let dispatchFailure = dispatchError.map(Self.actionFailureCategory)
                 onDiagnostic?(.init(stage: "dispatch", durationMs: ms, outcome: ok ? "accepted" : "rejected",
                                     failureCategory: ok ? nil : (dispatchFailure ?? "action_rejected_by_target"), action: step.action,
@@ -1337,6 +1428,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
                     if let o = try? await observeTraced(app: app), o.app.localizedCaseInsensitiveContains(step.target) || step.target.localizedCaseInsensitiveContains(o.app) {
                         obs = o; observations += 1; actedObservations.append(o)
                         carriedObservation = (o, Date())
+                        focusAnchor = o.app
                         record(.init(step: step, outcome: .verified, ms: ms, note: "effect: \(o.app) is observable"))
                     } else {
                         record(.init(step: step, outcome: .unverified, ms: ms, note: "app did not become observable"))
@@ -1365,14 +1457,22 @@ public final class ObjectiveEngine: @unchecked Sendable {
                         if i > 0 || step.expect == nil { try? await Task.sleep(nanoseconds: 120_000_000) }
                         guard let after = try? await observeTraced(app: app) else { continue }
                         observations += 1
-                        if case .verified(let ev) = OutcomeVerifier.verify(step: step, before: beforeStep, after: after) {
+                        let verdict = OutcomeVerifier.verify(step: step, before: beforeStep, after: after)
+                        if case .verified(let ev) = verdict, !OutcomeAssessor.newErrorDialog(before: beforeStep, after: after) {
                             obs = after; actedObservations.append(after); outcome = .verified; note = "effect: \(ev)"; break
+                        }
+                        if case .contradicted(let why) = verdict {
+                            obs = after; outcome = .unverified; note = "contradicted: \(why)"; break
+                        }
+                        if OutcomeAssessor.newErrorDialog(before: beforeStep, after: after) {
+                            obs = after; outcome = .unverified; note = "contradicted: error dialog “\(after.dialog?.title.prefix(60) ?? "")”"; break
                         }
                     }
                     if outcome == .verified, let ev = note.split(separator: ":", maxSplits: 1).last {
                         effectEvidence.append(ev.trimmingCharacters(in: .whitespaces))
                     }
                 }
+                if usedVisual, outcome != .verified, note.isEmpty { note = "visual fallback sent once; result not verified" }
                 record(.init(step: step, outcome: outcome, ms: ms, note: note))
                 if let onAfterAction, let completedStep = trace.last {
                     await onAfterAction(completedStep)
@@ -1468,6 +1568,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
                 }
                 onDiagnostic?(.init(stage: "recovery", outcome: "replanned", failureCategory: category,
                                     retryCount: consecutiveFailures, detail: last?.note))
+                memory.replans += 1
             }
             let verifiedNow = trace.filter { $0.outcome == .verified }.count
             plannerLimit = adaptivePlannerExtensionsEnabled
@@ -1483,6 +1584,33 @@ public final class ObjectiveEngine: @unchecked Sendable {
 }
 
 enum DialogResolution { case resolved, stop(ObjectiveResult.Status, String) }
+
+struct RevisionRejected: Error { let why: String }
+
+extension ObjectiveEngine {
+    /// Maps a recorded failed/unverified trace entry to the raw signal for diagnosis.
+    static func failureSignal(from e: TraceEntry) -> FailureSignal? {
+        // Completion-check entries have their own bounded verification budgets.
+        if e.step.action == "done" { return nil }
+        switch e.outcome {
+        case .failed, .refused:
+            let n = e.note
+            if n.hasPrefix("already performed") { return .duplicateRefused }
+            if n.contains("target not present") { return .targetMissing }
+            if n.contains("menu item missing") { return .menuUnavailable }
+            if n.hasPrefix("action failed"), let open = n.firstIndex(of: "["), let close = n.firstIndex(of: "]") {
+                return .dispatch(category: String(n[n.index(after: open)..<close]))
+            }
+            if n.hasPrefix("action failed") { return .dispatch(category: "action_rejected_by_target") }
+            if e.outcome == .failed { return .loopGuard }
+            return nil   // safety refusals stop the run on their own
+        case .unverified:
+            if e.note.hasPrefix("contradicted:") { return .contradicted(String(e.note.dropFirst(13)).trimmingCharacters(in: .whitespaces)) }
+            return .postconditionUnverified
+        default: return nil
+        }
+    }
+}
 
 extension ObjectiveEngine {
     static func validReadOnlyAnswer(_ answer: String, evidence: [String], in observation: Observation) -> Bool {

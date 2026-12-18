@@ -143,6 +143,12 @@ Still open: per-person diarization, LLM summaries (opt-in), bot participation (n
 - [x] Security & privacy audit: `commercial/docs/BETA3_SECURITY_PRIVACY_AUDIT.md`.
 - Regression: Swift 794/794, Rust 28, ext 38+4, runtime 45, harness self-test, Python 107 modules 0 failures — PASS.
 
+## Session after 0db3107 — autonomous self-correction (source + automated tests; NOT live-verified)
+- [x] `SelfCorrection.swift`: `FailureDiagnoser` (12 kinds from dispatch errors + fresh observation), `RecoveryMemory` (bounded, sanitized, persisted in checkpoint), `RecoveryBudget`, `PlanRevisionCheck`, `OutcomeAssessor` (5-way, UI + file evidence).
+- [x] Wired into `ObjectiveEngine.run`: focus-anchor refocus, per-round diagnosis, evidence-fed planner context, revision rejection, visual targeting chained after rebind/menu, late-plan and post-dispatch cancellation, contradiction/error-dialog detection.
+- [x] AppModel persists recovery memory as checkpoint; resume seeds the engine with it.
+- [x] `SelfCorrectionIntegrationTests` (20). Doc: `commercial/docs/BETA3_SELF_CORRECTION.md`.
+
 ### RESUME HERE
 - Remaining: live benchmark (authorized Mac only); visual verification of light mode + new pages; perf measurements (frame pacing env-gated); passkeys (entitlement-blocked); Codex patches unavailable; visual-grounding fallback for non-delivered presses is still the engine's existing path (not chained after menu).
 - Release: `commercial/tools/build_preview.sh --build-only`, then DMG + bundle to Desktop.

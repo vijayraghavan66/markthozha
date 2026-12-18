@@ -3534,7 +3534,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func startObjective(_ rawObjective: String, app rawApp: String?, conversation: String, continuing existing: String? = nil, recoveryContext: String = "") {
+    func startObjective(_ rawObjective: String, app rawApp: String?, conversation: String, continuing existing: String? = nil, recoveryContext: String = "", seedRecovery: RecoveryMemory? = nil) {
         guard AXEnvironment.trusted else { needAX(conversation); return }
         // Beta 2: every mode runs through the universal loop (shared-core routing + gate).
         // Beta 1 remains only as an explicitly selected compatibility fallback.
@@ -3583,6 +3583,22 @@ final class AppModel: ObservableObject {
             guard await self.acquireDesktopInput(for: t, conversation: conversation) else { return }
             if existing != nil { tasks.event(t.id, "replan", "escalated to planning executor (same objective)") }
             let engine = self.makeEngine(taskID: t.id, app: target)
+            // Self-correction memory survives interruption: restored on resume, and every change is
+            // persisted as a sanitized checkpoint (no typed text or screen content). A restart can
+            // then resume through ComputerResume's fresh-observation gate without repeating work.
+            engine.seedRecovery = seedRecovery
+            engine.onRecoveryMemory = { [tasks] memory in
+                let steps = memory.checkpointSteps
+                let cp = ComputerObjectiveCheckpoint(objective: objective, app: target, steps: steps.count,
+                                                     completed: steps, recovery: memory)
+                guard let data = try? JSONEncoder().encode(cp) else { return }
+                let encoded = String(decoding: data, as: UTF8.self)
+                tasks.update(t.id) { rec in
+                    guard !rec.state.isTerminal else { return }
+                    rec.checkpoint = encoded
+                    rec.resumable = ObjectiveRecoveryPolicy.isSafeToContinue(steps) || ObjectiveRecoveryPolicy.isCheckable(steps)
+                }
+            }
             let tiered = engine.planner as? TieredPlanner
             let ctx = (conversations.get(conversation)?.messages.suffix(6) ?? [])
                 .map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n")
@@ -3601,7 +3617,8 @@ final class AppModel: ObservableObject {
                 let tiers = tiered.map { t in t.tiersUsed.isEmpty ? "" : " · tiers " + t.tiersUsed.map { $0.rawValue }.joined(separator: ",") } ?? ""
                 if r.suspendedByRateLimit {
                     let cp = ComputerObjectiveCheckpoint(objective: objective, app: target, steps: r.trace.count,
-                                                         completed: ObjectiveRecoveryPolicy.checkpointSteps(from: r.trace))
+                                                         completed: ObjectiveRecoveryPolicy.checkpointSteps(from: r.trace),
+                                                         recovery: r.recovery)
                     let retry = r.retryAfterSeconds ?? 30
                     let waitMsg: String
                     // Resumable when every step is certain, or every uncertain step has a checkable
@@ -3699,14 +3716,15 @@ final class AppModel: ObservableObject {
         // Fresh observation → postcondition-gated decision → atomic claim (ComputerResume).
         let store = tasks, conv = task.conversationID
         Task { @MainActor in
+            let seed = ComputerResume.decodeCheckpoint(task.checkpoint)?.recovery
             let outcome = await ComputerResume.prepare(task: task, store: store, env: AXEnvironment())
             switch outcome {
             case .resume(let id, let objective, let app, let context):
-                self.startObjective(objective, app: app, conversation: conv, continuing: id, recoveryContext: context)
+                self.startObjective(objective, app: app, conversation: conv, continuing: id, recoveryContext: context, seedRecovery: seed)
             case .retryIdempotent(let id, let objective, let app, let step, let context):
                 let retry = "The last step (\(step.action) \(step.target)) did not take effect; it is safe to perform it once more."
                 self.startObjective(objective, app: app, conversation: conv, continuing: id,
-                                    recoveryContext: [context, retry].filter { !$0.isEmpty }.joined(separator: "\n"))
+                                    recoveryContext: [context, retry].filter { !$0.isEmpty }.joined(separator: "\n"), seedRecovery: seed)
             case .refused(let why), .unavailable(let why):
                 self.conversations.append(Message(role: .system, text: why), to: conv)
                 self.refresh(); self.announceToVoice(conv, why)
