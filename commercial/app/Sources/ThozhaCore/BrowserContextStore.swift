@@ -496,6 +496,29 @@ public final class BrowserContextStore: @unchecked Sendable {
                 }
                 return ["status": "none", "note": "Nothing earlier is known in this session."]
             }
+            // Descriptive references ("the rose gold one", "the one with 16 GB RAM", "the cheapest one"): match the
+            // whole list item (all its labels), never fall back to an arbitrary item when nothing matches.
+            if ord == nil, roleNoun == nil, let g = Self.primaryGroup(t) {
+                var byOrd: [Int: (best: Element, text: String)] = [:]
+                let best = Self.listItems(t, group: g)
+                for e in t.elements.values where e.group == g && e.ordinal > 0 && e.state != .hidden && !e.sensitive {
+                    guard let b = best[e.ordinal] else { continue }
+                    byOrd[e.ordinal, default: (b, "")].text += " " + e.label
+                }
+                let cands = byOrd.keys.sorted().map { BrowserEntityMatcher.Candidate(id: byOrd[$0]!.best.id, label: byOrd[$0]!.text) }
+                let descriptive = !BrowserEntityMatcher.descriptor(phrase).isEmpty || !set.isDisjoint(with: ["cheapest", "costliest", "priciest", "expensive", "lowest"])
+                if descriptive, !cands.isEmpty {
+                    switch BrowserEntityMatcher.resolve(phrase, among: cands) {
+                    case .match(let c, let basis):
+                        if let e = t.elements[c.id] { var r = out(e, basis); r["descriptor"] = BrowserEntityMatcher.descriptor(phrase).joined(separator: " "); return r }
+                    case .ambiguous(let cs):
+                        return ["status": "ambiguous", "note": "Several items match; ask the user one short question instead of opening several.",
+                                "candidates": cs.map { ["id": $0.id, "label": String($0.label.trimmingCharacters(in: .whitespaces).prefix(140))] as [String: Any] }]
+                    case .none(let why):
+                        if !set.isDisjoint(with: listNouns) || set.contains("one") { return ["status": "no_match", "note": why] }
+                    }
+                }
+            }
             if let ord, set.isDisjoint(with: ["button", "field", "input", "checkbox", "tab", "menu"]) || !set.isDisjoint(with: listNouns) {
                 let g = Self.primaryGroup(t)
                 guard let g else { return ["status": "none", "note": "No list of results is visible on this page."] }

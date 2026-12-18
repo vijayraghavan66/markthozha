@@ -309,6 +309,24 @@ final class BrowserContextStoreTests: XCTestCase {
         XCTAssertEqual(s.resolveReference("the last one")["id"] as? String, "e4")
         XCTAssertEqual(s.resolveReference("the first product")["label"] as? String, "Product 1")
     }
+    func testDescriptiveProductReferenceUsesWholeCardAndNeverGuesses() {
+        let (s, _) = make(); open(s)
+        let cards: [(String, String)] = [("Silk Kurta", "Pink ₹699"), ("Jacquard Kurta Set", "Peach ₹629"),
+                                         ("Festive Sequin Kurta", "Rose Gold ₹1,299"), ("Wedding Kurta", "Champagne Gold ₹1,499")]
+        var els: [[String: Any]] = []
+        for (i, c) in cards.enumerated() {
+            els.append(["id": "e\(i*2+1)", "role": "a", "label": c.0, "st": "v", "grp": "e99", "ord": i + 1, "r": [0, i * 80, 100, 30]])
+            els.append(["id": "e\(i*2+2)", "role": "a", "label": c.1, "st": "v", "grp": "e99", "ord": i + 1, "r": [0, i * 80 + 40, 100, 20]])
+        }
+        snap(s, els)
+        let r = s.resolveReference("open the rose gold one")
+        XCTAssertEqual(r["status"] as? String, "resolved")
+        XCTAssertTrue(["e5", "e6"].contains(r["id"] as? String ?? ""), "must target the rose gold card, got \(r)")
+        XCTAssertEqual(s.resolveReference("the gold one")["status"] as? String, "ambiguous")
+        XCTAssertEqual(s.resolveReference("the maroon one")["status"] as? String, "no_match")
+        XCTAssertEqual(s.resolveReference("open the cheapest one")["list_position"] as? Int, 2)
+        XCTAssertEqual(s.resolveReference("open the second result")["list_position"] as? Int, 2)
+    }
     func testPreviousNextAndThisThatReferences() {
         let (s, _) = make(); open(s); results(s)
         s.recordInteraction(tab: "t1", "Clicked Product 3", element: "e3")

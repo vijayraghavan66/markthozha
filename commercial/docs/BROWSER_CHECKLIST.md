@@ -80,3 +80,12 @@ Automated evidence only. Live acceptance NOT TESTED (managed device; no browser/
 - DONE: background agents use a content-free before/after page signature; dispatch alone is never "verified"; agents support drag/fill/rich_text/slider and never upload.
 - Fixtures: `Tests/BrowserRuntime/complex.test.js` (nested shadow DOM, doubly nested frames, SPA route staleness, lazy load, modal overlay, custom controls) in the regression suite.
 - OPEN: closed shadow roots and cross-origin frames are unreachable by design (visual fallback with approval only). Canvas apps rely on the approved `look` path; no new canvas grounding. Native WebKit event paths and all live sites: NOT TESTED (managed Mac). Suite summary label for the complex test reuses the "checks ok" counter text.
+
+## Shopping reference bug fix ("open the rose gold one")
+- [x] Descriptive references (colour/spec/price) are matched against whole result cards; compound colours match as exact phrases.
+- [x] Ambiguous → one clarification; no match → say so (never open a different item).
+- [x] Tab discipline in `open_link`: current tab unless new_tab; reuse an existing tab already on that URL; duplicate navigations within 4 s dropped.
+- [x] Withdrawn Gemini Live tool calls no longer run.
+- [x] Destination is checked against the requested descriptor (`destination_check`, `mismatch`).
+- [ ] Live acceptance on a real shopping site (managed-device blocker).
+- [ ] Variant pickers *inside* a product page (choosing the rose-gold swatch) are not covered by the matcher yet.

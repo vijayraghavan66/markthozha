@@ -3006,7 +3006,7 @@ final class AppModel: ObservableObject {
         // A resumed provider session already owns its prior context. Only seed
         // history when creating a new session, avoiding duplicate conversation.
         let history = resume == nil ? (conversations.get(currentID)?.messages.suffix(10) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n") : ""
-        cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. " + VoicePersona.instruction(config) + "\n" + Self.liveContract + "\n" + BrowserVoice.guidance + "\n" + UnifiedGuidance.text + "\n" + memory.contextBlock(forAgent: false, query: history) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)") + "\n" + executionHistory.contextBlock(currentID)
+        cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. " + VoicePersona.instruction(config) + "\n" + Self.liveContract + "\n" + BrowserVoice.guidance + "\n" + BrowserVoice.productGuidance + "\n" + UnifiedGuidance.text + "\n" + memory.contextBlock(forAgent: false, query: history) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)") + "\n" + executionHistory.contextBlock(currentID)
         cfg.tools = [AgentToolSchemas.computer, AgentToolSchemas.files, LiveSession.observeComputerTool, LiveSession.browserTool, LiveSession.delegateTool, LiveSession.codingAgentTool, LiveSession.taskControlTool, LiveSession.setVoiceTool, LiveSession.screenStatusTool, LiveSession.browserPageTool, BrowserVoice.tool, LiveSession.lookAtScreenTool, LiveSession.clickControlTool, LiveSession.macActionTool, LiveSession.rememberTool, LiveSession.pauseListeningTool]
         let generation = UUID(); voiceGeneration = generation
         let s = LiveSession(key: key, config: cfg, resume: resume)
@@ -3316,8 +3316,12 @@ final class AppModel: ObservableObject {
             let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
             let generation = voiceGeneration
             Task { @MainActor in
+                // A withdrawn call must not still open a page (the model re-issues it, producing extra tabs).
+                try? await Task.sleep(for: .milliseconds(120))
+                if self.cancelledLiveToolIDs.contains(id) { return }
                 var r = await self.browserLifecycle.execute(conversation: conv, action: (o["action"] as? String ?? "state").lowercased(), params: o) {
-                    await self.browserControl(o)
+                    if self.cancelledLiveToolIDs.contains(id) { return ["status": "cancelled", "note": "Withdrawn by the voice provider before it ran."] }
+                    return await self.browserControl(o)
                 }
                 r = WorkspaceLedger.shared.finishBrowserCall(params: o, result: r)
                 guard self.voiceGeneration == generation else { return }
