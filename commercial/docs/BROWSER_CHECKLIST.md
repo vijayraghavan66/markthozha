@@ -26,3 +26,23 @@ Branch `beta3/unified-ecosystem`. Status is source-level only; nothing is runtim
 ## Blocked (platform)
 - Passkeys and Keychain autofill: need associated-domains entitlement, provisioning profile and a paid Apple Developer account. Fallback: system password AutoFill inside WKWebView where macOS provides it.
 - WebKit: no Chrome extensions; DRM limited to what WebKit supports.
+
+## AI Browser God Mode increment (source-level; compiled + unit-tested, NOT live-run)
+All reachable from the production `browser_control` tool (Gemini Live voice + text) and Library UI.
+- [x] Awareness: trusted user gestures (click/change/submit/⌘-shortcut; never values, never synthetic) feed context → "what did I just click" (`last_click`), last_referenced for "this". JS errors / unhandled rejections captured per tab (private tabs excluded).
+- [x] `summarize_tabs` (suspended tabs marked stale), `recall`/`restore`/`save_workspace` (Time Machine over local history + workspaces + unfinished agent tasks), history retention setting (7/30/90/forever) in Library → Settings.
+- [x] Multimedia: `transcript` reads accessible caption tracks / visible YouTube transcript panel; timestamped summary; `op=seek query=X` jumps to the topic. Reports unavailable instead of inventing.
+- [x] Developer: `console` (JS errors + failed requests, query strings stripped, redacted), `viewport` CSS-width testing, `tables` extraction.
+- [x] Page transforms: `transform` reading/focus/dark/highlight/reset — local CSS in isolated world, reset restores.
+- [x] Browser Teach Once: `teach_start`/`teach_stop`, Library → Workflows (record, review steps, approve/revoke, inputs, run, delete). Semantic steps (label+role+host), password/payment/sensitive pages excluded, 15 min/40 step cap, drafts need approval, replay re-grounds by label (refuses ambiguity), consequential steps still ask, final-site check.
+- [x] Agent swarm control by voice: `agents`, `pause_agent`/`resume_agent`/`cancel_agent`.
+- Tests: BrowserIntelligenceTests (9). Full regression: Swift 833/833, Rust 28, extension 38+4, page runtime 45, harness self-test.
+
+### Remaining (next session, in order)
+1. Live acceptance on an authorized device (this Mac is managed → GUI/browser automation not run).
+2. Multi-tab Teach Once across sites with per-step tab ownership; parameterized `open` URLs.
+3. Network request inspection beyond Resource Timing (WKWebView has no public network-log API; consider Web Inspector `isInspectable` for manual use).
+4. Translation transform (needs a provider call over page text; route via ProviderBoundary).
+5. Dream Mode / scheduled browser workflows (P2), proactive suggestions.
+6. Passkeys/Keychain autofill still blocked (see Blocked). OAuth popups already handled via popup windows.
+7. DMG: rebuild only after live acceptance.

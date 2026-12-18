@@ -217,7 +217,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         BrowserContextStore.shared.setLoading(tab: contextID, false)
         reportNavigation(kind: "load")
         refreshFavicon()
-        if !isPrivate, owner == .user, let u = w.url, ["http", "https"].contains(u.scheme ?? "") { onVisit?(u, w.title ?? u.host ?? "") }
+        if !isPrivate, owner == .user, let u = w.url, ["http", "https"].contains(u.scheme ?? "") { onVisit?(u, w.title ?? u.host ?? ""); BrowserIntelligence.shared.noteVisit(self) }
     }
 
     // MARK: WKNavigationDelegate / UI
@@ -477,6 +477,7 @@ final class BrowserStore: ObservableObject {
         bookmarks = read("bookmarks.json") ?? []
         workspaces = read("workspaces.json") ?? []
         history = read("history.json") ?? []
+        BrowserIntelligence.shared.configure(root: root)
         aiHosts = Set(read("ai-hosts.json") ?? [String]())
         policy = read("access-policy.json") ?? BrowserAccessPolicy()
         policy.allowedHosts.formUnion(aiHosts)

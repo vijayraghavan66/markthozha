@@ -203,8 +203,17 @@ enum BrowserObserverScript {
       function schedule(){ if (timer) return; var load = rate > 1500 ? 2000 : rate > 500 ? 800 : 400;
         timer = setTimeout(function(){ (window.requestIdleCallback || function(f){ f(); })(flush, { timeout: 600 }); }, load); }
       var act = null, actAt = 0;
-      function noteAct(ev){ var p = ev.composedPath && ev.composedPath(), t = (p && p[0]) || ev.target; if (t && t.nodeType === 1) { act = (t.closest && t.closest(SEL)) || t; actAt = Date.now(); } }
+      function noteAct(ev){ var p = ev.composedPath && ev.composedPath(), t = (p && p[0]) || ev.target; if (t && t.nodeType === 1) { act = (t.closest && t.closest(SEL)) || t; actAt = Date.now(); }
+        // Trusted user gestures only (never synthetic/assistant events); ids and kinds, never values or typed keys.
+        if (ev && ev.isTrusted && ev.type !== 'pointerdown' && act) {
+          if (ev.type === 'keydown' && !(ev.metaKey || ev.ctrlKey)) return;
+          if (ev.type === 'change' && sensitive(act)) return;
+          send({ t: 'uact', k: ev.type === 'keydown' ? 'key' : ev.type, id: ids.get(act) || '' }); } }
       ['click', 'pointerdown', 'keydown', 'change', 'submit'].forEach(function(ev){ document.addEventListener(ev, noteAct, true); });
+      if (isTop) { var errN = 0;
+        addEventListener('error', function(e){ if (errN++ > 50) return; var m = e && e.message ? String(e.message) : (e && e.target && e.target.tagName ? 'Failed to load ' + e.target.tagName.toLowerCase() : '');
+          if (m) send({ t: 'err', m: m.slice(0, 200) }); }, true);
+        addEventListener('unhandledrejection', function(e){ if (errN++ > 50) return; var r = e && e.reason; send({ t: 'err', m: ('Unhandled promise rejection: ' + (r && r.message ? r.message : String(r))).slice(0, 200) }); }); }
       MO = new MutationObserver(function(muts){
         var now = Date.now(); rate = rate * Math.max(0, 1 - (now - rateAt) / 5000) + muts.length; rateAt = now;
         var budget = 300;

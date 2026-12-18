@@ -91,8 +91,8 @@ struct HistoryBrowser: View {
     var body: some View {
         VStack(spacing: 12) {
             HStack(spacing: 10) {
-                Picker("", selection: $tab) { Text("Bookmarks").tag(0); Text("History").tag(1); Text("Downloads").tag(2); Text("Settings").tag(3) }
-                    .pickerStyle(.segmented).labelsHidden().frame(width: 340)
+                Picker("", selection: $tab) { Text("Bookmarks").tag(0); Text("History").tag(1); Text("Downloads").tag(2); Text("Workflows").tag(4); Text("Settings").tag(3) }
+                    .pickerStyle(.segmented).labelsHidden().frame(width: 420)
                 if tab < 2 {
                     HStack { Image(systemName: "magnifyingglass").foregroundStyle(B.muted)
                         TextField("Search", text: $q).textFieldStyle(.plain) }
@@ -130,6 +130,9 @@ struct HistoryBrowser: View {
                                 HStack { Image(systemName: store.policy.browserWide ? "nosign" : "checkmark.shield.fill"); Text(h).font(T.callout); Spacer()
                                     Button(store.policy.browserWide ? "Remove" : "Revoke") { store.toggleAI(host: h) }.buttonStyle(BrowserButton()) }
                             }
+                            Picker("Keep history for", selection: Binding(get: { BrowserIntelligence.shared.retentionDays }, set: { BrowserIntelligence.shared.retentionDays = $0 })) {
+                                Text("7 days").tag(7); Text("30 days").tag(30); Text("90 days").tag(90); Text("Forever").tag(0)
+                            }.frame(width: 280)
                             Divider()
                             Button("Clear all browsing data…") { confirmClear = true }.buttonStyle(BrowserButton())
                                 .confirmationDialog("Clear all browsing data?", isPresented: $confirmClear, titleVisibility: .visible) {
@@ -138,6 +141,8 @@ struct HistoryBrowser: View {
                                 } message: { Text("This removes cookies, cache, site storage and history. It can't be undone.") }
                             Text("Removes cookies, cache, site storage and history.").font(T.caption).foregroundStyle(B.muted)
                         }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                    case 4:
+                        BrowserWorkflowsPane(bi: BrowserIntelligence.shared)
                     default:
                         ForEach(store.downloads) { d in DownloadRow(item: d).padding(.horizontal, 10).padding(.vertical, 6) }
                         if store.downloads.isEmpty { Text("No downloads this session.").font(T.caption).foregroundStyle(B.muted).padding(30) }
@@ -172,5 +177,49 @@ struct BrowserVoiceControl: View {
         .accessibilityValue(m.voiceOn ? m.voiceStatus : "Off")
         .help(m.voiceOn ? "Stop voice" : "Talk to Thozha about this page")
         .accessibilityLabel(m.voiceOn ? "Stop voice conversation" : "Start voice conversation about this page")
+    }
+}
+
+/// Library → Workflows: Teach Once controls (explicit record/stop), review, approve, rename, run with inputs, delete.
+struct BrowserWorkflowsPane: View {
+    @ObservedObject var bi: BrowserIntelligence
+    @EnvironmentObject var model: AppModel
+    @State private var name = ""
+    @State private var inputs: [String: String] = [:]
+    @State private var result = ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                if bi.recording {
+                    Image(systemName: "record.circle").foregroundStyle(.red)
+                    TextField("Workflow name", text: $name).textFieldStyle(.roundedBorder).frame(width: 200)
+                    Button("Stop & save") { result = (bi.stopTeaching(name: name, objective: name)["note"] as? String) ?? ""; name = "" }.buttonStyle(BrowserButton(prominent: true))
+                } else {
+                    Button("Start demonstration") { result = (bi.startTeaching()["note"] as? String) ?? "" }.buttonStyle(BrowserButton(prominent: true))
+                    Text("Records only your clicks and choices in this browser until you stop. Never passwords, payment fields or private tabs.").font(T.caption).foregroundStyle(B.muted)
+                }
+            }
+            if !result.isEmpty { Text(result).font(T.caption).foregroundStyle(B.muted) }
+            if bi.workflows.isEmpty { Text("No workflows yet. Start a demonstration, or say “watch me”.").font(T.caption).foregroundStyle(B.muted).padding(20) }
+            ForEach(bi.workflows) { w in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(w.name).font(T.calloutStrong)
+                        Text(w.approved ? "Approved" : "Draft").font(T.caption).foregroundStyle(w.approved ? .green : .orange)
+                        Spacer()
+                        Button(w.approved ? "Revoke" : "Approve") { bi.store?.setApproved(w.id, !w.approved); bi.reload() }.buttonStyle(BrowserButton())
+                        Button("Run") { Task { let r = await bi.run(w, values: inputs, model: model); result = "\(r["status"] ?? "")" + ((r["note"] as? String).map { ": " + $0 } ?? "") } }
+                            .buttonStyle(BrowserButton()).disabled(!w.approved)
+                        Button { bi.store?.delete(w.id); bi.reload() } label: { Image(systemName: "trash") }.buttonStyle(.plain).foregroundStyle(B.muted).help("Delete")
+                    }
+                    ForEach(Array(w.steps.enumerated()), id: \.offset) { i, s in
+                        Text("\(i + 1). \(s.kind.rawValue) — \(s.label)\(s.parameter.map { " ← {\($0)}" } ?? "") · \(s.host)").font(T.caption).foregroundStyle(B.muted).lineLimit(1)
+                    }
+                    ForEach(w.parameters, id: \.self) { p in
+                        TextField(p, text: Binding(get: { inputs[p] ?? "" }, set: { inputs[p] = $0 })).textFieldStyle(.roundedBorder).frame(width: 240)
+                    }
+                }.padding(10).background(B.field.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+            }
+        }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
     }
 }

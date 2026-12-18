@@ -108,6 +108,26 @@ public final class BrowserContextStore: @unchecked Sendable {
     private var pages: [PageRef] = []
     private var interactions: [(tab: String, text: String, at: Date)] = []
     private var feed = Feed()
+    /// A trusted user gesture on an authorized tab (labels only; no values).
+    public struct UserAction: Sendable, Equatable { public let tab, kind, element, label, role: String; public let at: Date
+        public init(tab: String, kind: String, element: String, label: String, role: String, at: Date) {
+            self.tab = tab; self.kind = kind; self.element = element; self.label = label; self.role = role; self.at = at } }
+    private var userActs: [UserAction] = []
+    private var pendingUserAction: UserAction?
+    private var devErrors: [String: [String]] = [:]
+    private var _onUserAction: (@Sendable (UserAction) -> Void)?
+    /// Called (outside the lock) for each user gesture; used only by an explicit Teach Once session.
+    public func setOnUserAction(_ f: (@Sendable (UserAction) -> Void)?) { lock.withLock { _onUserAction = f } }
+    public func recentUserActions(limit: Int = 5) -> [UserAction] { lock.withLock { Array(userActs.suffix(limit)) } }
+    public func consoleErrors(tab id: String) -> [String] { lock.withLock { tabs[id]?.isPrivate == false ? (devErrors[id] ?? []) : [] } }
+    public func activeTabID() -> String? { lock.withLock { activeTab } }
+    /// Visible, interactable, non-sensitive controls of an authorized tab (for re-grounding learned workflow steps).
+    public func groundingCandidates(tab id: String) -> [(id: String, label: String, role: String)] {
+        lock.withLock {
+            guard let t = tabs[id], !t.isPrivate, t.authorized else { return [] }
+            return t.elements.values.filter { $0.interactable && !$0.sensitive && $0.state != .hidden }.map { ($0.id, $0.label, $0.role) }
+        }
+    }
     public var staleAfter: TimeInterval = 60
     public var minFeedInterval: TimeInterval = 1.5
     private var _onChange: (@Sendable () -> Void)?
@@ -318,12 +338,32 @@ public final class BrowserContextStore: @unchecked Sendable {
                 let n = Self.media(m, now: now, base: prior)
                 t.media[mid] = n
                 if prior?.state != n.state { record(.media, id, "Media \(n.title.isEmpty ? mid : "'\(n.title)'") \(n.state)", related: m["rel"] as? Bool ?? false); bumped = true }
+            case "uact":   // a trusted user gesture (never synthetic, never field values)
+                guard let k = m["k"] as? String, ["click", "change", "submit", "key"].contains(k) else { return false }
+                let eid = (m["id"] as? String).flatMap { Self.matches(Self.idRx, $0) ? $0 : nil }
+                let el = eid.flatMap { t.elements[$0] }
+                let desc = el.map { Self.describe($0) } ?? (k == "key" ? "a keyboard shortcut" : "an unlabeled control")
+                let verb = k == "click" ? "You clicked" : k == "change" ? "You changed" : k == "submit" ? "You submitted" : "You pressed"
+                userActs.append(UserAction(tab: id, kind: k, element: eid ?? "", label: el?.label ?? "", role: el?.role ?? "", at: now))
+                if userActs.count > 30 { userActs.removeFirst() }
+                interactions.append((id, Self.clean("\(verb) \(desc)", limit: 120), now))
+                if interactions.count > 20 { interactions.removeFirst() }
+                if let eid, el != nil { t.prevRef = t.lastRef; t.lastRef = eid }
+                record(.focus, id, "\(verb) \(desc)"); bumped = true
+                pendingUserAction = userActs.last
+            case "err":    // page-reported console/resource error; text is untrusted and redacted on read
+                let msg = Self.clean((m["m"] as? String) ?? "", limit: 200)
+                guard !msg.isEmpty else { return false }
+                var l = devErrors[id] ?? []; l.append(msg); if l.count > 25 { l.removeFirst() }; devErrors[id] = l
             default: return false
             }
             tabs[id] = t
             return true
         }
         if bumped { fire() }
+        if let ua = lock.withLock({ () -> UserAction? in let a = pendingUserAction; pendingUserAction = nil; return a }) {
+            let f = lock.withLock { _onUserAction }; f?(ua)
+        }
         if let resyncTab { let f = lock.withLock { _onResync }; f?(resyncTab) }
         return accepted
     }
@@ -609,7 +649,7 @@ public final class BrowserContextStore: @unchecked Sendable {
     public func isStructureFresh(tab id: String, maxAge: TimeInterval) -> Bool {
         lock.withLock { tabs[id].map { !$0.elements.isEmpty && clock().timeIntervalSince($0.structureAt) <= maxAge } ?? false }
     }
-    public func clearAll() { lock.withLock { tabs = [:]; changes = []; pages = []; interactions = []; feed = Feed(); activeTab = nil } }
+    public func clearAll() { lock.withLock { tabs = [:]; changes = []; pages = []; interactions = []; userActs = []; devErrors = [:]; feed = Feed(); activeTab = nil } }
 
     // MARK: Internals (call with lock held)
 
