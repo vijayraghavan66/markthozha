@@ -1,8 +1,5 @@
 import Foundation
 import ThozhaCore
-import os
-
-private let reflexLog = Logger(subsystem: "com.vijayraghavan.thozha", category: "reflex")
 
 /// Local reflex path: Gemini Live's streaming input transcript is classified locally as it arrives.
 /// When a whole utterance is an unambiguous, side-effect-free browser command and the transcript has
@@ -67,6 +64,6 @@ extension AppModel {
             (status == "ok" ? "Reply with at most a two-word acknowledgement in the user's language, or stay silent." :
                               "Briefly tell the user it did not work (\(r["note"] as? String ?? r["error"] as? String ?? status)).")
         live?.sendContext(note)
-        reflexLog.info("reflex \(name, privacy: .public) lang=\(p.match.language, privacy: .public) status=\(status, privacy: .public) \(LatencyTrace.shared.reportLine(), privacy: .public)")
+        NSLog("thozha.reflex %@ lang=%@ status=%@ %@", name, p.match.language, status, LatencyTrace.shared.reportLine())
     }
 }
