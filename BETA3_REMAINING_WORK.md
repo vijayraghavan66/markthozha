@@ -169,3 +169,18 @@ Still open: per-person diarization, LLM summaries (opt-in), bot participation (n
 2. Replace engine `fileWrittenForRun` internals with `FileEvidenceVerifier` and use `effectAlreadyPresent` before retrying uncertain save steps.
 3. Feed `ComputerCapabilityRegistry.markUnavailable` from method-fallback rejections; installed-apps list from `ApplicationTargetResolver`.
 4. Recovery-bundle verification (`git bundle verify`) as part of release step; live 120-task benchmark on an authorized Mac; perf measurements.
+
+### PAUSED — universal intelligence workstream (deprioritized for AI-native browser)
+State: stopped at `8b424a8` (last full regression green: Swift 824/824, Rust 28, extension 38+4, runtime 45, benchmark self-test). No code after that commit.
+Open gaps, in priority order when resumed:
+1. Deictic routing ("this/that/here/previous window") into Gemini Live + text router via `ContextReference`; needs focus-history ring for "previous window".
+2. `FileEvidenceVerifier` replacing engine file checks; `effectAlreadyPresent` gate before retrying uncertain saves.
+3. Method-failure → `ComputerCapabilityRegistry.markUnavailable` learning loop.
+4. Generalized dialogs / Save-Open sheets / file pickers, drag-and-drop, custom controls, multi-display + fullscreen geometry.
+5. Visual grounding: spatial relations, icon-only controls, unfamiliar-app exploration.
+6. Teach Once end-to-end: voice tool, Skills UI (review/edit/delete/run), parameterized execution, multi-app demos, verification.
+7. Multi-app workflows and verified browser → native → Codex handoffs (coordinate with browser workstream interfaces).
+8. User takeover detection, pause/resume, environment-change re-observation and resumption.
+9. Configurable proactive suggestions; workspace continuity + retention UI.
+10. Perf measurement (AX/OCR latency, CPU, memory) and adaptive budgets.
+11. Production-path integration tests, security audit refresh, live acceptance on an authorized (non-managed) Mac. Canonical DMG only after browser integration.
