@@ -61,7 +61,15 @@ rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/ThozhaPreview" "$APP/Contents/MacOS/Thozha Preview"
 strip -S "$APP/Contents/MacOS/Thozha Preview"
 cp "$ICON" "$APP/Contents/Resources/Thozha.icns"
+# The pointer package compiles symlinked ThozhaCore sources; SwiftPM caches the
+# file list, so adding/removing core files leaves a stale build. Fingerprint the
+# resolved source set and drop only the pointer cache when it changes.
+POINTER_FP="$(cd "$HERE/pointer" && find -L Sources -name '*.swift' | LC_ALL=C sort | shasum -a 256 | cut -d' ' -f1)"
+if [[ "$(cat "$HERE/pointer/.build/.source-fingerprint" 2>/dev/null)" != "$POINTER_FP" ]]; then
+  rm -rf "$HERE/pointer/.build"
+fi
 (cd "$HERE/pointer" && swift build -c release --arch arm64)
+echo "$POINTER_FP" > "$HERE/pointer/.build/.source-fingerprint"
 mkdir -p "$APP/Contents/Helpers"
 cp "$HERE/pointer/.build/arm64-apple-macosx/release/ThozhaPointer" "$APP/Contents/Helpers/ThozhaPointer"
 strip -S "$APP/Contents/Helpers/ThozhaPointer"

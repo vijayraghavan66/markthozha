@@ -26,6 +26,7 @@ public final class AgentSupervisor: @unchecked Sendable {
     public typealias Work = @Sendable (_ taskID: String, _ checkpoint: String?, _ isCancelled: @escaping @Sendable () -> Bool) async -> (TaskRecord.State, String)
 
     private let store: TaskStore
+    public var taskStore: TaskStore { store }
     private let lock = NSLock()
     private var handles: [String: Task<Void, Never>] = [:]
     private var cancelled: Set<String> = []

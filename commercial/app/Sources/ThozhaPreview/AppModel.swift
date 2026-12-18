@@ -3602,12 +3602,14 @@ final class AppModel: ObservableObject {
 
     func pause(_ id: String) {
         if Supervisor.pauseAgent(id, tasks: tasks) { refresh(); return }
+        if BrowserAI.shared.setPaused(taskID: id, true) { refresh(); return }
         if tasks.get(id)?.role == BrowserToolLifecycle.role { tasks.setState(id, .paused); refresh(); return }
         if tasks.get(id)?.role == "universal" { Beta2Runtime.shared.pause(id); tasks.setState(id, .paused); refresh(); return }
         tasks.requestPause(id); refresh()
     }
     func resume(_ id: String) {
         if Supervisor.resumeAgent(id, tasks: tasks) { refresh(); return }
+        if BrowserAI.shared.setPaused(taskID: id, false) { refresh(); return }
         if let t = tasks.get(id), t.role == BrowserToolLifecycle.role {
             // Resumes dispatching only; earlier steps are never replayed (see BrowserToolLifecycle).
             if t.state == .paused { tasks.setState(id, .running) }

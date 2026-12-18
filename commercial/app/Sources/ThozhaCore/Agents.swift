@@ -41,6 +41,10 @@ public final class Supervisor: @unchecked Sendable {
         public var skipped: [Int]? = nil
         /// Ghost Mode: background-only execution (no desktop input, no focus changes).
         public var ghost: Bool? = nil
+        /// Steps that failed for good (after at most one replan). Dependents are skipped; others continue.
+        public var failed: [Int]? = nil
+        /// Steps already replanned once after a failure (bound: one replan per step).
+        public var replanned: [Int]? = nil
         var doneSet: Set<Int> { Set(done ?? Array(0..<min(completed, subtasks.count))) }
     }
 
@@ -121,7 +125,10 @@ public final class Supervisor: @unchecked Sendable {
 
             let roles = cp.subtasks.map(\.role)
             var skipped = Set(cp.skipped ?? [])
-            while done.count + skipped.count < cp.subtasks.count {
+            var failedSteps = Set(cp.failed ?? [])
+            var replanned = Set(cp.replanned ?? [])
+            var failureNotes: [String] = []
+            while done.count + skipped.count + failedSteps.count < cp.subtasks.count {
                 if stopForPersistenceFailure(pid) { return pid }
                 if cancelled(pid) { return pid }
                 if tasks.pauseRequested(pid) {
@@ -131,16 +138,17 @@ public final class Supervisor: @unchecked Sendable {
                 }
                 let currentRevision = memory.instructionRevision
                 if currentRevision != rev { tasks.event(pid, "instructions", "refreshed at agent boundary"); rev = currentRevision }
-                let newlySkipped = AgentPlanGraph.propagateSkips(deps, roles: roles, skipped: skipped).subtracting(skipped)
+                let newlySkipped = AgentPlanGraph.propagateSkips(deps, roles: roles, skipped: skipped.union(failedSteps)).subtracting(skipped).subtracting(failedSteps)
                 for i in newlySkipped.sorted() {
                     skipped.insert(i)
                     if let c = childIDs[String(i)], let t = tasks.get(c), !t.state.isTerminal { tasks.setState(c, .cancelled, result: "Skipped: an agent it depends on was cancelled") }
                     tasks.event(pid, "skip", "agent #\(i + 1) (\(roles[i])) skipped: an agent it depends on was cancelled")
                 }
                 if !newlySkipped.isEmpty { cp.skipped = skipped.sorted(); save(pid, cp) }
-                if done.count + skipped.count >= cp.subtasks.count { break }
-                // Verification treats skipped steps as settled; it reviews what actually exists.
-                let wave = AgentPlanGraph.ready(deps, done: done.union(skipped)).filter { !skipped.contains($0) }
+                if done.count + skipped.count + failedSteps.count >= cp.subtasks.count { break }
+                // Verification treats skipped/failed steps as settled; it reviews what actually exists.
+                let settled = done.union(skipped).union(failedSteps)
+                let wave = AgentPlanGraph.ready(deps, done: settled).filter { !skipped.contains($0) && !failedSteps.contains($0) }
                 guard !wave.isEmpty else { tasks.setState(pid, .failed, result: "Plan dependencies cannot be satisfied"); return pid }
                 // A crash while agents run must not replay them automatically. The
                 // resumable flag is restored only with a completed checkpoint.
@@ -237,7 +245,24 @@ public final class Supervisor: @unchecked Sendable {
                         continue
                     }
                     guard let out = o.text else {
-                        tasks.setState(o.childID, .failed, result: o.error ?? "failed"); firstError = firstError ?? o.error; continue
+                        let reason = o.error ?? "failed"
+                        tasks.setState(o.childID, .failed, result: reason)
+                        // Dynamic replanning: one bounded revision of this step using the failure as fresh
+                        // evidence. Rate limits are not replanned (the provider is the blocker, not the plan).
+                        if !replanned.contains(o.step), Diagnostics.classify(reason) != .rateLimit, !cancelled(pid),
+                           let revised = await replan(pid, sub: sub, reason: reason, objective: objective) {
+                            replanned.insert(o.step); cp.replanned = replanned.sorted()
+                            cp.subtasks[o.step] = Checkpoint.Sub(role: sub.role, objective: revised, after: sub.after)
+                            childIDs.removeValue(forKey: String(o.step)); cp.children = childIDs
+                            tasks.event(pid, "replan", "agent #\(o.step + 1) (\(sub.role)) failed; revised once: \(String(revised.prefix(200)))")
+                            save(pid, cp)
+                            continue
+                        }
+                        failedSteps.insert(o.step); cp.failed = failedSteps.sorted(); save(pid, cp)
+                        failureNotes.append("agent #\(o.step + 1) (\(sub.role)): \(String(reason.prefix(200)))")
+                        tasks.event(pid, "agent-failed", "agent #\(o.step + 1) (\(sub.role)) failed; independent agents continue")
+                        firstError = firstError ?? reason
+                        continue
                     }
                     if stopForPersistenceFailure(pid) { stop = true; continue }
                     var files: [String] = []
@@ -262,7 +287,13 @@ public final class Supervisor: @unchecked Sendable {
                 }
                 if stop { return pid }
                 if cancelled(pid) { return pid }
-                if let e = firstError { tasks.setState(pid, .failed, result: e); return pid }
+                _ = firstError
+            }
+            if !failedSteps.isEmpty {
+                let kids = tasks.children(of: pid)
+                tasks.update(pid) { $0.artifacts = Array(Set(kids.flatMap { $0.artifacts })).sorted() }
+                tasks.setState(pid, .failed, result: "\(failedSteps.count) agent(s) failed; \(done.count) of \(cp.subtasks.count) finished with their results kept. " + failureNotes.joined(separator: "; "))
+                return pid
             }
             let kids = tasks.children(of: pid)
             tasks.update(pid) { $0.artifacts = Array(Set(kids.flatMap { $0.artifacts })).sorted() }
@@ -272,6 +303,18 @@ public final class Supervisor: @unchecked Sendable {
             tasks.setState(pid, .failed, result: "\(error)")
         }
         return pid
+    }
+
+    /// Asks the planner once for a revised sub-task objective after a failure. nil = give up on the step.
+    private func replan(_ pid: String, sub: Checkpoint.Sub, reason: String, objective: String) async -> String? {
+        guard let reply = try? await call(pid, pid, "supervisor",
+            "An agent sub-task failed. Using the failure as evidence, either rewrite the sub-task so it can succeed with a different approach, or give up. Reply JSON {\"objective\":\"…\"} or {\"giveUp\":true}. Never repeat the same sub-task unchanged.",
+            "Overall objective: \(objective)\nRole: \(sub.role)\nFailed sub-task: \(sub.objective)\nFailure: " + UntrustedContent.fence(Redactor.redact(String(reason.prefix(1500))), source: "failure")),
+              let s = reply.firstIndex(of: "{"), let e = reply.lastIndex(of: "}") else { return nil }
+        struct R: Decodable { let objective: String?; let giveUp: Bool? }
+        guard let r = try? JSONDecoder().decode(R.self, from: Data(reply[s...e].utf8)), r.giveUp != true,
+              let o = r.objective?.trimmingCharacters(in: .whitespacesAndNewlines), !o.isEmpty, o != sub.objective else { return nil }
+        return o
     }
 
     /// One provider call, registered so Cancel on the parent stops it in flight.

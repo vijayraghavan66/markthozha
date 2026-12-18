@@ -67,6 +67,8 @@ final class BrowserAI: ObservableObject {
         var checkpoint: AgentCheckpoint
         var ok = false
         var cancelled: @Sendable () -> Bool = { false }
+        /// Individual pause: the loop holds between steps and discards any decision made while paused.
+        @Published var paused = false
         @Published var log: [String] = []
         @Published var answer = ""
         @Published var status = "Working in a background tab"
@@ -89,6 +91,18 @@ final class BrowserAI: ObservableObject {
         AgentCursorModel.shared.clear()
         r.status = "Cancelled."; r.note("Cancelled by user."); r.finished = true
         syncSummary()
+    }
+    /// Pauses/resumes one browser agent. Nothing is executed while paused.
+    func setPaused(_ r: Run, _ on: Bool) {
+        guard !r.finished else { return }
+        r.paused = on
+        if let id = r.taskID { Beta2Runtime.shared.supervisor?.taskStore.setState(id, on ? .paused : .running) }
+        r.status = on ? "Paused" : "Working in a background tab"; r.note(on ? "Paused by user." : "Resumed.")
+        syncSummary()
+    }
+    @discardableResult func setPaused(taskID: String, _ on: Bool) -> Bool {
+        guard let r = runs.first(where: { $0.taskID == taskID && !$0.finished }) else { return false }
+        setPaused(r, on); return true
     }
     /// Cancels the run that owns a supervisor task (Activity → Cancel).
     func cancel(taskID: String) { if let r = runs.first(where: { $0.taskID == taskID && !$0.finished }) { cancel(r) } }
@@ -156,6 +170,7 @@ final class BrowserAI: ObservableObject {
         var lastSignature = ""; var stalls = 0; var failures = 0
         for step in 1...20 {
             if Task.isCancelled || run.cancelled() || run.finished { break }
+            while run.paused, !(Task.isCancelled || run.cancelled() || run.finished) { try? await Task.sleep(for: .milliseconds(200)) }
             try? await Task.sleep(for: .milliseconds(900))
             if Task.isCancelled || run.cancelled() || run.finished { break }
             // Fresh observation every step: a stale element list is never acted on.
@@ -188,6 +203,8 @@ final class BrowserAI: ObservableObject {
                 failures += 1; if failures >= 3 { finish("The model didn't return usable actions.", ok: false); break }; continue
             }
             if run.cancelled() || run.finished { break }
+            // Paused while the model was deciding: discard that decision; re-observe after resume.
+            if run.paused { note("   decision discarded: paused while planning"); continue }
             note("\(step). \(s.action) \(s.reason ?? "")")
             run.checkpoint.step = step; run.checkpoint.lastURL = tab.url?.absoluteString ?? run.checkpoint.lastURL; persist()
             var err: String?

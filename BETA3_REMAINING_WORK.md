@@ -114,6 +114,8 @@ Still open: per-person diarization, LLM summaries (opt-in), bot participation (n
 
 ## RESUME HERE — next
 - [ ] Live acceptance on an authorized Mac (concurrent browser agents, worktree integration with a real Codex run, voice `agents`/`ghost`); Codex patches 9bd159c..c31d986 still missing.
-- [ ] Browser agent per-run pause (currently cancel only; supervisor agents support pause).
-- [ ] Dynamic replanning in the parallel Supervisor after an agent fails (currently fails the objective after one bounded retry for rate limits).
+- [x] Browser agent per-run pause/resume (`BrowserAI.setPaused`; decisions made while paused are discarded and the page re-observed) wired into `AppModel.pause/resume` (session after ca04395).
+- [x] Supervisor dynamic replanning: a failed agent is revised once by the planner using the failure as evidence (never for rate limits, never unchanged); unrecoverable failures skip only dependents, independent agents finish and keep results, objective reported failed with counts (`AgentReplanTests`).
+- [x] Pointer-helper stale cache fixed permanently: `build_preview.sh` fingerprints the resolved pointer source set and clears only that cache on change.
+- [ ] NOT DONE this session (still pending): perception/OCR improvements in ObjectiveEngine, voice latency work, main-UI redesign, island morph, frame-pacing instrumentation, passkeys/autofill (Apple platform: requires associated-domains entitlement + Developer ID — blocked), live 100-task benchmark (managed Mac).
 - [ ] Native desktop remains serialized by the input lease — no isolation claimed.
