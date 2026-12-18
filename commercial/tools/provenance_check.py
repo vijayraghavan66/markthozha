@@ -16,7 +16,7 @@ ALLOWED_IMPORTS = {"Foundation", "SwiftUI", "AppKit", "ApplicationServices", "Se
                    "XCTest", "QuartzCore", "CoreGraphics", "Combine", "AVFoundation", "Speech", "ScreenCaptureKit", "EventKit",
                    "CoreAudio", "AudioToolbox", "SceneKit", "Vision", "Darwin", "LocalAuthentication", "CoreFoundation",
                    "UniformTypeIdentifiers", "ThozhaCore", "ThozhaAX", "ThozhaPreview", "PackageDescription",
-                   "CThozhaCore", "CoreImage", "WebKit"}  # CThozhaCore = first-party Rust shared core (commercial/core-rs)
+                   "CThozhaCore", "CoreImage", "WebKit", "PDFKit"}  # CThozhaCore = first-party Rust shared core (commercial/core-rs)
 FORBIDDEN = re.compile(r"\b(jarvis|JarvisLive|JarvisUI|mark[_ ]?lviii|FatihMakes|heyclicky)\b", re.I)
 PERSONAL_DIRS = ["actions", "agents", "core", "gui", "memory", "providers", "main.py", "ui.py"]
 
