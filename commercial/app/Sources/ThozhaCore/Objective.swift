@@ -570,6 +570,11 @@ public final class ObjectiveEngine: @unchecked Sendable {
     public var recoveryBudget = RecoveryBudget()
     /// Fired whenever recovery memory changes, so the host can persist a sanitized checkpoint.
     public var onRecoveryMemory: (@Sendable (RecoveryMemory) -> Void)?
+    /// Discovered capabilities (permissions, per-app methods). Optional; when set, planning is told
+    /// which methods exist and a missing permission stops before any action.
+    public var capabilities: ComputerCapabilityRegistry?
+    /// Shared perception cache; updated on every planning observation and invalidated after actions.
+    public var perception: PerceptionCache?
 
     public init(env: DesktopEnvironment, planner: ObjectivePlanner) { self.env = env; self.planner = planner }
 
@@ -641,6 +646,14 @@ public final class ObjectiveEngine: @unchecked Sendable {
 
     public func run(objective: String, app: String?, context: String = "") async -> ObjectiveResult {
         var app = app   // an open_app step moves observation to the newly fronted app
+        // Known-missing OS permission: explain immediately instead of attempting and failing.
+        if let capabilities, !capabilities.current.granted(.accessibility) {
+            onDiagnostic?(.init(stage: "capability", outcome: "blocked", failureCategory: FailureKind.permission.rawValue))
+            var m = seedRecovery ?? RecoveryMemory()
+            m.diagnoses.append(.init(kind: .permission, evidence: "accessibility permission not granted", undelivered: true))
+            return ObjectiveResult(status: .failed, summary: capabilities.blocker(for: app) ?? "Accessibility permission is required.",
+                                   trace: [], plannerCalls: 0, observations: 0, recovery: m)
+        }
         if let target = app { _ = await env.activate(app: target) }
         let arithmetic = ArithmeticObjective.parse(objective)
         let standaloneArithmetic = ArithmeticObjective.isStandaloneRequest(objective)
@@ -993,6 +1006,8 @@ public final class ObjectiveEngine: @unchecked Sendable {
                     let recoveryContext = memory.plannerContext()
                     var base = roundHint.isEmpty ? context : context + "\n" + roundHint
                     if !recoveryContext.isEmpty { base += "\n" + recoveryContext }
+                    if let capabilities { capabilities.learn(from: obs); base += "\n" + capabilities.plannerContext(for: obs.app) }
+                    perception?.update(obs)
                     let ctx = feedback.isEmpty ? base : base + "\nYour previous reply was rejected: \(feedback). Reply again with valid JSON."
                     let pt = Date()
                     defer { plannerMs += Int(Date().timeIntervalSince(pt) * 1000) }
@@ -1400,6 +1415,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
                     }
                 }
                 lastActionEnd = Date()
+                perception?.invalidate()
                 let ms = Int(Date().timeIntervalSince(t0) * 1000)
                 if ok, isCancelled() {
                     executedCounts[sig, default: 0] += 1; acted = true

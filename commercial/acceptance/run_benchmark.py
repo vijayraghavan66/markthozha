@@ -85,7 +85,7 @@ def classify(verdict, thozha_state):
 def seed(work):
     os.makedirs(work, exist_ok=True)
     for n, c in {"seed.txt": "seed\n", "rename-me.txt": "r", "move-me.txt": "m", "drag-me.txt": "d",
-                 "a.md": "a", "b.md": "b", "numbers.txt": "50\n40\n60\n", "upload.txt": "upload"}.items():
+                 "a.md": "a", "b.md": "b", "numbers.txt": "50\n40\n60\n", "upload.txt": "upload", "notes-u7.txt": "notes"}.items():
         open(os.path.join(work, n), "w").write(c)
 
 def self_test():
@@ -99,7 +99,7 @@ def self_test():
     m = json.load(open(os.path.join(HERE, "benchmark.json")))["tasks"]
     cats = {}
     for t in m: cats[t["category"]] = cats.get(t["category"], 0) + 1
-    assert cats == {"native": 20, "browser": 20, "compound": 20, "reasoning": 15, "coding": 15, "recovery": 10}, cats
+    assert cats == {"native": 20, "browser": 20, "compound": 20, "reasoning": 15, "coding": 15, "recovery": 10, "universal": 20}, cats
     print("self-test ok:", len(m), "tasks")
 
 def main():

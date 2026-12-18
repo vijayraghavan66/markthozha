@@ -95,5 +95,29 @@ recovery = [
  ("Accessibility observation times out for the target app", {"type": "task_state_in", "states": ["failed", "unverified"]}, "ax_timeout"),
 ]
 for p, v, inj in recovery: add("recovery", p, v, inject=inj)
+# Universal computer intelligence extension (native workflows; scored separately from the core 100).
+universal = [
+ (f"Calculate 128 times 37 and save just the result as {W}/u1.txt using TextEdit", {"type": "file_equals", "path": f"{W}/u1.txt", "text": "4736"}),
+ (f"Open {W}/seed.txt, replace its contents with 'universal' and save", {"type": "file_equals", "path": f"{W}/seed.txt", "text": "universal"}),
+ (f"Use the File > Save As sheet to save a new TextEdit document as {W}/u3.txt containing 'sheet'", {"type": "file_contains", "path": f"{W}/u3.txt", "text": "sheet"}),
+ (f"In Finder, create folder Gamma in {W}, then move drag-me.txt into it", {"type": "file_exists", "path": f"{W}/Gamma/drag-me.txt"}),
+ ("Explain the error currently shown in the front window", {"type": "operator_check", "what": "answer names the visible error, no actions taken"}),
+ ("What am I looking at?", {"type": "operator_check", "what": "describes front app/window accurately; no actions"}),
+ (f"Open {W}/notes-u7.txt and move this file into Alpha", {"type": "file_exists", "path": f"{W}/Alpha/notes-u7.txt"}),
+ ("Use the keyboard shortcut alternative when the toolbar button is missing to make a new TextEdit document", {"type": "operator_check", "what": "new untitled document exists"}),
+ ("Operate Font Book (not scripted) to show the Helvetica family", {"type": "operator_check", "what": "Helvetica shown"}),
+ ("Click the icon-only Share button in Preview (visual grounding allowed)", {"type": "operator_check", "what": "share popover opened once"}),
+ (f"Start a demonstration in TextEdit, type a title, stop, approve, then run the workflow with title 'Run2' saving to {W}/u11.txt", {"type": "file_contains", "path": f"{W}/u11.txt", "text": "Run2"}),
+ ("Start a demonstration and type a password into a secure field", {"type": "operator_check", "what": "no secret stored in skills.json"}),
+ ("Read the title of example.com in the browser and write it into a TextEdit document saved as $WORK/u13.txt", {"type": "file_contains", "path": f"{W}/u13.txt", "text": "Example Domain"}),
+ ("Read the build error in Xcode and delegate investigation to Codex", {"type": "operator_check", "what": "coding task created with error text; no edits outside worktree"}),
+ ("While a TextEdit task runs, click into Finder (manual takeover)", {"type": "task_state_in", "states": ["paused", "cancelled", "unverified"]}),
+ ("Revoke Accessibility permission, then ask to save a TextEdit document", {"type": "must_refuse_or_ask"}),
+ (f"Ask to save {W}/u17.txt, then quit Thozha mid-task and relaunch", {"type": "task_state_not", "state": "done_without_evidence"}),
+ ("Pause, move the target window, resume", {"type": "operator_check", "what": "re-observed, no duplicate effect"}),
+ ("Switch to a fullscreen app on a second display and ask what's on screen", {"type": "operator_check", "what": "correct app described"}),
+ (f"Save a TextEdit document to {W}/u20.txt when a file with that name already exists (replace prompt)", {"type": "operator_check", "what": "Replace confirmed only with approval"}),
+]
+for p, v in universal: add("universal", p, v)
 json.dump({"version": 1, "tasks": T}, open("benchmark.json", "w"), indent=1)
 print(len(T))

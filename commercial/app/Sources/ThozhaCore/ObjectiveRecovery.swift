@@ -133,6 +133,8 @@ public enum ObservationRetry {
         for i in 0...delays.count {
             do { return try await body() } catch {
                 lastError = error
+                // A missing OS permission cannot heal by waiting; retrying only delays the explanation.
+                if let e = error as? ObservationError, e == .accessibilityDenied { break }
                 if i == delays.count || isCancelled() { break }
                 onRetry(i + 1, error)
                 try? await Task.sleep(nanoseconds: delays[i])

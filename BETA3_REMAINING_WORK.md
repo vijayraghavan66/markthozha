@@ -152,3 +152,20 @@ Still open: per-person diarization, LLM summaries (opt-in), bot participation (n
 ### RESUME HERE
 - Remaining: live benchmark (authorized Mac only); visual verification of light mode + new pages; perf measurements (frame pacing env-gated); passkeys (entitlement-blocked); Codex patches unavailable; visual-grounding fallback for non-delivered presses is still the engine's existing path (not chained after menu).
 - Release: `commercial/tools/build_preview.sh --build-only`, then DMG + bundle to Desktop.
+
+## Session after 74974b8 — universal computer intelligence, increment 1 (source + automated tests; NOT live-verified)
+- [x] Unified perception: `ComputerPerception.swift` — `PerceptionSnapshot` (AX/OCR/menu/dialog/document provenance, confidence, generation, freshness; OCR never actionable), `PerceptionCache` (invalidated after every dispatched action and on focus change; stale snapshots are never returned as current), redacted/bounded untrusted-fenced planner context, visible-error and loading detection. Engine updates the cache each planning round (`ObjectiveEngine.perception`), wired in `AppModel.makeEngine`.
+- [x] Context references: `ContextReference.resolve` ("this error", "that file", "move this…") from fresh snapshot + verified recent files; stale view or multiple errors → clarification, never a guess. NOT yet wired into voice/intent routing.
+- [x] Capability discovery: `ComputerCapabilities.swift` — live TCC (Accessibility, Screen Recording) + configured provider; per-app methods learned from observations (menus present, sparse AX) and failures; planner told which methods exist; visual not offered without Screen Recording; never claims an app that is not installed.
+- [x] Permission failures on the production engine path: missing Accessibility stops before any observation/provider call/action with an actionable explanation (permission diagnosis recorded); `ObservationRetry` no longer retries `accessibilityDenied`.
+- [x] Unified file evidence: `FileEvidence.swift` — `FileEvidenceVerifier` (exists/absent/exact/contains/excludes/suffix, written-during-task, unchanged-bytes contradiction, content-free audit notes, `effectAlreadyPresent` duplicate guard). NOT yet replacing `fileWrittenForRun` inside the engine (behaviour-preserving; next integration step).
+- [x] Teach Once: `TeachOnce.swift` `DemonstrationSession` — explicit start/stop, named apps only, password managers refused, secure/credential-like values dropped, 15-min auto-expiry, 40-step cap, semantic steps (no coordinates), typed values → `{param}`, window changes → verification expectations, lands as proposed skill needing approval. `AppModel+TeachOnce.swift` 1 Hz AX driver only while recording. Multi-app demonstrations refused honestly. NOT yet exposed in Skills UI / voice tool.
+- [x] Benchmark: +20 `universal` tasks (now 120; core 100 unchanged and scored separately). Live run NOT performed (managed Mac; harness refuses).
+- Tests: `UniversalComputerIntelligenceTests` (10; 3 through `ObjectiveEngine.run`). Regression: Swift 824/824, Rust 28, ext 38+4, runtime 45, harness self-test — PASS.
+- Browser God Mode worktree untouched; no shared interface changed (new engine properties are optional, default nil).
+
+### RESUME HERE (universal intelligence)
+1. Route deictic utterances through `ContextReference` in AppModel intent handling; expose Teach Once start/stop as a voice tool + Skills button.
+2. Replace engine `fileWrittenForRun` internals with `FileEvidenceVerifier` and use `effectAlreadyPresent` before retrying uncertain save steps.
+3. Feed `ComputerCapabilityRegistry.markUnavailable` from method-fallback rejections; installed-apps list from `ApplicationTargetResolver`.
+4. Recovery-bundle verification (`git bundle verify`) as part of release step; live 120-task benchmark on an authorized Mac; perf measurements.

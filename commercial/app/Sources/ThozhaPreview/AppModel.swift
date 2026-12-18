@@ -81,6 +81,11 @@ final class AppModel: ObservableObject {
     let meetings: MeetingStore
     let executionTraces: ExecutionTraceStore
     let skills: SkillStore
+    /// Discovered computer capabilities and the latest unified perception, shared across tasks.
+    let computerCapabilities = ComputerCapabilityRegistry(.init(permissions: [:], providers: []))
+    let perceptionCache = PerceptionCache()
+    /// Teach Once: records only while the user explicitly runs a demonstration.
+    let demonstration = DemonstrationSession()
     let routines: RoutineStore
     let browserPairing: BrowserPairingState
     let browserCommands = BrowserCommandBroker()
@@ -2799,6 +2804,12 @@ final class AppModel: ObservableObject {
             return ScreenVision.localOCR(cap.0)
         }
         let engine = ObjectiveEngine(env: perception, planner: planner)
+        // Live capability discovery (real TCC state + configured provider) and the shared perception cache.
+        computerCapabilities.update(ComputerCapabilitySnapshot(
+            permissions: [.accessibility: AXIsProcessTrusted(), .screenRecording: CGPreflightScreenCaptureAccess()],
+            providers: [traceProviderName]))
+        engine.capabilities = computerCapabilities
+        engine.perception = perceptionCache
         let traces = executionTraces
         engine.onDiagnostic = { event in traces.append(event, to: taskID) }
         engine.visualRecovery = { [weak self] step, observation, _, isCancelled in
