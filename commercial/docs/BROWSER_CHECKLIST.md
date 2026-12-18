@@ -70,3 +70,13 @@ Automated evidence only. Live acceptance NOT TESTED (managed device; no browser/
 - Intelligent download processing (auto-inspect or organize) is not done; only failed-download suggestions exist.
 - No measured performance numbers yet (no profiling run on an eligible machine).
 - Passkeys and Keychain AutoFill: blocked as described above.
+
+## Reliability pass (feature freeze) — automated evidence only
+- DONE: custom ARIA combobox/listbox (select_option opens, picks exact-then-unique option, skips disabled, closes on miss); ARIA slider/spinbutton via bounded keyboard with readback, no overshoot; ARIA switch/radio/option observed.
+- DONE: model-driven rich-text editors (execCommand cancelled → single beforeinput fallback, never both).
+- DONE: CSS show/hide (style/class) now refreshes visibility and describes newly revealed controls (modals, menus, lazy content).
+- DONE: occluded targets name the covering overlay (`covered_by_untrusted`) with a dismiss recovery hint.
+- DONE: human takeover in the shared `browserInteract` path (voice, text, Teach Once, Dream all route through it): yields `paused_for_user`; the assistant's own native events are excluded.
+- DONE: background agents use a content-free before/after page signature; dispatch alone is never "verified"; agents support drag/fill/rich_text/slider and never upload.
+- Fixtures: `Tests/BrowserRuntime/complex.test.js` (nested shadow DOM, doubly nested frames, SPA route staleness, lazy load, modal overlay, custom controls) in the regression suite.
+- OPEN: closed shadow roots and cross-origin frames are unreachable by design (visual fallback with approval only). Canvas apps rely on the approved `look` path; no new canvas grounding. Native WebKit event paths and all live sites: NOT TESTED (managed Mac). Suite summary label for the complex test reuses the "checks ok" counter text.

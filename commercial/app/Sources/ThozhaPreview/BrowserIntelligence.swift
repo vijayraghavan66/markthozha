@@ -139,8 +139,8 @@ final class BrowserIntelligence: ObservableObject {
 
     /// True while the user has made a trusted gesture in the last 1.5 s (human takeover signal).
     func userActive() -> Bool {
-        guard let a = BrowserContextStore.shared.recentUserActions(limit: 1).last else { return false }
-        return Date().timeIntervalSince(a.at) < 1.5 && !recordingOwnAction
+        guard !recordingOwnAction, let a = BrowserContextStore.shared.recentUserActions(limit: 1).last else { return false }
+        return BrowserTab.userHasControl(lastUser: a.at, userTab: a.tab, tab: a.tab, agentAt: BrowserTab.agentDispatchAt, now: Date())
     }
     var recordingOwnAction = false
 

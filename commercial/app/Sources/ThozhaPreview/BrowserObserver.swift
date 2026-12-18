@@ -24,7 +24,7 @@ enum BrowserObserverScript {
       var H = window.webkit.messageHandlers.thozhaObserver;
       var ids = new WeakMap(), byId = new Map(), n = 0, sent = new WeakSet(), known = [];
       var pendingAdd = new Set(), pendingCh = new Set(), pendingRm = [], relSet = new WeakSet(), timer = 0, lastOv = '';
-      var SEL = 'a[href],button,input,select,textarea,summary,dialog,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=textbox],[role=searchbox],[role=combobox],[role=dialog],[role=alertdialog],[role=menu],[role=listbox],[role=alert],[contenteditable=true],[contenteditable=""]';
+      var SEL = 'a[href],button,input,select,textarea,summary,dialog,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=switch],[role=radio],[role=slider],[role=spinbutton],[role=option],[role=textbox],[role=searchbox],[role=combobox],[role=dialog],[role=alertdialog],[role=menu],[role=listbox],[role=alert],[contenteditable=true],[contenteditable=""]';
       var SENS = /pass|card|cc-|cvv|cvc|ssn|otp|one-time|passcode|secret|token|iban|routing|account.?num|\bpin\b|security.?code/i;
       var CONTAINER = /^(dialog|alertdialog|menu|listbox|alert)$/;
       function send(m){ m.ep = EP; if (FP) m.fr = FP; try { H.postMessage(m); } catch (e) {} }
@@ -77,7 +77,8 @@ enum BrowserObserverScript {
         if (!s && st !== 'h') {
           label = e.getAttribute('aria-label') || e.getAttribute('title') || '';
           if (!label && CONTAINER.test(role)) { var h = e.querySelector && e.querySelector('h1,h2,h3,[role=heading]'); label = h ? h.innerText : ''; }
-          else if (!label && isEditable(e)) label = e.getAttribute('placeholder') || (e.labels && e.labels[0] && e.labels[0].innerText) || e.name || '';
+          else if (!label && isEditable(e)) label = e.getAttribute('placeholder') || (e.labels && e.labels[0] && e.labels[0].innerText) || e.name ||
+            (!/^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) && !e.isContentEditable && role === 'combobox' ? (e.innerText || '') : '');
           else if (!label && tag === 'input') label = e.getAttribute('value') && /^(submit|button|reset)$/.test(e.type) ? e.getAttribute('value') : (e.name || '');
           else if (!label && !(e.querySelector && e.querySelector('input,textarea,select,[contenteditable]'))) label = e.innerText || '';
         }
@@ -89,7 +90,7 @@ enum BrowserObserverScript {
       }
       var seenRoots = new WeakSet(), MO;
       var OPTS = { childList: true, subtree: true, attributes: true, characterData: true,
-        attributeFilter: ['disabled', 'aria-expanded', 'aria-checked', 'aria-label', 'aria-disabled', 'aria-hidden', 'aria-modal', 'aria-busy', 'hidden', 'role', 'open', 'href'] };
+        attributeFilter: ['disabled', 'aria-expanded', 'aria-checked', 'aria-label', 'aria-disabled', 'aria-hidden', 'aria-modal', 'aria-busy', 'hidden', 'role', 'open', 'href', 'style', 'class'] };
       var MEDIA_EV = ['play', 'pause', 'ended', 'waiting', 'playing', 'ratechange', 'volumechange', 'seeked', 'loadedmetadata', 'durationchange'];
       function observeRoot(root){ if (seenRoots.has(root)) return; seenRoots.add(root); MO.observe(root, OPTS); MEDIA_EV.forEach(function(ev){ root.addEventListener(ev, onMedia, true); }); }
       function deep(root, out, depth){
@@ -178,7 +179,9 @@ enum BrowserObserverScript {
           var e = known[i].deref(); if (!e) continue;
           var r = e.getBoundingClientRect(), st = vstate(e, r), oc = st === 'v' ? occluded(e, r) : false, en = enabled(e);
           var sig = st + oc + en + (st === 'v' ? Math.round(r.left / 4) + ',' + Math.round(r.top / 4) + ',' + Math.round(r.width / 4) : '');
-          if (visSig.get(e) === sig) continue; visSig.set(e, sig);
+          var was = visSig.get(e); if (was === sig) continue; visSig.set(e, sig);
+          // Revealed (was hidden): labels were withheld while hidden, so send a full re-description.
+          if (st !== 'h' && (was === undefined ? false : was.charAt(0) === 'h')) { pendingCh.add(e); schedule(); continue; }
           v.push({ id: idOf(e), st: st, oc: oc, en: en, r: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)] });
         }
         if (v.length) send({ t: 'vis', v: v });
@@ -223,6 +226,12 @@ enum BrowserObserverScript {
             m.addedNodes.forEach(function(x){ var tmp = new Set(); collect(x, tmp); tmp.forEach(function(e){ pendingAdd.add(e); if (rel || related(x)) relSet.add(e); }); });
             m.removedNodes.forEach(function(x){ if (x.nodeType !== 1) return; var l = []; if (relevant(x)) l.push(x); if (x.querySelectorAll) [].push.apply(l, [].slice.call(x.querySelectorAll(SEL), 0, 100));
               l.forEach(function(e){ var i2 = ids.get(e); if (i2 && !e.isConnected) pendingRm.push({ id: i2, e: e, rel: rel || related(x) }); }); });
+          } else if (m.type === 'attributes' && (m.attributeName === 'style' || m.attributeName === 'class')) {
+            visSoon(150);   // show/hide via CSS: geometry/visibility refresh (cheap, coalesced)
+            // Controls revealed by a CSS change were withheld while hidden; describe the never-sent ones (bounded).
+            if (m.target.nodeType === 1 && m.target.querySelectorAll) {
+              var rv = [].slice.call(m.target.querySelectorAll(SEL), 0, 60); if (relevant(m.target)) rv.push(m.target);
+              rv.forEach(function(e){ if (!sent.has(e)) pendingCh.add(e); }); }
           } else if (m.type === 'attributes' && m.target.nodeType === 1) {
             var el = m.target.closest ? m.target.closest(SEL) : null;
             if (el) { pendingCh.add(el); if (rel) relSet.add(el); }
@@ -318,6 +327,20 @@ enum BrowserObserverScript {
       var RT = { bold: 'bold', italic: 'italic', underline: 'underline', strikethrough: 'strikeThrough', insertunorderedlist: 'insertUnorderedList', insertorderedlist: 'insertOrderedList', undo: 'undo', redo: 'redo', selectall: 'selectAll', removeformat: 'removeFormat' };
       function norm(t){ return String(t || '').replace(/\s+/g, ' ').trim(); }
       function checkedNow(e){ if (e.tagName === 'INPUT' && /checkbox|radio/.test(e.type)) return e.checked; var a = e.getAttribute('aria-checked'); return a === null ? null : a === 'true'; }
+      // What is covering an element (label of the topmost overlay container), so the caller can close the right thing.
+      function coverLabel(e){
+        var r = e.getBoundingClientRect(), x = Math.min(Math.max(r.left + r.width / 2, 1), innerWidth - 1), y = Math.min(Math.max(r.top + r.height / 2, 1), innerHeight - 1);
+        var t = document.elementFromPoint(x, y); if (!t) return '';
+        var box = (t.closest && t.closest('dialog,[role=dialog],[role=alertdialog],[aria-modal=true]')) || t;
+        return norm(box.getAttribute('aria-label') || lab(box)).slice(0, 60);
+      }
+      // Deep query across open shadow roots (closed roots are unreachable by design).
+      function deepAll(sel, root, out, d){ out = out || []; root = root || document; d = d || 0;
+        var l = root.querySelectorAll(sel); for (var i = 0; i < l.length && out.length < 300; i++) out.push(l[i]);
+        if (d < 4) { var a = root.querySelectorAll('*'); for (var j = 0; j < a.length && j < 3000; j++) if (a[j].shadowRoot) deepAll(sel, a[j].shadowRoot, out, d + 1); }
+        return out; }
+      function keyOn(e, key){ var ki = { key: key, code: key, bubbles: true, cancelable: true, composed: true }; e.dispatchEvent(new KeyboardEvent('keydown', ki)); e.dispatchEvent(new KeyboardEvent('keyup', ki)); }
+      function ariaNum(e, a, d){ var v = parseFloat(e.getAttribute(a)); return isNaN(v) ? d : v; }
       window.__thozhaDo = function(s){ var o; try { o = run(s); } catch (err) { o = R('error', { m: String(err && err.message || err).slice(0, 100) }); } return JSON.stringify(o); };
       function run(s){
         var k = s.k, e = null, i;
@@ -333,6 +356,11 @@ enum BrowserObserverScript {
           var pc = (pt.closest && pt.closest(SEL)) || pt;
           if (sensitive(pc)) return R('sensitive');
           return R('ok', { lab: lab(pc), href: pc.href ? String(pc.href).slice(0, 200) : '', sub: !!(pc.form && (pc.type === 'submit' || (pc.tagName === 'BUTTON' && pc.type !== 'button'))) });
+        }
+        if (k === 'sig') {   // content-free page signature for independent before/after verification (lengths and counts only)
+          var bt = document.body ? (document.body.innerText || '').length : 0, fs = 0;
+          [].forEach.call(document.querySelectorAll('input,textarea,select'), function(x){ if (!sensitive(x)) fs += String(x.value || '').length + (x.checked ? 1 : 0) + (x.selectedIndex || 0); });
+          return R('ok', { s: location.pathname.length + ':' + location.href.length + ':' + bt + ':' + document.querySelectorAll('*').length + ':' + fs, u: location.href.slice(0, 200) });
         }
         if (k === 'focusinfo') {
           var fa = deepActive(); if (!fa || fa === document.body) return R('ok', { none: true });
@@ -380,7 +408,7 @@ enum BrowserObserverScript {
           return R('ok', { x: rr.left + rr.width / 2 + fo[0], y: rr.top + rr.height / 2 + fo[1] });
         }
         if (k === 'info') {
-          var kf = s.f || 'click', g1 = gate(e, kf); if (g1) return R(g1);
+          var kf = s.f || 'click', g1 = gate(e, kf); if (g1) return R(g1, g1 === 'occluded' ? { by: coverLabel(e) } : {});
           return R('ok', { lab: lab(e), href: e.href ? String(e.href).slice(0, 200) : '', act: e.form ? String(e.form.action || '').slice(0, 200) : '',
             sub: !!(e.form && (e.tagName === 'BUTTON' || e.tagName === 'INPUT') && (e.type === 'submit' || (e.tagName === 'BUTTON' && e.type !== 'button' && e.type !== 'reset'))), tag: e.tagName.toLowerCase(), ty: e.type || '' });
         }
@@ -421,8 +449,23 @@ enum BrowserObserverScript {
           return R('ok');
         }
         if (k === 'select_option') {
-          var sel = e.tagName === 'SELECT' ? e : (e.querySelector && e.querySelector('select')); if (!sel) return R('unsupported', { m: 'not a native select; click it, then click the option' });
+          var sel = e.tagName === 'SELECT' ? e : (e.querySelector && e.querySelector('select'));
           var wv = norm(s.v).toLowerCase(), ix = -1, o3;
+          if (!sel) {
+            // Custom combobox/listbox: open it, then pick the matching role=option (exact label first, then substring).
+            noteAct({ target: e });
+            if (e.getAttribute('aria-expanded') !== 'true' && e.getAttribute('role') !== 'listbox') e.click();
+            var own = e.getAttribute('aria-controls') || e.getAttribute('aria-owns'), scope = own ? document.getElementById(own.split(' ')[0]) : null;
+            var opts = deepAll('[role=option]', scope || document).filter(function(x){ return vstate(x) !== 'h' && x.getAttribute('aria-disabled') !== 'true'; });
+            var pick = opts.filter(function(x){ return norm(x.textContent).toLowerCase() === wv; });
+            if (pick.length !== 1) pick = opts.filter(function(x){ return norm(x.textContent).toLowerCase().indexOf(wv) >= 0; });
+            if (!opts.length) return R('unsupported', { m: 'no options appeared; click the control, then click the option' });
+            if (pick.length !== 1) { if (e.getAttribute('aria-expanded') === 'true') keyOn(e, 'Escape'); return R('no_option', { opts: opts.slice(0, 20).map(function(o){ return norm(o.textContent).slice(0, 40); }) }); }
+            if (sensitive(pick[0])) return R('sensitive');
+            var pl = norm(pick[0].textContent); pick[0].click();
+            var rb2 = pick[0].getAttribute('aria-selected') === 'true' || norm(e.value !== undefined && e.value !== null ? e.value : '') === pl || norm(e.textContent).indexOf(pl) >= 0;
+            return R('ok', { rb: rb2 });
+          }
           for (i = 0; i < sel.options.length; i++) { o3 = sel.options[i]; if (!o3.disabled && (o3.value.toLowerCase() === wv || norm(o3.text).toLowerCase() === wv)) { ix = i; break; } }
           if (ix < 0) for (i = 0; i < sel.options.length; i++) { o3 = sel.options[i]; if (!o3.disabled && norm(o3.text).toLowerCase().indexOf(wv) >= 0) { ix = i; break; } }
           if (ix < 0) return R('no_option', { opts: [].slice.call(sel.options, 0, 20).map(function(o){ return norm(o.text).slice(0, 40); }) });
@@ -438,7 +481,18 @@ enum BrowserObserverScript {
           return R('ok', { rb: e.tagName === 'INPUT' ? checkedNow(e) === want2 : null });
         }
         if (k === 'slider') {
-          if (!(e.tagName === 'INPUT' && e.type === 'range')) return R('unsupported', { m: 'not a native range input' });
+          if (!(e.tagName === 'INPUT' && e.type === 'range')) {
+            if (!/^(slider|spinbutton)$/.test(e.getAttribute('role') || '')) return R('unsupported', { m: 'not a slider' });
+            // ARIA slider: drive it the way a keyboard user does, bounded, and read aria-valuenow back.
+            var amn = ariaNum(e, 'aria-valuemin', 0), amx = ariaNum(e, 'aria-valuemax', 100), tv = Math.min(amx, Math.max(amn, s.n));
+            noteAct({ target: e }); e.focus();
+            var prev = null;
+            for (i = 0; i < 400; i++) { var cv2 = ariaNum(e, 'aria-valuenow', NaN); if (isNaN(cv2) || cv2 === tv || cv2 === prev) break;
+              prev = cv2; var dir = cv2 < tv ? 'ArrowRight' : 'ArrowLeft'; keyOn(e, dir);
+              var nv = ariaNum(e, 'aria-valuenow', NaN); if ((dir === 'ArrowRight' && nv > tv) || (dir === 'ArrowLeft' && nv < tv)) { keyOn(e, dir === 'ArrowRight' ? 'ArrowLeft' : 'ArrowRight'); break; } }
+            var fin = ariaNum(e, 'aria-valuenow', NaN);
+            return R('ok', { rb: !isNaN(fin) && Math.abs(fin - tv) < 1e-9, now: fin, min: amn, max: amx });
+          }
           var smn = parseFloat(e.min || 0), smx = parseFloat(e.max || 100), sv = Math.min(smx, Math.max(smn, s.n)), st2 = parseFloat(e.step) || 1;
           noteAct({ target: e }); setVal(e, String(sv)); evs(e);
           return R('ok', { rb: Math.abs(parseFloat(e.value) - sv) <= st2 / 2 + 1e-9, min: smn, max: smx });
@@ -461,7 +515,11 @@ enum BrowserObserverScript {
           if (s.op && RT[s.op]) return R('ok', { rb: null, did: document.execCommand(RT[s.op], false, null) });
           var sl2 = getSelection(); if (!sl2.rangeCount || !ce2.contains(sl2.anchorNode)) { var rg2 = document.createRange(); rg2.selectNodeContents(ce2); rg2.collapse(false); sl2.removeAllRanges(); sl2.addRange(rg2); }
           var l0 = (ce2.textContent || '').length; document.execCommand('insertText', false, s.v);
-          return R('ok', { rb: (ce2.textContent || '').length !== l0 });
+          if ((ce2.textContent || '').length === l0) {
+            // Editors that cancel execCommand (custom models) still listen for beforeinput; offer it once, never both.
+            ce2.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: s.v, bubbles: true, cancelable: true, composed: true }));
+          }
+          return R('ok', { rb: norm(ce2.textContent).indexOf(norm(s.v)) >= 0 && (ce2.textContent || '').length !== l0 });
         }
         if (k === 'focus') { e.focus(); var da2 = deepActive(); return R('ok', { rb: da2 === e || e.contains(da2) }); }
         if (k === 'scroll_to') { e.scrollIntoView({ block: 'center', inline: 'nearest' }); return R('ok', { rb: vstate(e) === 'v' }); }

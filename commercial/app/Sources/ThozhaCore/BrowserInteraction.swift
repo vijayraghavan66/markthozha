@@ -242,6 +242,13 @@ public enum BrowserInteraction {
 
     /// Runs the methods in order. A method that did not execute falls through to the next. A method that executed but whose
     /// effect could not be confirmed falls through only if repeating cannot do harm (idempotent, or a non-consequential click).
+    /// Human takeover rule: the user is in control when their last trusted gesture on this tab is recent and
+    /// clearly after the assistant's own last dispatch (so the assistant's own native events never count).
+    public static func userHasControl(lastUser: Date?, userTab: String?, tab: String, agentAt: Date, now: Date) -> Bool {
+        guard let u = lastUser, userTab == tab else { return false }
+        return now.timeIntervalSince(u) < 1.5 && u.timeIntervalSince(agentAt) > 0.3
+    }
+
     public static func run(kind: Kind, strategies: [Strategy], consequential: Bool,
                            execute: (Strategy) async -> Step, verify: (Strategy) async -> Bool) async -> Outcome {
         var attempts: [Attempt] = []

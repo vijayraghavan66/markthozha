@@ -120,6 +120,9 @@ extension AppModel {
             return ["status": "ok", "method": "native", "dialog": info]
         }
 
+        // Human takeover: never act while the user is operating this tab. Waits briefly, then yields.
+        if let why = await BrowserTab.yieldToUser(tab: t.contextID) { return ["status": "paused_for_user", "note": why] }
+
         // Page-level preflight on the target.
         var label = "", href = "", action = "", submit = false
         if kind.needsElement, !(spec.element == nil && spec.index == nil) {
@@ -134,7 +137,13 @@ extension AppModel {
             case "ok": label = r["lab"] as? String ?? ""; href = r["href"] as? String ?? ""; action = r["act"] as? String ?? ""; submit = r["sub"] as? Bool ?? false
             case "sensitive": return ["status": "refused", "note": "Password, card, one-time-code and similar sensitive fields are never operated by the assistant."]
             case "disabled": return ["status": "refused", "note": "That control is disabled."]
-            case "hidden", "occluded": return ["status": "stale_target", "reason": r["r"] as? String ?? "", "error": "That element is not currently reachable (hidden or covered). Re-read the page context, or scroll/close the overlay first."]
+            case "hidden", "occluded":
+                var d: [String: Any] = ["status": "stale_target", "reason": r["r"] as? String ?? "", "error": "That element is not currently reachable (hidden or covered). Re-read the page context, or scroll/close the overlay first."]
+                if let by = r["by"] as? String, !by.isEmpty {
+                    d["covered_by_untrusted"] = BrowserContextStore.clean(by, limit: 60)
+                    d["recovery"] = "Close or dismiss that overlay (its close/accept button in context, or kind=key key=Escape), then re-read context and retry."
+                }
+                return d
             case "pending": break
             default: return ["status": "stale_target", "error": "That element no longer exists. Re-read the page context."]
             }
@@ -245,6 +254,8 @@ extension AppModel {
             AgentCursorModel.shared.target(agent: agentName, tab: t.contextID, x: cx, y: cy)
         }
 
+        BrowserTab.agentDispatchAt = Date()
+        defer { BrowserTab.agentDispatchAt = Date() }
         let ladder = BrowserInteraction.ladder(kind, hasCoordinates: hasXY || kind == .click || kind == .doubleClick || kind == .hover)
         let outcome = await BrowserInteraction.run(kind: kind, strategies: ladder, consequential: consequential,
             execute: { strat in
@@ -316,6 +327,26 @@ extension AppModel {
 }
 
 extension BrowserTab {
+    /// When the assistant last dispatched input. The native method produces trusted events, so gestures within
+    /// this window are the assistant's own, not the user's.
+    static var agentDispatchAt = Date.distantPast
+    nonisolated static func agentVerdict(changed: Bool) -> [String: Any] {
+        changed ? ["status": "verified", "evidence": "page changed after the action"]
+                : ["status": "unverified", "note": "No change was observed. Re-inspect the page before repeating; never repeat a submit."]
+    }
+    nonisolated static func userHasControl(lastUser: Date?, userTab: String?, tab: String, agentAt: Date, now: Date) -> Bool {
+        BrowserInteraction.userHasControl(lastUser: lastUser, userTab: userTab, tab: tab, agentAt: agentAt, now: now)
+    }
+    /// Waits up to ~3 s for the user to stop; returns a reason when they keep control.
+    static func yieldToUser(tab: String) async -> String? {
+        for _ in 0..<12 {
+            let a = BrowserContextStore.shared.recentUserActions(limit: 1).last
+            if !userHasControl(lastUser: a?.at, userTab: a?.tab, tab: tab, agentAt: agentDispatchAt, now: Date()) { return nil }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        return "The user is operating this tab right now; the assistant paused instead of competing for control. Re-read context when they stop."
+    }
+
     /// Agent tabs are not user-visible, so approvals for consequential targets are asked by the caller; sensitive fields stay refused here.
     /// Runs the DOM method (agent tabs are never observed, so the readback comes from the page, not the context store).
     func agentInteract(_ o: [String: Any]) async -> [String: Any] {
@@ -324,8 +355,11 @@ extension BrowserTab {
         case .success(let spec):
             var p: [String: Any] = ["k": spec.kind == .key || spec.kind == .shortcut ? "key" : spec.kind.rawValue]
             if let i = spec.index { p["idx"] = i } else if let e = spec.element { p["id"] = e }
+            if let tg = spec.target { p["tid"] = tg }
             switch spec.kind {
-            case .selectOption: p["v"] = spec.value ?? ""
+            case .upload: return ["status": "refused", "note": "Background agents never upload files."]
+            case .selectOption, .fill, .richText: p["v"] = spec.value ?? ""; if let op = spec.op { p["op"] = op.lowercased() }
+            case .slider: p["n"] = spec.number ?? 0
             case .setChecked: p["b"] = spec.checked ?? true
             case .key, .shortcut:
                 guard let c = spec.chord else { return ["status": "error", "error": "no key"] }
@@ -341,11 +375,20 @@ extension BrowserTab {
                 let rr = await domCall(rp)
                 if rr["r"] as? String == "ok", let x = rr["x"] as? Double, let y = rr["y"] as? Double { AgentCursorModel.shared.target(agent: agent, tab: contextID, x: x, y: y) }
             }
+            // Agent tabs are not observed, so verification uses a content-free before/after page signature
+            // when the page itself can't read the result back. Dispatch alone is never reported as verified.
+            let before = (await domCall(["k": "sig"]))["s"] as? String
             let r = await domCall(p)
             switch r["r"] as? String ?? "" {
             case "ok":
                 AgentCursorModel.shared.executed(agent: agent, AgentCursorModel.pulse(forKind: spec.kind.rawValue))
-                return ["status": (r["rb"] as? Bool) == false ? "unverified" : "verified"]
+                if let rb = r["rb"] as? Bool { return ["status": rb ? "verified" : "unverified", "evidence": "page readback"] }
+                try? await Task.sleep(for: .milliseconds(400))
+                let after = (await domCall(["k": "sig"]))["s"] as? String
+                let changed = before != nil && after != nil && before != after
+                return BrowserTab.agentVerdict(changed: changed)
+            case "pending": return ["status": "unverified", "note": "The page is busy (possibly a dialog). Re-read before repeating."]
+            case "hidden", "occluded", "missing": return ["status": "stale_target", "reason": r["r"] as? String ?? "", "error": "Target no longer reachable; re-inspect the page."]
             case "sensitive": return ["status": "refused", "note": "Sensitive fields are never operated."]
             default: return ["status": "failed", "error": r["m"] as? String ?? (r["r"] as? String ?? "failed")]
             }

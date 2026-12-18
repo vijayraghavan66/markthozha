@@ -28,6 +28,7 @@ run "Swift"             bash -c 'set -o pipefail; cd app && swift test 2>&1 | te
 run "Rust"              bash -c 'cd core-rs && cargo test --quiet 2>&1 | tee /tmp/thozha-rust.log | tail -n 5; ! grep -Eq "FAILED|[1-9][0-9]* failed" /tmp/thozha-rust.log && grep -q "test result: ok" /tmp/thozha-rust.log'
 run "Browser extension" bash -c 'cd browser-extension && set -o pipefail; npm test --silent 2>&1 | tee /tmp/thozha-ext.log | tail -n 8; grep -Eq "^ℹ fail 0|^# fail 0$" /tmp/thozha-ext.log'
 run "Page-side runtime" bash -c 'node app/Tests/BrowserRuntime/runtime.test.js 2>&1 | tee /tmp/thozha-rt.log; exit ${PIPESTATUS[0]}'
+run "Complex-site runtime" bash -c 'node app/Tests/BrowserRuntime/complex.test.js'
 run "Acceptance harness" bash -c 'python3 acceptance/run_benchmark.py --self-test'
 echo; echo "== Suite summary =="; printf '%s\n' "${RESULTS[@]}"
 exit $FAILED
