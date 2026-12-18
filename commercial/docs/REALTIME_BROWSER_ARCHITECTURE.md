@@ -321,3 +321,29 @@ The ~1.2 s/turn saving is inferred from Freefall's benchmark, not from Thozha. T
 
 ### 8.7 Suggested order (pending approval)
 Instrumentation → instant grammar + dedupe + `[local]` note (verify Gemini behaviour live) → local reference resolution → FrameGate-gated frames → speculative preparation → budgets/compression.
+
+## 9. Implementation status (after 8b088b8)
+
+Code: `ThozhaCore/RealtimeIntelligence.swift`, `ThozhaPreview/AppModel+Reflex.swift`, `AppModel+VisualFeed.swift`.
+Tests: `RealtimeIntelligenceTests` (15). Automated only — **no live measurements yet**.
+
+| Phase | Implemented | Not done / unverified |
+|---|---|---|
+| 1 Foundation | `LatencyTrace` (monotonic, p50/p95/max per stage pair, logged per reflex); `ExecutionArbiter` (tool-ID exactly-once, cross-source dedupe 4 s, spoken-stop latch until next speech) in front of `browser_control`; barge-in cancels all in-flight quick tool calls; page/ledger context sent as `clientContent` with `turnComplete:false` instead of `realtimeInput.text`; 120 ms pre-dispatch sleep reduced to 60 ms for navigating actions only | Remaining fixed sleeps in the page-action executor; stage marks for mic/VAD (Gemini owns VAD — not observable client-side) |
+| 2 Reflex | Canonical actions; NFKC normalization; script-based language hint; connector rejection; extensible dictionaries; new `next_tab`, page-level `media`, `find`, `select_all` executors with read-back verification; local "already handled" note to Gemini; `.auto` language no longer restricts transcription hints; reply-in-user's-language rule | Dictionary entries for te/ml/kn/bn/mr are minimal; no accent/ASR-variant mining from real transcripts |
+| 3 Predictive | `IntentPredictor` prepares from partial transcripts, discards on change, confirms once after ~350 ms stability; only side-effect-free actions run (close-tab stays with model) | Element pre-ranking for *model* actions ("the third one") while speaking is not wired; existing `resolveReference` is used at call time |
+| 4 Awareness | Opt-in change-gated JPEG frames (vendored Freefall `FrameGate` + `VisualFrameBudget` 1/s, 20/min, ≤768 px, q 0.5), active authorized tab only; password/card/OTP inputs blacked out; frame suppressed if masking query fails; private/sensitive tabs never sent | Targeted high-res crops; unified DOM+visual world model beyond the existing `BrowserContextStore` |
+| 5 Gemini | Background-context channel; `ProviderBudget` (per-consumer quota, in-flight dedupe, exponential backoff, ≤1 retry, never for consequential); session resumption + sliding-window compression were already on | Model name **not changed** — newer Live model names not verified against the user's key; NON_BLOCKING tool behaviour not enabled; `ProviderBudget` only gates visual frames so far |
+| 6 Interaction | Read-back verification for new reflex executors | Native WebKit trusted-input path, RTL/IME input tests, remaining fixed sleeps |
+| 7 Acceptance | Unit tests across 16 languages for the reflex table | **No live acceptance** (managed device) |
+
+### Language capability matrix
+
+| Language | Provider (Gemini Live) | Local reflex dictionary | Tested |
+|---|---|---|---|
+| English, Tamil (script + romanized), Hindi (script + romanized) | Listed by Google as supported (verify on key) | Yes (broad) | Unit only |
+| Telugu, Malayalam, Kannada, Bengali, Marathi | Listed by Google | Minimal (scroll/back) | Unit only |
+| Spanish, French, German, Arabic, Mandarin, Japanese, Korean | Listed by Google | Core set | Unit only |
+| Any other provider language | Auto-detected by provider | None → Gemini fallback | Unverified |
+
+No language is verified live.

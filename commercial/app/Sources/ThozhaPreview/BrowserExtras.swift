@@ -123,6 +123,8 @@ struct HistoryBrowser: View {
                             Text("Browsing, reading, clicking, typing, tabs, media and downloads need no per-site prompts. Passwords, codes and payment details stay protected; purchases, payments, sending and deletions still ask. Private tabs are never shared.").font(T.caption).foregroundStyle(B.muted)
                             Toggle("Show the AI cursor while Thozha works in the browser", isOn: Binding(get: { AgentCursorModel.shared.enabled }, set: { AgentCursorModel.shared.enabled = $0; UserDefaults.standard.set($0, forKey: "thozha.agentCursor.enabled") }))
                             Text("A separate on-screen pointer that appears only for actions that really ran. It never moves your own mouse.").font(T.caption).foregroundStyle(B.muted)
+                            Toggle("Let Thozha see the current tab during voice conversations", isOn: Binding(get: { UserDefaults.standard.bool(forKey: "thozha.browser.visualAwareness") }, set: { UserDefaults.standard.set($0, forKey: "thozha.browser.visualAwareness") }))
+                            Text("Sends a small, low-resolution picture of the active tab to Gemini only when it changes (at most one per second, 20 per minute). Password, card and code fields are blacked out; private and sensitive tabs are never sent. Uses your Gemini quota.").font(T.caption).foregroundStyle(B.muted)
                             Text(store.policy.browserWide ? "Excluded sites" : "Sites the assistant may read").font(T.calloutStrong)
                             let hosts = store.policy.browserWide ? store.policy.excludedHosts : store.policy.allowedHosts
                             if hosts.isEmpty { Text("None.").font(T.caption).foregroundStyle(B.muted) }

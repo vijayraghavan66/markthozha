@@ -47,7 +47,8 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
             // Personal 5.5.1 fixed by hinting ta-IN + en-IN only.
             case .english: ["en-IN", "en-US", "ta-IN"]
             case .tamil, .tanglish: ["ta-IN", "en-IN"]
-            case .auto: ["en-IN", "ta-IN"]
+            // Automatic: no language restriction, the provider detects any supported language and switches mid-conversation.
+            case .auto: []
             }
             return Self(languageCodes: languages, customVocabulary: [
                 "Calculator", "Notes", "TextEdit", "Finder", "Safari", "Google Chrome", "Dia",
@@ -264,6 +265,19 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
     public var queuedAudioBytes: Int { lock.withLock { pcmQueue.reduce(pcmPending.count) { $0 + $1.count } } }
     @discardableResult public func sendText(_ text: String) -> Bool {
         sendJSON(["realtimeInput": ["text": text]])
+    }
+    /// Background context (page state, local action notes). Sent as a non-final client turn so
+    /// the model sees it as context, not as something the user just said, and does not respond to it.
+    @discardableResult public func sendContext(_ text: String) -> Bool {
+        sendJSON(Self.contextMessage(text))
+    }
+    public static func contextMessage(_ text: String) -> [String: Any] {
+        ["clientContent": ["turns": [["role": "user", "parts": [["text": "[Background context — not a user request; do not reply to it]\n" + text]]]],
+                           "turnComplete": false]]
+    }
+    /// Sends a downscaled JPEG frame of the authorized browser tab (change-gated by the caller).
+    @discardableResult public func sendVideoFrame(jpeg: Data) -> Bool {
+        sendJSON(["realtimeInput": ["video": ["data": jpeg.base64EncodedString(), "mimeType": "image/jpeg"]]])
     }
     /// Flush even a partial frame, then put the end marker after the last
     /// locally completed audio write. Intended for a paused/stopped mic.

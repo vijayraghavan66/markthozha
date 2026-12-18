@@ -22,6 +22,13 @@ public enum BrowserControlMath {
     }
 
     /// Zoom: explicit level wins, otherwise a 0.1 step in/out or reset. Always clamped to 0.3...3.
+    /// JSON-encoded JavaScript string literal (safe for untrusted text).
+    public static func jsString(_ s: String) -> String {
+        (try? JSONSerialization.data(withJSONObject: [s])).flatMap { d -> String? in
+            let a = String(decoding: d, as: UTF8.self); return String(a.dropFirst().dropLast())
+        } ?? "\"\""
+    }
+
     public static func zoomLevel(current: Double, level: Double?, direction: String?) -> Double {
         let raw: Double
         if let l = level, l.isFinite { raw = l }

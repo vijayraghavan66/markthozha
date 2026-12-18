@@ -337,6 +337,33 @@ extension AppModel {
                 if v == .mismatch { r["status"] = "mismatch"; r["note"] = "The opened page does not mention \"\(d)\". Tell the user; go back rather than opening other items." }
             }
             return r
+        case "next_tab":
+            let tabs = store.userTabs
+            guard tabs.count > 1, let cur = store.current, let i = tabs.firstIndex(where: { $0.id == cur.id }) else { return fail("No other tab.") }
+            let next = tabs[(i + 1) % tabs.count]
+            store.select(next.id); front()
+            return ["status": store.current?.id == next.id ? "ok" : "unverified", "title": next.title, "url": next.url?.absoluteString ?? ""]
+        case "media" where o["element"] == nil && o["index"] == nil:
+            // Page-level media control (reflex path): acts on the first playing/visible <video>/<audio>, then reads state back.
+            guard let t = store.current else { return fail("No tab is open.") }
+            let op = (o["op"] as? String ?? "status").lowercased()
+            let js = "(()=>{const m=[...document.querySelectorAll('video,audio')].sort((a,b)=>(b.paused?0:1)-(a.paused?0:1))[0];if(!m)return null;const op=\(BrowserControlMath.jsString(op));if(op==='play')m.play().catch(()=>{});if(op==='pause')m.pause();if(op==='mute')m.muted=true;if(op==='unmute')m.muted=false;return [m.paused,m.muted];})()"
+            guard let before = try? await t.webView.evaluateJavaScript(js) as? [Bool] else { return fail("No video or audio on this page.") }
+            _ = before
+            let state = (try? await t.webView.evaluateJavaScript("(()=>{const m=[...document.querySelectorAll('video,audio')].sort((a,b)=>(b.paused?0:1)-(a.paused?0:1))[0];return m?[m.paused,m.muted]:null})()")) as? [Bool] ?? []
+            let ok: Bool = switch op { case "play": state.first == false; case "pause": state.first == true; case "mute": state.last == true; case "unmute": state.last == false; default: true }
+            return ["status": ok ? "ok" : "no_effect", "paused": state.first ?? true, "muted": state.last ?? false]
+        case "find":
+            guard let t = store.current else { return fail("No tab is open.") }
+            let q = String((o["text"] as? String ?? o["query"] as? String ?? "").prefix(80))
+            guard !q.isEmpty else { return fail("Nothing to find.") }
+            let found = (try? await t.webView.evaluateJavaScript("window.find(\(BrowserControlMath.jsString(q)),false,false,true)")) as? Bool ?? false
+            return ["status": found ? "ok" : "not_found", "found": found]
+        case "select_all":
+            guard let t = store.current else { return fail("No tab is open.") }
+            _ = try? await t.webView.evaluateJavaScript("document.execCommand('selectAll')")
+            let n = (try? await t.webView.evaluateJavaScript("String(getSelection()).length")) as? Int ?? 0
+            return ["status": n > 0 ? "ok" : "no_effect"]
         case "previous_tab":
             guard let id = store.previousSelected, store.userTabs.contains(where: { $0.id == id }) else { return fail("No previous tab.") }
             store.select(id); front(); return ["status": "ok", "title": store.current?.title ?? "", "url": store.current?.url?.absoluteString ?? ""]

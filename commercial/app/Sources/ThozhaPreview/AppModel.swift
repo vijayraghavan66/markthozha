@@ -62,8 +62,16 @@ private final class LiveCancelRegistry: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = Set<String>()
     func cancel(_ id: String) { lock.lock(); cancelled.insert(id); lock.unlock() }
-    func isCancelled(_ id: String) -> Bool { lock.lock(); defer { lock.unlock() }; return cancelled.contains(id) }
-    func reset() { lock.lock(); cancelled.removeAll(); lock.unlock() }
+    private var firstSeen: [String: UInt64] = [:]
+    private var cutoff: UInt64 = 0
+    func isCancelled(_ id: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let seen = firstSeen[id] ?? { let n = DispatchTime.now().uptimeNanoseconds; firstSeen[id] = n; return n }()
+        return cancelled.contains(id) || seen < cutoff
+    }
+    /// Barge-in: every quick tool call already running is cancelled at its next checkpoint.
+    func cancelAll() { lock.lock(); cutoff = DispatchTime.now().uptimeNanoseconds; if firstSeen.count > 512 { firstSeen.removeAll() }; lock.unlock() }
+    func reset() { lock.lock(); cancelled.removeAll(); firstSeen.removeAll(); cutoff = 0; lock.unlock() }
 }
 
 private final class WeakAppModelBox: @unchecked Sendable {
@@ -620,6 +628,13 @@ final class AppModel: ObservableObject {
     let voice = VoiceEngine()
     var live: LiveSession?
     var contextFeedTask: Task<Void, Never>?
+    var visualFeedTask: Task<Void, Never>?
+    /// Explicit opt-in (Settings → Browser AI): change-gated low-res frames of the active authorized tab.
+    var visualAwarenessEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: "thozha.browser.visualAwareness") }
+        set { UserDefaults.standard.set(newValue, forKey: "thozha.browser.visualAwareness"); objectWillChange.send() }
+    }
+    var liveInteractionActive: Bool { liveInteractionInProgress || !userUtterance.isEmpty }
     /// Pushes coalesced, permission-filtered semantic browser context to Gemini Live (never raw DOM).
     /// Event-driven: wakes only on store changes, debounced; idle while the model is mid-turn.
     func startBrowserContextFeed() {
@@ -632,14 +647,15 @@ final class AppModel: ObservableObject {
         store.setOnResyncNeeded { tabID in
             Task { @MainActor in BrowserStore.all.flatMap(\.tabs).first { $0.contextID == tabID }?.requestResync() }
         }
+        startVisualFeed()
         contextFeedTask = Task { @MainActor [weak self] in
-            if let first = store.takeContextUpdate(force: true) { self?.live?.sendText(first) }
+            if let first = store.takeContextUpdate(force: true) { self?.live?.sendContext(first) }
             await Task.yield()
             for await _ in stream {
                 try? await Task.sleep(nanoseconds: 800_000_000)   // coalesce bursts
                 guard let self, let live = self.live, live.isOpen, !self.liveInteractionInProgress else { continue }
-                if let u = store.takeContextUpdate() { live.sendText(u) }
-                if let w = WorkspaceLedger.shared.takeUpdate() { live.sendText(w) }
+                if let u = store.takeContextUpdate() { live.sendContext(u) }
+                if let w = WorkspaceLedger.shared.takeUpdate() { live.sendContext(w) }
             }
         }
     }
@@ -671,6 +687,12 @@ final class AppModel: ObservableObject {
     private var liveOutputCharacters = 0
     private var settledLiveToolIDs = BoundedIdentifierCache(capacity: 512)
     private var cancelledLiveToolIDs = Set<String>()
+    /// Predictive reflex engine + shared exactly-once arbiter (REALTIME_BROWSER_ARCHITECTURE.md §8).
+    let intentPredictor = IntentPredictor()
+    let executionArbiter = ExecutionArbiter()
+    var reflexConfirm: Task<Void, Never>?
+    /// Language of the user's most recent turn (script-based hint), used to answer in kind.
+    var currentUserLanguage: String?
     private let liveCancelRegistry = LiveCancelRegistry()
 
     var guideCancel = false
@@ -3006,7 +3028,7 @@ final class AppModel: ObservableObject {
         // A resumed provider session already owns its prior context. Only seed
         // history when creating a new session, avoiding duplicate conversation.
         let history = resume == nil ? (conversations.get(currentID)?.messages.suffix(10) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n") : ""
-        cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. " + VoicePersona.instruction(config) + "\n" + Self.liveContract + "\n" + BrowserVoice.guidance + "\n" + BrowserVoice.productGuidance + "\n" + UnifiedGuidance.text + "\n" + memory.contextBlock(forAgent: false, query: history) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)") + "\n" + executionHistory.contextBlock(currentID)
+        cfg.system = Identity.block(name: assistantName) + "\nSpeak naturally and briefly. " + VoicePersona.instruction(config) + "\n" + Self.realtimeContract + "\n" + Self.liveContract + "\n" + BrowserVoice.guidance + "\n" + BrowserVoice.productGuidance + "\n" + UnifiedGuidance.text + "\n" + memory.contextBlock(forAgent: false, query: history) + (history.isEmpty ? "" : "\nRecent conversation:\n\(history)") + "\n" + executionHistory.contextBlock(currentID)
         cfg.tools = [AgentToolSchemas.computer, AgentToolSchemas.files, LiveSession.observeComputerTool, LiveSession.browserTool, LiveSession.delegateTool, LiveSession.codingAgentTool, LiveSession.taskControlTool, LiveSession.setVoiceTool, LiveSession.screenStatusTool, LiveSession.browserPageTool, BrowserVoice.tool, LiveSession.lookAtScreenTool, LiveSession.clickControlTool, LiveSession.macActionTool, LiveSession.rememberTool, LiveSession.pauseListeningTool]
         let generation = UUID(); voiceGeneration = generation
         let s = LiveSession(key: key, config: cfg, resume: resume)
@@ -3067,6 +3089,7 @@ final class AppModel: ObservableObject {
     }
 
     func stopVoice() {
+        stopVisualFeed(); reflexConfirm?.cancel(); intentPredictor.reset()
         if OfflineVoice.shared.listening { stopOfflineVoice() }
         removePTTMonitor()
         voiceGeneration = UUID()
@@ -3127,8 +3150,13 @@ final class AppModel: ObservableObject {
                 refresh()
             }
         case .userText(let t):
-            if userUtterance.isEmpty { turnSpeechAt = Date() }
+            if userUtterance.isEmpty {
+                turnSpeechAt = Date(); LatencyTrace.shared.begin(); LatencyTrace.shared.mark(.transcriptFirst)
+                intentPredictor.reset(); executionArbiter.userSpoke()
+            }
             userUtterance += t
+            if let lang = TextNormalizer.languageHint(t) { currentUserLanguage = lang }
+            handleReflexPartial(t, conversation: conv)
             liveInputCharacters += t.count
             voiceTurnAuthorization.appendTranscript(t)
             if speechGate.shouldPauseListening(transcript: voiceTurnAuthorization.transcript, mode: listeningMode,
@@ -3143,10 +3171,13 @@ final class AppModel: ObservableObject {
             liveOutputCharacters += t.count
             if !t.isEmpty { speechGate.openAttentionWindow() }
         case .interrupted:
-            // The user barged in or changed topic: give the model a fresh, authorized page summary for the next turn.
-            if let u = BrowserContextStore.shared.takeContextUpdate(fresh: true) { live?.sendText(u) }
+            // The user barged in or changed topic: drop obsolete predictions, cancel in-flight quick
+            // tool calls, and give the model a fresh page summary as *background context*, not user speech.
+            intentPredictor.reset(); reflexConfirm?.cancel()
+            liveCancelRegistry.cancelAll()
+            if let u = BrowserContextStore.shared.takeContextUpdate(fresh: true) { live?.sendContext(u) }
             WorkspaceLedger.shared.forgetLastSent()
-            if let w = WorkspaceLedger.shared.takeUpdate() { live?.sendText(w) }
+            if let w = WorkspaceLedger.shared.takeUpdate() { live?.sendContext(w) }
             voice.interrupt(); voiceStatus = "Listening"; flushTurn(conv)
             lastVoiceInterruptAt = Date(); revision += 1
             Task { @MainActor [weak self] in
@@ -3315,15 +3346,30 @@ final class AppModel: ObservableObject {
         case .toolCall(let id, let name, let args) where name == "browser_control":
             let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
             let generation = voiceGeneration
+            LatencyTrace.shared.mark(.toolCallArrived)
+            // Exactly-once: the shared arbiter refuses replays, a model duplicate of a command the local
+            // reflex engine already ran, and any action while the spoken "stop" latch is set.
+            switch executionArbiter.decide(toolID: id, fingerprint: CanonicalAction.fingerprint(params: o), source: .model) {
+            case .execute: break
+            case .replay:
+                live?.respondTool(id: id, name: name, result: ["status": executionArbiter.cached(id)?["status"] ?? "already_handled", "note": "This call already ran; not running it again."]); return
+            case .duplicate(let src):
+                live?.respondTool(id: id, name: name, result: ["status": "already_done", "note": "Thozha already did this (\(src)). Do not repeat it; just continue the conversation."]); return
+            case .stopped:
+                live?.respondTool(id: id, name: name, result: ["status": "stopped", "note": "The user said stop. No actions until they speak again."]); return
+            }
             Task { @MainActor in
                 // A withdrawn call must not still open a page (the model re-issues it, producing extra tabs).
-                try? await Task.sleep(for: .milliseconds(120))
-                if self.cancelledLiveToolIDs.contains(id) { return }
+                // Yield one short window for a toolCallCancellation that arrives in the same burst.
+                if Self.navigatingActions.contains((o["action"] as? String ?? "").lowercased()) { try? await Task.sleep(for: .milliseconds(60)) }
+                if self.cancelledLiveToolIDs.contains(id) { self.executionArbiter.record(toolID: id, status: "cancelled"); return }
                 var r = await self.browserLifecycle.execute(conversation: conv, action: (o["action"] as? String ?? "state").lowercased(), params: o) {
                     if self.cancelledLiveToolIDs.contains(id) { return ["status": "cancelled", "note": "Withdrawn by the voice provider before it ran."] }
                     return await self.browserControl(o)
                 }
                 r = WorkspaceLedger.shared.finishBrowserCall(params: o, result: r)
+                self.executionArbiter.record(toolID: id, status: r["status"] as? String ?? "done")
+                LatencyTrace.shared.mark(.toolResponse)
                 guard self.voiceGeneration == generation else { return }
                 self.live?.respondTool(id: id, name: name, result: r)
             }
