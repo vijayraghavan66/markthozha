@@ -65,3 +65,10 @@ Final DMG from 2e4e6ad is current; no newer build exists.
 - DONE: 100-task acceptance harness `commercial/acceptance/` (independent verifiers, false-success accounting, MDM guard); self-test in run_all_tests.
 - OUTSTANDING (separate): Codex patches 9bd159c..c31d986 (scrub config/certs before import); live acceptance on an authorized Mac.
 - NOT STARTED: per-agent browser/coding workspaces, voice latency instrumentation, UI redesign/island morph/onboarding, browser passkeys.
+
+## Onboarding completion (this checkpoint)
+- DONE (code + unit tests): spoken activation greeting (`ActivationGreeting`, `AppModel.speakActivationGreeting`): Gemini Live only when Live audio was verified; on-device synthesis for offline / unverified / failed Live (one fallback, no double speech); silent when voice off or no speaker.
+- DONE: one-step Gemini connect (`QuickGeminiConnect`): opens AI Studio, offers a copied key of Gemini shape, saves to Keychain, clears it from the clipboard; manual entry kept.
+- DONE: permissions redesign (`OnboardingPermissions`, `PermissionPlan`): required vs optional by chosen capabilities, live TCC refresh, denied → System Settings.
+- DONE: interactive sound check (`AudioCheckCard`): real mic meter orb with local verification, speaker tone with Heard/No confirmation; device settings moved into a disclosure.
+- LIVE ACCEPTANCE PENDING (authorized Mac only): greeting audio on both channels, clipboard pickup, TCC flows, frame pacing.

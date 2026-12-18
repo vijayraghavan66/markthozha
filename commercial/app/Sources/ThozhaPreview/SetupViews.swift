@@ -547,11 +547,12 @@ struct Onboarding: View {
             LabeledInput(label: "Your name (optional)", text: Binding(get: { m.config.userName }, set: { v in m.configure { $0.userName = v } }), prompt: "e.g. Vijay")
             Text("You can say “change your name to …” any time.").font(T.caption).foregroundStyle(T.muted)
         case .voice:
-            Heading(kicker: "VOICE", title: "How should \(m.assistantName) sound?", sub: "Pick a voice, a speaking style and language. Previews use real Gemini Live audio once it's connected in the next step — you can come back here.")
+            Heading(kicker: "VOICE", title: "How should \(m.assistantName) sound?", sub: "Pick a voice, then a ten-second sound check so \(m.assistantName) can hear you and you can hear it.")
             VoicePicker()
-            AudioPanel()
-            SpeakerTestRow()
-            VStack(alignment: .leading, spacing: 8) {
+            AudioCheckCard()
+            DisclosureGroup("Devices, sensitivity and listening") { AudioPanel().padding(.top, 6) }
+                .font(T.caption).foregroundStyle(T.muted).tint(T.muted)
+            DisclosureGroup("Island glow") { VStack(alignment: .leading, spacing: 8) {
                 Text("ISLAND GLOW").font(.system(size: 10, weight: .bold)).foregroundStyle(T.muted)
                 Picker("Colour", selection: $m.glowHue) { Text("Pearl").tag("pearl"); Text("Amber").tag("amber"); Text("Violet").tag("violet") }
                     .pickerStyle(.segmented)
@@ -559,17 +560,17 @@ struct Onboarding: View {
                 Slider(value: $m.glowSpread, in: 2...24) { Text("Spread") }
                 Slider(value: $m.glowSoftness, in: 0...1) { Text("Softness") }
                 Text("Driven only by real microphone and playback level; fades fully in silence.").font(T.caption).foregroundStyle(T.muted)
-            }.padding(.top, 6)
+            }.padding(.top, 6) }.font(T.caption).foregroundStyle(T.muted).tint(T.muted)
         case .conversation:
-            Heading(kicker: "CONVERSATION ENGINE", title: "Connect Gemini.", sub: "Gemini powers text conversation and task reasoning. The same key enables Live voice when you choose to set it up.")
-            GlassCard { CredentialField(title: "Gemini API key", account: "gemini", placeholder: "AIza…", helpURL: "https://aistudio.google.com/apikey") }
-            GeminiFreeTierConfirmation()
+            Heading(kicker: "CONVERSATION ENGINE", title: "Connect Gemini.", sub: "Gemini powers conversation and Live voice. It's free to start and takes about thirty seconds.")
+            QuickGeminiConnect()
+            if m.hasGeminiKey { GeminiFreeTierConfirmation() }
             Picker("Live model", selection: Binding(get: { m.config.liveModel }, set: { v in m.configure { $0.liveModel = v } })) {
                 Text("Gemini 4 Live (current)").tag("models/gemini-4-live")
                 Text("Gemini 3.8 Live").tag("models/gemini-3.8-live")
                 Text("Gemini 3.1 Flash Live (preview)").tag("models/gemini-3.1-flash-live-preview")
                 Text("Gemini 2.5 Flash native audio").tag("models/gemini-2.5-flash-native-audio-preview-09-2025")
-            }.frame(width: 420)
+            }.frame(maxWidth: 420)
             if m.hasGeminiKey {
                 HStack { Button(m.previewing != nil ? "Playing…" : "Play a live test") { m.preview(voice: m.config.voice) }.buttonStyle(PearlButton(prominent: true)).disabled(m.previewing != nil)
                     LiveLevelBar(levels: m.levels, source: \.play)
@@ -584,8 +585,8 @@ struct Onboarding: View {
             if let p = m.config.primary { ReasoningAuthPanel(choice: p, role: "Coding engine") }
             if let s = m.config.secondary { ReasoningAuthPanel(choice: s, role: "Fallback") }
         case .permissions:
-            Heading(kicker: "PERMISSIONS", title: "Grant only what you want.", sub: "Each permission unlocks one capability. Already-granted permissions aren't requested again.")
-            PermissionsPanel(p: m.permissions)
+            Heading(kicker: "PERMISSIONS", title: "Let \(m.assistantName) help.", sub: "Only what your chosen features need is required. Anything you've already allowed stays allowed.")
+            OnboardingPermissions(p: m.permissions)
         case .pointer:
             Heading(kicker: "THOZHA POINTER", title: "See it point — for real.", sub: "Opens a fresh TextEdit document (a harmless scratch file), finds a real control by Accessibility, and points at it. Nothing is clicked.")
             PointerDemo()
@@ -603,6 +604,8 @@ struct Onboarding: View {
                     title: m.config.conversationSkipped ? "Open \(m.assistantName) without Gemini." : "You're ready. Meet \(m.assistantName).",
                     sub: summary)
             ActivationSequence()
+            GreetingStatus()
+                .onAppear { if m.greetingChannel == nil && m.setupCanFinish { m.speakActivationGreeting() } }
             Text("You can change anything later in Settings, or re-run this setup from Settings → Profile.").font(T.caption).foregroundStyle(T.muted)
         }
     }
@@ -1031,8 +1034,8 @@ struct SettingsView: View {
             Text("Repair Setup rechecks permissions and devices. Both keep your conversations, memory, keys and skills.").font(T.caption).foregroundStyle(T.muted)
         case .conversation:
             Heading(kicker: "GEMINI", title: "General reasoning & Live voice", sub: "Gemini handles general conversation and computer objectives. The same configured API key also enables Gemini Live voice.")
-            GlassCard { CredentialField(title: "Gemini API key", account: "gemini", placeholder: "AIza…", helpURL: "https://aistudio.google.com/apikey") }
-            GeminiFreeTierConfirmation()
+            QuickGeminiConnect()
+            if m.hasGeminiKey { GeminiFreeTierConfirmation() }
             Picker("Live model", selection: Binding(get: { m.config.liveModel }, set: { v in m.configure { $0.liveModel = v } })) {
                 Text("Gemini 4 Live (current)").tag("models/gemini-4-live")
                 Text("Gemini 3.8 Live").tag("models/gemini-3.8-live")

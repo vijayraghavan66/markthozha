@@ -770,9 +770,33 @@ final class AppModel: ObservableObject {
         try? FileManager.default.createDirectory(at: paths.root, withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: paths.file("onboarded").path, contents: Data())
         configure { $0.completed = true; $0.stage = .done }
-        stopPreview()
+        // Let an in-flight Live greeting finish; its own timer closes the session.
+        if greetingChannel != .geminiLive { stopPreview() }
         onboarded = true
         NotificationCenter.default.post(name: .thozhaActivated, object: nil)
+        if greetingChannel == nil { speakActivationGreeting() }
+    }
+
+    /// Spoken activation greeting. Gemini Live only when voice was really verified this
+    /// session; otherwise on-device synthesis (offline-safe); silent when voice is off.
+    /// If Live connects but never produces audio, it falls back to on-device speech once.
+    @discardableResult
+    func speakActivationGreeting() -> GreetingChannel {
+        let g = ActivationGreeting.plan(mode: operatingMode, voiceEnabled: config.selectedCapabilities.contains(.voice),
+                                        geminiAllowed: geminiInferenceAllowed,
+                                        geminiLiveVerified: verified["setup.gemini.live"] == "ok" || verified["voice.preview"] == "ok",
+                                        hasOutputDevice: AudioDevices.defaultID(input: false) != nil,
+                                        assistantName: assistantName, userName: config.userName)
+        greetingChannel = g.channel
+        switch g.channel {
+        case .silent: break
+        case .onDevice: OfflineVoice.shared.speak(g.text)
+        case .geminiLive:
+            preview(voice: config.voice, line: g.text)
+            if previewing != nil { greetingFallbackText = g.text }   // Live started; fallback armed
+            else { greetingChannel = .onDevice; OfflineVoice.shared.speak(g.text) }
+        }
+        return g.channel
     }
     /// Opens a scratch TextEdit document, finds a real control via Accessibility
     /// and points at it. Nothing is clicked.
@@ -1504,7 +1528,10 @@ final class AppModel: ObservableObject {
     private var previewInputCharacters = 0
     private var previewOutputCharacters = 0
 
-    func preview(voice: String) {
+    @Published var greetingChannel: GreetingChannel?
+    private var greetingFallbackText: String?
+
+    func preview(voice: String, line: String? = nil) {
         guard geminiInferenceAllowed else {
             previewing = nil
             voiceStatus = geminiInferenceBlockReason
@@ -1519,7 +1546,7 @@ final class AppModel: ObservableObject {
         previewOutputCharacters = 0
         var cfg = LiveSession.Config()
         cfg.model = config.liveModel; cfg.voice = voice
-        cfg.system = "You are \(assistantName). " + VoicePersona.instruction(config) + " Say one short friendly sentence introducing yourself by name, in at most 12 words."
+        cfg.system = "You are \(assistantName). " + VoicePersona.instruction(config) + (line.map { " Say exactly this, warmly and naturally, then stop: \"\($0)\"" } ?? " Say one short friendly sentence introducing yourself by name, in at most 12 words.")
         let s = LiveSession(key: key, config: cfg)
         s.onEvent = { [weak self, weak s] e in
             Task { @MainActor in if let s { self?.onPreview(e, session: s) } }
@@ -1540,7 +1567,7 @@ final class AppModel: ObservableObject {
             previewInputCharacters += prompt.count
             session.sendText(prompt)
         case .modelText(let text): previewOutputCharacters += text.count
-        case .audio(let d): voice.play(d); verified["voice.preview"] = "ok"; verified["setup.gemini.live"] = "ok"
+        case .audio(let d): voice.play(d); verified["voice.preview"] = "ok"; verified["setup.gemini.live"] = "ok"; greetingFallbackText = nil
         case .usage(let usage):
             if let delta = previewUsage.consume(usage) {
                 ledger.recordLiveMeasured(tokensIn: delta.tokensIn, tokensOut: delta.tokensOut)
@@ -1548,13 +1575,20 @@ final class AppModel: ObservableObject {
             }
         case .turnComplete:
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in if self?.previewSession === session { self?.stopPreview() } }
-        case .closed(let why): if previewing != nil && verified["voice.preview"] == nil { voiceStatus = "Preview failed: \(why)" }; stopPreview()
+        case .closed(let why):
+            if previewing != nil && verified["voice.preview"] == nil {
+                voiceStatus = "Preview failed: \(why)"
+            }
+            stopPreview()
         default: break
         }
     }
 
     func stopPreview() {
         previewTimer?.invalidate(); previewTimer = nil
+        // Greeting over Live produced no audio (timeout, quota, network): speak it on-device once.
+        if let t = greetingFallbackText, verified["voice.preview"] == nil { greetingChannel = .onDevice; OfflineVoice.shared.speak(t) }
+        greetingFallbackText = nil
         if let session = previewSession, previewUsage.measuredIn + previewUsage.measuredOut == 0 {
             let stats = session.transportStats
             let estimate = LiveUsageEstimate.tokens(inputAudioSeconds: 0, inputCharacters: previewInputCharacters,
