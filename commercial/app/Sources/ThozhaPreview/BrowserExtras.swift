@@ -91,8 +91,8 @@ struct HistoryBrowser: View {
     var body: some View {
         VStack(spacing: 12) {
             HStack(spacing: 10) {
-                Picker("", selection: $tab) { Text("Bookmarks").tag(0); Text("History").tag(1); Text("Downloads").tag(2); Text("Workflows").tag(4); Text("Settings").tag(3) }
-                    .pickerStyle(.segmented).labelsHidden().frame(width: 420)
+                Picker("", selection: $tab) { Text("Bookmarks").tag(0); Text("History").tag(1); Text("Downloads").tag(2); Text("Workflows").tag(4); Text("Dream").tag(5); Text("Settings").tag(3) }
+                    .pickerStyle(.segmented).labelsHidden().frame(width: 480)
                 if tab < 2 {
                     HStack { Image(systemName: "magnifyingglass").foregroundStyle(B.muted)
                         TextField("Search", text: $q).textFieldStyle(.plain) }
@@ -143,6 +143,8 @@ struct HistoryBrowser: View {
                         }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
                     case 4:
                         BrowserWorkflowsPane(bi: BrowserIntelligence.shared)
+                    case 5:
+                        DreamPane()
                     default:
                         ForEach(store.downloads) { d in DownloadRow(item: d).padding(.horizontal, 10).padding(.vertical, 6) }
                         if store.downloads.isEmpty { Text("No downloads this session.").font(T.caption).foregroundStyle(B.muted).padding(30) }
@@ -150,7 +152,7 @@ struct HistoryBrowser: View {
                 }
             }
         }
-        .padding(16).frame(width: 600, height: 480).background(B.bg)
+        .padding(16).frame(width: 640, height: 500).background(B.bg)
         .foregroundStyle(B.text)
     }
 }
@@ -213,7 +215,15 @@ struct BrowserWorkflowsPane: View {
                         Button { bi.store?.delete(w.id); bi.reload() } label: { Image(systemName: "trash") }.buttonStyle(.plain).foregroundStyle(B.muted).help("Delete")
                     }
                     ForEach(Array(w.steps.enumerated()), id: \.offset) { i, s in
-                        Text("\(i + 1). \(s.kind.rawValue) — \(s.label)\(s.parameter.map { " ← {\($0)}" } ?? "") · \(s.host)").font(T.caption).foregroundStyle(B.muted).lineLimit(1)
+                        HStack(spacing: 6) {
+                            Text("\(i + 1). \(s.kind.rawValue)\(s.newTab == true ? " (new tab)" : "") — \(s.label)\(s.parameter.map { " ← {\($0)}" } ?? "") · \(s.host)\(s.optional == true ? " · optional" : "")").font(T.caption).foregroundStyle(B.muted).lineLimit(1)
+                            Spacer()
+                            if s.kind != .open {
+                                Button(s.optional == true ? "Required" : "Optional") { bi.store?.editStep(w.id, index: i, optional: !(s.optional ?? false)); bi.reload() }.buttonStyle(.plain).font(T.caption)
+                                    .help("Optional steps are skipped when the control isn't on the page (e.g. cookie banners)")
+                            }
+                            Button { bi.store?.editStep(w.id, index: i, remove: true); bi.reload() } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain).foregroundStyle(B.muted).accessibilityLabel("Remove step \(i + 1)")
+                        }
                     }
                     ForEach(w.parameters, id: \.self) { p in
                         TextField(p, text: Binding(get: { inputs[p] ?? "" }, set: { inputs[p] = $0 })).textFieldStyle(.roundedBorder).frame(width: 240)

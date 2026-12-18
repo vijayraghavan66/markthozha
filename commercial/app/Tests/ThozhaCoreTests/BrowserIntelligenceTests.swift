@@ -65,14 +65,14 @@ final class BrowserIntelligenceTests: XCTestCase {
         for a in box.acts { session.gesture(a, host: "shop.example", sensitivePage: false) }
         let steps = session.stop()
         XCTAssertEqual(steps.map { $0.kind }, [.open, .fill, .click])
-        XCTAssertEqual(steps[0].label, "https://shop.example/search", "query string (possible data) dropped")
+        XCTAssertEqual(steps[0].label, "https://shop.example/search?q={query}", "search value becomes an input; never stored")
         XCTAssertFalse(steps.contains { $0.label.lowercased().contains("password") })
 
         let w = BrowserTeachSession.draft(name: "Product search", objective: "Search the shop", steps: steps)!
         XCTAssertFalse(w.approved, "drafts never run without approval")
-        XCTAssertEqual(w.parameters, ["search_products"])
-        XCTAssertEqual(BrowserWorkflowRules.missing(w, values: [:]), ["search_products"])
-        XCTAssertTrue(BrowserWorkflowRules.missing(w, values: ["search_products": "laptop"]).isEmpty)
+        XCTAssertEqual(w.parameters, ["query", "search_products"])
+        XCTAssertEqual(BrowserWorkflowRules.missing(w, values: ["query": "x"]), ["search_products"])
+        XCTAssertTrue(BrowserWorkflowRules.missing(w, values: ["query": "x", "search_products": "laptop"]).isEmpty)
     }
 
     func testSensitivePageIgnored() {

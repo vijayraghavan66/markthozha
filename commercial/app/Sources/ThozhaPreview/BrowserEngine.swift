@@ -79,6 +79,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         wv.onOpenTab = { [weak self] u in self?.onNewTab?(u) }
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsMagnification = true
+        webView.customUserAgent = BrowserCompat.userAgent
         webView.navigationDelegate = self; webView.uiDelegate = self
         obs = [
             webView.observe(\.estimatedProgress) { [weak self] w, _ in Task { @MainActor in self?.progress = w.estimatedProgress } },
@@ -217,7 +218,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         BrowserContextStore.shared.setLoading(tab: contextID, false)
         reportNavigation(kind: "load")
         refreshFavicon()
-        if !isPrivate, owner == .user, let u = w.url, ["http", "https"].contains(u.scheme ?? "") { onVisit?(u, w.title ?? u.host ?? ""); BrowserIntelligence.shared.noteVisit(self) }
+        if !isPrivate, owner == .user, let u = w.url, ["http", "https"].contains(u.scheme ?? "") { onVisit?(u, w.title ?? u.host ?? ""); BrowserIntelligence.shared.noteVisit(self); ProactiveController.shared.evaluate() }
     }
 
     // MARK: WKNavigationDelegate / UI
@@ -272,6 +273,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
 
     func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration, for a: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard let u = a.request.url, ["http", "https"].contains(u.scheme ?? "") else { return nil }
+        // Sign-in popups keep their window.opener link (OAuth completes in this tab). Not for private/agent tabs.
+        if owner == .user, !isPrivate, BrowserCompat.isSignInPopup(u, features: windowFeatures) { return AuthPopupWindow.present(c, request: a.request, features: windowFeatures) }
         // window.open() popups with explicit window geometry, and shift-clicks, open a new browser window.
         let wantsWindow = windowFeatures.width != nil || a.modifierFlags.contains(.shift)
         if wantsWindow, owner == .user, !isPrivate { BrowserWindows.open(url: u) }
@@ -478,6 +481,7 @@ final class BrowserStore: ObservableObject {
         workspaces = read("workspaces.json") ?? []
         history = read("history.json") ?? []
         BrowserIntelligence.shared.configure(root: root)
+        if let m = AppModelHandle.shared.model { DreamController.shared.configure(root: root, model: m) }
         aiHosts = Set(read("ai-hosts.json") ?? [String]())
         policy = read("access-policy.json") ?? BrowserAccessPolicy()
         policy.allowedHosts.formUnion(aiHosts)

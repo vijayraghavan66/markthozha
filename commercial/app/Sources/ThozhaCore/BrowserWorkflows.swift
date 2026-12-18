@@ -12,8 +12,14 @@ public struct BrowserWorkflow: Codable, Equatable, Identifiable, Sendable {
         public var label: String      // semantic target (visible label), or URL for .open
         public var role: String
         public var parameter: String? // name of the input filled at run time (e.g. "query")
-        public init(kind: Kind, host: String, label: String, role: String, parameter: String? = nil) {
+        /// Teach Once 2.0 (optional for backward-compatible decoding):
+        public var optional: Bool?    // conditional step: skipped when its control isn't present (cookie banners, popups)
+        public var newTab: Bool?      // .open in a new tab (multi-tab workflows)
+        public var expectHost: String? // postcondition: host the browser should be on after this step
+        public init(kind: Kind, host: String, label: String, role: String, parameter: String? = nil,
+                    optional: Bool? = nil, newTab: Bool? = nil, expectHost: String? = nil) {
             self.kind = kind; self.host = host; self.label = label; self.role = role; self.parameter = parameter
+            self.optional = optional; self.newTab = newTab; self.expectHost = expectHost
         }
     }
     public var id: String
@@ -34,6 +40,8 @@ public final class BrowserTeachSession: @unchecked Sendable {
     private var steps: [BrowserWorkflow.Step] = []
     private var started: Date?
     private var lastURL = ""
+    private var lastTab = ""
+    private var lastGestureAt = Date.distantPast
     private let clock: @Sendable () -> Date
     public init(clock: @escaping @Sendable () -> Date = Date.init) { self.clock = clock }
 
@@ -44,18 +52,29 @@ public final class BrowserTeachSession: @unchecked Sendable {
             return true
         }
     }
-    public func start() { lock.withLock { steps = []; lastURL = ""; started = clock() } }
+    public func start() { lock.withLock { steps = []; lastURL = ""; lastTab = ""; lastGestureAt = .distantPast; started = clock() } }
 
     /// Page visited during the demo (authorized, non-private, non-sensitive pages only — caller filters private).
-    public func visited(url: String, sensitive: Bool) {
+    public func visited(url: String, sensitive: Bool, tab: String = "") {
         guard isRecording, !sensitive, let u = URL(string: url), let h = u.host else { return }
         lock.withLock {
-            // Only the first page is an explicit "open"; later navigation results from recorded clicks.
-            if steps.isEmpty, lastURL.isEmpty {
-                var c = URLComponents(url: u, resolvingAgainstBaseURL: false); c?.query = nil; c?.fragment = nil
-                steps.append(.init(kind: .open, host: h.lowercased(), label: c?.url?.absoluteString ?? "https://\(h)", role: "page"))
+            let host = h.lowercased()
+            // The first page is an explicit "open". Later navigation is recorded as an open only when it wasn't caused
+            // by a recorded click/submit (typed address, bookmark, new tab) — multi-site workflows.
+            let causedByGesture = clock().timeIntervalSince(lastGestureAt) < 4
+            let newTab = !lastTab.isEmpty && !tab.isEmpty && tab != lastTab
+            if (steps.isEmpty && lastURL.isEmpty) || newTab || (!causedByGesture && steps.last?.host != host) {
+                let p = BrowserWorkflowV2.parameterize(url: url)
+                var label = p.template
+                if p.parameter == nil { var c = URLComponents(url: u, resolvingAgainstBaseURL: false); c?.query = nil; c?.fragment = nil; label = c?.url?.absoluteString ?? "https://\(h)" }
+                if steps.count < Self.maxSteps {
+                    steps.append(.init(kind: .open, host: host, label: label, role: "page", parameter: p.parameter, newTab: newTab ? true : nil, expectHost: host))
+                }
+            } else if causedByGesture, let i = steps.indices.last, steps[i].kind != .open, steps[i].expectHost == nil || steps[i].expectHost == steps[i].host {
+                steps[i].expectHost = host   // postcondition learned from what actually happened
             }
             lastURL = url
+            if !tab.isEmpty { lastTab = tab }
         }
     }
 
@@ -77,10 +96,12 @@ public final class BrowserTeachSession: @unchecked Sendable {
         }
         guard kind == .shortcut || !label.isEmpty else { return }
         lock.withLock {
+            lastGestureAt = clock(); if !a.tab.isEmpty { lastTab = a.tab }
             // Clicking into a field then changing it records only the fill.
             if kind == .fill, let last = steps.last, last.kind == .click, last.label == label { steps.removeLast() }
             if let last = steps.last, last.kind == kind, last.label == label, kind != .click { return }
-            steps.append(.init(kind: kind, host: host.lowercased(), label: String(label.prefix(80)), role: a.role, parameter: param))
+            steps.append(.init(kind: kind, host: host.lowercased(), label: String(label.prefix(80)), role: a.role, parameter: param,
+                               optional: BrowserWorkflowV2.isTransient(label) ? true : nil, expectHost: host.lowercased()))
         }
     }
 
@@ -91,6 +112,10 @@ public final class BrowserTeachSession: @unchecked Sendable {
         guard !useful.isEmpty else { return nil }
         var seen = Set<String>(), params: [String] = []
         var fixed = steps
+        for i in fixed.indices where fixed[i].kind == .open {
+            if let p = fixed[i].parameter { var q = p; var n = 2; while seen.contains(q) { q = "\(p)\(n)"; n += 1 }
+                fixed[i].label = fixed[i].label.replacingOccurrences(of: "{\(p)}", with: "{\(q)}"); fixed[i].parameter = q; seen.insert(q); params.append(q) }
+        }
         for i in fixed.indices where fixed[i].kind == .fill {
             var p = fixed[i].parameter ?? "input"
             var n = 2; let base = p
@@ -100,7 +125,7 @@ public final class BrowserTeachSession: @unchecked Sendable {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return BrowserWorkflow(id: UUID().uuidString, name: clean.isEmpty ? "Browser workflow" : String(clean.prefix(60)),
                                objective: String(objective.prefix(200)), steps: fixed, parameters: params, approved: false,
-                               expectedHost: fixed.last?.host ?? "", created: now)
+                               expectedHost: fixed.last?.expectHost ?? fixed.last?.host ?? "", created: now)
     }
 }
 
@@ -152,6 +177,18 @@ public final class BrowserWorkflowStore: @unchecked Sendable {
     public func delete(_ id: String) { lock.withLock { items.removeAll { $0.id == id }; save() } }
     public func setApproved(_ id: String, _ on: Bool) { lock.withLock { if let i = items.firstIndex(where: { $0.id == id }) { items[i].approved = on; save() } } }
     public func rename(_ id: String, _ name: String) { lock.withLock { if let i = items.firstIndex(where: { $0.id == id }) { items[i].name = String(name.prefix(60)); save() } } }
+    /// Edit a step (user review): toggle optional, change the label to re-target, or remove it.
+    public func editStep(_ id: String, index: Int, label: String? = nil, optional: Bool? = nil, remove: Bool = false) {
+        lock.withLock {
+            guard let i = items.firstIndex(where: { $0.id == id }), items[i].steps.indices.contains(index) else { return }
+            if remove { items[i].steps.remove(at: index) } else {
+                if let l = label?.trimmingCharacters(in: .whitespaces), !l.isEmpty { items[i].steps[index].label = String(l.prefix(200)) }
+                if let o = optional { items[i].steps[index].optional = o }
+            }
+            items[i].approved = false   // edits require re-approval
+            save()
+        }
+    }
     public func noteRun(_ id: String) { lock.withLock { if let i = items.firstIndex(where: { $0.id == id }) { items[i].runs += 1; save() } } }
     public func find(_ name: String) -> BrowserWorkflow? {
         let n = name.lowercased()

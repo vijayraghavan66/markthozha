@@ -36,7 +36,7 @@ final class BrowserIntelligence: ObservableObject {
         guard !recording else { return ["status": "already_recording"] }
         teach.start(); recording = true
         let s = BrowserStore.shared
-        if let t = s.current, !t.isPrivate, let u = t.url { teach.visited(url: u.absoluteString, sensitive: BrowserPrivacyPolicy.isSensitive(url: u.absoluteString, title: t.title)) }
+        if let t = s.current, !t.isPrivate, let u = t.url { teach.visited(url: u.absoluteString, sensitive: BrowserPrivacyPolicy.isSensitive(url: u.absoluteString, title: t.title), tab: t.contextID) }
         BrowserContextStore.shared.setOnUserAction { a in
             Task { @MainActor in BrowserIntelligence.shared.gesture(a) }
         }
@@ -50,7 +50,7 @@ final class BrowserIntelligence: ObservableObject {
     }
     func noteVisit(_ t: BrowserTab) {
         guard recording, !t.isPrivate, let u = t.url else { return }
-        teach.visited(url: u.absoluteString, sensitive: BrowserPrivacyPolicy.isSensitive(url: u.absoluteString, title: t.title))
+        teach.visited(url: u.absoluteString, sensitive: BrowserPrivacyPolicy.isSensitive(url: u.absoluteString, title: t.title), tab: t.contextID)
     }
     func stopTeaching(name: String, objective: String) -> [String: Any] {
         BrowserContextStore.shared.setOnUserAction(nil)
@@ -72,34 +72,60 @@ final class BrowserIntelligence: ObservableObject {
         var done: [String] = []
         for (n, step) in w.steps.enumerated() {
             if Task.isCancelled { return ["status": "cancelled", "completed": done] }
+            // Human takeover: if the user is interacting right now, wait for them (never fight for control).
+            for _ in 0..<30 where userActive() { try? await Task.sleep(for: .milliseconds(500)) }
+            if Task.isCancelled { return ["status": "cancelled", "completed": done] }
             let r: [String: Any]
             switch step.kind {
             case .open:
-                r = await m.browserControl(["action": "open", "url": step.label])
+                guard let url = BrowserWorkflowV2.substitute(step.label, values: values) else {
+                    return ["status": "failed", "at_step": n + 1, "completed": done, "note": "The start address couldn't be built from the inputs."]
+                }
+                if step.newTab == true, let u = URL(string: url) { BrowserStore.shared.add(u); try? await Task.sleep(for: .milliseconds(600)); r = ["status": "ok"] }
+                else { r = await m.browserControl(["action": "open", "url": url]) }
             case .shortcut:
                 done.append("step \(n + 1): shortcut skipped (not replayed)"); continue
             default:
                 guard let tab = BrowserStore.shared.current else { return ["status": "failed", "at_step": n + 1, "completed": done] }
                 var target: String?
-                for _ in 0..<12 {   // wait for the page to present the control (dynamic sites)
+                let tries = step.optional == true ? 4 : 12
+                for _ in 0..<tries {   // fresh grounding each attempt (dynamic sites)
                     target = BrowserWorkflowRules.match(step, candidates: BrowserContextStore.shared.groundingCandidates(tab: tab.contextID))
                     if target != nil { break }
                     try? await Task.sleep(for: .milliseconds(400))
                 }
                 guard let id = target else {
+                    if step.optional == true { done.append("step \(n + 1): skipped optional “\(step.label)” (not shown this time)"); continue }
                     return ["status": "blocked", "at_step": n + 1, "completed": done,
-                            "note": "Couldn't find “\(step.label)” unambiguously on \(tab.host). The site may have changed; stop and ask the user rather than guessing."]
+                            "note": "Couldn't find “\(step.label)” unambiguously on \(tab.host). The site may have changed; stop and ask the user rather than guessing. Completed steps are preserved; edit the step in Library → Workflows."]
                 }
-                switch step.kind {
-                case .fill: r = await m.browserControl(["action": "interact", "kind": "fill", "element": id, "value": values[step.parameter ?? ""] ?? ""])
-                case .choose: r = await m.browserControl(["action": "interact", "kind": "click", "element": id])
-                case .submit: r = await m.browserControl(["action": "interact", "kind": "submit", "element": id])
-                default: r = await m.browserControl(["action": "click", "element": id])
+                func act(_ id: String) async -> [String: Any] {
+                    switch step.kind {
+                    case .fill: return await m.browserControl(["action": "interact", "kind": "fill", "element": id, "value": values[step.parameter ?? ""] ?? ""])
+                    case .choose: return await m.browserControl(["action": "interact", "kind": "click", "element": id])
+                    case .submit: return await m.browserControl(["action": "interact", "kind": "submit", "element": id])
+                    default: return await m.browserControl(["action": "click", "element": id])
+                    }
                 }
+                var res = await act(id)
+                // Safe recovery: a stale/occluded target is re-grounded once. Never retry submits or anything that
+                // may already have had an effect (unverified) — that could duplicate consequential operations.
+                if let st = res["status"] as? String, ["stale_target", "hidden", "occluded"].contains(st), step.kind != .submit {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    if let id2 = BrowserWorkflowRules.match(step, candidates: BrowserContextStore.shared.groundingCandidates(tab: tab.contextID)) { res = await act(id2) }
+                }
+                r = res
             }
             let st = r["status"] as? String ?? ""
             guard ["ok", "verified", "loading"].contains(st) || (st == "no_visible_effect" && step.kind == .fill) else {
-                return ["status": st == "declined" ? "declined" : "failed", "at_step": n + 1, "step": step.label, "result": r, "completed": done]
+                return ["status": st == "declined" ? "declined" : "failed", "at_step": n + 1, "step": step.label, "result": r, "completed": done,
+                        "note": st == "unverified" ? "The step may have taken effect; re-read the page before doing anything else (don't repeat it)." : ""]
+            }
+            // Step-level postcondition: wait briefly for the expected site.
+            if let e = step.expectHost, step.kind != .fill {
+                var okHost = false
+                for _ in 0..<15 { if BrowserWorkflowV2.hostMatches(BrowserStore.shared.current?.host ?? "", expected: e) { okHost = true; break }; try? await Task.sleep(for: .milliseconds(300)) }
+                if !okHost { return ["status": "unverified", "at_step": n + 1, "completed": done, "note": "After “\(step.label)” the browser is on \(BrowserStore.shared.current?.host ?? "?") instead of \(e). Re-read context; don't repeat the step."] }
             }
             done.append("step \(n + 1): \(step.kind.rawValue) \(step.label)")
         }
@@ -110,6 +136,13 @@ final class BrowserIntelligence: ObservableObject {
         return ["status": ok ? "ok" : "unverified", "completed": done, "final_url": BrowserStore.shared.current?.url?.absoluteString ?? "",
                 "note": ok ? "All steps verified; confirm the final page shows the expected result before telling the user it's done." : "Steps ran but the browser isn't on the expected site; re-read context."]
     }
+
+    /// True while the user has made a trusted gesture in the last 1.5 s (human takeover signal).
+    func userActive() -> Bool {
+        guard let a = BrowserContextStore.shared.recentUserActions(limit: 1).last else { return false }
+        return Date().timeIntervalSince(a.at) < 1.5 && !recordingOwnAction
+    }
+    var recordingOwnAction = false
 
     // MARK: Transcripts (accessible text tracks only; no DRM bypass)
     static let transcriptJS = """
@@ -176,7 +209,9 @@ extension AppModel {
             let tabs = store.userTabs.filter { store.aiAllowed($0) && $0.url != nil }
             guard !tabs.isEmpty else { return denied }
             var pages: [[String: Any]] = []
-            for t in tabs.prefix(10) { pages.append(["title": t.title, "url": t.url?.absoluteString ?? "", "stale": t.suspended, "text_untrusted": Redactor.redact(t.suspended ? "" : await t.pageText(limit: 1500))]) }
+            let pi = ProcessInfo.processInfo
+            let per = BrowserContextBudget.perPage(pages: min(tabs.count, 10), constrained: pi.isLowPowerModeEnabled || pi.thermalState == .serious || pi.thermalState == .critical)
+            for t in tabs.prefix(10) { pages.append(["title": t.title, "url": t.url?.absoluteString ?? "", "stale": t.suspended, "text_untrusted": Redactor.redact(t.suspended ? "" : await t.pageText(limit: per))]) }
             return UntrustedContent.toolWrap(["status": "ok", "pages": pages, "skipped_private_or_excluded": store.userTabs.count - tabs.count,
                                               "note": "Suspended tabs are stale (no live text); select one to refresh it."])
         case "recall", "time_machine":
@@ -253,6 +288,11 @@ extension AppModel {
             var vals = raw.compactMapValues { $0 as? String }
             if let v = o["value"] as? String, w.parameters.count == 1, vals.isEmpty { vals[w.parameters[0]] = v }
             return await bi.run(w, values: vals, model: self)
+        case "edit_workflow":
+            guard let w = bi.store?.find(o["text"] as? String ?? ""), let n = (o["number"] as? Double).map({ Int($0) - 1 }), w.steps.indices.contains(n) else {
+                return ["status": "error", "error": "text=<workflow name> and number=<step number> required."] }
+            bi.store?.editStep(w.id, index: n, label: o["query"] as? String, optional: o["optional"] as? Bool, remove: (o["kind"] as? String) == "remove")
+            bi.reload(); return ["status": "ok", "note": "Step updated. The workflow needs re-approval in Library → Workflows before it runs again."]
         case "agents":
             return ["status": "ok", "agents": BrowserAI.shared.runs.suffix(8).map { ["task_id": $0.taskID ?? "", "objective": $0.objective, "status": $0.status, "paused": $0.paused, "finished": $0.finished, "answer": $0.finished ? $0.answer : ""] as [String: Any] }]
         case "pause_agent", "resume_agent", "cancel_agent":

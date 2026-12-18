@@ -130,7 +130,7 @@ struct BrowserView: View {
                     .overlay { if store.current?.url == nil { newTabPage } }
                     .overlay { AIGlow(active: ai.busy || ai.agentTask != nil).padding(2) }
                     .background { if FramePacingMonitor.enabled { FramePacingProbe(surface: "browser").frame(width: 0, height: 0) } }
-                    .overlay(alignment: .bottomTrailing) { BrowserVoiceControl().padding(14) }
+                    .overlay(alignment: .bottomTrailing) { VStack(alignment: .trailing, spacing: 8) { ProactiveChip(); BrowserVoiceControl() }.padding(14) }
                     .sheet(isPresented: $store.showHistory) { HistoryBrowser(store: store) }
             }
             if store.layout == .intelligence { Rectangle().fill(B.hairline).frame(width: 1); intelligencePanel.frame(width: 320).transition(.move(edge: .trailing).combined(with: .opacity)) }

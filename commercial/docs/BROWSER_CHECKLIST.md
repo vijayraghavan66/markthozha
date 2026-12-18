@@ -46,3 +46,27 @@ All reachable from the production `browser_control` tool (Gemini Live voice + te
 5. Dream Mode / scheduled browser workflows (P2), proactive suggestions.
 6. Passkeys/Keychain autofill still blocked (see Blocked). OAuth popups already handled via popup windows.
 7. DMG: rebuild only after live acceptance.
+
+## Browser God Mode — round 2 (Teach Once 2.0, multimedia, Dream Mode, proactive, auth)
+Automated evidence only. Live acceptance NOT TESTED (managed device; no browser/desktop automation here).
+- [x] Teach Once 2.0: multi-tab/multi-site (typed navigation or a new tab = `open` step, click-caused navigation = step postcondition), search-URL inputs (`?q={query}`; only the search key kept, value never stored, other params dropped), optional steps for cookie/popup controls (skipped when absent), per-step expected host check, re-grounding retry once for stale/hidden/occluded (never for submit/unverified), waits while the user is actively interacting (takeover), step edit/remove/optional in Library and `edit_workflow` by voice (edits require re-approval). Old workflow JSON still decodes.
+- [x] Multimedia: `pdf` (local PDFKit text with [page N]; cookieless fetch, so signed-in PDFs report unavailable), `images` (alt/caption/figures + tables; points to approved `look` only for undescribed graphics), `translate` (one bounded provider request, local swap, `kind=reset` restores). Timestamped video navigation from round 1.
+- [x] Dream Mode: `dream` / `dream_jobs` / `cancel_dream` + Library → Dream. Persistent jobs (≤20), runs only while the app is open, gated on low power/thermal state and agent headroom, never double-claims, exponential backoff, disabled after 3 failures, "done" only when a report file was written and read back byte-for-byte.
+- [x] Proactive: local, model-free signals (failed downloads, script errors, unfinished tasks, related tabs, repeated sites, transcripts); Off / Only important (default) / Helpful; 30-min cooldown per item, dismissal is permanent, never during a dialog, never auto-acts. Chip above the voice button; `suggestions` voice action.
+- [x] Authentication: OAuth sign-in popups now return a real opener-linked WKWebView window, so Google/Microsoft/GitHub-style popups can finish in the original tab; Safari-equivalent user agent. Persistent sessions already use the default data store.
+- [x] Performance: tab summaries use a total character budget, halved on low power or thermal pressure; Dream timer has a tolerance so wakeups are coalesced; proactive evaluation is at most once per 20 s with no model calls.
+- Tests: BrowserAutonomyTests (6) + updated Teach Once test. Full regression: Swift 839/839, Rust 28, extension 38+4, page runtime 45, harness self-test.
+
+### Authentication findings (verified against Apple's documented requirements, not tested live)
+- Passkeys/WebAuthn in WKWebView for arbitrary sites require a browser entitlement (`com.apple.developer.web-browser.public-key-credential`), which Apple grants on request and which needs a paid Developer Program team. Associated Domains only covers the developer's own domains, so it does not enable passkeys for general browsing. Without the entitlement WebKit refuses WebAuthn calls from third-party origins.
+- iCloud Keychain password AutoFill in a third-party WKWebView browser is not available. A full alternative is a Credential Provider extension or our own Keychain-backed password manager, which is not implemented and needs a security review first.
+- Alternative today: "Open in Safari / default browser" for sites that need passkeys.
+
+### Remaining (honest)
+- Live acceptance of every round-1 and round-2 feature on an eligible, unmanaged Mac: NOT TESTED.
+- Recording and replaying drag-and-drop and rich-text editing in Teach Once; conditional branches beyond optional steps; workflows across several windows.
+- Autonomy against real complex sites (frames, shadow DOM, canvas editors) has not been verified beyond fixtures.
+- Image/chart understanding beyond alt text needs an approved screenshot (`look`); no local vision model.
+- Intelligent download processing (auto-inspect or organize) is not done; only failed-download suggestions exist.
+- No measured performance numbers yet (no profiling run on an eligible machine).
+- Passkeys and Keychain AutoFill: blocked as described above.

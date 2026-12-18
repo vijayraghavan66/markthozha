@@ -61,7 +61,7 @@ struct Workspace: View {
         .onReceive(BrowserStore.shared.$wantsFront.dropFirst()) { _ in pane = .browser }
         .onChange(of: pane) { _, p in WorkspaceLedger.shared.setFront(browserVisible: p == .browser, nativeApp: p == .browser ? nil : "Thozha \(p.rawValue)") }
         .frame(minWidth: 860, minHeight: 560)
-        .onAppear { persistenceMessages = PersistenceHealth.shared.messages; BrowserStore.shared.configure(root: m.paths.root); AppModelHandle.shared.model = m }
+        .onAppear { persistenceMessages = PersistenceHealth.shared.messages; AppModelHandle.shared.model = m; BrowserStore.shared.configure(root: m.paths.root); DreamController.shared.configure(root: m.paths.root, model: m) }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("ThozhaPersistenceFailure"))) { _ in
             // Store callbacks can happen under a store lock; read asynchronously.
             DispatchQueue.main.async { persistenceMessages = PersistenceHealth.shared.messages }
