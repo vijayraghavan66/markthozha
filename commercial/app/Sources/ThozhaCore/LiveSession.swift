@@ -141,7 +141,10 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
             "systemInstruction": ["parts": [["text": config.system]]],
             "inputAudioTranscription": config.transcriptionHints.payload,
             "outputAudioTranscription": [String: Any](),
-            "realtimeInputConfig": ["automaticActivityDetection": ["disabled": false],
+            // Low start sensitivity: background music/TV was being transcribed as commands ("restaurant",
+            // "holiday", "akka" in the 18 Dec session) and Thozha answered them.
+            "realtimeInputConfig": ["automaticActivityDetection": ["disabled": false,
+                                                                   "startOfSpeechSensitivity": "START_SENSITIVITY_LOW"],
                                     "activityHandling": "START_OF_ACTIVITY_INTERRUPTS"],
             "sessionResumption": resumeHandle.map { ["handle": $0] } ?? [String: Any](),
             "contextWindowCompression": ["slidingWindow": [String: Any]()],

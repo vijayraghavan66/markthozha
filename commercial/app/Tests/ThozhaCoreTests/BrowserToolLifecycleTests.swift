@@ -77,6 +77,24 @@ final class BrowserToolLifecycleTests: XCTestCase {
         XCTAssertEqual(r3["status"] as? String, "ok")
     }
 
+    /// Session 18 Dec: an `open` whose first result was "loading" was refused on retry, leaving the user stuck.
+    func testIdempotentNavigationIsNeverRefusedAsUncertain() async throws {
+        let (l, tasks, _) = try make(); let c = Counter()
+        _ = await l.execute(conversation: "c1", action: "open", params: ["url": "flipkart.com"]) { c.n += 1; return ["status": "pending"] }
+        let r = await l.execute(conversation: "c1", action: "open", params: ["url": "flipkart.com"]) { c.n += 1; return ["status": "ok"] }
+        XCTAssertEqual(r["status"] as? String, "ok"); XCTAssertEqual(c.n, 2)
+        // Latency is recorded with every step for p50/p95 analysis.
+        let rec = try XCTUnwrap(tasks.get(r["task_id"] as! String))
+        XCTAssertTrue(rec.events.contains { $0.detail.range(of: #"^open ok \d+ms$"#, options: .regularExpression) != nil })
+    }
+
+    func testFailureCauseIsRecordedInEvent() async throws {
+        let (l, tasks, _) = try make()
+        let r = await l.execute(conversation: "c1", action: "type", params: ["element": "e3", "text": "x"]) { ["status": "error", "error": "That element no longer exists."] }
+        let rec = try XCTUnwrap(tasks.get(r["task_id"] as! String))
+        XCTAssertTrue(rec.events.contains { $0.detail.hasPrefix("type failed (stale_reference)") })
+    }
+
     func testFailedStepMayBeRetried() async throws {
         let (l, _, _) = try make(); let c = Counter()
         let p: [String: Any] = ["kind": "click", "id": "x"]

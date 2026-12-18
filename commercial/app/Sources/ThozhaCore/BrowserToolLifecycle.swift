@@ -94,7 +94,7 @@ public final class BrowserToolLifecycle: @unchecked Sendable {
     }
 
     /// Idempotent actions: repeating them cannot duplicate a consequential side effect.
-    static let idempotent: Set<String> = ["navigate", "reload", "switch_tab", "focus_window", "reopen_tab"]
+    static let idempotent: Set<String> = ["navigate", "open", "search", "reload", "switch_tab", "select_tab", "focus_window", "reopen_tab"]
 
     /// Relative scroll/zoom are NOT idempotent (a failed call may have partly moved the page), so
     /// they retry only when they target an absolute position.
@@ -169,7 +169,10 @@ public final class BrowserToolLifecycle: @unchecked Sendable {
             }
             var blocked = false
             mutate(task.id) { cp in
-                if cp.steps.contains(where: { $0.fingerprint == fp && ($0.phase == "dispatched" || $0.phase == "unverified") }) { blocked = true; return }
+                // Idempotent navigation (open/search/back…) can never duplicate a side effect; refusing it left the
+                // user stuck ("repeat of uncertain step: open", session 18 Dec).
+                if !Self.idempotent.contains(action),
+                   cp.steps.contains(where: { $0.fingerprint == fp && ($0.phase == "dispatched" || $0.phase == "unverified") }) { blocked = true; return }
                 step = (cp.steps.last?.n ?? 0) + 1
                 cp.steps.append(Step(n: step, action: action, fingerprint: fp, phase: "dispatched"))
             }
@@ -179,6 +182,7 @@ public final class BrowserToolLifecycle: @unchecked Sendable {
                         "note": "The same step ran earlier and its outcome is not confirmed. It was not repeated; re-read the page state to see what happened."]
             }
         }
+        let started = DispatchTime.now().uptimeNanoseconds
         var r = await body()
         // Bounded recovery: one automatic retry, only for read-only or idempotent actions whose
         // failure is transient or caused by stale references. Never for side-effecting actions.
@@ -197,7 +201,10 @@ public final class BrowserToolLifecycle: @unchecked Sendable {
         if attempts > 1 { r["attempts"] = attempts }
         let norm = Self.normalise(r["status"] as? String ?? "failed")
         if sideEffect { mutate(task.id) { cp in if let i = cp.steps.lastIndex(where: { $0.n == step }) { cp.steps[i].phase = norm } } }
-        tasks.event(task.id, "browser", "\(action) \(norm)")
+        // Monotonic dispatch→result latency, persisted so real sessions yield measurable p50/p95.
+        let ms = (DispatchTime.now().uptimeNanoseconds &- started) / 1_000_000
+        let cause = norm == "failed" ? " (\(r["failure_cause"] as? String ?? "unknown"))" : ""
+        tasks.event(task.id, "browser", "\(action) \(norm)\(cause) \(ms)ms")
         r["task_id"] = task.id
         if let cur = tasks.get(task.id), cur.state.isTerminal { r["task_note"] = "The task was stopped while this step ran; the step's own status above is accurate." }
         return r

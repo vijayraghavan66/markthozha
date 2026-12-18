@@ -3171,9 +3171,9 @@ final class AppModel: ObservableObject {
                 }
             }
         case .toolCallCancellation(let ids):
+            // Withdrawn calls are skipped before they run; no transcript noise for the user.
             for id in ids { cancelledLiveToolIDs.insert(id); liveCancelRegistry.cancel(id) }
-            conversations.append(Message(role: .system, text: "The voice provider withdrew a tool call. A task already submitted may still be running; check Activity for its state."), to: conv)
-            refresh()
+            _ = conv
         case .toolCall(let id, let name, let args) where name == "pause_listening":
             let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
             let reason = (o["reason"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
