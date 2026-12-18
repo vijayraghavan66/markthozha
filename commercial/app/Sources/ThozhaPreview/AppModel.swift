@@ -78,6 +78,7 @@ final class AppModel: ObservableObject {
     let memory: MemoryStore
     @Published var memoryReview: MemoryReview?
     let tasks: TaskStore
+    let meetings: MeetingStore
     let executionTraces: ExecutionTraceStore
     let skills: SkillStore
     let routines: RoutineStore
@@ -121,6 +122,7 @@ final class AppModel: ObservableObject {
         conversations = ConversationStore(paths: paths)
         memory = MemoryStore(paths: paths)
         tasks = TaskStore(paths: paths)
+        meetings = MeetingStore(paths: paths)
         executionTraces = ExecutionTraceStore(paths: paths)
         skills = SkillStore(paths: paths)
         routines = RoutineStore(paths: paths)

@@ -72,3 +72,12 @@ Final DMG from 2e4e6ad is current; no newer build exists.
 - DONE: permissions redesign (`OnboardingPermissions`, `PermissionPlan`): required vs optional by chosen capabilities, live TCC refresh, denied → System Settings.
 - DONE: interactive sound check (`AudioCheckCard`): real mic meter orb with local verification, speaker tone with Heard/No confirmation; device settings moved into a disclosure.
 - LIVE ACCEPTANCE PENDING (authorized Mac only): greeting audio on both channels, clipboard pickup, TCC flows, frame pacing.
+
+## Meeting Intelligence (added at post-f074fa1 milestone)
+- DONE (source + unit tests): consent-gated MeetingStore, on-device-only transcription (MeetingRecorder,
+  requiresOnDeviceRecognition), local decision/action-item extraction with secret redaction, crash-safe
+  (reload never resumes capture), approve-before-delegate, local-only memory save, delete/delete-all, Meetings pane.
+- NOT DONE: joining calls as a participant (Zoom/Meet/Teams bot APIs need per-platform OAuth apps and,
+  for Meet/Teams, org admin approval); capturing remote participants' audio (needs ScreenCaptureKit
+  system-audio capture + Screen Recording permission); speaker diarization; LLM summaries (deliberately local).
+- LIVE ACCEPTANCE: required on an authorized Mac (microphone + speech recognition).

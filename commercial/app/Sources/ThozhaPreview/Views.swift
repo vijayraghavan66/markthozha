@@ -5,12 +5,12 @@ import ThozhaCore
 import ThozhaAX
 
 enum Pane: String, CaseIterable, Identifiable {
-    case chat = "Home", browser = "Browser", activity = "Activity", skills = "Skills", memory = "Memory",
+    case chat = "Home", browser = "Browser", activity = "Activity", skills = "Skills", memory = "Memory", meetings = "Meetings",
          routines = "Routines", settings = "Settings", license = "License", diagnostics = "Diagnostics"
     var id: String { rawValue }
     var icon: String {
         switch self { case .chat: "circle.hexagongrid"; case .browser: "safari"; case .activity: "bolt"; case .skills: "wand.and.stars"
-        case .memory: "brain"; case .routines: "calendar.badge.clock"; case .settings: "gearshape"; case .license: "key"; case .diagnostics: "stethoscope" }
+        case .memory: "brain"; case .meetings: "person.2.wave.2"; case .routines: "calendar.badge.clock"; case .settings: "gearshape"; case .license: "key"; case .diagnostics: "stethoscope" }
     }
 }
 
@@ -40,6 +40,7 @@ struct Workspace: View {
                         case .activity: ActivityView()
                         case .skills: SkillsView()
                         case .memory: MemoryView()
+                        case .meetings: MeetingView()
                         case .routines: ScrollView { RoutinesPanel().padding(20) }
                         case .settings: SettingsView()
                         case .license: LicenseView()
