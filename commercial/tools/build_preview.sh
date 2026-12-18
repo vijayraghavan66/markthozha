@@ -87,6 +87,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHumanReadableCopyright</key><string>© Vijay Raghavan P. Preview build — not for sale.</string>
   <key>NSMicrophoneUsageDescription</key><string>Thozha listens only while voice is on, to talk with you.</string>
   <key>NSAppleEventsUsageDescription</key><string>Thozha controls apps such as your browser only when you ask it to.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Thozha transcribes meetings on this Mac only, after you confirm everyone has been told.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>Thozha reads your calendar to name meetings and list attendees. It never changes your events.</string>
   <key>ThozhaEdition</key><string>${THOZHA_EDITION:-preview}</string>
 </dict></plist>
 PLIST
