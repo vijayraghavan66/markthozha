@@ -213,9 +213,9 @@ extension AppModel {
     private func visual(_ target: String, app: String, before: DesktopClick.State, showOnly: Bool, conv: String, taskID: String,
                         authorized: Bool, cancelled: @escaping () -> Bool, run: ClickRun,
                         finish: (TaskRecord.State, String, [String: Any]) -> [String: Any]) async -> [String: Any] {
-        guard CGPreflightScreenCaptureAccess(), visionAvailable else {
+        guard CGPreflightScreenCaptureAccess() else {
             return escalate(target, app: app, showOnly: showOnly, conv: conv, taskID: taskID, run: run,
-                            reason: "not exposed to Accessibility and visual grounding is unavailable (Screen Recording or Gemini key)", finish: finish)
+                            reason: "not exposed to Accessibility and visual grounding is unavailable (Screen Recording permission)", finish: finish)
         }
         // Screenshot authorization comes from the user's own latest utterance, not the tool call.
         guard authorized else {
@@ -244,10 +244,19 @@ extension AppModel {
                 if BrowserController.supported.contains(app), let tab = try? BrowserController(app: app).current(),
                    ObservationPolicy.isSensitive(url: tab.url, title: tab.title) {
                     return finish(.failed, "The page became sensitive; screenshot not sent.", [:]) }
-                let note = "Window capture of \(app) sent to Gemini to locate “\(target.prefix(40))” (not stored)."
-                conversations.append(Message(role: .system, text: note), to: conv); lastExternalDisclosure = note
                 run.strategies.append(attempt == 0 ? "visual" : "visual_regrounded")
-                let located = try await GeminiProvider(secrets: secrets).locate(image: cap.0, target: ProviderBoundary.scrub(target))
+                // On-device OCR first for text-labelled controls: no pixels leave the Mac and it
+                // works without a key or while the vision provider is rate-limited.
+                var located: (box: [Double], label: String)?
+                if let line = OCRGrounding.match(target, in: ScreenVision.localOCR(cap.0)) {
+                    located = (line.box, line.text)
+                    run.strategies.append("ocr_local")
+                    tasks.event(taskID, "grounded", "on-device OCR matched “\(line.text.prefix(40))” (not sent)")
+                } else if visionAvailable {
+                    let note = "Window capture of \(app) sent to Gemini to locate “\(target.prefix(40))” (not stored)."
+                    conversations.append(Message(role: .system, text: note), to: conv); lastExternalDisclosure = note
+                    located = try await GeminiProvider(secrets: secrets).locate(image: cap.0, target: ProviderBoundary.scrub(target))
+                }
                 if cancelled() { return finish(.cancelled, "Cancelled", [:]) }
                 guard let hit = located else {
                     return escalate(target, app: app, showOnly: showOnly, conv: conv, taskID: taskID, run: run,
@@ -320,7 +329,7 @@ extension AppModel {
         let cancelled: @Sendable () -> Bool = { [tasks] in
             tasks.get(taskID)?.state == .cancelled || !DesktopInputLock.shared.heartbeat(taskID)
         }
-        guard ["press", "click"].contains(step.action), CGPreflightScreenCaptureAccess(), visionAvailable,
+        guard ["press", "click"].contains(step.action), CGPreflightScreenCaptureAccess(),
               !ObservationPolicy.isSensitiveApp(observation.app), ObservationPolicy.controlDenial(observation.app) == nil,
               VisualAuthorization.authorizes(utterance: objective, target: step.target), !cancelled() else { return nil }
         if BrowserController.supported.contains(observation.app) {

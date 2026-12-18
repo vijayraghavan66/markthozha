@@ -1,3 +1,4 @@
+import Vision
 import AppKit
 import ScreenCaptureKit
 import ThozhaCore
@@ -147,5 +148,25 @@ extension ScreenVision {
         var sum = 0.0
         for i in stride(from: 0, to: x.count, by: 4) { for c in 0..<3 { sum += abs(Double(x[i + c]) - Double(y[i + c])) } }
         return sum / Double(24 * 24 * 3 * 255)
+    }
+}
+
+extension ScreenVision {
+    /// On-device Apple Vision OCR over a captured window JPEG. Nothing leaves the Mac.
+    /// Boxes are returned in the vision model's 0-1000 [ymin,xmin,ymax,xmax] convention.
+    static func localOCR(_ jpeg: Data) -> [OCRGrounding.Line] {
+        guard let src = CGImageSourceCreateWithData(jpeg as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return [] }
+        let req = VNRecognizeTextRequest()
+        req.recognitionLevel = .accurate
+        req.usesLanguageCorrection = false
+        guard (try? VNImageRequestHandler(cgImage: image).perform([req])) != nil else { return [] }
+        return (req.results ?? []).compactMap { o in
+            guard let top = o.topCandidates(1).first else { return nil }
+            let b = o.boundingBox
+            return OCRGrounding.Line(text: top.string,
+                                     box: [(1 - b.maxY) * 1000, b.minX * 1000, (1 - b.minY) * 1000, b.maxX * 1000],
+                                     confidence: top.confidence)
+        }
     }
 }
