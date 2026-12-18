@@ -28,9 +28,13 @@ struct SetupScanPanel: View {
     @State private var revealed = 0
 
     var body: some View {
-        let items = SetupScan.items(m.setupEnvironment, capabilities: m.config.selectedCapabilities)
+        let items = SetupScan.items(m.setupEnvironment, capabilities: m.config.selectedCapabilities, mode: m.operatingMode)
         VStack(alignment: .leading, spacing: 8) {
-            Text("WHAT'S ALREADY ON THIS MAC").font(.system(size: 10, weight: .bold)).tracking(1.6).foregroundStyle(T.muted)
+            HStack {
+                Text("WHAT'S ALREADY ON THIS MAC").font(.system(size: 10, weight: .bold)).tracking(1.6).foregroundStyle(T.muted)
+                Spacer()
+                ReadinessRing(readiness: SetupScan.readiness(items))
+            }
             ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
                 HStack(spacing: 10) {
                     Image(systemName: item.ready ? "checkmark.circle.fill" : (item.kind == .required ? "circle.dashed" : "circle"))

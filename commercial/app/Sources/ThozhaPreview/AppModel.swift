@@ -772,6 +772,7 @@ final class AppModel: ObservableObject {
         configure { $0.completed = true; $0.stage = .done }
         stopPreview()
         onboarded = true
+        NotificationCenter.default.post(name: .thozhaActivated, object: nil)
     }
     /// Opens a scratch TextEdit document, finds a real control via Accessibility
     /// and points at it. Nothing is clicked.

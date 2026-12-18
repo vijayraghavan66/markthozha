@@ -393,6 +393,8 @@ struct Onboarding: View {
     @EnvironmentObject var m: AppModel
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     var stage: SetupStage { m.config.stage }
+    /// Brand intro plays only on a true first launch (welcome, never resumed mid-setup).
+    @State private var showIntro = true
 
     var coreState: CoreState {
         let caps = [m.permissions.accessibility, m.permissions.microphone, m.permissions.automation, m.permissions.notifications]
@@ -444,8 +446,12 @@ struct Onboarding: View {
                 }
             }
         }
+        .overlay { if showIntro { BrandIntro(name: m.assistantName) { withAnimation(.easeOut(duration: 0.6)) { showIntro = false } }.transition(.opacity) } }
         .animation(reduceMotion ? nil : T.pane, value: stage)   // velocity-preserving: Back/Continue mid-transition re-targets smoothly
-        .onAppear { m.permissions.refresh(); FrameStats.shared.reset() }
+        .onAppear {
+            m.permissions.refresh(); FrameStats.shared.reset()
+            if stage != .welcome || reduceMotion { showIntro = false }
+        }
         .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in m.dumpFrameStats() }
     }
 
@@ -462,7 +468,7 @@ struct Onboarding: View {
 
     @ViewBuilder var navigation: some View {
         HStack {
-            if stage != .welcome { Button("Back") { go(SetupStage(rawValue: stage.rawValue - 1)!) }.buttonStyle(PearlButton()).keyboardShortcut(.leftArrow, modifiers: .command) }
+            if stage != .welcome { Button("Back") { withAnimation(reduceMotion ? nil : T.pane) { go(previousStage) } }.buttonStyle(PearlButton()).keyboardShortcut(.leftArrow, modifiers: .command) }
             Spacer()
             if let skip = skipLabel { Button(skip) { advance(skipping: true) }.buttonStyle(.plain).foregroundStyle(T.muted).font(T.caption) }
             Button(stage == .done ? "Open \(m.assistantName)" : (stage == .welcome ? "Begin" : "Continue")) { advance(skipping: false) }
@@ -507,10 +513,21 @@ struct Onboarding: View {
         // `.checks` is never skipped, so readiness is always re-verified before finishing.
         let satisfied = SetupScan.satisfied(m.setupEnvironment, capabilities: m.config.selectedCapabilities)
         let next = SetupScan.next(after: stage, skipping: skipping, satisfied: satisfied) { s in
-            s == .pointer || (s == .authentication && m.config.primary == nil)
+            SetupScan.notApplicable(mode: m.operatingMode).contains(s)
+                || s == .pointer || (s == .authentication && m.config.primary == nil)
                 || (s == .voice && m.config.conversationSkipped == true)
         }
         withAnimation(reduceMotion ? nil : T.pane) { go(next) }
+    }
+
+    /// Back skips stages that don't apply (offline cloud sign-in, hidden demos).
+    var previousStage: SetupStage {
+        var p = SetupStage(rawValue: max(0, stage.rawValue - 1)) ?? .welcome
+        let na = SetupScan.notApplicable(mode: m.operatingMode)
+        while p != .welcome && (na.contains(p) || p == .pointer || (p == .authentication && m.config.primary == nil)) {
+            p = SetupStage(rawValue: p.rawValue - 1) ?? .welcome
+        }
+        return p
     }
 
     @ViewBuilder var content: some View {
@@ -518,10 +535,7 @@ struct Onboarding: View {
         case .welcome:
             Heading(kicker: "WELCOME", title: "Meet \(m.assistantName).", sub: "Your personal intelligence for the Mac. It talks with you, works in your apps, and learns how you work. Anything already set up is skipped, and your progress is saved as you go.")
             SetupScanPanel()
-            Picker("Intelligence", selection: Binding(get: { m.operatingMode }, set: { m.setOperatingMode($0) })) {
-                ForEach(OperatingMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
-            }.pickerStyle(.segmented).help(m.operatingMode.limitation)
-            Text(m.operatingMode.limitation).font(T.caption).foregroundStyle(T.muted)
+            ModeCards()
             VStack(alignment: .leading, spacing: 10) {
                 Bullet("waveform", "Natural voice conversation, in English, Tamil or Tanglish")
                 Bullet("cursorarrow.motionlines", "Operates apps you choose, and shows you how with the Pointer")
@@ -536,6 +550,7 @@ struct Onboarding: View {
             Heading(kicker: "VOICE", title: "How should \(m.assistantName) sound?", sub: "Pick a voice, a speaking style and language. Previews use real Gemini Live audio once it's connected in the next step — you can come back here.")
             VoicePicker()
             AudioPanel()
+            SpeakerTestRow()
             VStack(alignment: .leading, spacing: 8) {
                 Text("ISLAND GLOW").font(.system(size: 10, weight: .bold)).foregroundStyle(T.muted)
                 Picker("Colour", selection: $m.glowHue) { Text("Pearl").tag("pearl"); Text("Amber").tag("amber"); Text("Violet").tag("violet") }
@@ -587,6 +602,7 @@ struct Onboarding: View {
             Heading(kicker: m.config.conversationSkipped ? "LIMITED WORKSPACE" : "READY",
                     title: m.config.conversationSkipped ? "Open \(m.assistantName) without Gemini." : "You're ready. Meet \(m.assistantName).",
                     sub: summary)
+            ActivationSequence()
             Text("You can change anything later in Settings, or re-run this setup from Settings → Profile.").font(T.caption).foregroundStyle(T.muted)
         }
     }

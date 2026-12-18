@@ -26,7 +26,23 @@ final class IslandController {
                            rightSafeArea: screen.auxiliaryTopRightArea, topInset: screen.safeAreaInsets.top)
     }
 
+    private var activationObserver: NSObjectProtocol?
+    /// Activation handoff: the island briefly expands to greet the user, then settles.
+    private func observeActivation() {
+        guard activationObserver == nil else { return }
+        activationObserver = NotificationCenter.default.addObserver(forName: .thozhaActivated, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                withAnimation(reduce ? nil : .spring(response: 0.55, dampingFraction: 0.78)) { self.geo.pinned = true }
+                try? await Task.sleep(nanoseconds: 2_400_000_000)
+                withAnimation(reduce ? nil : .spring(response: 0.6, dampingFraction: 0.85)) { self.geo.pinned = false }
+            }
+        }
+    }
+
     func show() {
+        observeActivation()
         guard panel == nil else { return }
         if screenObserver == nil {
             screenObserver = NotificationCenter.default.addObserver(

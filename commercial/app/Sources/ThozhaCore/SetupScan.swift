@@ -78,3 +78,60 @@ public enum SetupScan {
     /// True when an interrupted setup should offer to resume instead of restarting.
     public static func isResumable(_ s: SetupState) -> Bool { !s.completed && s.stage != .welcome }
 }
+
+// MARK: - Readiness, mode routing and activation
+
+public struct ScanReadiness: Equatable, Sendable {
+    public let requiredReady: Int
+    public let requiredTotal: Int
+    public let optionalReady: Int
+    public let optionalTotal: Int
+    /// 0...1 over required items only; optional items never block or inflate readiness.
+    public var fraction: Double { requiredTotal == 0 ? 1 : Double(requiredReady) / Double(requiredTotal) }
+    public var allRequiredReady: Bool { requiredReady == requiredTotal }
+}
+
+public extension SetupScan {
+    static func readiness(_ items: [SetupScanItem]) -> ScanReadiness {
+        let req = items.filter { $0.kind == .required }, opt = items.filter { $0.kind == .optional }
+        return .init(requiredReady: req.filter(\.ready).count, requiredTotal: req.count,
+                     optionalReady: opt.filter(\.ready).count, optionalTotal: opt.count)
+    }
+
+    /// Stages that do not apply to an operating mode. Offline never sends data to a
+    /// cloud provider, so cloud sign-in stages are irrelevant rather than "satisfied".
+    static func notApplicable(mode: OperatingMode) -> Set<SetupStage> {
+        mode == .offline ? [.conversation, .reasoning, .authentication] : []
+    }
+
+    /// Scan items adjusted for the mode: offline marks cloud providers optional.
+    static func items(_ e: SetupEnvironment, capabilities: Set<SetupCapability>, mode: OperatingMode) -> [SetupScanItem] {
+        let base = items(e, capabilities: capabilities)
+        guard mode == .offline else { return base }
+        return base.map { i in
+            guard i.id == "gemini" || i.id == "codex" else { return i }
+            return SetupScanItem(id: i.id, title: i.title, kind: .optional, ready: i.ready,
+                                 detail: i.ready ? i.detail : "Not used in Offline mode")
+        }
+    }
+
+    /// Activation lines shown at the end of setup, each backed by a real verified fact.
+    /// Unverified capabilities are listed honestly as pending, never as online.
+    static func activationLines(_ e: SetupEnvironment, capabilities: Set<SetupCapability>, mode: OperatingMode) -> [(text: String, online: Bool)] {
+        var out: [(String, Bool)] = []
+        if mode != .offline {
+            out.append((e.geminiVerified ? "Conversation engine online" : "Conversation engine not connected", e.geminiVerified))
+        } else {
+            out.append(("Offline mode — nothing leaves this Mac", true))
+        }
+        if e.codexSignedIn || e.reasoningReady { out.append(("Reasoning engine online", true)) }
+        if capabilities.contains(.voice) {
+            let ok = e.microphoneGranted && e.hasInputDevice && e.hasOutputDevice
+            out.append((ok ? "Voice channel open" : "Voice needs attention", ok))
+        }
+        if capabilities.contains(.computerControl) {
+            out.append((e.accessibilityGranted ? "App control authorized" : "App control not authorized", e.accessibilityGranted))
+        }
+        return out
+    }
+}
