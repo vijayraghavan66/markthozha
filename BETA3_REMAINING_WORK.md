@@ -89,3 +89,22 @@ Done (source + unit tests, not live-verified):
 - Calendar (EventKit, read-only, full-access requested on demand): current event title, attendees, HTTPS call links for Zoom/Meet/Teams/Webex with exact host matching. "Join call" opens the meeting's own app; Thozha does not join as a bot.
 - Summaries include attendees and talk share.
 Still open: per-person diarization, LLM summaries (opt-in), bot participation (needs per-vendor app registration), core execution/voice/agent/UI workstreams, Codex patches 9bd159c..c31d986, live acceptance on authorized Mac.
+
+## Checkpoint cc4aaac (recovered after lost chat)
+- DONE (source + 4 unit tests): `ObservationRetry` (bounded AX observation retry, cancel-aware) and no-progress self-correction hint before the loop-detector hard stop, both in the production `ObjectiveEngine` loop. Swift 740/740. DMG + bundle built from cc4aaac.
+
+## Parallel agent workspaces (DONE in this commit; source + production-path tests, NOT runtime-verified)
+- [x] Supervisor dependency graph (`after` per sub-task, `AgentPlanGraph`): independent agents run concurrently in waves (TaskGroup); verification waits for all; legacy checkpoints/plans stay sequential.
+- [x] Private per-agent workspace `<ws>/agents/<n>-<role>`; `AgentWorkspaces.merge` into shared folder: dependents may update their dependency's file, unrelated agents cannot overwrite (conflict event, private copy kept).
+- [x] Global `AgentSlots` limiter (live memory/thermal recommendation, cap 4) shared by all concurrent supervisors.
+- [x] `AgentCallRegistry`: Cancel (AppModel.cancel) stops in-flight provider calls immediately; late output never published.
+- [x] Dependency-scoped, redacted, untrusted-fenced result sharing between agents.
+- [x] Resume runs only unfinished agents (`done` set in checkpoint).
+- [x] Activity pane: running-in-parallel count, per-agent activity dot, "after #n", workspace, conflict notice.
+- Tests: `ParallelAgentsTests` (8). Swift 748 / Rust 28 / ext 38+4 / runtime 45 / harness / Python 107 modules — all pass.
+
+## RESUME HERE — next
+- [ ] Per-agent isolated browser workspace for BrowserAI agent tabs (currently non-persistent store per agent tab; one BrowserAI agent at a time — `BrowserAI.busy`)
+- [ ] Ghost Mode: only browser (offscreen WKWebView, non-persistent store) and coding (sandbox-exec) are genuinely isolatable; native apps share one desktop → serialized by `DesktopInputLock`. Do NOT claim native isolation.
+- [ ] Per-agent pause (currently parent-level pause at wave boundary)
+- [ ] Live acceptance on an authorized Mac; Codex patches 9bd159c..c31d986 still missing.

@@ -3671,6 +3671,8 @@ final class AppModel: ObservableObject {
             AgentCursorModel.shared.clear(); browserCommands.cancel(taskID: id)
         }
         tasks.setState(id, .cancelled)
+        // Stop in-flight parallel agent provider calls now, not when they return.
+        AgentCallRegistry.shared.cancel(id)
         // Reach the real executor: kill the coding CLI's process group.
         CodingRegistry.shared.handles[id]?.cancel()
         for c in tasks.children(of: id) { CodingRegistry.shared.handles[c.id]?.cancel() }

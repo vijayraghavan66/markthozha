@@ -294,11 +294,25 @@ struct ActivityView: View {
                             }
                             if !t.state.isTerminal { Button("Cancel") { m.cancel(t.id) }.buttonStyle(PearlButton()) } }
                         if let r = t.result { Text(r).textSelection(.enabled).font(T.body) }
-                        SectionHeader(text: "Agents")
-                        ForEach(m.tasks.children(of: t.id)) { c in
+                        let kids = m.tasks.children(of: t.id)
+                        SectionHeader(text: "Agents · \(kids.filter { $0.state == .running }.count) working in parallel")
+                        ForEach(kids) { c in
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("\(c.role) — \(c.state.rawValue)").foregroundStyle(stateColour(c.state.rawValue))
+                                HStack(spacing: 6) {
+                                    if c.state == .running { AgentActivityDot() }
+                                    Text("\(c.role) — \(c.state.rawValue)").foregroundStyle(stateColour(c.state.rawValue))
+                                    if !c.dependsOn.isEmpty {
+                                        Text("after \(c.dependsOn.compactMap { d in kids.firstIndex { $0.id == d }.map { "#\($0 + 1)" } }.joined(separator: ", "))")
+                                            .font(T.caption).foregroundStyle(T.muted)
+                                    }
+                                }
                                 Text(c.objective).font(T.caption).foregroundStyle(T.muted)
+                                if let ws = c.events.last(where: { $0.kind == "workspace" }) {
+                                    Text("Workspace: \(ws.detail)").font(T.caption).foregroundStyle(T.muted)
+                                }
+                                if let conflict = c.events.last(where: { $0.kind == "conflict" }) {
+                                    Text(conflict.detail).font(T.caption).foregroundStyle(.orange)
+                                }
                                 ForEach(c.artifacts, id: \.self) { a in
                                     Button(URL(fileURLWithPath: a).lastPathComponent) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: a)]) }
                                         .buttonStyle(.link)
