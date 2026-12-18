@@ -58,3 +58,10 @@ Final DMG from 2e4e6ad is current; no newer build exists.
 - [x] Stale-target recovery in `ObjectiveEngine`: one fresh re-observation + semantic re-resolve before failing press/click/scroll (diagnostic `stale_target_recovered`).
 - [ ] OCR fallback is present only in Beta2 `NativeStepExecutor` (thin AX trees); not yet feeding `ObjectiveEngine` observations.
 - [ ] Remaining: memory retention/deletion UI, per-agent workspace isolation, UI redesign/onboarding/island morph, browser passkeys, 100-task benchmark (VM only), Developer ID signing/notarization (no membership; "Thozha Development Local" absent on this Mac).
+
+## Session update (e7cf865+)
+- DONE: Memory retention window (persisted, purges on launch), ranked search incl. history, delete-all, credential-like text forced local-only (MemoryRetentionTests).
+- DONE: On-device Apple Vision OCR grounding in the production visual click path, tried before Gemini; works with no key or during a Gemini 429; no pixels sent when OCR matches (OCRGroundingTests for matching; capture path untested at runtime).
+- DONE: 100-task acceptance harness `commercial/acceptance/` (independent verifiers, false-success accounting, MDM guard); self-test in run_all_tests.
+- OUTSTANDING (separate): Codex patches 9bd159c..c31d986 (scrub config/certs before import); live acceptance on an authorized Mac.
+- NOT STARTED: per-agent browser/coding workspaces, voice latency instrumentation, UI redesign/island morph/onboarding, browser passkeys.
