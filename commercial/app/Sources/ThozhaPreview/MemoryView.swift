@@ -16,11 +16,10 @@ struct MemoryView: View {
     @State private var editor: MemoryReview?
     @State private var deleting: MemoryItem?
     @State private var error: String?
+    @State private var confirmDeleteAll = false
 
     var body: some View {
-        let records = m.memory.all.filter { item in
-            (filter == nil || item.kind == filter) && (search.isEmpty || [item.text, item.topic].contains { $0.localizedCaseInsensitiveContains(search) })
-        }.sorted { $0.updated > $1.updated }
+        let records = m.memory.search(search).filter { filter == nil || $0.kind == filter }
         VStack(alignment: .leading, spacing: 12) {
             PageHeader(title: "Memory & instructions", subtitle: "Saved context is shared across chats. Local-only records are excluded from provider memory context; chat messages are separate. Instructions never grant permissions.")
             HStack {
@@ -30,6 +29,20 @@ struct MemoryView: View {
                     ForEach([MemoryItem.Kind.fact, .preference, .instruction], id: \.self) { Text($0.rawValue.capitalized).tag(Optional($0)) }
                 }
                 Button("Add record") { editor = MemoryReview(kind: .fact, text: "") }.buttonStyle(PearlButton(prominent: true))
+            }
+            HStack {
+                Picker("Keep records", selection: Binding(get: { m.memory.retention.days ?? 0 },
+                                                          set: { m.memory.setRetention(days: $0 == 0 ? nil : $0); m.refresh() })) {
+                    Text("Until deleted").tag(0)
+                    Text("30 days").tag(30)
+                    Text("90 days").tag(90)
+                    Text("1 year").tag(365)
+                }.frame(maxWidth: 260)
+                Spacer()
+                Button("Delete all…", role: .destructive) { confirmDeleteAll = true }.disabled(m.memory.all.isEmpty)
+            }
+            .confirmationDialog("Permanently delete every memory record and its history?", isPresented: $confirmDeleteAll) {
+                Button("Delete all", role: .destructive) { m.memory.forgetAll(); m.refresh() }
             }
             if let review = m.memoryReview {
                 HStack {

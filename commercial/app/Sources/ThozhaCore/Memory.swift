@@ -17,15 +17,70 @@ public struct MemoryItem: Codable, Equatable, Sendable, Identifiable {
     public var history: [Version]
 }
 
+public struct MemoryRetention: Codable, Equatable, Sendable {
+    /// nil keeps records until the user deletes them.
+    public var days: Int?
+    public init(days: Int? = nil) { self.days = days }
+}
+
 public final class MemoryStore: @unchecked Sendable {
     private let store: JSONStore<[MemoryItem]>
     private var items: [MemoryItem]
     private let lock = NSLock()
 
-    public init(paths: AppPaths) {
+    private let settingsStore: JSONStore<MemoryRetention>
+    public private(set) var retention: MemoryRetention
+
+    public init(paths: AppPaths, now: Date = Date()) {
         store = JSONStore(url: paths.file("memory.json"))
+        settingsStore = JSONStore(url: paths.file("memory-retention.json"))
         items = store.load(default: [])
+        retention = settingsStore.load(default: MemoryRetention())
+        applyRetention(now: now)
     }
+
+    /// Persists the retention window and immediately purges records past it.
+    public func setRetention(days: Int?, now: Date = Date()) {
+        lock.lock(); retention = MemoryRetention(days: days.map { max(1, $0) }); try? settingsStore.save(retention); lock.unlock()
+        applyRetention(now: now)
+    }
+
+    /// Permanently removes records (including history) not updated within the window.
+    @discardableResult
+    public func applyRetention(now: Date = Date()) -> Int {
+        guard let days = retention.days else { return 0 }
+        let cutoff = now.addingTimeInterval(-Double(days) * 86_400)
+        return mutate { items in
+            let before = items.count
+            items.removeAll { $0.updated < cutoff }
+            return before - items.count
+        }
+    }
+
+    /// Permanent removal of every record and its history.
+    public func forgetAll() { mutate { $0.removeAll() } }
+
+    /// Ranked search over topic, text and history. Revoked records rank last.
+    public func search(_ query: String) -> [MemoryItem] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return all.sorted { $0.updated > $1.updated } }
+        let terms = q.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        func score(_ m: MemoryItem) -> Int {
+            var s = 0
+            let topic = m.topic.lowercased(), text = m.text.lowercased()
+            for t in terms {
+                if topic.contains(t) { s += 3 }
+                if text.contains(t) { s += 2 }
+                if m.history.contains(where: { $0.text.lowercased().contains(t) }) { s += 1 }
+            }
+            return m.revoked ? s / 2 : s
+        }
+        return all.map { ($0, score($0)) }.filter { $0.1 > 0 }
+            .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.updated > $1.0.updated }.map(\.0)
+    }
+
+    /// Credential-like content is always stored local-only so it never reaches providers.
+    public static func looksSecret(_ text: String) -> Bool { Redactor.redact(text) != text }
 
     private func mutate<T>(_ body: (inout [MemoryItem]) -> T) -> T {
         lock.lock(); defer { lock.unlock() }
@@ -59,7 +114,7 @@ public final class MemoryStore: @unchecked Sendable {
         let now = Date()
         var updated = MemoryItem(id: newID("mem"), kind: kind, topic: topic, text: text,
                                  sourceConversation: conversation, created: now, updated: now,
-                                 revoked: false, sensitive: localOnly, history: [])
+                                 revoked: false, sensitive: localOnly || Self.looksSecret(text), history: [])
         if let original {
             guard let i = next.firstIndex(where: { $0.id == original.id }), next[i] == original else { throw ReviewError.stale }
             updated.id = original.id; updated.created = original.created
@@ -89,6 +144,7 @@ public final class MemoryStore: @unchecked Sendable {
     public func remember(_ text: String, kind: MemoryItem.Kind, topic: String? = nil,
                          conversation: String? = nil, sensitive: Bool = false, at: Date = Date()) -> MemoryItem {
         let topicKey = (topic ?? Self.topicKey(text)).lowercased()
+        let sensitive = sensitive || Self.looksSecret(text)
         return mutate { items in
             if let i = items.firstIndex(where: { !$0.revoked && $0.kind == kind && $0.topic == topicKey }) {
                 items[i].history.append(.init(text: items[i].text, at: items[i].updated, note: "superseded"))
