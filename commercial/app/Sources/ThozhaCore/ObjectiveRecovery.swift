@@ -83,3 +83,31 @@ public enum ObjectiveRecoveryPolicy {
             .map { "- \($0.action) \($0.target)" }.joined(separator: "\n")
     }
 }
+
+/// Detects planning rounds that keep returning to an identical screen state without any new
+/// verified progress, even when the planner varies its actions (A→B→A cycles). Complements
+/// `AgentToolCallGuard`, which only catches identical repeated calls.
+public struct ScreenStateLoopDetector: Sendable {
+    public let maxRepeats: Int
+    private var seen: [String: Int] = [:]
+    public init(maxRepeats: Int = 3) { self.maxRepeats = max(2, maxRepeats) }
+
+    /// Stable fingerprint of what the user would see; ignores per-observation element ids.
+    public static func fingerprint(_ o: Observation) -> UInt64 {
+        var parts = [o.app, o.window, o.dialog.map { String(describing: $0) } ?? "-"]
+        parts.append(o.checkedMenus.sorted().joined(separator: ","))
+        for e in o.elements.prefix(200) {
+            parts.append("\(e.role)|\(e.label)|\(e.value ?? "")|\(e.enabled)|\(e.selected)")
+        }
+        return AgentToolCallGuard.digest(parts.joined(separator: "\u{1F}"))
+    }
+
+    /// Records the state observed at the start of a planning round. Returns true when the same
+    /// state has now been seen `maxRepeats` times with no additional verified steps.
+    public mutating func isStuck(_ o: Observation, verifiedSteps: Int) -> Bool {
+        let key = "\(Self.fingerprint(o))#\(verifiedSteps)"
+        let n = seen[key, default: 0] + 1
+        seen[key] = n
+        return n >= maxRepeats
+    }
+}

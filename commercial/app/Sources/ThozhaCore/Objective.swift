@@ -872,6 +872,7 @@ public final class ObjectiveEngine: @unchecked Sendable {
         // Step, time, failure and cancellation limits are unchanged.
         var plannerLimit = maxPlannerCalls
         var verifiedBeforeRound = 0
+        var stateLoop = ScreenStateLoopDetector(maxRepeats: 3)
         while plannerCalls < plannerLimit && trace.count < stepLimit {
             if isCancelled() { return finish(.cancelled, "Cancelled") }
             if Date() >= runDeadline { return finish(.budget, "Stopped after reaching the \(Int(maxDuration))s execution time budget") }
@@ -887,6 +888,14 @@ public final class ObjectiveEngine: @unchecked Sendable {
             }
             carriedObservation = nil
             if obs.ownedByAssistant { return finish(.failed, "Thozha's own window is in front of the target; refusing to act") }
+            // Actions ran, yet the screen keeps returning to the same state with no new verified
+            // step: the plan is cycling. Stop honestly instead of burning budget or repeating effects.
+            if acted, !deterministicKeypad,
+               stateLoop.isStuck(obs, verifiedSteps: trace.filter { $0.outcome == .verified }.count) {
+                onDiagnostic?(.init(stage: "recovery", outcome: "loop_detected", failureCategory: "no_progress",
+                                    retryCount: consecutiveFailures, detail: trace.last?.note))
+                return finish(.unverified, "The app kept returning to the same state without verified progress, so I stopped instead of repeating actions.")
+            }
             if initialObs == nil {
                 initialObs = obs
                 if let p = obs.documentPath,
