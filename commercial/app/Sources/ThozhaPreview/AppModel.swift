@@ -521,6 +521,14 @@ final class AppModel: ObservableObject {
     /// At launch, a CLI engine is re-confirmed from the CLI's own status
     /// command (never assumed from a previous session).
     func recheckCLIAtLaunch() {
+        // Codex is a planning failover even when it isn't the primary engine; confirm its own
+        // login status (never reading credential files) so routing only uses a real sign-in.
+        if Self.cliAllowed, config.primary?.method != .cli || config.primary?.vendor != .openai {
+            Task {
+                let s = await CLIRunner.status(.codex)
+                if s.signedIn == true { verified["cli.openai"] = "ok"; refresh() }
+            }
+        }
         guard let p = config.primary, p.method == .cli, Self.cliAllowed else { return }
         Task {
             let s = await CLIRunner.status(p.vendor == .openai ? .codex : .claude)
@@ -550,6 +558,14 @@ final class AppModel: ObservableObject {
         // Acceptance runs are strictly no-charge: never fall through to a
         // separately configured API vendor if Gemini is rate-limited.
         let fallbackAllowed = !CommandLine.arguments.contains("--browser-acceptance") && config.allowFallback
+        // Provider-independent planning: the user's own signed-in Codex CLI (verified via its
+        // status command this session) keeps computer tasks usable through Gemini 429s/outages.
+        let codex: ReasoningProvider? = (Self.cliAllowed && verified["cli.openai"] == "ok")
+            ? CLIReasoningProvider(tool: .codex) : nil
+        let chain = PlanningRoute.chain(gemini: gemini, codex: codex,
+                                        apiFallback: fallbackAllowed ? fallback : nil)
+        if chain.count > 1 { return MeteredProvider(inner: PlanningFailoverProvider(chain: chain), ledger: ledger) }
+        if gemini == nil, let codex { return codex }
         let selected = AssistantProviderPolicy.general(gemini: gemini, fallback: fallback,
                                                        allowFallback: fallbackAllowed)
         if !geminiInferenceAllowed {

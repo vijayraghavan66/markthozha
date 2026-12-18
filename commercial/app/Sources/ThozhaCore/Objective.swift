@@ -592,6 +592,9 @@ public final class ObjectiveEngine: @unchecked Sendable {
         if let fallback = provider as? FallbackProvider {
             return healthQueries(fallback.primary) + healthQueries(fallback.secondary)
         }
+        if let failover = provider as? PlanningFailoverProvider {
+            return failover.chain.flatMap { healthQueries($0) }
+        }
         if let gemini = provider as? GeminiProvider {
             return [(gemini.name, GeminiProvider.modelCandidates(primary: gemini.modelIdentifier,
                                                                   allowFallback: gemini.allowModelFallback))]
