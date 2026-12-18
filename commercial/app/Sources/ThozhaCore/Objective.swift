@@ -87,7 +87,8 @@ public struct Observation: Equatable, Sendable {
     /// Facts visible for postcondition checks.
     public var facts: Set<String> {
         factsCache.getOrBuild {
-            var s = Set(elements.map { "\($0.role):\($0.label)".lowercased() })
+            // On-device OCR text is planner context only; it never proves a postcondition.
+            var s = Set(elements.filter { $0.role != "ocrtext" }.map { "\($0.role):\($0.label)".lowercased() })
             for e in elements where e.selected { s.insert("selected:\(e.label)".lowercased()) }
             for e in elements where e.role == "statictext" || e.role == "textfield" || e.role == "status" {
                 // AX may return a multi-line static-text block (common on browser pages).

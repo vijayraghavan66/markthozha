@@ -39,7 +39,7 @@ private struct BrowserButtonLabel<L: View>: View {
     let label: L; let pressed: Bool; let prominent: Bool
     @Environment(\.isEnabled) private var enabled
     var body: some View {
-        label.font(.system(size: 12, weight: .medium))
+        label.font(T.calloutMedium)
             .padding(.horizontal, 12).padding(.vertical, 6)
             .background(prominent ? B.accent : B.chrome2, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .foregroundStyle(prominent ? B.onAccent : B.text)
@@ -66,7 +66,7 @@ struct ModeSwitcher: View {
     var body: some View {
         HStack(spacing: 2) {
             ForEach(BrowserLayout.allCases, id: \.self) { l in
-                Text(l.rawValue).font(.system(size: 11, weight: .medium)).padding(.horizontal, 10).padding(.vertical, 4)
+                Text(l.rawValue).font(T.caption).padding(.horizontal, 10).padding(.vertical, 4)
                     .foregroundStyle(mode == l ? B.text : B.muted)
                     .background { if mode == l { Capsule().fill(B.selected).matchedGeometryEffect(id: "mode", in: ns) } }
                     .contentShape(Capsule())

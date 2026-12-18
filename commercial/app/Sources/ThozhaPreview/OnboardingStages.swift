@@ -19,7 +19,7 @@ struct StageRow<Trailing: View>: View {
                 .background(T.pearl.opacity(emphasized ? 0.12 : 0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13, weight: .semibold))
+                Text(title).font(T.headline)
                 Text(detail).font(T.caption).foregroundStyle(T.muted).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
@@ -66,7 +66,7 @@ struct OnboardingPermissions: View {
                 Text("Nothing is required for the features you chose.").font(T.caption).foregroundStyle(T.muted)
             } else {
                 HStack {
-                    Text("NEEDED FOR WHAT YOU CHOSE").font(.system(size: 10, weight: .bold)).tracking(1.6).foregroundStyle(T.muted)
+                    Text("NEEDED FOR WHAT YOU CHOSE").font(T.footnoteStrong).tracking(1.6).foregroundStyle(T.muted)
                     Spacer()
                     Text("\(plan.grantedRequired) of \(plan.required.count)").font(.system(size: 11, weight: .semibold).monospacedDigit())
                         .foregroundStyle(plan.allRequiredGranted ? T.ok : T.muted)
@@ -76,8 +76,8 @@ struct OnboardingPermissions: View {
             }
             Button { withAnimation(reduceMotion ? nil : T.spring) { showOptional.toggle() } } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "chevron.right").rotationEffect(.degrees(showOptional ? 90 : 0)).font(.system(size: 9, weight: .bold))
-                    Text("Optional (\(plan.optional.count))").font(.system(size: 10, weight: .bold)).tracking(1.6)
+                    Image(systemName: "chevron.right").rotationEffect(.degrees(showOptional ? 90 : 0)).font(T.micro)
+                    Text("Optional (\(plan.optional.count))").font(T.footnoteStrong).tracking(1.6)
                 }.foregroundStyle(T.muted)
             }.buttonStyle(.plain).padding(.top, 4)
             .accessibilityLabel(showOptional ? "Hide optional permissions" : "Show optional permissions")
@@ -117,7 +117,7 @@ struct AudioCheckCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("SOUND CHECK").font(.system(size: 10, weight: .bold)).tracking(1.6).foregroundStyle(T.muted)
+                Text("SOUND CHECK").font(T.footnoteStrong).tracking(1.6).foregroundStyle(T.muted)
                 Spacer()
                 let done = AudioCheckProgress(micVerified: micVerified, speakerConfirmed: m.speakerHeard,
                                               micRequired: m.config.selectedCapabilities.contains(.voice)).complete

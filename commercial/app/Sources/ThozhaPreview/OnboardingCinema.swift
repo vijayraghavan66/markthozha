@@ -60,15 +60,15 @@ struct ModeCards: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("HOW SHOULD IT THINK?").font(.system(size: 10, weight: .bold)).tracking(1.6).foregroundStyle(T.muted)
+            Text("HOW SHOULD IT THINK?").font(T.footnoteStrong).tracking(1.6).foregroundStyle(T.muted)
             HStack(spacing: 8) {
                 ForEach(OperatingMode.allCases, id: \.self) { mode in
                     let sel = m.operatingMode == mode, b = blurb(mode)
                     Button { withAnimation(reduceMotion ? nil : T.pane) { m.setOperatingMode(mode) } } label: {
                         VStack(alignment: .leading, spacing: 6) {
                             Image(systemName: b.0).font(.system(size: 15, weight: .medium))
-                            Text(mode.displayName).font(.system(size: 13, weight: .semibold))
-                            Text(b.1).font(.system(size: 10.5)).foregroundStyle(T.muted).fixedSize(horizontal: false, vertical: true)
+                            Text(mode.displayName).font(T.headline)
+                            Text(b.1).font(T.footnote).foregroundStyle(T.muted).fixedSize(horizontal: false, vertical: true)
                         }
                         .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading).padding(12)
                         .background(T.pearl.opacity(sel ? 0.12 : 0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -115,7 +115,7 @@ struct ActivationSequence: View {
                 HStack(spacing: 10) {
                     Circle().fill(l.online ? T.ok : T.amber).frame(width: 7, height: 7)
                         .shadow(color: (l.online ? T.ok : T.amber).opacity(i < lit ? 0.8 : 0), radius: 6)
-                    Text(l.text).font(.system(size: 13, weight: .medium)).foregroundStyle(l.online ? T.pearl : T.muted)
+                    Text(l.text).font(T.bodyMedium).foregroundStyle(l.online ? T.pearl : T.muted)
                 }
                 .opacity(i < lit ? 1 : 0.15)
                 .accessibilityElement(children: .combine)

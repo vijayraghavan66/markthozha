@@ -113,6 +113,14 @@ Still open: per-person diarization, LLM summaries (opt-in), bot participation (n
 - Tests: Swift 758/758 (10 new `AgentControlTests`, real Supervisor/TaskStore/git).
 
 ## RESUME HERE — next
+### Session after ad9d1a3 (five untouched workstreams)
+- [x] A Perception: `OCRAugmentedEnvironment` (ThozhaCore) wraps the production `AXEnvironment` in `AppModel.makeEngine`; sparse/truncated AX trees get on-device Vision OCR text (`ocrtext`) as planner context. OCR text is excluded from facts, so it can never prove a postcondition; OCR elements cannot be pressed via AX (visual grounding path handles them). Tests: `OCRPerceptionTests` (5, includes production engine run).
+- [x] B Design system: type scale, 4-pt spacing, `T.morph` in `Design.swift`; 79 ad-hoc font sizes across all main surfaces replaced by tokens (Island/VoiceOrb keep geometry-specific sizes). Light appearance NOT done (app forces dark).
+- [x] C Island: morph spring on expand/width; per-agent rows (up to 3) with individual pause/resume/stop/approve; AgentGlyph moved from per-frame TimelineView to render-server repeat animation.
+- [x] D Voice: real-transition spoken progress (`ProgressAnnouncer`: approval/paused/resumed, baseline on first snapshot, once each, queued behind user speech, never final results); measured latency rolling p50/p95 (`LatencyStats`) shown in voice diagnostics.
+- [x] E Performance: per-surface frame pacing (main, browser, island) with 120 Hz preferred range and hitch count (`FramePacingSummary`); still env-gated `THOZHA_FRAME_PACING=1`; no measurements taken on this managed Mac.
+- [x] Browser auth: user-initiated hand-off of https pages to the default browser for passkeys/iCloud Keychain. In-app WebKit passkeys/autofill remain blocked (associated-domains entitlement + Developer ID).
+- [ ] Next: light appearance; island idle/notification polish; barge-in latency tuning needs runtime; live benchmark.
 - [ ] Live acceptance on an authorized Mac (concurrent browser agents, worktree integration with a real Codex run, voice `agents`/`ghost`); Codex patches 9bd159c..c31d986 still missing.
 - [x] Browser agent per-run pause/resume (`BrowserAI.setPaused`; decisions made while paused are discarded and the page re-observed) wired into `AppModel.pause/resume` (session after ca04395).
 - [x] Supervisor dynamic replanning: a failed agent is revised once by the planner using the failure as evidence (never for rate limits, never unchanged); unrecoverable failures skip only dependents, independent agents finish and keep results, objective reported failed with counts (`AgentReplanTests`).

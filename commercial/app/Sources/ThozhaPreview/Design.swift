@@ -17,6 +17,26 @@ enum T {
     static let title = Font.system(size: 20, weight: .semibold, design: .default)
     static let body = Font.system(size: 13)
     static let caption = Font.system(size: 11, weight: .medium)
+    // Type scale: every surface draws from these nine steps instead of ad-hoc sizes.
+    static let display = Font.system(size: 28, weight: .semibold, design: .rounded)
+    static let headlineLarge = Font.system(size: 14, weight: .semibold)
+    static let headline = Font.system(size: 13, weight: .semibold)
+    static let bodyMedium = Font.system(size: 13, weight: .medium)
+    static let callout = Font.system(size: 12)
+    static let calloutMedium = Font.system(size: 12, weight: .medium)
+    static let calloutStrong = Font.system(size: 12, weight: .semibold)
+    static let subhead = Font.system(size: 11)
+    static let label = Font.system(size: 11, weight: .semibold)
+    static let footnote = Font.system(size: 10)
+    static let footnoteStrong = Font.system(size: 10, weight: .semibold)
+    static let micro = Font.system(size: 9, weight: .bold)
+    static let mono = Font.system(size: 11, design: .monospaced)
+    static let monoBody = Font.system(size: 12, design: .monospaced)
+    // Spacing scale (4-pt grid) and geometry.
+    static let s1: CGFloat = 4, s2: CGFloat = 8, s3: CGFloat = 12, s4: CGFloat = 16, s6: CGFloat = 24
+    static let cardRadius: CGFloat = 11
+    /// Content morphs (in-place swaps, island expand): slightly softer spring than T.spring.
+    static let morph = Animation.spring(response: 0.46, dampingFraction: 0.86)
     static let spring = Animation.spring(response: 0.38, dampingFraction: 0.82)
     /// Pane / selection moves: critically damped spring so a re-target mid-flight keeps its velocity (interruptible).
     static let pane = Animation.interpolatingSpring(stiffness: 300, damping: 32)
@@ -79,7 +99,7 @@ struct LevelBar: View {
 struct SectionHeader: View {
     let text: String
     var body: some View {
-        Text(text.uppercased()).font(.system(size: 10, weight: .semibold)).tracking(1.2).foregroundStyle(T.muted)
+        Text(text.uppercased()).font(T.footnoteStrong).tracking(1.2).foregroundStyle(T.muted)
     }
 }
 
@@ -94,7 +114,7 @@ struct PearlLabel<L: View>: View {
     let label: L; let pressed: Bool; let prominent: Bool
     @Environment(\.isEnabled) private var enabled
     var body: some View {
-        label.font(.system(size: 12, weight: .medium))
+        label.font(T.calloutMedium)
             .padding(.horizontal, 12).padding(.vertical, 6)
             .background(prominent ? T.pearl : T.graphite2, in: RoundedRectangle(cornerRadius: 7))
             .foregroundStyle(prominent ? T.black : T.pearl)
@@ -115,7 +135,7 @@ struct EmptyState: View {
     var body: some View {
         VStack(spacing: 10) {
             Image(systemName: icon).font(.system(size: 26, weight: .light)).foregroundStyle(T.muted)
-            Text(title).font(.system(size: 14, weight: .medium))
+            Text(title).font(T.headlineLarge)
             Text(detail).font(T.caption).foregroundStyle(T.muted).multilineTextAlignment(.center).frame(maxWidth: 280)
             if let a = action { Button(a.label, action: a.run).buttonStyle(PearlButton()).padding(.top, 4) }
         }

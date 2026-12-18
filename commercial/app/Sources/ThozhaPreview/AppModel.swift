@@ -644,7 +644,9 @@ final class AppModel: ObservableObject {
     private var voiceRetry: Task<Void, Never>?
     private var voiceChange: Task<Void, Never>?
     private(set) var voiceRecoveries = 0
-    private(set) var firstNativeAudioMS: Int?
+    private(set) var firstNativeAudioMS: Int? { didSet { if let v = firstNativeAudioMS { voiceLatency.record(v) } } }
+    /// Rolling measured voice latency (first user transcript → first model audio). Measurement only.
+    private(set) var voiceLatency = LatencyStats()
     private var turnSpeechAt: Date?
     private var meterTimer: Timer?
     private var userUtterance = "", modelUtterance = ""
@@ -674,7 +676,19 @@ final class AppModel: ObservableObject {
     private let toolGuard = AgentToolCallGuard()
     private let fileTools = FileToolPolicy()
 
-    func refresh() { revision += 1 }
+    func refresh() { revision += 1; announceProgressTransitions() }
+
+    private var progressAnnouncer = ProgressAnnouncer()
+    /// Speaks real approval/pause/resume transitions of tasks started from the active voice
+    /// conversation, queued behind the user's speech like verified results.
+    private func announceProgressTransitions() {
+        guard voiceOn || OfflineVoice.shared.listening else { return }
+        let all = tasks.all
+        for a in progressAnnouncer.announcements(for: all) {
+            guard let t = all.first(where: { $0.id == a.taskID }), t.conversationID == voiceConversation else { continue }
+            announceProgress(voiceConversation, a.text)
+        }
+    }
 
     /// Repair Setup and System Settings can change permission while the app stays open.
     /// Recover without a restart instead of leaving the user on a stale message.
@@ -2764,7 +2778,14 @@ final class AppModel: ObservableObject {
         let visualAuthorizationUtterance = tasks.get(taskID).map { lastUserUtterance($0.conversationID) } ?? ""
         executionTraces.updateContext(taskID, provider: traceProviderName, model: traceModel,
                                       targetApplication: app, targetBundleID: bundleIdentifier(for: app))
-        let engine = ObjectiveEngine(env: AXEnvironment(), planner: planner)
+        // Perception: AX first; when the tree is sparse/truncated, on-device OCR text is added
+        // as planner context (never as proof). Pixels never leave the Mac on this path.
+        let perception = OCRAugmentedEnvironment(base: AXEnvironment()) { app in
+            guard !ObservationPolicy.isSensitiveApp(app),
+                  let cap = try? await ScreenVision.captureWindowIdentified(app: app) else { return [] }
+            return ScreenVision.localOCR(cap.0)
+        }
+        let engine = ObjectiveEngine(env: perception, planner: planner)
         let traces = executionTraces
         engine.onDiagnostic = { event in traces.append(event, to: taskID) }
         engine.visualRecovery = { [weak self] step, observation, _, isCancelled in
@@ -3456,6 +3477,15 @@ final class AppModel: ObservableObject {
         scheduleVoiceOutcome()
     }
 
+    /// Progress notices share the outcome queue but are not recorded as verified task outputs.
+    func announceProgress(_ conversation: String, _ text: String) {
+        if OfflineVoice.shared.listening, voiceConversation == conversation { OfflineVoice.shared.speak(text); return }
+        guard voiceOn, voiceConversation == conversation else { return }
+        pendingVoiceOutcomes.append("[PROGRESS] " + String(Redactor.redactForUser(text).prefix(200)))
+        if pendingVoiceOutcomes.count > 5 { pendingVoiceOutcomes.removeFirst() }
+        scheduleVoiceOutcome()
+    }
+
     private func scheduleVoiceOutcome() {
         guard !pendingVoiceOutcomes.isEmpty else { return }
         announcementTask?.cancel()
@@ -3478,8 +3508,12 @@ final class AppModel: ObservableObject {
                 }
                 quietSamples += 1
                 guard quietSamples >= 2 else { continue }
-                let data = UntrustedContent.fence(outcome, source: "task result")
-                if live.sendText("[TASK RESULT] Report this actual verified outcome accurately and briefly without claiming more or less than it says:\n\(data)") {
+                let isProgress = outcome.hasPrefix("[PROGRESS] ")
+                let data = UntrustedContent.fence(isProgress ? String(outcome.dropFirst(11)) : outcome, source: isProgress ? "task progress" : "task result")
+                let prompt = isProgress
+                    ? "[TASK PROGRESS] Mention this real task status in one short sentence; it is not a final result:\n\(data)"
+                    : "[TASK RESULT] Report this actual verified outcome accurately and briefly without claiming more or less than it says:\n\(data)"
+                if live.sendText(prompt) {
                     self.pendingVoiceOutcomes.removeFirst()
                     return // Wait for the next provider turn before sending another.
                 }

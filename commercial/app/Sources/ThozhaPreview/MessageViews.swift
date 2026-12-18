@@ -51,7 +51,7 @@ struct MarkdownText: View {
                 case .code(let lang, let c): CodePanel(lang: lang, code: c)
                 }
             }
-        }.textSelection(.enabled).font(.system(size: 13.5)).tint(T.amber)
+        }.textSelection(.enabled).font(T.body).tint(T.amber)
     }
 }
 
@@ -61,7 +61,7 @@ struct CodePanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(lang.isEmpty ? "code" : lang).font(.system(size: 10.5, weight: .semibold)).tracking(0.8).foregroundStyle(T.muted)
+                Text(lang.isEmpty ? "code" : lang).font(T.footnoteStrong).tracking(0.8).foregroundStyle(T.muted)
                 Spacer()
                 Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(code, forType: .string); copied = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copied = false } } label: {
@@ -69,7 +69,7 @@ struct CodePanel: View {
                 }.buttonStyle(.plain).foregroundStyle(copied ? T.ok : T.muted).accessibilityLabel("Copy code")
             }.padding(.horizontal, 12).padding(.vertical, 7).background(Color.white.opacity(0.03))
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(code).font(.system(size: 12, design: .monospaced)).foregroundStyle(T.pearl.opacity(0.92)).padding(12)
+                Text(code).font(T.monoBody).foregroundStyle(T.pearl.opacity(0.92)).padding(12)
             }
         }
         .background(Color(red: 0.035, green: 0.036, blue: 0.042), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -86,14 +86,14 @@ struct TaskCard: View {
         HStack(alignment: .top, spacing: 12) {
             ZStack {
                 Circle().fill(stateColour(t?.state.rawValue ?? "").opacity(0.14)).frame(width: 28, height: 28)
-                Image(systemName: icon(t?.state.rawValue)).font(.system(size: 12, weight: .semibold)).foregroundStyle(stateColour(t?.state.rawValue ?? ""))
+                Image(systemName: icon(t?.state.rawValue)).font(T.calloutStrong).foregroundStyle(stateColour(t?.state.rawValue ?? ""))
             }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(t?.role.capitalized ?? "Task").font(.system(size: 11, weight: .semibold)).tracking(0.6).foregroundStyle(T.muted)
-                    if let t { Text("· \(t.state.rawValue)").font(.system(size: 11)).foregroundStyle(stateColour(t.state.rawValue)) }
+                    Text(t?.role.capitalized ?? "Task").font(T.label).tracking(0.6).foregroundStyle(T.muted)
+                    if let t { Text("· \(t.state.rawValue)").font(T.subhead).foregroundStyle(stateColour(t.state.rawValue)) }
                     if let t, !m.tasks.children(of: t.id).isEmpty {
-                        Text("· \(m.tasks.children(of: t.id).count) agents").font(.system(size: 11)).foregroundStyle(T.muted)
+                        Text("· \(m.tasks.children(of: t.id).count) agents").font(T.subhead).foregroundStyle(T.muted)
                     }
                 }
                 MarkdownText(text: message.text)
@@ -117,7 +117,7 @@ struct MessageRow: View {
         switch message.role {
         case .user:
             HStack { Spacer(minLength: 120)
-                Text(message.text).textSelection(.enabled).font(.system(size: 13.5)).lineSpacing(3)
+                Text(message.text).textSelection(.enabled).font(T.body).lineSpacing(3)
                     .padding(.horizontal, 14).padding(.vertical, 10)
                     .background(T.graphite2, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
@@ -126,7 +126,7 @@ struct MessageRow: View {
                 Circle().fill(LinearGradient(colors: [T.pearl, T.pearl.opacity(0.35)], startPoint: .topLeading, endPoint: .bottomTrailing))
                     .frame(width: 8, height: 8).padding(.top, 6).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(assistantName).font(.system(size: 11, weight: .semibold)).foregroundStyle(T.muted)
+                    Text(assistantName).font(T.label).foregroundStyle(T.muted)
                     MarkdownText(text: message.text)
                 }
                 Spacer(minLength: 60)

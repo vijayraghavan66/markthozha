@@ -38,7 +38,7 @@ struct IntelligenceModePanel: View {
         Heading(kicker: "AUDIT", title: "Activity log", sub: "Every action any engine attempted, with its authorization outcome. Field contents are never logged.")
         ForEach(Array(rt.activity.all.suffix(25).reversed().enumerated()), id: \.offset) { _, a in
             Text("\(a.at.formatted(date: .omitted, time: .standard))  \(a.engine.rawValue)  \(a.verb) “\(a.target)” \(a.app) — \(a.outcome)")
-                .font(.system(size: 11, design: .monospaced)).foregroundStyle(T.muted)
+                .font(T.mono).foregroundStyle(T.muted)
         }
         Button("Clear activity log") { rt.activity.clear(); m.refresh() }.buttonStyle(PearlButton())
     }

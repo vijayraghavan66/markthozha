@@ -78,7 +78,7 @@ struct Sidebar: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Circle().fill(LinearGradient(colors: [T.pearl, T.pearl.opacity(0.3)], startPoint: .topLeading, endPoint: .bottomTrailing)).frame(width: 9, height: 9)
-                Text(m.assistantName).font(.system(size: 14, weight: .semibold)).tracking(0.4)
+                Text(m.assistantName).font(T.headlineLarge).tracking(0.4)
                 Spacer()
                 Button { m.newConversation(); pane = .chat } label: { Image(systemName: "square.and.pencil") }
                     .buttonStyle(.plain).foregroundStyle(T.muted).help("New conversation (⌘N)").keyboardShortcut("n", modifiers: .command)
@@ -99,15 +99,15 @@ struct Sidebar: View {
                             if pane == p { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.08)).matchedGeometryEffect(id: "sel", in: selectionNS) }
                             else if hoveredPane == p { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.04)) }
                         }
-                    }.buttonStyle(.plain).font(.system(size: 13))
+                    }.buttonStyle(.plain).font(T.body)
                     .onHover { h in hoveredPane = h ? p : (hoveredPane == p ? nil : hoveredPane) }
                 }
             }
             if pane == .chat {
                 SectionHeader(text: "Conversations").padding(.top, 12).padding(.horizontal, 6)
                 HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(T.muted)
-                    TextField("Search", text: $query).textFieldStyle(.plain).font(.system(size: 12.5))
+                    Image(systemName: "magnifyingglass").font(T.subhead).foregroundStyle(T.muted)
+                    TextField("Search", text: $query).textFieldStyle(.plain).font(T.callout)
                 }.padding(.horizontal, 8).padding(.vertical, 6)
                     .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 ScrollView(.vertical) {
@@ -117,7 +117,7 @@ struct Sidebar: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(c.title).lineLimit(1).truncationMode(.tail).font(.system(size: 12.5, weight: c.id == m.currentID ? .medium : .regular))
                                     Text(c.messages.last.map { $0.at.formatted(.relative(presentation: .named)) } ?? "Empty")
-                                        .font(.system(size: 10.5)).foregroundStyle(T.muted)
+                                        .font(T.footnote).foregroundStyle(T.muted)
                                 }.frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.vertical, 6).padding(.horizontal, 8).contentShape(Rectangle())
                                     .background(c.id == m.currentID ? Color.white.opacity(0.07) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -142,18 +142,18 @@ struct ChatHeader: View {
     var body: some View {
         let running = m.revision >= 0 ? m.tasks.all.filter { $0.parentID == nil && !$0.state.isTerminal }.count : 0
         HStack(spacing: 10) {
-            Text(m.current?.title ?? "New conversation").font(.system(size: 14, weight: .semibold)).lineLimit(1)
+            Text(m.current?.title ?? "New conversation").font(T.headlineLarge).lineLimit(1)
             Spacer()
             if running > 0 {
-                Label("\(running) running", systemImage: "bolt.fill").font(.system(size: 11, weight: .medium)).foregroundStyle(T.amber)
+                Label("\(running) running", systemImage: "bolt.fill").font(T.caption).foregroundStyle(T.amber)
                     .padding(.horizontal, 8).padding(.vertical, 3).background(T.amber.opacity(0.10), in: Capsule())
             }
             // Real provider currently answering (from the configured, verified provider object).
-            Label(m.providerName, systemImage: "cpu").font(.system(size: 11, weight: .medium)).foregroundStyle(T.muted)
+            Label(m.providerName, systemImage: "cpu").font(T.caption).foregroundStyle(T.muted)
                 .padding(.horizontal, 8).padding(.vertical, 3).background(T.graphite2, in: Capsule())
                 .help("Reasoning engine answering in this chat")
             Label(m.hasGeminiKey ? "Gemini Live" : "Voice off", systemImage: m.voiceOn ? "waveform" : "mic.slash")
-                .font(.system(size: 11, weight: .medium)).foregroundStyle(m.voiceOn ? T.pearl : T.muted)
+                .font(T.caption).foregroundStyle(m.voiceOn ? T.pearl : T.muted)
                 .padding(.horizontal, 8).padding(.vertical, 3).background(T.graphite2, in: Capsule())
         }.padding(.horizontal, 24).padding(.vertical, 12)
         .overlay(alignment: .bottom) { Rectangle().fill(T.hairline).frame(height: 1) }
@@ -177,7 +177,7 @@ struct ChatWelcome: View {
                 VStack(alignment: .leading, spacing: 6) {
                     SectionHeader(text: "Working on")
                     ForEach(running.prefix(3)) { t in
-                        HStack(spacing: 8) { Circle().fill(stateColour(t.state.rawValue)).frame(width: 6, height: 6); Text(t.objective).lineLimit(1).font(.system(size: 13)) }
+                        HStack(spacing: 8) { Circle().fill(stateColour(t.state.rawValue)).frame(width: 6, height: 6); Text(t.objective).lineLimit(1).font(T.body) }
                     }
                 }
             }
@@ -185,13 +185,13 @@ struct ChatWelcome: View {
                 VStack(alignment: .leading, spacing: 4) {
                     SectionHeader(text: "Pick up where you left off")
                     ForEach(recent) { c in
-                        Button { m.select(c.id) } label: { Text(c.title).font(.system(size: 13)).lineLimit(1) }.buttonStyle(.plain).foregroundStyle(T.pearl.opacity(0.85))
+                        Button { m.select(c.id) } label: { Text(c.title).font(T.body).lineLimit(1) }.buttonStyle(.plain).foregroundStyle(T.pearl.opacity(0.85))
                     }
                 }
             }
             if let t = BrowserStore.shared.current, t.url != nil, !t.isPrivate {
                 Button { m.draft = "What is this page about: \(t.title)?" } label: { Label("Ask about “\(t.title.prefix(40))”", systemImage: "safari") }
-                    .buttonStyle(.plain).font(.system(size: 12.5)).foregroundStyle(T.muted)
+                    .buttonStyle(.plain).font(T.callout).foregroundStyle(T.muted)
             }
         }.padding(48).frame(maxWidth: 620, maxHeight: .infinity, alignment: .leading).frame(maxWidth: .infinity)
     }
@@ -335,7 +335,7 @@ struct ActivityView: View {
                         }
                         SectionHeader(text: "Events")
                         ForEach(Array(t.events.enumerated()), id: \.offset) { _, e in
-                            Text("\(e.at.formatted(date: .omitted, time: .standard))  \(e.kind)  \(e.detail)").font(.system(size: 11, design: .monospaced)).foregroundStyle(T.muted)
+                            Text("\(e.at.formatted(date: .omitted, time: .standard))  \(e.kind)  \(e.detail)").font(T.mono).foregroundStyle(T.muted)
                         }
                     }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
                 } else {
@@ -393,7 +393,7 @@ struct SkillsView: View {
                         Button("Review & edit…") { skillEdit = s }.buttonStyle(.link)
                         Button("Delete") { m.skills.delete(s.id); m.refresh() }.buttonStyle(.link) }
                     ForEach(Array(s.steps.enumerated()), id: \.offset) { i, st in
-                        Text("\(i + 1). \(st.action) \(st.target)\(st.text.map { " “\($0)”" } ?? "")").font(.system(size: 11, design: .monospaced)).foregroundStyle(T.muted)
+                        Text("\(i + 1). \(st.action) \(st.target)\(st.text.map { " “\($0)”" } ?? "")").font(T.mono).foregroundStyle(T.muted)
                     }
                 }
             }.scrollContentBackground(.hidden)
@@ -420,7 +420,7 @@ private struct ManualSkillSheet: View {
                 .font(T.caption).foregroundStyle(T.muted)
             TextField("Workflow name", text: $name)
             TextField("Application name", text: $app)
-            TextEditor(text: $rows).font(.system(size: 12, design: .monospaced)).frame(minHeight: 180)
+            TextEditor(text: $rows).font(T.monoBody).frame(minHeight: 180)
             if let error { Text(error).font(T.caption).foregroundStyle(T.danger) }
             HStack {
                 Button("Cancel") { dismiss() }.buttonStyle(PearlButton())
@@ -459,7 +459,7 @@ struct LicenseView: View {
             case .malformed: Text("Not a Thozha license").foregroundStyle(T.danger)
             case .noLicense: Text("No license").foregroundStyle(T.muted)
             }
-            TextEditor(text: $token).font(.system(size: 11, design: .monospaced)).frame(height: 90).scrollContentBackground(.hidden).background(T.graphite)
+            TextEditor(text: $token).font(T.mono).frame(height: 90).scrollContentBackground(.hidden).background(T.graphite)
             Button("Activate") { m.activate(token) }.buttonStyle(PearlButton(prominent: true))
             if let error = m.licenseActivationError { Text(error).font(T.caption).foregroundStyle(T.danger) }
             Spacer()
@@ -543,7 +543,7 @@ struct DiagnosticsView: View {
                 Text("Conversations: \(m.conversations.all.count) · tasks: \(m.tasks.all.count) · memory: \(m.memory.all.count) · skills: \(m.skills.all.count)")
                 Text("Recovered at launch: \(m.recovered.requeued.count) requeued, \(m.recovered.interrupted.count) interrupted")
                 Text("Gemini key: \(m.hasGeminiKey ? "configured" : "missing") · voice: \(m.voiceStatus)")
-            }.font(.system(size: 12, design: .monospaced)).foregroundStyle(T.muted)
+            }.font(T.monoBody).foregroundStyle(T.muted)
             if let failure = m.tasks.persistenceFailure {
                 Text(failure).font(T.caption).foregroundStyle(T.danger)
                 Button("Retry saving tasks") { _ = m.tasks.retryPersistence(); m.refresh() }
@@ -583,11 +583,11 @@ struct DiagnosticsView: View {
                                 Text("\(trace.startedAt.formatted(date: .abbreviated, time: .shortened)) · \(trace.capability) · \(trace.outcome ?? "running") · \(trace.durationMs.map { "\($0) ms" } ?? "—")")
                                     .font(.system(size: 12, weight: .medium, design: .monospaced))
                                 Text("\(trace.provider ?? "—") / \(trace.model ?? "—") · \(trace.targetApplication ?? "target not resolved") · \(trace.targetBundleID ?? "bundle ID unknown") · \(trace.instructionLength) input bytes")
-                                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(T.muted)
+                                    .font(T.mono).foregroundStyle(T.muted)
                                 Text(trace.events.suffix(8).map { event in
                                     "\(event.stage): \(event.outcome)\(event.failureCategory.map { " [\($0)]" } ?? "")\(event.durationMs.map { " (\($0) ms)" } ?? "")"
                                 }.joined(separator: "  →  "))
-                                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(T.muted)
+                                    .font(T.mono).foregroundStyle(T.muted)
                             }
                             .padding(8).background(T.graphite2, in: RoundedRectangle(cornerRadius: 8))
                         }
@@ -617,16 +617,16 @@ struct DiagnosticsView: View {
                     if let last = m.lastTransport {
                         Text("Last closed connection: \(last.droppedChunks) audio chunks / \(last.droppedBytes) B dropped or locally unconfirmed. A completed write does not prove provider receipt.")
                     }
-                    Text("Native PCM24 kHz: \(wire?.nativeAudioBytes ?? 0) B received · \(s.playedBuffers) buffers played · \(m.voice.isSpeaking ? "playing" : "idle") · first audio after first input transcript: \(m.firstNativeAudioMS.map { "\($0) ms" } ?? "—")")
+                    Text("Native PCM24 kHz: \(wire?.nativeAudioBytes ?? 0) B received · \(s.playedBuffers) buffers played · \(m.voice.isSpeaking ? "playing" : "idle") · first audio after first input transcript: \(m.firstNativeAudioMS.map { "\($0) ms" } ?? "—") · measured \(m.voiceLatency.summary)\(FramePacingMonitor.summaries.isEmpty ? "" : " · frames " + FramePacingMonitor.summaries.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: "; "))")
                 }
-            }.font(.system(size: 12, design: .monospaced)).foregroundStyle(T.muted)
+            }.font(T.monoBody).foregroundStyle(T.muted)
             SectionHeader(text: "Provider health (this session)")
             let health = m.revision >= 0 ? ProviderHealth.shared.all : [:]
             if health.isEmpty { Text("No provider calls yet.").font(T.caption).foregroundStyle(T.muted) }
             ForEach(health.keys.sorted(), id: \.self) { k in
                 let s = health[k]!
                 Text("\(k): \(s.calls) calls · \(s.successes) ok · \(s.rateLimited) rate-limited · \(s.serverErrors) server errors · \(s.retries) retries · last \(s.lastStatus) in \(s.lastLatencyMs) ms\(ProviderHealth.shared.blockedUntil(k) != nil ? " · PAUSED (cooling down)" : "")")
-                    .font(.system(size: 12, design: .monospaced)).foregroundStyle(T.muted)
+                    .font(T.monoBody).foregroundStyle(T.muted)
             }
             Spacer()
         }.padding(20).frame(maxWidth: .infinity, alignment: .leading)

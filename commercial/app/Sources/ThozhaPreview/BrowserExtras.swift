@@ -49,7 +49,7 @@ struct DownloadRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
-                Image(systemName: icon).font(.system(size: 11))
+                Image(systemName: icon).font(T.subhead)
                 Text(item.name).font(.system(size: 11.5)).lineLimit(1)
                 Spacer(minLength: 0)
                 switch item.state {
@@ -81,7 +81,7 @@ struct HistoryBrowser: View {
         HStack {
             Button { open(u) } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title.isEmpty ? u : title).font(.system(size: 12.5)).lineLimit(1)
+                    Text(title.isEmpty ? u : title).font(T.callout).lineLimit(1)
                     Text(sub).font(T.caption).foregroundStyle(B.muted).lineLimit(1)
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain)
@@ -123,11 +123,11 @@ struct HistoryBrowser: View {
                             Text("Browsing, reading, clicking, typing, tabs, media and downloads need no per-site prompts. Passwords, codes and payment details stay protected; purchases, payments, sending and deletions still ask. Private tabs are never shared.").font(T.caption).foregroundStyle(B.muted)
                             Toggle("Show the AI cursor while Thozha works in the browser", isOn: Binding(get: { AgentCursorModel.shared.enabled }, set: { AgentCursorModel.shared.enabled = $0; UserDefaults.standard.set($0, forKey: "thozha.agentCursor.enabled") }))
                             Text("A separate on-screen pointer that appears only for actions that really ran. It never moves your own mouse.").font(T.caption).foregroundStyle(B.muted)
-                            Text(store.policy.browserWide ? "Excluded sites" : "Sites the assistant may read").font(.system(size: 12, weight: .semibold))
+                            Text(store.policy.browserWide ? "Excluded sites" : "Sites the assistant may read").font(T.calloutStrong)
                             let hosts = store.policy.browserWide ? store.policy.excludedHosts : store.policy.allowedHosts
                             if hosts.isEmpty { Text("None.").font(T.caption).foregroundStyle(B.muted) }
                             ForEach(hosts.sorted(), id: \.self) { h in
-                                HStack { Image(systemName: store.policy.browserWide ? "nosign" : "checkmark.shield.fill"); Text(h).font(.system(size: 12.5)); Spacer()
+                                HStack { Image(systemName: store.policy.browserWide ? "nosign" : "checkmark.shield.fill"); Text(h).font(T.callout); Spacer()
                                     Button(store.policy.browserWide ? "Remove" : "Revoke") { store.toggleAI(host: h) }.buttonStyle(BrowserButton()) }
                             }
                             Divider()
@@ -162,7 +162,7 @@ struct BrowserVoiceControl: View {
                 if m.voiceOn { Text(m.voiceStatus).font(T.caption).lineLimit(1).frame(maxWidth: 140).contentTransition(.opacity) }
                 if m.revision >= 0, m.tasks.running.contains(where: { $0.parentID == nil }) { AgentActivityDot() }
             }
-            .font(.system(size: 13, weight: .medium)).padding(.horizontal, 12).padding(.vertical, 9)
+            .font(T.bodyMedium).padding(.horizontal, 12).padding(.vertical, 9)
             .background(.ultraThinMaterial, in: Capsule()).overlay(Capsule().stroke(B.hairline))
             .scaleEffect(m.voiceOn ? 1.0 : 0.98)
         }

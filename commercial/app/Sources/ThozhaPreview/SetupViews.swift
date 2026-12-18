@@ -26,7 +26,7 @@ struct CredentialField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(title).font(.system(size: 13, weight: .semibold))
+                Text(title).font(T.headline)
                 Spacer()
                 StatusPill(text: configured ? (m.verified["key.\(account)"] == "ok" ? "Verified" : "Saved")
                            : (m.keyAccessDenied(account) ? "Access needed" : (m.credentialCheckPending(account) ? "Checking…" : "Not set")),
@@ -45,7 +45,7 @@ struct CredentialField: View {
                     .accessibilityLabel(reveal ? "Hide key" : "Show key")
                 Button("Paste") {
                     if let s = NSPasteboard.general.string(forType: .string) { value = s.trimmingCharacters(in: .whitespacesAndNewlines); focused = true }
-                }.buttonStyle(.plain).font(.system(size: 11, weight: .semibold)).foregroundStyle(T.muted)
+                }.buttonStyle(.plain).font(T.label).foregroundStyle(T.muted)
             }
             .padding(.horizontal, 12).padding(.vertical, 9)
             .background(T.graphite2.opacity(0.7), in: RoundedRectangle(cornerRadius: 9))
@@ -97,7 +97,7 @@ struct StatusPill: View {
     var body: some View {
         let c: Color = switch tone { case .ok: T.ok; case .muted: T.muted; case .warn: T.amber; case .bad: T.danger }
         HStack(spacing: 5) { Circle().fill(c).frame(width: 6, height: 6); Text(text) }
-            .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(c)
+            .font(T.footnoteStrong).foregroundStyle(c)
             .padding(.horizontal, 8).padding(.vertical, 3).background(c.opacity(0.10), in: Capsule())
     }
 }
@@ -130,12 +130,12 @@ struct VoicePicker: View {
                     Button { m.configure { $0.voice = v.id } } label: {
                         HStack(spacing: 8) {
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(v.id).font(.system(size: 12.5, weight: .semibold))
-                                Text(v.character).font(.system(size: 10.5)).foregroundStyle(T.muted)
+                                Text(v.id).font(T.calloutStrong)
+                                Text(v.character).font(T.footnote).foregroundStyle(T.muted)
                             }
                             Spacer(minLength: 0)
                             Button { m.previewing == v.id ? m.stopPreview() : m.preview(voice: v.id) } label: {
-                                Image(systemName: m.previewing == v.id ? "stop.fill" : "play.fill").font(.system(size: 10))
+                                Image(systemName: m.previewing == v.id ? "stop.fill" : "play.fill").font(T.footnote)
                                     .frame(width: 22, height: 22).background(T.graphite2, in: Circle())
                             }.buttonStyle(.plain).disabled(!m.geminiInferenceAllowed)
                                 .help(m.geminiInferenceAllowed ? "Hear \(v.id)" : "Verify the configured Gemini key and confirm the Free-tier project before a request")
@@ -260,7 +260,7 @@ struct ReasoningCards: View {
                                             Text(choice.label).font(.system(size: 12.5, weight: .medium))
                                             Text(method == .api ? "Pay-as-you-go API key · works in every edition"
                                                  : (AppModel.cliAllowed ? "Your own CLI sign-in · personal use only" : "Not available in commercial builds"))
-                                                .font(.system(size: 10.5)).foregroundStyle(method == .cli ? T.amber : T.muted)
+                                                .font(T.footnote).foregroundStyle(method == .cli ? T.amber : T.muted)
                                         }
                                         Spacer()
                                     }.contentShape(Rectangle())
@@ -298,7 +298,7 @@ struct ReasoningAuthPanel: View {
     var body: some View {
         GlassCard {
             VStack(alignment: .leading, spacing: 12) {
-                HStack { Text("\(role): \(choice.label)").font(.system(size: 14, weight: .semibold)); Spacer()
+                HStack { Text("\(role): \(choice.label)").font(T.headlineLarge); Spacer()
                     let tag = choice.method == .cli ? "cli.\(choice.vendor.rawValue)" : "infer.\(choice.keyAccount)"
                     StatusPill(text: m.verified[tag] == "ok" ? "Answered in \(m.verified["\(tag).ms"] ?? "?") ms" : "Not tested", tone: m.verified[tag] == "ok" ? .ok : .muted) }
                 if choice.method == .api {
@@ -374,7 +374,7 @@ struct PermissionsPanel: View {
     func row(_ t: String, _ why: String, _ s: Permissions.State, request: @escaping () -> Void) -> some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(t).font(.system(size: 13, weight: .semibold))
+                Text(t).font(T.headline)
                 Text(why).font(T.caption).foregroundStyle(T.muted).fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
@@ -416,7 +416,7 @@ struct Onboarding: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(alignment: .center) {
-                        Text(m.assistantName.uppercased()).font(.system(size: 11, weight: .semibold)).tracking(6).foregroundStyle(T.pearl.opacity(0.8))
+                        Text(m.assistantName.uppercased()).font(T.label).tracking(6).foregroundStyle(T.pearl.opacity(0.8))
                         Spacer()
                         StageRail(current: stage)
                     }.padding(.horizontal, 36).padding(.top, 26)
@@ -553,7 +553,7 @@ struct Onboarding: View {
             DisclosureGroup("Devices, sensitivity and listening") { AudioPanel().padding(.top, 6) }
                 .font(T.caption).foregroundStyle(T.muted).tint(T.muted)
             DisclosureGroup("Island glow") { VStack(alignment: .leading, spacing: 8) {
-                Text("ISLAND GLOW").font(.system(size: 10, weight: .bold)).foregroundStyle(T.muted)
+                Text("ISLAND GLOW").font(T.footnoteStrong).foregroundStyle(T.muted)
                 Picker("Colour", selection: $m.glowHue) { Text("Pearl").tag("pearl"); Text("Amber").tag("amber"); Text("Violet").tag("violet") }
                     .pickerStyle(.segmented)
                 Slider(value: $m.glowIntensity, in: 0...1) { Text("Intensity") }
@@ -657,9 +657,9 @@ struct Heading: View {
     let kicker: String, title: String, sub: String
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(kicker).font(.system(size: 10.5, weight: .semibold)).tracking(2.4).foregroundStyle(T.amber.opacity(0.9))
+            Text(kicker).font(T.footnoteStrong).tracking(2.4).foregroundStyle(T.amber.opacity(0.9))
             Text(title).font(.system(size: 30, weight: .semibold, design: .default))
-            Text(sub).font(.system(size: 13.5)).foregroundStyle(T.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 560, alignment: .leading)
+            Text(sub).font(T.body).foregroundStyle(T.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 560, alignment: .leading)
         }
     }
 }
@@ -668,7 +668,7 @@ struct Bullet: View {
     let icon: String, text: String
     init(_ i: String, _ t: String) { icon = i; text = t }
     var body: some View {
-        HStack(spacing: 12) { Image(systemName: icon).frame(width: 20).foregroundStyle(T.pearl.opacity(0.8)); Text(text).font(.system(size: 13)) }
+        HStack(spacing: 12) { Image(systemName: icon).frame(width: 20).foregroundStyle(T.pearl.opacity(0.8)); Text(text).font(T.body) }
     }
 }
 
@@ -729,7 +729,7 @@ struct LiveChecks: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(m.autoVerifyRunning ? (progress < 0.5 ? "Preparing \(m.assistantName)" : "Checking your Mac")
                          : (m.setupCanFinish ? "You're ready. Meet \(m.assistantName)." : (progress >= 0.6 ? "Almost ready" : "Just a few steps")))
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(T.headlineLarge)
                     Text(statusLine).font(T.caption).foregroundStyle(T.muted)
                 }
             }.animation(.easeInOut(duration: 0.25), value: m.autoVerifyCurrent)
@@ -737,7 +737,7 @@ struct LiveChecks: View {
             // One primary step: the first required item that genuinely needs the user.
             if let r = nextAction {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(instruction(r)).font(.system(size: 13, weight: .medium))
+                    Text(instruction(r)).font(T.bodyMedium)
                     if r.id == .speakerPlayback && note.hasPrefix("Tone played") {
                         HStack {
                             Button("I heard it") { m.confirmSpeakerHeard(true); note = ""; run() }.buttonStyle(PearlButton(prominent: true))
@@ -916,7 +916,7 @@ struct LiveChecks: View {
     @ViewBuilder func section(_ title: String, _ rows: [SetupCheck], optional: Bool = false) -> some View {
         if !rows.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Text(title.uppercased()).font(.system(size: 10, weight: .semibold)).kerning(1.2).foregroundStyle(T.muted)
+                Text(title.uppercased()).font(T.footnoteStrong).kerning(1.2).foregroundStyle(T.muted)
                 ForEach(rows) { r in
                     let checking = m.autoVerifyCurrent == r.id
                     HStack(spacing: 8) {
@@ -925,7 +925,7 @@ struct LiveChecks: View {
                             else { Image(systemName: optional && r.state != .verified ? "circle.dashed" : icon(r.state))
                                     .foregroundStyle(optional && r.state != .verified ? T.muted : color(r.state)) }
                         }.frame(width: 16)
-                        Text(rowTitle(r)).font(.system(size: 12, weight: .medium))
+                        Text(rowTitle(r)).font(T.calloutMedium)
                         Spacer()
                         Text(checking ? "Checking…" : rowStatus(r, optional: optional)).font(T.caption).foregroundStyle(T.muted)
                         if optional, !checking, r.state != .verified, r.state != .skipped, showDetails, let a = r.actionTitle {
@@ -1137,7 +1137,7 @@ struct DevelopmentCredentialsPanel: View {
                 ?? m.paths.file(DevelopmentSecretStore.fileName).path
             GlassCard {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("⚠︎ Development credential storage is ON").font(.system(size: 13, weight: .semibold)).foregroundStyle(T.danger)
+                    Text("⚠︎ Development credential storage is ON").font(T.headline).foregroundStyle(T.danger)
                     Text("API keys are stored UNENCRYPTED in \(credentialPath) (0600). Use personal development keys only. Release builds refuse this mode. Codex/Claude CLI logins are unaffected.")
                         .font(T.caption).foregroundStyle(T.muted)
                     HStack {

@@ -239,9 +239,10 @@ struct IslandView: View {
         .onChange(of: m.revision) { _, _ in refreshTerminalOutcome() }
         .onAppear { initializeTerminalOutcome(); updateExtra() }
         .onDisappear { terminalClearTask?.cancel(); terminalClearTask = nil }
+        .background { if FramePacingMonitor.enabled { FramePacingProbe(surface: "island").frame(width: 0, height: 0) } }
 
-        .animation(reduceMotion ? nil : T.spring, value: geo.expanded)
-        .animation(reduceMotion ? nil : T.spring, value: geo.horizontalExtra)
+        .animation(reduceMotion ? nil : T.morph, value: geo.expanded)
+        .animation(reduceMotion ? nil : T.morph, value: geo.horizontalExtra)
     }
 
     var indicatorTransition: AnyTransition { reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.6)) }
@@ -341,16 +342,24 @@ struct IslandGlow<S: Shape>: View {
 struct AgentGlyph: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     var count: Int = 1
+    @State private var spin = false
+    // Render-server driven animation: a repeating rotation/opacity is interpolated by Core Animation
+    // at the display's native rate (up to 120 Hz) without re-evaluating the SwiftUI body every frame,
+    // unlike the previous TimelineView(.animation) which rebuilt this view on every display tick.
     var body: some View {
-        TimelineView(.animation(paused: reduceMotion)) { ctx in
-            let t = ctx.date.timeIntervalSinceReferenceDate
-            HStack(spacing: 2) {
-                Image(systemName: "sparkle").font(.system(size: 11, weight: .semibold))
-                    .rotationEffect(.degrees(reduceMotion ? 0 : t.truncatingRemainder(dividingBy: 6) * 60))
-                    .opacity(reduceMotion ? 1 : 0.75 + 0.25 * sin(t * 3))
-                if count > 1 { Text(count > 9 ? "9+" : "\(count)").font(.system(size: 7, weight: .bold)).monospacedDigit() }
-            }.foregroundStyle(T.pearl).accessibilityLabel("\(count) active tasks")
-        }.accessibilityLabel("Agents working")
+        HStack(spacing: 2) {
+            Image(systemName: "sparkle").font(.system(size: 11, weight: .semibold))
+                .rotationEffect(.degrees(spin ? 360 : 0))
+                .opacity(spin ? 1 : 0.75)
+            if count > 1 { Text(count > 9 ? "9+" : "\(count)").font(.system(size: 7, weight: .bold)).monospacedDigit()
+                .contentTransition(.numericText()) }
+        }
+        .foregroundStyle(T.pearl)
+        .onAppear { guard !reduceMotion else { return }
+            withAnimation(.linear(duration: 6).repeatForever(autoreverses: false)) { spin = true } }
+        .onChange(of: reduceMotion) { _, r in if r { spin = false } }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(count > 1 ? "\(count) agents working" : "Agent working")
     }
 }
 
@@ -422,7 +431,18 @@ struct MiniThozha: View {
                 .onChange(of: m.streamingText) { _, _ in proxy.scrollTo("end") }
                 .onAppear { proxy.scrollTo("end") }
             }
-            if let p = VoiceTaskProgress.primary(m.tasks.all) {
+            let active = m.tasks.all.filter { !$0.state.isTerminal }.sorted { $0.updated > $1.updated }
+                .compactMap(VoiceTaskProgress.from)
+            if active.count > 1 {
+                // Several agents: one compact, individually controllable row per real task.
+                VStack(spacing: 4) {
+                    ForEach(active.prefix(3), id: \.taskID) { p in
+                        TaskControlStrip(progress: p)
+                            .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
+                    }
+                    if active.count > 3 { Text("+\(active.count - 3) more in Activity").font(T.footnote).foregroundStyle(T.muted) }
+                }.motion(T.morph, value: active.map(\.taskID))
+            } else if let p = active.first {
                 TaskControlStrip(progress: p).transition(.opacity)
             }
             if tab == .chat {

@@ -31,7 +31,7 @@ struct SetupScanPanel: View {
         let items = SetupScan.items(m.setupEnvironment, capabilities: m.config.selectedCapabilities, mode: m.operatingMode)
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("WHAT'S ALREADY ON THIS MAC").font(.system(size: 10, weight: .bold)).tracking(1.6).foregroundStyle(T.muted)
+                Text("WHAT'S ALREADY ON THIS MAC").font(T.footnoteStrong).tracking(1.6).foregroundStyle(T.muted)
                 Spacer()
                 ReadinessRing(readiness: SetupScan.readiness(items))
             }
@@ -39,8 +39,8 @@ struct SetupScanPanel: View {
                 HStack(spacing: 10) {
                     Image(systemName: item.ready ? "checkmark.circle.fill" : (item.kind == .required ? "circle.dashed" : "circle"))
                         .foregroundStyle(item.ready ? T.pearl : T.muted)
-                        .font(.system(size: 13, weight: .semibold))
-                    Text(item.title).font(.system(size: 13, weight: .semibold))
+                        .font(T.headline)
+                    Text(item.title).font(T.headline)
                     Text(item.kind == .required ? "Required" : "Optional")
                         .font(.system(size: 9.5, weight: .semibold)).tracking(0.8)
                         .padding(.horizontal, 6).padding(.vertical, 2)
