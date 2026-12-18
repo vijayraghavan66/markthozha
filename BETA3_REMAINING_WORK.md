@@ -51,3 +51,10 @@ Final DMG from 2e4e6ad is current; no newer build exists.
 - [x] `VoiceRecoveryPlan` wired: `AppModel.voiceRecovery` + `performVoiceRecovery`; quota/auth/permission closures stop reconnect loop; window status line and island show plan action button.
 - [x] `VoiceTaskProgress.primary` + `TaskControlStrip` (pause/resume/stop/approve/deny → real handlers) in main conversation and island.
 - [ ] STILL PENDING: cinematic voice view, island morph redesign, app-wide design system, cinematic onboarding, browser passkey investigation, perf measurement (needs VM GUI).
+
+## Session 2026-12-18 (consolidation + intelligence)
+- [x] Merged Codex VM track `9bd159c` (Gemini unavailable-model recovery) with Claude track `dbb3d9c`; merge commit has no foreign/compromised history (bundle shares base `86d87c8`).
+- [x] Provider-independent planning: `PlanningFailoverProvider` (Gemini → explicit API fallback → signed-in Codex CLI via `codex exec`), bounded, cancel-aware, no switch on budget/malformed/4xx. Wired into `AppModel.provider`; availability check honours the chain so a Gemini 429 cooldown no longer blocks tasks Codex can plan.
+- [x] Stale-target recovery in `ObjectiveEngine`: one fresh re-observation + semantic re-resolve before failing press/click/scroll (diagnostic `stale_target_recovered`).
+- [ ] OCR fallback is present only in Beta2 `NativeStepExecutor` (thin AX trees); not yet feeding `ObjectiveEngine` observations.
+- [ ] Remaining: memory retention/deletion UI, per-agent workspace isolation, UI redesign/onboarding/island morph, browser passkeys, 100-task benchmark (VM only), Developer ID signing/notarization (no membership; "Thozha Development Local" absent on this Mac).
