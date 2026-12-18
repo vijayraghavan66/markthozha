@@ -436,10 +436,10 @@ public final class LiveSession: NSObject, @unchecked Sendable, URLSessionWebSock
     /// Real task lifecycle queries and control.
     public static let taskControlTool: [String: Any] = [
         "name": "task_control",
-        "description": "Inspect or control background work from this conversation using actual task state: status (\"what is the coding agent doing\", \"what happened\", \"why didn't it work\"), cancel (\"stop that\"), pause (\"wait\", \"hold on\"), resume (\"continue\"), correct (mid-task change: \"no, use the other file\" — put the user's exact correction in text), preview (open the built website locally), select_project (let the user pick an existing project folder). Answer only from the returned state.",
+        "description": "Inspect or control background work from this conversation using actual task state: status (\"what is the coding agent doing\", \"what happened\", \"why didn't it work\"), cancel (\"stop that\"), pause (\"wait\", \"hold on\"), resume (\"continue\"), correct (mid-task change: \"no, use the other file\" — put the user's exact correction in text), preview (open the built website locally), select_project (let the user pick an existing project folder), agents (per-agent progress of every parallel agent), ghost (run the objective in text entirely in the background without touching the desktop — browser, coding, research or documents only), foreground (show a background browser agent's tab), background (hide it again). Pause, resume and cancel accept an individual agent's task_id. Answer only from the returned state.",
         "parameters": ["type": "OBJECT", "properties": [
-            "action": ["type": "STRING", "enum": ["status", "cancel", "cancel_all", "pause", "resume", "correct", "preview", "select_project"]],
-            "text": ["type": "STRING", "description": "For correct: the user's correction, verbatim"],
+            "action": ["type": "STRING", "enum": ["status", "cancel", "cancel_all", "pause", "resume", "correct", "preview", "select_project", "agents", "ghost", "foreground", "background"]],
+            "text": ["type": "STRING", "description": "For correct: the user's correction, verbatim. For ghost: the objective"],
             "task_id": ["type": "STRING", "description": "Omit to use the most recent task in this conversation"]],
             "required": ["action"]],
     ]

@@ -303,9 +303,11 @@ extension AppModel {
             return UntrustedContent.toolWrap(["status": "ok", "pages": out, "skipped_not_permitted": denied])
         case "research":
             guard let q = o["query"] as? String, !q.isEmpty else { return fail("query required.") }
-            if BrowserAI.shared.busy { return fail("A background research task is already running.") }
-            BrowserAI.shared.runAgent(q, startURL: o["url"] as? String, model: self)
-            return ["status": "started", "note": "Researching in an isolated background tab; the user's tabs are untouched. Progress is shown in the browser; the result appears there."]
+            guard let run = BrowserAI.shared.runAgent(q, startURL: o["url"] as? String, model: self) else {
+                return fail(BrowserAI.shared.status.isEmpty ? "The research agent could not start." : BrowserAI.shared.status)
+            }
+            return ["status": "started", "task_id": run.taskID ?? "", "concurrent_browser_agents": BrowserAI.shared.activeRuns.count,
+                    "note": "Researching in its own isolated background tab alongside any other browser agents; the user's tabs are untouched. Do not claim results until it reports."]
         case "context":
             // Fresh local semantic context for the active tab (permission-filtered; no raw DOM, no form values).
             return UntrustedContent.toolWrap(BrowserContextStore.shared.currentContext())

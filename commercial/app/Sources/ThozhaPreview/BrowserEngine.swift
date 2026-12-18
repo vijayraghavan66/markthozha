@@ -388,6 +388,8 @@ struct WorkspaceSpec: Codable, Identifiable { var id = UUID(); var name: String;
 /// (host|label), so a resumed task never repeats them.
 struct AgentCheckpoint: Codable, Equatable {
     static let file = "agent-checkpoint.json"
+    /// One checkpoint per concurrent browser agent.
+    static func file(for run: UUID) -> String { "agent-checkpoint-\(run.uuidString.prefix(8)).json" }
     var objective: String
     var startURL: String?
     var lastURL: String?
@@ -476,7 +478,7 @@ final class BrowserStore: ObservableObject {
         aiHosts = Set(read("ai-hosts.json") ?? [String]())
         policy = read("access-policy.json") ?? BrowserAccessPolicy()
         policy.allowedHosts.formUnion(aiHosts)
-        interrupted = read(AgentCheckpoint.file)
+        interrupted = read(AgentCheckpoint.file) ?? interruptedFiles().first.flatMap { read($0) }
         let saved: [SavedTab] = read("session.json") ?? []
         for s in saved { if let u = URL(string: s.url) { let t = add(u, select: false); t.group = s.group; t.title = s.title; t.pinned = s.pinned ?? false } }
         if tabs.isEmpty { newTab() } else { selected = tabs.first?.id }
@@ -651,6 +653,17 @@ final class BrowserStore: ObservableObject {
     }
     func writeFile<T: Encodable>(_ v: T, _ f: String) { write(v, f) }
     func readFile<T: Decodable>(_ f: String) -> T? { read(f) }
+    /// Per-run browser agent checkpoints left behind by an app restart.
+    func interruptedFiles() -> [String] {
+        guard let d = dir, let names = try? FileManager.default.contentsOfDirectory(atPath: d.path) else { return [] }
+        return names.filter { $0.hasPrefix("agent-checkpoint-") && $0.hasSuffix(".json") }.sorted()
+    }
+    /// Removes an interrupted checkpoint and surfaces the next one, if any.
+    func discardInterrupted(_ cp: AgentCheckpoint) {
+        if (read(AgentCheckpoint.file) as AgentCheckpoint?) == cp { deleteFile(AgentCheckpoint.file) }
+        for f in interruptedFiles() where (read(f) as AgentCheckpoint?) == cp { deleteFile(f) }
+        interrupted = read(AgentCheckpoint.file) ?? interruptedFiles().first.flatMap { read($0) }
+    }
     func deleteFile(_ f: String) { if let d = dir { try? FileManager.default.removeItem(at: d.appendingPathComponent(f)) } }
     fileprivate func write<T: Encodable>(_ v: T, _ f: String) {
         guard let d = dir, let data = try? JSONEncoder().encode(v) else { return }

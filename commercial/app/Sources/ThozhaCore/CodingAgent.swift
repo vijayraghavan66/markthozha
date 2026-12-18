@@ -500,11 +500,64 @@ public final class CodingAgent: @unchecked Sendable {
             tasks.setState(id, .failed, result: "The approved project folder was replaced since it was approved; not running. Select it again.")
             return tasks.get(id)
         }
-        if r.operation.writes, let owner = WorkspaceLocks.shared.acquire(ws, task: id) {
+        // Git projects: each writing task gets its own worktree, so parallel coding agents never
+        // touch the user's checkout or each other. Others fall back to a serialized direct mode.
+        var lease: CodingWorktree.Lease?
+        if r.operation.writes, useWorktrees, let root = worktreesRoot, let repo = CodingWorktree.repository(ws) {
+            lease = CodingWorktree.create(repo: repo, task: id, under: root)
+            if let l = lease { tasks.event(id, "isolation", "git worktree on branch \(l.branch) from \(l.base.prefix(8))") }
+        }
+        if r.operation.writes, lease == nil, let owner = WorkspaceLocks.shared.acquire(ws, task: id) {
             tasks.setState(id, .failed, result: "Another coding task (\(owner)) is modifying \(ws.lastPathComponent); not started to avoid conflicting writes.")
             return tasks.get(id)
         }
-        defer { if r.operation.writes { WorkspaceLocks.shared.release(ws, task: id) } }
+        defer { if r.operation.writes, lease == nil { WorkspaceLocks.shared.release(ws, task: id) } }
+        if let l = lease {
+            let final = await runIsolated(id, r, lease: l, handle: handle, started: started)
+            return final
+        }
+        return await runIn(id, r, ws: ws, handle: handle, started: started)
+    }
+
+    /// Git worktree root used for isolated coding tasks (nil disables isolation).
+    public var worktreesRoot: URL?
+    public var useWorktrees = true
+
+    private func runIsolated(_ id: String, _ r: CodingRequest, lease l: CodingWorktree.Lease, handle: CodingProcess, started: Date) async -> TaskRecord? {
+        let wt = URL(fileURLWithPath: l.path)
+        let rec = await runIn(id, r, ws: wt, handle: handle, started: started)
+        let commit = CodingWorktree.commit(l, message: "Thozha agent \(id): \(r.objective)")
+        let state = tasks.get(id)?.state
+        var note: String
+        var keepBranch = commit != nil
+        if state == .done, let c = commit {
+            // Integrate one task at a time into the user's checkout.
+            let repoURL = URL(fileURLWithPath: l.repo)
+            while WorkspaceLocks.shared.acquire(repoURL, task: id) != nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+            let result = CodingWorktree.integrate(l, commit: c)
+            WorkspaceLocks.shared.release(repoURL, task: id)
+            switch result {
+            case .fastForwarded(let c): note = "Integrated into your checkout (fast-forward to \(c.prefix(8)))."; keepBranch = false
+            case .noChanges: note = "No file changes to integrate."
+            case .keptOnBranch(let why): note = "Kept on branch \(l.branch): \(why)."
+            }
+        } else if let c = commit {
+            note = "Not integrated because the task ended \(state?.rawValue ?? "unknown"); the work is preserved on branch \(l.branch) (\(c.prefix(8)))."
+        } else {
+            note = "No file changes were made."
+        }
+        CodingWorktree.remove(l, keepBranch: keepBranch)
+        tasks.event(id, "integration", note)
+        let repoFiles = CodingVerifier.files(in: URL(fileURLWithPath: l.repo))
+        tasks.update(id) { t in
+            t.result = (t.result ?? "") + " " + note
+            t.artifacts = repoFiles.prefix(200).map { URL(fileURLWithPath: l.repo).appendingPathComponent($0).path }
+        }
+        _ = rec
+        return tasks.get(id)
+    }
+
+    private func runIn(_ id: String, _ r: CodingRequest, ws: URL, handle: CodingProcess, started: Date) async -> TaskRecord? {
         var req = r; req.workspace = ws
         let before = CodingVerifier.snapshot(ws)
         let resumeNote = r.resumeOf.flatMap { tasks.get($0) }.map { prior in

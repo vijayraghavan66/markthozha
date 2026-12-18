@@ -64,11 +64,15 @@ final class ParallelAgentsTests: XCTestCase {
             user.contains("Objective: one") ? "FILE: shared.txt\nFROM-ONE\nEND FILE" : "FILE: shared.txt\nFROM-TWO\nEND FILE"
         }
         let id = await supervisor(p, tasks, prov).run(objective: "o", conversation: "c", workspace: ws)
+        // Outcomes are applied as each agent finishes: whichever independent agent finishes first owns
+        // the file; the other must not overwrite it and keeps its version privately.
         let text = try String(contentsOf: ws.appendingPathComponent("shared.txt"), encoding: .utf8)
-        XCTAssertEqual(text, "FROM-ONE", "first (lower-index) agent owns the file; the other cannot overwrite it")
-        let two = try XCTUnwrap(tasks.children(of: id).first { $0.objective == "two" })
-        XCTAssertTrue(two.events.contains { $0.kind == "conflict" && $0.detail.contains("shared.txt") })
-        XCTAssertEqual(try String(contentsOf: ws.appendingPathComponent("agents/2-development/shared.txt"), encoding: .utf8), "FROM-TWO", "conflicting version preserved privately")
+        XCTAssertTrue(["FROM-ONE", "FROM-TWO"].contains(text))
+        let loser = text == "FROM-ONE" ? "two" : "one"
+        let kid = try XCTUnwrap(tasks.children(of: id).first { $0.objective == loser })
+        XCTAssertTrue(kid.events.contains { $0.kind == "conflict" && $0.detail.contains("shared.txt") }, "conflict recorded on the later agent")
+        let dir = loser == "one" ? "agents/1-development" : "agents/2-development"
+        XCTAssertEqual(try String(contentsOf: ws.appendingPathComponent("\(dir)/shared.txt"), encoding: .utf8), loser == "one" ? "FROM-ONE" : "FROM-TWO", "conflicting version preserved privately")
     }
 
     func testDependentAgentMayUpdateItsDependencysFile() async throws {

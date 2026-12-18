@@ -10,6 +10,10 @@ public final class Supervisor: @unchecked Sendable {
     public var maxChildren = 4
     /// Shared resource limiter across every concurrently running supervisor.
     public var slots: AgentSlots = .shared
+    /// Seconds new agents wait after a provider rate limit; a rate-limited agent is retried once.
+    public var rateLimitBackoff: TimeInterval = 20
+    /// Ghost Mode for objectives started by this supervisor (recorded in the checkpoint).
+    public var ghost = false
 
     public init(tasks: TaskStore, provider: ReasoningProvider, memory: MemoryStore) {
         self.tasks = tasks; self.provider = provider; self.memory = memory
@@ -33,6 +37,10 @@ public final class Supervisor: @unchecked Sendable {
         public var owners: [String: Int]? = nil
         /// Step index → child task id.
         public var children: [String: String]? = nil
+        /// Steps the user cancelled individually, plus steps that needed them. Never re-run.
+        public var skipped: [Int]? = nil
+        /// Ghost Mode: background-only execution (no desktop input, no focus changes).
+        public var ghost: Bool? = nil
         var doneSet: Set<Int> { Set(done ?? Array(0..<min(completed, subtasks.count))) }
     }
 
@@ -93,7 +101,9 @@ public final class Supervisor: @unchecked Sendable {
                       let p = try? JSONDecoder().decode(P.self, from: Data(plan[s...e].utf8)), !p.subtasks.isEmpty
                 else { tasks.setState(pid, .failed, result: "Supervisor returned no usable plan"); return pid }
                 cp = Checkpoint(subtasks: Array(p.subtasks.prefix(maxChildren)), completed: 0, prior: "", prev: nil, workspace: workspace.path)
-                cp.done = []; cp.results = [:]; cp.owners = [:]; cp.children = [:]
+                cp.done = []; cp.results = [:]; cp.owners = [:]; cp.children = [:]; cp.skipped = []
+                cp.ghost = ghost ? true : nil
+                if ghost { tasks.event(pid, "ghost", "background only: no desktop input or focus changes") }
                 save(pid, cp)
                 if stopForPersistenceFailure(pid) { return pid }
             }
@@ -109,7 +119,9 @@ public final class Supervisor: @unchecked Sendable {
                 "\(i + 1). \(s.role)" + (deps[i].isEmpty ? " (starts immediately)" : " (after \(deps[i].map { String($0 + 1) }.joined(separator: ", ")))")
             }.joined(separator: "; "))
 
-            while done.count < cp.subtasks.count {
+            let roles = cp.subtasks.map(\.role)
+            var skipped = Set(cp.skipped ?? [])
+            while done.count + skipped.count < cp.subtasks.count {
                 if stopForPersistenceFailure(pid) { return pid }
                 if cancelled(pid) { return pid }
                 if tasks.pauseRequested(pid) {
@@ -119,7 +131,16 @@ public final class Supervisor: @unchecked Sendable {
                 }
                 let currentRevision = memory.instructionRevision
                 if currentRevision != rev { tasks.event(pid, "instructions", "refreshed at agent boundary"); rev = currentRevision }
-                let wave = AgentPlanGraph.ready(deps, done: done)
+                let newlySkipped = AgentPlanGraph.propagateSkips(deps, roles: roles, skipped: skipped).subtracting(skipped)
+                for i in newlySkipped.sorted() {
+                    skipped.insert(i)
+                    if let c = childIDs[String(i)], let t = tasks.get(c), !t.state.isTerminal { tasks.setState(c, .cancelled, result: "Skipped: an agent it depends on was cancelled") }
+                    tasks.event(pid, "skip", "agent #\(i + 1) (\(roles[i])) skipped: an agent it depends on was cancelled")
+                }
+                if !newlySkipped.isEmpty { cp.skipped = skipped.sorted(); save(pid, cp) }
+                if done.count + skipped.count >= cp.subtasks.count { break }
+                // Verification treats skipped steps as settled; it reviews what actually exists.
+                let wave = AgentPlanGraph.ready(deps, done: done.union(skipped)).filter { !skipped.contains($0) }
                 guard !wave.isEmpty else { tasks.setState(pid, .failed, result: "Plan dependencies cannot be satisfied"); return pid }
                 // A crash while agents run must not replay them automatically. The
                 // resumable flag is restored only with a completed checkpoint.
@@ -156,42 +177,69 @@ public final class Supervisor: @unchecked Sendable {
                 cp.children = childIDs
                 for l in launches { tasks.setState(l.child, .queued) }
 
-                let outcomes: [AgentOutcome] = await withTaskGroup(of: AgentOutcome.self) { group in
+                // Each outcome is applied as soon as its agent finishes, so a slow or paused agent
+                // never holds back the published results and checkpoint of its siblings.
+                var firstError: String?
+                var stop = false
+                try await withThrowingTaskGroup(of: AgentOutcome.self) { group in
                     for l in launches {
                         let role = cp.subtasks[l.step].role
                         group.addTask { [self] in
-                            guard await self.slots.acquire(isCancelled: { [tasks] in tasks.get(pid)?.state == .cancelled }) else {
-                                return AgentOutcome(step: l.step, childID: l.child, text: nil, error: nil, wasCancelled: true)
+                            let stopped: @Sendable () -> Bool = { [tasks] in
+                                tasks.get(pid)?.state == .cancelled || tasks.get(l.child)?.state == .cancelled
                             }
-                            defer { self.slots.release() }
-                            if self.tasks.get(pid)?.state == .cancelled { return AgentOutcome(step: l.step, childID: l.child, text: nil, error: nil, wasCancelled: true) }
-                            self.tasks.setState(l.child, .running)
-                            do {
-                                let out = try await self.call(pid, l.child, role, l.system, l.user)
-                                return AgentOutcome(step: l.step, childID: l.child, text: out, error: nil, wasCancelled: false)
-                            } catch {
-                                let c = error is CancellationError || self.tasks.get(pid)?.state == .cancelled
-                                return AgentOutcome(step: l.step, childID: l.child, text: nil, error: c ? nil : "\(error)", wasCancelled: c)
+                            let cancelledOutcome = AgentOutcome(step: l.step, childID: l.child, text: nil, error: nil, wasCancelled: true)
+                            var attempt = 0
+                            while true {
+                                // Individual pause: a paused agent waits before taking a slot; others keep running.
+                                while self.tasks.get(l.child)?.state == .paused, !stopped() {
+                                    try? await Task.sleep(nanoseconds: 100_000_000)
+                                }
+                                guard await self.slots.acquire(isCancelled: stopped) else { return cancelledOutcome }
+                                if stopped() { self.slots.release(); return cancelledOutcome }
+                                if self.tasks.get(l.child)?.state == .paused { self.slots.release(); continue }
+                                self.tasks.setState(l.child, .running)
+                                do {
+                                    let out = try await self.call(pid, l.child, role, l.system, l.user)
+                                    self.slots.release()
+                                    return AgentOutcome(step: l.step, childID: l.child, text: out, error: nil, wasCancelled: false)
+                                } catch {
+                                    self.slots.release()
+                                    let c = error is CancellationError || stopped()
+                                    // A paused agent whose call was interrupted re-runs the same step when resumed.
+                                    if error is AgentInterrupted || (!stopped() && self.tasks.get(l.child)?.state == .paused) { continue }
+                                    if c { return cancelledOutcome }
+                                    // Provider back-pressure: hold every new agent, retry this one once.
+                                    if Diagnostics.classify("\(error)") == .rateLimit, attempt == 0 {
+                                        attempt += 1
+                                        self.slots.throttle(for: self.rateLimitBackoff)
+                                        self.tasks.event(l.child, "rate-limit", "provider rate limited; new agents held for \(Int(self.rateLimitBackoff)) s, this agent retries once")
+                                        self.tasks.setState(l.child, .queued)
+                                        continue
+                                    }
+                                    return AgentOutcome(step: l.step, childID: l.child, text: nil, error: "\(error)", wasCancelled: false)
+                                }
                             }
                         }
                     }
-                    var all: [AgentOutcome] = []
-                    for await o in group { all.append(o) }
-                    return all
-                }
-
-                var firstError: String?
-                for o in outcomes.sorted(by: { $0.step < $1.step }) {
+                    for try await o in group {
                     let sub = cp.subtasks[o.step]
                     // Cancellation can arrive while a provider call is in flight.
                     // Do not publish late artifacts or advance the checkpoint.
-                    if o.wasCancelled || cancelled(pid) {
+                    if cancelled(pid) {
                         tasks.setState(o.childID, .cancelled, result: "Cancelled before output was applied"); continue
+                    }
+                    // Only this agent was cancelled: record it as skipped (never as done) and keep the rest going.
+                    if o.wasCancelled || tasks.get(o.childID)?.state == .cancelled {
+                        tasks.setState(o.childID, .cancelled, result: "Cancelled individually; its output was not applied")
+                        skipped.insert(o.step); cp.skipped = skipped.sorted(); save(pid, cp)
+                        tasks.event(pid, "agent-cancelled", "agent #\(o.step + 1) (\(sub.role)) cancelled individually")
+                        continue
                     }
                     guard let out = o.text else {
                         tasks.setState(o.childID, .failed, result: o.error ?? "failed"); firstError = firstError ?? o.error; continue
                     }
-                    if stopForPersistenceFailure(pid) { return pid }
+                    if stopForPersistenceFailure(pid) { stop = true; continue }
                     var files: [String] = []
                     // A reviewer must not modify the deliverables it is reviewing.
                     if sub.role != "verification" {
@@ -209,14 +257,17 @@ public final class Supervisor: @unchecked Sendable {
                     cp.done = done.sorted(); cp.completed = done.count; cp.results = results; cp.owners = owners
                     cp.prev = o.childID; cp.prior = String((cp.prior + "\n[\(sub.role)] \(out.prefix(3000))").suffix(9000))
                     save(pid, cp)
-                    if stopForPersistenceFailure(pid) { return pid }
+                    if stopForPersistenceFailure(pid) { stop = true; continue }
+                    }
                 }
+                if stop { return pid }
                 if cancelled(pid) { return pid }
                 if let e = firstError { tasks.setState(pid, .failed, result: e); return pid }
             }
             let kids = tasks.children(of: pid)
             tasks.update(pid) { $0.artifacts = Array(Set(kids.flatMap { $0.artifacts })).sorted() }
-            tasks.setState(pid, .unverified, result: "Completed; objective success has not been independently verified")
+            let skippedNote = skipped.isEmpty ? "" : " \(skipped.count) agent(s) were cancelled or skipped and produced nothing."
+            tasks.setState(pid, .unverified, result: "Completed; objective success has not been independently verified." + skippedNote)
         } catch {
             tasks.setState(pid, .failed, result: "\(error)")
         }
@@ -231,14 +282,53 @@ public final class Supervisor: @unchecked Sendable {
         let provider = self.provider
         let box = ReplyBox()
         let work = Task { do { box.set(.success(try await provider.complete(system: fullSystem, user: user, effort: "low"))) } catch { box.set(.failure(error)) } }
-        let key = AgentCallRegistry.shared.register(parent, work)
+        let keys = parent == taskID ? [parent] : [parent, taskID]
+        let key = AgentCallRegistry.shared.register(keys, work)
+        // A pause that arrived before registration must still interrupt this call.
+        if tasks.get(taskID)?.state == .paused { work.cancel() }
         await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
-        AgentCallRegistry.shared.unregister(parent, key)
-        if work.isCancelled || tasks.get(parent)?.state == .cancelled { throw CancellationError() }
+        AgentCallRegistry.shared.unregister(keys, key)
+        if tasks.get(parent)?.state == .cancelled || tasks.get(taskID)?.state == .cancelled { throw CancellationError() }
+        // Interrupted by an individual pause: the reply is discarded and the step re-runs on resume.
+        // The only other source of a cancelled call is an individual pause (possibly already resumed):
+        // discard the reply and let the step run again.
+        if work.isCancelled && !Task.isCancelled { throw AgentInterrupted.paused }
+        if tasks.get(taskID)?.state == .paused { throw AgentInterrupted.paused }
+        if work.isCancelled { throw CancellationError() }
         let r = try box.get()
         tasks.update(taskID) { $0.tokensIn += r.tokensIn; $0.tokensOut += r.tokensOut }
         tasks.event(taskID, "model", "\(role) reply \(r.text.count) chars")
         return r.text
+    }
+
+    enum AgentInterrupted: Error { case paused }
+
+    // MARK: Individual agent control (a child of a running supervisor objective)
+
+    /// Pauses one agent. A call in flight is stopped and its reply discarded; the step re-runs on resume.
+    /// Other agents keep working. Returns false when the task is not a running/queued supervisor agent.
+    @discardableResult
+    public static func pauseAgent(_ id: String, tasks: TaskStore) -> Bool {
+        guard let t = tasks.get(id), let p = t.parentID, tasks.get(p)?.role == "supervisor",
+              [.running, .queued].contains(t.state) else { return false }
+        tasks.setState(id, .paused, result: "Paused individually")
+        AgentCallRegistry.shared.cancel(id)
+        return true
+    }
+    @discardableResult
+    public static func resumeAgent(_ id: String, tasks: TaskStore) -> Bool {
+        guard let t = tasks.get(id), t.state == .paused, let p = t.parentID,
+              let parent = tasks.get(p), parent.role == "supervisor", !parent.state.isTerminal else { return false }
+        tasks.setState(id, .queued, result: "Resumed")
+        return true
+    }
+    /// Cancels one agent; its output is never applied and agents that needed it are skipped.
+    @discardableResult
+    public static func cancelAgent(_ id: String, tasks: TaskStore) -> Bool {
+        guard let t = tasks.get(id), let p = t.parentID, tasks.get(p)?.role == "supervisor", !t.state.isTerminal else { return false }
+        tasks.setState(id, .cancelled, result: "Cancelled individually")
+        AgentCallRegistry.shared.cancel(id)
+        return true
     }
 
     private final class ReplyBox: @unchecked Sendable {

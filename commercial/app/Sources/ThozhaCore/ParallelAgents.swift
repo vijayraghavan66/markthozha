@@ -16,6 +16,14 @@ public final class AgentSlots: @unchecked Sendable {
         self.maxSlots = maxSlots; self.limitProvider = limit
     }
 
+    private var notBefore = Date.distantPast
+    /// Provider back-pressure: after a rate limit no new agent starts until the deadline,
+    /// so parallel agents do not hammer a throttled provider.
+    public func throttle(for seconds: TimeInterval) {
+        lock.withLock { notBefore = max(notBefore, Date().addingTimeInterval(min(max(seconds, 0), 120))) }
+    }
+    public var throttledUntil: Date? { lock.withLock { notBefore > Date() ? notBefore : nil } }
+
     public var active: Int { lock.withLock { inUse } }
     /// Highest number of simultaneously held slots since creation (evidence of real parallelism).
     public var peakActive: Int { lock.withLock { peak } }
@@ -27,7 +35,7 @@ public final class AgentSlots: @unchecked Sendable {
             if Task.isCancelled || isCancelled() { return false }
             let l = limit
             let got: Bool = lock.withLock {
-                guard inUse < l else { return false }
+                guard inUse < l, notBefore <= Date() else { return false }
                 inUse += 1; peak = max(peak, inUse); return true
             }
             if got { return true }
@@ -51,6 +59,11 @@ public final class AgentCallRegistry: @unchecked Sendable {
     public func unregister(_ parent: String, _ key: UUID) {
         lock.withLock { calls[parent]?[key] = nil; if calls[parent]?.isEmpty == true { calls[parent] = nil } }
     }
+    /// Registers one call under several keys (parent objective and the individual agent).
+    public func register(_ keys: [String], _ task: Task<Void, Never>) -> UUID {
+        let key = UUID(); lock.withLock { for k in keys { calls[k, default: [:]][key] = task } }; return key
+    }
+    public func unregister(_ keys: [String], _ key: UUID) { for k in keys { unregister(k, key) } }
     public func activeCount(_ parent: String) -> Int { lock.withLock { calls[parent]?.count ?? 0 } }
     /// Cancels every in-flight call of the parent. Returns how many were signalled.
     @discardableResult
@@ -77,6 +90,14 @@ public enum AgentPlanGraph {
     /// Steps whose dependencies are all done and which are not done themselves.
     public static func ready(_ deps: [[Int]], done: Set<Int>) -> [Int] {
         deps.indices.filter { !done.contains($0) && deps[$0].allSatisfy(done.contains) }
+    }
+
+    /// Steps that cannot run because something they need was cancelled. Verification is never
+    /// skipped this way: it reviews whatever was actually produced.
+    public static func propagateSkips(_ deps: [[Int]], roles: [String], skipped: Set<Int>) -> Set<Int> {
+        var s = skipped
+        for i in deps.indices where !s.contains(i) && roles[i] != "verification" && deps[i].contains(where: s.contains) { s.insert(i) }
+        return s
     }
 
     /// Transitive dependencies of a step (who it is allowed to read and overwrite).

@@ -76,7 +76,8 @@ extension AppModel {
                 return ["status": "awaiting_authorization", "error": "No project folder was selected; nothing was started."]
             }
         } catch { return ["status": "failed", "error": "\(error)"] }
-        if operation.writes, let owner = WorkspaceLocks.shared.owner(workspace) {
+        // Git projects run each writer in its own worktree, so a second agent may start in parallel.
+        if operation.writes, CodingWorktree.repository(workspace) == nil, let owner = WorkspaceLocks.shared.owner(workspace) {
             return ["status": "refused", "error": "Task \(owner) is still modifying \(workspace.lastPathComponent). Wait for it or cancel it first."] }
         let agent = makeCodingAgent(backend)
         let resumeOf: String? = nil
@@ -98,6 +99,7 @@ extension AppModel {
         let a = CodingAgent(tasks: tasks, backend: backend)
         a.projectsRoot = WorkspacePolicy.projectsRoot(paths)
         a.scratchRoot = paths.root.appendingPathComponent("verify-scratch", isDirectory: true)
+        a.worktreesRoot = paths.root.appendingPathComponent("worktrees", isDirectory: true)
         return a
     }
 
@@ -134,7 +136,41 @@ extension AppModel {
                     "result": String((t.result ?? "").prefix(400)), "files": t.artifacts.prefix(10).map { URL(fileURLWithPath: $0).lastPathComponent }]
         }
         switch action {
+        case "agents":
+            // Per-agent progress straight from task records (no estimated percentages).
+            let parents = tasks.all.filter { $0.conversationID == conv && $0.parentID == nil && $0.role == "supervisor" && !$0.state.isTerminal }
+            let objectives: [[String: Any]] = parents.map { p in
+                let kids = tasks.children(of: p.id)
+                return ["task_id": p.id, "objective": String(p.objective.prefix(120)), "state": p.state.rawValue,
+                        "agents_finished": kids.filter { $0.state == .done || $0.state == .unverified }.count, "agents_total": kids.count,
+                        "agents": kids.map { k in ["task_id": k.id, "role": k.role, "state": k.state.rawValue,
+                                                   "last_event": k.events.last.map { "\($0.kind): \($0.detail.prefix(100))" } ?? ""] }]
+            }
+            let browser: [[String: Any]] = BrowserAI.shared.activeRuns.map { r in
+                ["task_id": r.taskID ?? "", "objective": String(r.objective.prefix(120)), "status": r.status, "steps": r.checkpoint.step,
+                 "last": r.log.last ?? "", "visible": BrowserStore.shared.selected == r.tab?.id]
+            }
+            let coding = tasks.running.filter { $0.conversationID == conv && $0.role == "coding" }.map { describe($0) }
+            return ["status": "ok", "objectives": objectives, "browser_agents": browser, "coding_agents": coding,
+                    "agent_slots_in_use": AgentSlots.shared.active, "provider_throttled": AgentSlots.shared.throttledUntil != nil,
+                    "note": "Native desktop actions are never parallel; they take turns on the shared desktop."]
+        case "ghost":
+            let objective = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !objective.isEmpty else { return ["status": "rejected", "note": "No objective to run in Ghost Mode."] }
+            return startGhost(objective, conversation: conv)
+        case "foreground", "background":
+            let runs = BrowserAI.shared.activeRuns
+            guard let run = taskID.flatMap({ id in runs.first { $0.taskID == id } }) ?? runs.last, let tab = run.tab else {
+                return ["status": "none", "note": "No background browser agent is running. Native desktop tasks already run in the foreground."] }
+            let store = BrowserStore.shared
+            if action == "foreground" {
+                store.selected = tab.id; store.wantsFront.toggle()
+                return ["status": "foreground", "task_id": run.taskID ?? "", "note": "The agent's tab is now visible; it keeps working in its own isolated session. Do not type into it while it works."]
+            }
+            if store.selected == tab.id { store.selected = store.userTabs.first?.id }
+            return ["status": "background", "task_id": run.taskID ?? "", "note": "The agent continues out of sight."]
         case "pause":
+            if let t = target, Supervisor.pauseAgent(t.id, tasks: tasks) { refresh(); return ["status": "paused", "task_id": t.id, "note": "Only this agent paused; the others keep working."] }
             guard let t = target, t.state == .running else { return ["status": "none", "note": "Nothing is running to pause."] }
             pause(t.id)
             return ["status": tasks.get(t.id)?.state.rawValue ?? "unknown", "task_id": t.id]

@@ -103,8 +103,17 @@ Still open: per-person diarization, LLM summaries (opt-in), bot participation (n
 - [x] Activity pane: running-in-parallel count, per-agent activity dot, "after #n", workspace, conflict notice.
 - Tests: `ParallelAgentsTests` (8). Swift 748 / Rust 28 / ext 38+4 / runtime 45 / harness / Python 107 modules — all pass.
 
+## Session after 753a748 — parallel intelligence + Ghost Mode (source + scripted tests; NOT runtime-verified)
+- [x] Concurrent browser agents: `BrowserAI.Run` per agent (own hidden non-persistent agent tab = separate WebKit data store/process, own checkpoint file `agent-checkpoint-<id>.json`, log, cancellation). Limit = `BackgroundWorkload.browserAgentLimit` (≤3, memory/thermal-aware). `cancel(taskID:)` from Activity stops only that run. Restart: each per-run checkpoint resurfaces in turn.
+- [x] Isolated coding workspaces: `CodingWorktree` — writing tasks in Git projects run in their own `git worktree` on `thozha/<task>`; after verification `done` → fast-forward only onto a clean, unmoved checkout; otherwise kept on branch (never force-merged). Non-Git projects keep serialized `WorkspaceLocks`. Wired via `CodingAgent.worktreesRoot` (AppModel `makeCodingAgent`).
+- [x] Individual agent pause/resume/cancel: `Supervisor.pauseAgent/resumeAgent/cancelAgent`; in-flight call interrupted, paused step re-runs on resume (reply discarded), cancelled agent skipped + dependents skipped (`propagateSkips`), never marked done; parent result discloses skipped agents. Outcomes now applied as each agent finishes (no wave barrier on publishing). Wired into `AppModel.pause/resume/cancel` and Activity per-agent buttons.
+- [x] Provider back-pressure: `AgentSlots.throttle` after a 429; rate-limited agent retries once (bounded); browser agents share the throttle.
+- [x] Ghost Mode: `GhostMode.decide` (browser/coding/research/document only; any native surface → `needs_foreground`). `AppModel.startGhost` routes to hidden browser run / coding / ghost supervisor (checkpoint `ghost: true`); never takes the desktop input lease.
+- [x] Voice: `task_control` gains `agents` (per-agent state from records), `ghost`, `foreground`/`background` (show/hide a browser agent's tab); pause/resume/cancel accept an individual agent id.
+- Tests: Swift 758/758 (10 new `AgentControlTests`, real Supervisor/TaskStore/git).
+
 ## RESUME HERE — next
-- [ ] Per-agent isolated browser workspace for BrowserAI agent tabs (currently non-persistent store per agent tab; one BrowserAI agent at a time — `BrowserAI.busy`)
-- [ ] Ghost Mode: only browser (offscreen WKWebView, non-persistent store) and coding (sandbox-exec) are genuinely isolatable; native apps share one desktop → serialized by `DesktopInputLock`. Do NOT claim native isolation.
-- [ ] Per-agent pause (currently parent-level pause at wave boundary)
-- [ ] Live acceptance on an authorized Mac; Codex patches 9bd159c..c31d986 still missing.
+- [ ] Live acceptance on an authorized Mac (concurrent browser agents, worktree integration with a real Codex run, voice `agents`/`ghost`); Codex patches 9bd159c..c31d986 still missing.
+- [ ] Browser agent per-run pause (currently cancel only; supervisor agents support pause).
+- [ ] Dynamic replanning in the parallel Supervisor after an agent fails (currently fails the objective after one bounded retry for rate limits).
+- [ ] Native desktop remains serialized by the input lease — no isolation claimed.

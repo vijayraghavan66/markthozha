@@ -3401,12 +3401,35 @@ final class AppModel: ObservableObject {
         if u.count >= 2 || !m.isEmpty { refresh() }
     }
 
-    func startAgents(objective: String, conversation: String) {
+    /// Ghost Mode: route to an isolated background surface; never takes the desktop input lease.
+    /// Objectives that need native apps are refused with a request to run them in the foreground.
+    func startGhost(_ objective: String, conversation: String) -> [String: Any] {
+        switch GhostMode.decide(objective) {
+        case .needsForeground(let why):
+            return ["status": "needs_foreground", "note": "Ghost Mode can't run this because \(why). Ask the user whether to run it in the foreground instead."]
+        case .background(.browser):
+            guard let run = BrowserAI.shared.runAgent(objective, startURL: nil, model: self) else {
+                return ["status": "unavailable", "note": BrowserAI.shared.status] }
+            if let id = run.taskID { tasks.event(id, "ghost", "hidden agent tab; no desktop input or focus change") }
+            return ["status": "started", "surface": "browser", "task_id": run.taskID ?? "", "note": "Running in a hidden, isolated browser session. Do not claim results until it reports."]
+        case .background(.coding):
+            var r = startCoding(objective, operation: nil, useSelectedProject: nil, conversation: conversation)
+            r["surface"] = "coding"
+            if let id = r["task_id"] as? String { tasks.event(id, "ghost", "background coding; no desktop input") }
+            return r
+        case .background(let s):
+            startAgents(objective: objective, conversation: conversation, ghost: true)
+            return ["status": "started", "surface": s.rawValue, "note": "Parallel agents are working in the background in a private workspace. Do not claim results until they report."]
+        }
+    }
+
+    func startAgents(objective: String, conversation: String, ghost: Bool = false) {
         guard tasks.persistenceFailure == nil else {
             conversations.append(Message(role: .system, text: "Task storage is unavailable; background work was not started."), to: conversation)
             refresh(); return
         }
         let sup = Supervisor(tasks: tasks, provider: provider, memory: memory)
+        sup.ghost = ghost
         let ws = paths.root.appendingPathComponent("workspaces").appendingPathComponent(newID("ws"))
         conversations.append(Message(role: .assistant, text: "Submitting the background request. Activity shows its actual status."), to: conversation)
         refresh()
@@ -3578,11 +3601,13 @@ final class AppModel: ObservableObject {
     }
 
     func pause(_ id: String) {
+        if Supervisor.pauseAgent(id, tasks: tasks) { refresh(); return }
         if tasks.get(id)?.role == BrowserToolLifecycle.role { tasks.setState(id, .paused); refresh(); return }
         if tasks.get(id)?.role == "universal" { Beta2Runtime.shared.pause(id); tasks.setState(id, .paused); refresh(); return }
         tasks.requestPause(id); refresh()
     }
     func resume(_ id: String) {
+        if Supervisor.resumeAgent(id, tasks: tasks) { refresh(); return }
         if let t = tasks.get(id), t.role == BrowserToolLifecycle.role {
             // Resumes dispatching only; earlier steps are never replayed (see BrowserToolLifecycle).
             if t.state == .paused { tasks.setState(id, .running) }
@@ -3665,7 +3690,11 @@ final class AppModel: ObservableObject {
 
     func cancel(_ id: String) {
         if tasks.get(id)?.role == "universal" { Beta2Runtime.shared.cancel(id) }
-        if tasks.get(id)?.role == "browser" { browserCommands.cancel(taskID: id) }
+        if tasks.get(id)?.role == "browser" { browserCommands.cancel(taskID: id); BrowserAI.shared.cancel(taskID: id) }
+        // An individual agent of a parallel objective: stop only that agent.
+        if let t = tasks.get(id), let p = t.parentID, tasks.get(p)?.role == "supervisor" {
+            Supervisor.cancelAgent(id, tasks: tasks); CodingRegistry.shared.handles[id]?.cancel(); refresh(); return
+        }
         if tasks.get(id)?.role == BrowserToolLifecycle.role {
             for t in BrowserStore.all.flatMap(\.tabs) { t.navGeneration += 1; if t.isLoading { t.webView.stopLoading() } }
             AgentCursorModel.shared.clear(); browserCommands.cancel(taskID: id)

@@ -305,6 +305,20 @@ struct ActivityView: View {
                                         Text("after \(c.dependsOn.compactMap { d in kids.firstIndex { $0.id == d }.map { "#\($0 + 1)" } }.joined(separator: ", "))")
                                             .font(T.caption).foregroundStyle(T.muted)
                                     }
+                                    Spacer()
+                                    // Individual agent control: only this agent is affected.
+                                    if [.running, .queued].contains(c.state) {
+                                        Button("Pause") { m.pause(c.id) }.buttonStyle(.link).accessibilityLabel("Pause \(c.role) agent")
+                                    }
+                                    if c.state == .paused, !t.state.isTerminal {
+                                        Button("Resume") { m.resume(c.id) }.buttonStyle(.link).accessibilityLabel("Resume \(c.role) agent")
+                                    }
+                                    if !c.state.isTerminal {
+                                        Button("Cancel") { m.cancel(c.id) }.buttonStyle(.link).accessibilityLabel("Cancel \(c.role) agent")
+                                    }
+                                }
+                                if let last = c.events.last(where: { ["model", "rate-limit", "isolation", "integration"].contains($0.kind) }) {
+                                    Text("\(last.kind): \(last.detail)").font(T.caption).foregroundStyle(T.muted).lineLimit(2)
                                 }
                                 Text(c.objective).font(T.caption).foregroundStyle(T.muted)
                                 if let ws = c.events.last(where: { $0.kind == "workspace" }) {
