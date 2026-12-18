@@ -13,6 +13,8 @@ enum T {
     static let black = dyn((0, 0, 0, 1), (0.965, 0.963, 0.957, 1))
     static let graphite = dyn((0.075, 0.078, 0.086, 1), (0.925, 0.922, 0.914, 1))
     static let graphite2 = dyn((0.12, 0.125, 0.135, 1), (0.875, 0.872, 0.864, 1))
+    /// Adaptive neutral overlay (white wash in dark, black wash in light).
+    static func wash(_ a: Double) -> Color { dyn((1, 1, 1, CGFloat(a)), (0, 0, 0, CGFloat(a))) }
     static let hairline = dyn((1, 1, 1, 0.08), (0, 0, 0, 0.10))
     static let pearl = dyn((0.95, 0.94, 0.92, 1), (0.09, 0.09, 0.10, 1))
     static let muted = dyn((0.95, 0.94, 0.92, 0.55), (0.09, 0.09, 0.10, 0.58))

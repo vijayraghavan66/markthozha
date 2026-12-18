@@ -67,7 +67,7 @@ struct CodePanel: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copied = false } } label: {
                     Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc").font(.system(size: 10.5, weight: .medium))
                 }.buttonStyle(.plain).foregroundStyle(copied ? T.ok : T.muted).accessibilityLabel("Copy code")
-            }.padding(.horizontal, 12).padding(.vertical, 7).background(Color.white.opacity(0.03))
+            }.padding(.horizontal, 12).padding(.vertical, 7).background(T.wash(0.03))
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(code).font(T.monoBody).foregroundStyle(T.pearl.opacity(0.92)).padding(12)
             }

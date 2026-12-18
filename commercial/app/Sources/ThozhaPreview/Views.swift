@@ -96,8 +96,8 @@ struct Sidebar: View {
                         }
                         .padding(.vertical, 6).padding(.horizontal, 8).contentShape(Rectangle())
                         .background {
-                            if pane == p { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.08)).matchedGeometryEffect(id: "sel", in: selectionNS) }
-                            else if hoveredPane == p { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.04)) }
+                            if pane == p { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(T.wash(0.08)).matchedGeometryEffect(id: "sel", in: selectionNS) }
+                            else if hoveredPane == p { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(T.wash(0.04)) }
                         }
                     }.buttonStyle(.plain).font(T.body)
                     .onHover { h in hoveredPane = h ? p : (hoveredPane == p ? nil : hoveredPane) }
@@ -109,7 +109,7 @@ struct Sidebar: View {
                     Image(systemName: "magnifyingglass").font(T.subhead).foregroundStyle(T.muted)
                     TextField("Search", text: $query).textFieldStyle(.plain).font(T.callout)
                 }.padding(.horizontal, 8).padding(.vertical, 6)
-                    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(T.wash(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 ScrollView(.vertical) {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(m.revision >= 0 ? m.conversations.search(query).filter { !$0.archived } : []) { c in
@@ -120,7 +120,7 @@ struct Sidebar: View {
                                         .font(T.footnote).foregroundStyle(T.muted)
                                 }.frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.vertical, 6).padding(.horizontal, 8).contentShape(Rectangle())
-                                    .background(c.id == m.currentID ? Color.white.opacity(0.07) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .background(c.id == m.currentID ? T.wash(0.07) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             }.buttonStyle(.plain)
                             .contextMenu {
                                 Button("Archive") { m.conversations.setArchived(c.id, true); m.currentID = m.conversations.currentOrFirst().id; m.refresh() }
@@ -602,10 +602,10 @@ struct DiagnosticsView: View {
                         Text("Mic").frame(width: 40, alignment: .leading)
                         GeometryReader { g in
                             ZStack(alignment: .leading) {
-                                Capsule().fill(Color.white.opacity(0.08))
+                                Capsule().fill(T.wash(0.08))
                                 Capsule().fill(m.voice.micLevel >= m.voice.gateLevel ? T.amber : T.muted)
                                     .frame(width: g.size.width * CGFloat(min(1, sqrt(Double(m.voice.micLevel)) * 3)))
-                                Rectangle().fill(Color.white.opacity(0.6)).frame(width: 1)
+                                Rectangle().fill(T.wash(0.6)).frame(width: 1)
                                     .offset(x: g.size.width * CGFloat(min(1, sqrt(Double(m.voice.gateLevel)) * 3)))
                             }
                         }.frame(height: 6)
