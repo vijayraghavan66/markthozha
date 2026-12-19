@@ -61,16 +61,29 @@ private final class BrowserAcceptanceBridgeControl: @unchecked Sendable {
 private final class LiveCancelRegistry: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = Set<String>()
-    func cancel(_ id: String) { lock.lock(); cancelled.insert(id); lock.unlock() }
+    func cancel(_ id: String) { lock.lock(); cancelled.insert(id); if cancelled.count > 512 { cancelled.removeFirst() }; lock.unlock() }
     private var firstSeen: [String: UInt64] = [:]
     private var cutoff: UInt64 = 0
+    /// Stamp a tool call when it arrives. Previously the stamp was taken lazily at the first
+    /// cancellation check, so a call that had not yet checked when the user barged in was
+    /// stamped *after* the cutoff and escaped cancellation.
+    func register(_ id: String) {
+        lock.lock(); defer { lock.unlock() }
+        if firstSeen[id] == nil { firstSeen[id] = DispatchTime.now().uptimeNanoseconds }
+    }
     func isCancelled(_ id: String) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        let seen = firstSeen[id] ?? { let n = DispatchTime.now().uptimeNanoseconds; firstSeen[id] = n; return n }()
-        return cancelled.contains(id) || seen < cutoff
+        // Unregistered (unknown) ids are treated as seen at time zero: any barge-in cancels them.
+        let seen = firstSeen[id] ?? 0
+        return cancelled.contains(id) || (cutoff > 0 && seen < cutoff)
     }
     /// Barge-in: every quick tool call already running is cancelled at its next checkpoint.
-    func cancelAll() { lock.lock(); cutoff = DispatchTime.now().uptimeNanoseconds; if firstSeen.count > 512 { firstSeen.removeAll() }; lock.unlock() }
+    /// Entries older than the cutoff are already cancelled by `seen < cutoff`, so pruning them is safe.
+    func cancelAll() {
+        lock.lock(); defer { lock.unlock() }
+        cutoff = DispatchTime.now().uptimeNanoseconds
+        if firstSeen.count > 512 { firstSeen = firstSeen.filter { $0.value >= cutoff } }
+    }
     func reset() { lock.lock(); cancelled.removeAll(); firstSeen.removeAll(); cutoff = 0; lock.unlock() }
 }
 
@@ -3144,7 +3157,10 @@ final class AppModel: ObservableObject {
         let conv = voiceConversation.isEmpty ? currentID : voiceConversation
         if case .toolCall(let id, _, _) = e, !id.isEmpty {
             if settledLiveToolIDs.contains(id) || cancelledLiveToolIDs.contains(id) { return }
-            settledLiveToolIDs.insert(id)
+            settledLiveToolIDs.insert(id); liveCancelRegistry.register(id)
+            // Long voice sessions must not retain every tool id forever.
+            if settledLiveToolIDs.count > 1024 { settledLiveToolIDs.removeAll(); settledLiveToolIDs.insert(id) }
+            if cancelledLiveToolIDs.count > 1024 { cancelledLiveToolIDs.removeAll() }
         }
         if case .toolCall(let id, let name, _) = e,
            !speechGate.shouldAuthorizeToolCall(name: name, transcript: voiceTurnAuthorization.transcript,
@@ -3276,7 +3292,7 @@ final class AppModel: ObservableObject {
                 let query = (o["query"] as? String) ?? (o["about"] as? String) ?? ""
                 let snap = await DesktopAwareness.snapshot(includeTabs: (o["include_tabs"] as? Bool) ?? true)
                     .scoped(to: query, broad: (o["broad"] as? Bool) == true && Self.requestsBroadObservation(self.lastUserUtterance(conv)))
-                guard self.voiceGeneration == generation else { return }
+                guard self.voiceGeneration == generation, !self.cancelledLiveToolIDs.contains(id) else { return }
                 self.live?.respondTool(id: id, name: name, result: UntrustedContent.toolWrap(snap.toolResult()))
             }
         case .toolCall(let id, let name, let args) where name == "browser":
@@ -3285,7 +3301,8 @@ final class AppModel: ObservableObject {
             let generation = voiceGeneration
             Task { @MainActor in
                 let r = await self.browserTool(o, conversation: conv)
-                guard self.voiceGeneration == generation else { return }
+                // A withdrawn call's result must not reach the model as if it were current.
+                guard self.voiceGeneration == generation, !self.cancelledLiveToolIDs.contains(id) else { return }
                 self.live?.respondTool(id: id, name: name, result: r)
             }
         case .toolCall(let id, let name, let args) where name == "computer":
@@ -3365,7 +3382,7 @@ final class AppModel: ObservableObject {
                 let r = target.isEmpty ? ["status": "rejected", "error": "target required"]
                     : await self.clickControl(target, app: o["app"] as? String, showOnly: (o["show_only"] as? Bool) == true, conversation: conv,
                                              userUtterance: self.lastUserUtterance(conv))
-                guard self.voiceGeneration == generation else { return }
+                guard self.voiceGeneration == generation, !self.cancelledLiveToolIDs.contains(id) else { return }
                 self.live?.respondTool(id: id, name: name, result: r)
             }
         case .toolCall(let id, let name, let args) where name == "coding_agent":
@@ -3433,14 +3450,14 @@ final class AppModel: ObservableObject {
                 LatencyTrace.shared.mark(.toolResponse)
                 NSLog("thozha.voice_action route=model action=%@ status=%@ %@",
                       (o["action"] as? String ?? "unknown").lowercased(), (r["status"] as? String ?? "unknown"), LatencyTrace.shared.reportLine())
-                guard self.voiceGeneration == generation else { return }
+                guard self.voiceGeneration == generation, !self.cancelledLiveToolIDs.contains(id) else { return }
                 self.live?.respondTool(id: id, name: name, result: r)
             }
         case .toolCall(let id, let name, _) where name == "browser_page":
             let generation = voiceGeneration
             Task { @MainActor in
                 let r = await BrowserStore.shared.voicePageContext()
-                guard self.voiceGeneration == generation else { return }
+                guard self.voiceGeneration == generation, !self.cancelledLiveToolIDs.contains(id) else { return }
                 self.live?.respondTool(id: id, name: name, result: UntrustedContent.toolWrap(r))
             }
         case .toolCall(let id, let name, _) where name == "screen_status":
@@ -3451,7 +3468,7 @@ final class AppModel: ObservableObject {
             let generation = voiceGeneration
             Task { @MainActor in
                 let r = await self.lookAtScreen(q, conversation: conv)
-                guard self.voiceGeneration == generation else { return }
+                guard self.voiceGeneration == generation, !self.cancelledLiveToolIDs.contains(id) else { return }
                 self.live?.respondTool(id: id, name: name, result: r)
             }
         case .toolCall(let id, let name, let args) where name == "remember":

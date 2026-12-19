@@ -294,8 +294,8 @@ final class VoiceEngine: @unchecked Sendable {
         stopWatchingConfiguration()
         guard running else { return }
         if capturing { engine.inputNode.removeTap(onBus: 0) }
-        l.withLock { pending = 0; playbackGeneration += 1; micRMS = 0; playbackRMS = 0 }
-        player.stop(); engine.stop(); running = false; capturing = false
+        l.withLock { pending = 0; playbackGeneration += 1; micRMS = 0; playbackRMS = 0; speechEnd.reset(); bargeIn = BargeInDetector() }
+        player.stop(); player.volume = 1; engine.stop(); running = false; capturing = false
         resetConverter()
     }
 
@@ -324,6 +324,7 @@ final class VoiceEngine: @unchecked Sendable {
     /// Capture/conversion counters only; the WebSocket reports writes separately.
     struct Stats: Sendable { var buffers = 0, sentChunks = 0, gatedChunks = 0, sentBytes = 0; var inChannels = 0, inRate = 0.0; var lastSentRMS: Float = 0; var playedBuffers = 0; var localBargeIns = 0 }
     private var bargeIn = BargeInDetector()
+    private var speechEnd = SpeechEndDetector()
     private(set) var stats = Stats()
 
     private func capture(_ buf: AVAudioPCMBuffer) {
@@ -354,6 +355,10 @@ final class VoiceEngine: @unchecked Sendable {
             let g = filter.gain(rms: rms, seconds: secs, sensitivity: micSensitivity, playing: pending > 0)
             let d = bargeIn.feed(micRMS: rms, playRMS: playbackRMS, gate: filter.threshold, seconds: secs, playing: pending > 0)
             if d == .duck { stats.localBargeIns += 1 }
+            // Telemetry only: a local speech-end stamp. Never gates audio or ends a turn.
+            if speechEnd.feed(rms: rms, gate: filter.threshold, seconds: secs, assistantSpeaking: pending > 0) == .speechEnd {
+                LatencyTrace.shared.mark(.speechEnd)
+            }
             return (g, d)
         }
         if barge != .none {

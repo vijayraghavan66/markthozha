@@ -89,10 +89,10 @@ public struct FileToolPolicy: Sendable {
         var probe = matchedRoot
         for c in relComps {
             probe.appendPathComponent(c)
-            if FileManager.default.fileExists(atPath: probe.path) {
-                let attrs = try? FileManager.default.attributesOfItem(atPath: probe.path)
-                if (attrs?[.type] as? FileAttributeType) == .typeSymbolicLink { throw FileToolError.symlink(probe.path) }
-            }
+            // attributesOfItem does not follow links, so this also catches a *dangling* symlink,
+            // which `fileExists` (link-following) reported as absent and let a write escape the root.
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: probe.path),
+               (attrs[.type] as? FileAttributeType) == .typeSymbolicLink { throw FileToolError.symlink(probe.path) }
         }
         if forWriting {
             let parent = url.deletingLastPathComponent()

@@ -198,3 +198,6 @@ Open gaps, in priority order when resumed:
 - DONE (unit): partial-execution reporting for cancelled/blocked autonomous tasks.
 - DONE: bounded coding sub-task wait; optional OpenAI onboarding + verified fallback routing; native-messaging peer UID check.
 - OPEN: full AppModel review; audio/VAD; live acceptance on an eligible Mac.
+
+## Final stabilization (see commercial/docs/BETA3_FINAL_STABILIZATION.md)
+Open: measured prediction accuracy, full provider-controlled E2E tests, live acceptance on an authorized Mac.
