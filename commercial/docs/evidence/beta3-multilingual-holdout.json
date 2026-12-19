@@ -1,0 +1,853 @@
+{
+  "version": 1,
+  "authoring_note": "100 additional hand-authored holdout fixtures, written before running the post-fix evaluation; not used to tune changes. Text-only local classification expectations.",
+  "cases": [
+    {
+      "language": "en",
+      "text": "back to top",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "scroll|to=top",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "id": "holdout-en-001"
+    },
+    {
+      "language": "en",
+      "text": "scroll to bottom",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "scroll|to=bottom",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "id": "holdout-en-002"
+    },
+    {
+      "language": "en",
+      "text": "refresh",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "reload",
+      "expected_match_language": "en",
+      "expected_confidence": "medium",
+      "id": "holdout-en-003"
+    },
+    {
+      "language": "en",
+      "text": "reopen closed tab",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "reopen_tab",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "id": "holdout-en-004"
+    },
+    {
+      "language": "en",
+      "text": "mute video",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "media|op=mute",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "id": "holdout-en-005"
+    },
+    {
+      "language": "en",
+      "text": "unmute video",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "media|op=unmute",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "id": "holdout-en-006"
+    },
+    {
+      "language": "en",
+      "text": "zoom in",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "zoom|direction=in",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "id": "holdout-en-007"
+    },
+    {
+      "language": "en",
+      "text": "zoom out",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "zoom|direction=out",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "id": "holdout-en-008"
+    },
+    {
+      "language": "en",
+      "text": "scroll",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "holdout-en-009"
+    },
+    {
+      "language": "en",
+      "text": "zoom",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "holdout-en-010"
+    },
+    {
+      "language": "en",
+      "text": "move",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "holdout-en-011"
+    },
+    {
+      "language": "en",
+      "text": "switch tab",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "holdout-en-012"
+    },
+    {
+      "language": "en",
+      "text": "go to top and click the first link",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "holdout-en-013"
+    },
+    {
+      "language": "en",
+      "text": "reload then return to the previous page",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "holdout-en-014"
+    },
+    {
+      "language": "en",
+      "text": "mute the video while opening another tab",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "holdout-en-015"
+    },
+    {
+      "language": "en",
+      "text": "scroll up or scroll down",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "holdout-en-016"
+    },
+    {
+      "language": "en",
+      "text": "scroll down, no, go up",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "id": "holdout-en-017"
+    },
+    {
+      "language": "en",
+      "text": "reload, actually go back",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "back",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "id": "holdout-en-018"
+    },
+    {
+      "language": "en",
+      "text": "open the fourth result",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "holdout-en-019"
+    },
+    {
+      "language": "en",
+      "text": "how is the weather on this page",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "holdout-en-020"
+    },
+    {
+      "language": "ta_script",
+      "text": "மேலே",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "id": "holdout-ta_script-021"
+    },
+    {
+      "language": "ta_script",
+      "text": "கீழே",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "id": "holdout-ta_script-022"
+    },
+    {
+      "language": "ta_script",
+      "text": "பின்னாடி போ",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "back",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "id": "holdout-ta_script-023"
+    },
+    {
+      "language": "ta_script",
+      "text": "முன்னாடி போ",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "forward",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "id": "holdout-ta_script-024"
+    },
+    {
+      "language": "ta_script",
+      "text": "புது டேப்",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "new_tab",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "id": "holdout-ta_script-025"
+    },
+    {
+      "language": "ta_script",
+      "text": "டேப் மூடு",
+      "expected_class": "command",
+      "expected_resolution": "model_route",
+      "expected_action": "close_tab",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "id": "holdout-ta_script-026"
+    },
+    {
+      "language": "ta_script",
+      "text": "திரும்ப ஏத்து",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "reload",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "id": "holdout-ta_script-027"
+    },
+    {
+      "language": "ta_script",
+      "text": "பிளே பண்ணு",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "media|op=play",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "id": "holdout-ta_script-028"
+    },
+    {
+      "language": "ta_script",
+      "text": "ஸ்க்ரோல்",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "holdout-ta_script-029"
+    },
+    {
+      "language": "ta_script",
+      "text": "தோழா ஸ்க்ரோல்",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "holdout-ta_script-030"
+    },
+    {
+      "language": "ta_script",
+      "text": "டேப்",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "holdout-ta_script-031"
+    },
+    {
+      "language": "ta_script",
+      "text": "மேலே கொஞ்சம்",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "id": "holdout-ta_script-032",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "ta",
+      "expected_confidence": "high"
+    },
+    {
+      "language": "ta_script",
+      "text": "முதலில் கீழே போ அப்புறம் வீடியோ ப்ளே செய்",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "holdout-ta_script-033"
+    },
+    {
+      "language": "ta_script",
+      "text": "பின்னாடி போ மற்றும் புதிய டேப் திற",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "holdout-ta_script-034"
+    },
+    {
+      "language": "ta_script",
+      "text": "இந்த பொத்தானை அழுத்தி பக்கத்தை மூடு",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "holdout-ta_script-035"
+    },
+    {
+      "language": "ta_script",
+      "text": "கீழே போ அல்லது அடுத்த தாவலுக்கு செல்",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "holdout-ta_script-036"
+    },
+    {
+      "language": "ta_script",
+      "text": "கீழே போ இல்லை மேலே போ",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "id": "holdout-ta_script-037"
+    },
+    {
+      "language": "ta_script",
+      "text": "அடுத்த டேப் வேண்டாம் முந்தைய டேப்",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "previous_tab",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "id": "holdout-ta_script-038"
+    },
+    {
+      "language": "ta_script",
+      "text": "மூன்றாவது பொருளைத் திற",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "holdout-ta_script-039"
+    },
+    {
+      "language": "ta_script",
+      "text": "நன்றி தோழா",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "holdout-ta_script-040"
+    },
+    {
+      "language": "tanglish",
+      "text": "keela po",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "id": "holdout-tanglish-041"
+    },
+    {
+      "language": "tanglish",
+      "text": "mele po",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "id": "holdout-tanglish-042"
+    },
+    {
+      "language": "tanglish",
+      "text": "back pannu",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "back",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "id": "holdout-tanglish-043"
+    },
+    {
+      "language": "tanglish",
+      "text": "munnadi po",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "forward",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "id": "holdout-tanglish-044"
+    },
+    {
+      "language": "tanglish",
+      "text": "refresh pannu",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "reload",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "id": "holdout-tanglish-045"
+    },
+    {
+      "language": "tanglish",
+      "text": "adutha tab",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "next_tab",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "id": "holdout-tanglish-046"
+    },
+    {
+      "language": "tanglish",
+      "text": "tab ah close pannu",
+      "expected_class": "command",
+      "expected_resolution": "model_route",
+      "expected_action": "close_tab",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "id": "holdout-tanglish-047"
+    },
+    {
+      "language": "tanglish",
+      "text": "chinnadha pannu",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "zoom|direction=out",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "id": "holdout-tanglish-048"
+    },
+    {
+      "language": "tanglish",
+      "text": "scroll",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "holdout-tanglish-049"
+    },
+    {
+      "language": "tanglish",
+      "text": "scroll pannu",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "holdout-tanglish-050"
+    },
+    {
+      "language": "tanglish",
+      "text": "zoom pannu",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "holdout-tanglish-051"
+    },
+    {
+      "language": "tanglish",
+      "text": "switch tab",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "holdout-tanglish-052"
+    },
+    {
+      "language": "tanglish",
+      "text": "keezha po and then open the third link",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "holdout-tanglish-053"
+    },
+    {
+      "language": "tanglish",
+      "text": "back po apram refresh pannu",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "holdout-tanglish-054"
+    },
+    {
+      "language": "tanglish",
+      "text": "play pannu but open another tab",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "holdout-tanglish-055"
+    },
+    {
+      "language": "tanglish",
+      "text": "scroll up appuram click pannu",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "holdout-tanglish-056"
+    },
+    {
+      "language": "tanglish",
+      "text": "mela po illa keezha po",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "id": "holdout-tanglish-057"
+    },
+    {
+      "language": "tanglish",
+      "text": "reload pannu no back pannu",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "back",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "id": "holdout-tanglish-058"
+    },
+    {
+      "language": "tanglish",
+      "text": "andha video play pannu",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "holdout-tanglish-059"
+    },
+    {
+      "language": "tanglish",
+      "text": "idhu enna page",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "holdout-tanglish-060"
+    },
+    {
+      "language": "hi",
+      "text": "नीचे",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "id": "holdout-hi-061"
+    },
+    {
+      "language": "hi",
+      "text": "ऊपर जाओ",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "id": "holdout-hi-062"
+    },
+    {
+      "language": "hi",
+      "text": "पीछे जाओ",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "back",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "id": "holdout-hi-063"
+    },
+    {
+      "language": "hi",
+      "text": "आगे जाओ",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "forward",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "id": "holdout-hi-064"
+    },
+    {
+      "language": "hi",
+      "text": "रिफ्रेश करो",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "reload",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "id": "holdout-hi-065"
+    },
+    {
+      "language": "hi",
+      "text": "अगला टैब",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "next_tab",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "id": "holdout-hi-066"
+    },
+    {
+      "language": "hi",
+      "text": "टैब बंद करो",
+      "expected_class": "command",
+      "expected_resolution": "model_route",
+      "expected_action": "close_tab",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "id": "holdout-hi-067"
+    },
+    {
+      "language": "hi",
+      "text": "चलाओ",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "media|op=play",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "id": "holdout-hi-068"
+    },
+    {
+      "language": "hi",
+      "text": "स्क्रॉल",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "holdout-hi-069"
+    },
+    {
+      "language": "hi",
+      "text": "स्क्रॉल करो",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "holdout-hi-070"
+    },
+    {
+      "language": "hi",
+      "text": "टैब",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "holdout-hi-071"
+    },
+    {
+      "language": "hi",
+      "text": "ज़ूम",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "holdout-hi-072"
+    },
+    {
+      "language": "hi",
+      "text": "नीचे जाओ और पहला परिणाम खोलो",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "holdout-hi-073"
+    },
+    {
+      "language": "hi",
+      "text": "पीछे जाओ फिर नया टैब खोलो",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "holdout-hi-074"
+    },
+    {
+      "language": "hi",
+      "text": "वीडियो चलाओ और आवाज़ बंद करो",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "holdout-hi-075"
+    },
+    {
+      "language": "hi",
+      "text": "ऊपर जाओ या नीचे जाओ",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "holdout-hi-076"
+    },
+    {
+      "language": "hi",
+      "text": "नीचे जाओ नहीं ऊपर जाओ",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "id": "holdout-hi-077"
+    },
+    {
+      "language": "hi",
+      "text": "अगला टैब नहीं पिछला टैब",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "previous_tab",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "id": "holdout-hi-078"
+    },
+    {
+      "language": "hi",
+      "text": "तीसरा वाला खोलो",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "holdout-hi-079"
+    },
+    {
+      "language": "hi",
+      "text": "आप कैसे हैं",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "holdout-hi-080"
+    },
+    {
+      "language": "mixed",
+      "text": "please mela po",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "id": "holdout-mixed-081"
+    },
+    {
+      "language": "mixed",
+      "text": "zara neeche jao",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "id": "holdout-mixed-082"
+    },
+    {
+      "language": "mixed",
+      "text": "please go forward",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "forward",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "id": "holdout-mixed-083"
+    },
+    {
+      "language": "mixed",
+      "text": "close tab pannu",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "holdout-mixed-084"
+    },
+    {
+      "language": "mixed",
+      "text": "reload page please",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "reload",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "id": "holdout-mixed-085"
+    },
+    {
+      "language": "mixed",
+      "text": "pause video",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "media|op=pause",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "id": "holdout-mixed-086"
+    },
+    {
+      "language": "mixed",
+      "text": "please upar jao",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "id": "holdout-mixed-087"
+    },
+    {
+      "language": "mixed",
+      "text": "open new tab pannu",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "holdout-mixed-088"
+    },
+    {
+      "language": "mixed",
+      "text": "scroll",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "holdout-mixed-089"
+    },
+    {
+      "language": "mixed",
+      "text": "zoom pannu",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "holdout-mixed-090"
+    },
+    {
+      "language": "mixed",
+      "text": "switch tab",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "holdout-mixed-091"
+    },
+    {
+      "language": "mixed",
+      "text": "scroll pannu",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "holdout-mixed-092"
+    },
+    {
+      "language": "mixed",
+      "text": "go back and then open the third one",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "holdout-mixed-093"
+    },
+    {
+      "language": "mixed",
+      "text": "neeche jao phir video chalao",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "holdout-mixed-094"
+    },
+    {
+      "language": "mixed",
+      "text": "mela po and close tab",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "holdout-mixed-095"
+    },
+    {
+      "language": "mixed",
+      "text": "scroll down or search for kurtas",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "holdout-mixed-096"
+    },
+    {
+      "language": "mixed",
+      "text": "keezha po illa upar jao",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "id": "holdout-mixed-097"
+    },
+    {
+      "language": "mixed",
+      "text": "back no pinnadi po",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "expected_action": "back",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "id": "holdout-mixed-098"
+    },
+    {
+      "language": "mixed",
+      "text": "what is that item",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "holdout-mixed-099"
+    },
+    {
+      "language": "mixed",
+      "text": "which product is rose gold",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "holdout-mixed-100"
+    }
+  ]
+}

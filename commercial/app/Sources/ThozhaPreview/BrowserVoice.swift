@@ -105,14 +105,19 @@ extension AppModel {
             }
             if newTab || store.current == nil { store.newTab() }
             guard let t = store.current else { return fail("No tab available.") }
+            let startingURL = t.url?.absoluteString ?? ""
+            t.navGeneration += 1; let generation = t.navGeneration
             t.load(s, searchEngine: store.searchEngine)
             front()
             for _ in 0..<40 {
                 try? await Task.sleep(for: .milliseconds(250))
+                if t.navGeneration != generation { return BrowserToolLifecycle.navigationCancellationResult(currentURL: t.url?.absoluteString) }
                 if !t.isLoading, t.url != nil { break }
             }
+            if t.navGeneration != generation { return BrowserToolLifecycle.navigationCancellationResult(currentURL: t.url?.absoluteString) }
             guard let u = t.url else { return fail("The page did not load.") }
-            return ["status": t.isLoading ? "loading" : "ok", "url": u.absoluteString, "title": t.title]
+            return ["status": t.isLoading ? "loading" : "ok", "url": u.absoluteString, "title": t.title,
+                    "started_from": startingURL]
         }
 
         if let r = await browserIntelligence(action, o) { return r }
@@ -123,19 +128,23 @@ extension AppModel {
         case "search": return await navigate(o["query"] as? String ?? "")
         case "back", "forward", "reload", "stop":
             guard let t = store.current else { return fail("No tab is open.") }
+            if action == "stop" { t.webView.stopLoading(); return ["status": "ok", "url": t.url?.absoluteString ?? "", "note": "Stopped the current load request."] }
+            let startURL = t.url?.absoluteString ?? ""
+            t.navGeneration += 1; let generation = t.navGeneration
             switch action {
             case "back": guard t.canGoBack else { return fail("Nothing to go back to.") }; t.webView.goBack()
             case "forward": guard t.canGoForward else { return fail("Nothing to go forward to.") }; t.webView.goForward()
             case "reload": t.webView.reload()
-            default: t.webView.stopLoading()
+            default: break
             }
             // Return as soon as the navigation commits instead of a fixed 600 ms sleep.
-            let startURL = t.url?.absoluteString ?? ""
             for _ in 0..<12 {
                 try? await Task.sleep(for: .milliseconds(50))
-                if action == "stop" || (t.url?.absoluteString ?? "") != startURL || (action == "reload" && t.isLoading) { break }
+                if t.navGeneration != generation { return BrowserToolLifecycle.navigationCancellationResult(currentURL: t.url?.absoluteString) }
+                if (t.url?.absoluteString ?? "") != startURL || (action == "reload" && t.isLoading) { break }
             }
-            return ["status": "ok", "url": t.url?.absoluteString ?? "", "title": t.title]
+            if t.navGeneration != generation { return BrowserToolLifecycle.navigationCancellationResult(currentURL: t.url?.absoluteString) }
+            return ["status": "ok", "url": t.url?.absoluteString ?? "", "title": t.title, "started_from": startURL]
         case "scroll":
             guard let t = store.current else { return fail("No tab is open.") }
             let agentName = (o["agent"] as? String).map { String($0.prefix(24)) } ?? "assistant"
@@ -328,9 +337,23 @@ extension AppModel {
                 return ["status": "ok", "url": h, "reused_tab": true, "title": existing.title]
             }
             guard browserNavDeduper.shouldNavigate(u.absoluteString) else { return ["status": "duplicate_ignored", "note": "That page was just opened; not opening it again."] }
-            if newTab { store.add(u) } else { t.navGeneration += 1; t.load(u.absoluteString, searchEngine: store.searchEngine) }
+            let navigationTab: BrowserTab
+            if newTab {
+                navigationTab = store.add(u)
+                navigationTab.navGeneration += 1
+            } else {
+                navigationTab = t
+                navigationTab.navGeneration += 1
+                navigationTab.load(u.absoluteString, searchEngine: store.searchEngine)
+            }
+            let generation = navigationTab.navGeneration
             front()
-            for _ in 0..<32 { try? await Task.sleep(for: .milliseconds(250)); if !t.isLoading || newTab { break } }
+            for _ in 0..<32 {
+                try? await Task.sleep(for: .milliseconds(250))
+                if navigationTab.navGeneration != generation { return BrowserToolLifecycle.navigationCancellationResult(currentURL: navigationTab.url?.absoluteString) }
+                if !navigationTab.isLoading || newTab { break }
+            }
+            if navigationTab.navGeneration != generation { return BrowserToolLifecycle.navigationCancellationResult(currentURL: navigationTab.url?.absoluteString) }
             var r: [String: Any] = ["status": "ok", "url": h, "new_tab": newTab]
             if let d = o["descriptor"] as? String, !d.isEmpty, !newTab {
                 let v = BrowserEntityMatcher.verifyDestination(title: t.title, descriptor: d)

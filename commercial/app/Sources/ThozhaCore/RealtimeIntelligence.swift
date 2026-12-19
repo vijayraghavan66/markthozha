@@ -157,16 +157,27 @@ public struct ReflexEngine: Sendable {
         let n = TextNormalizer.normalize(utterance)
         guard !n.isEmpty, n.count <= 60 else { return nil }
         var words = n.split(separator: " ").map(String.init)
-        // Compound requests ("scroll down and open the first") always go to the model.
-        if words.contains(where: { connectors.contains($0) }) { return nil }
         // Strip leading/trailing fillers ("please", "thozha", "konjam", "bitte", "s'il te plaît").
         while let f = words.first, fillers.contains(f) { words.removeFirst() }
         while let l = words.last, fillers.contains(l) { words.removeLast() }
         let core = words.joined(separator: " ")
+        // Exact lexicon commands may contain a preposition that also appears in the
+        // connector set ("scroll to top", "go to next tab"). Preserve those exact
+        // commands; reject connectors only when they extend beyond a known phrase.
+        if let exact = exactMatch(core) { return exact }
+        if words.contains(where: { connectors.contains($0) }) { return nil }
+        return payloadMatch(core)
+    }
+
+    private func exactMatch(_ core: String) -> Match? {
         if let (a, lang) = table[core] { return Match(action: a, phrase: core, language: lang) }
         // Scripts without spaces (zh/ja): try exact match after removing all spaces.
         let compact = core.replacingOccurrences(of: " ", with: "")
         if compact != core, let (a, lang) = table[compact] { return Match(action: a, phrase: compact, language: lang) }
+        return nil
+    }
+
+    private func payloadMatch(_ core: String) -> Match? {
         // "find X" families: prefix match, payload is the remainder.
         for p in ["find ", "search page for ", "page la thedu ", "suche nach "] where core.hasPrefix(p) {
             let q = String(core.dropFirst(p.count)).trimmingCharacters(in: .whitespaces)
@@ -193,8 +204,8 @@ public struct ReflexEngine: Sendable {
 
     /// Verbs that are meaningless without a direction/argument. Bare forms are underspecified in any language.
     public static let underspecifiedVerbs: Set<String> = Set([
-        "scroll", "scroll pannu", "zoom", "zoom pannu", "move", "go", "switch", "tab", "scroll karo", "desplazar", "defiler", "scrollen",
-        "ஸ்க்ரோல்", "स्क्रॉल", "स्क्रॉल करो", "スクロール", "滚动", "스크롤",
+        "scroll", "scroll pannu", "zoom", "zoom pannu", "move", "go", "switch", "switch tab", "tab", "scroll karo", "desplazar", "defiler", "scrollen",
+        "ஸ்க்ரோல்", "டேப்", "स्क्रॉल", "स्क्रॉल करो", "टैब", "スクロール", "滚动", "스크롤",
     ].map(TextNormalizer.normalize))
 
     /// Words that mark a self-correction; only the part after the last marker is the user's intent
@@ -220,15 +231,17 @@ public struct ReflexEngine: Sendable {
         let (text, corrected) = afterCorrection(utterance)
         var words = text.split(separator: " ").map(String.init)
         guard !words.isEmpty, text.count <= 60 else { return .unknown }
-        if words.contains(where: { connectors.contains($0) }) { return .compound }
         while let f = words.first, fillers.contains(f) { words.removeFirst() }
         while let l = words.last, fillers.contains(l) { words.removeLast() }
         let core = words.joined(separator: " ")
         if Self.underspecifiedVerbs.contains(core) { return .underspecified(verb: core) }
-        guard let m = match(text) else { return .unknown }
+        let hasConnector = words.contains(where: { connectors.contains($0) })
+        guard let m = exactMatch(core) ?? (hasConnector ? nil : payloadMatch(core)) else {
+            return hasConnector ? .compound : .unknown
+        }
         // A one-word direction alone ("down", "up", "top") after a correction is still explicit; a bare
         // one-word phrase without a correction is accepted only if it is not the prefix of another command.
-        if hasConflictingContinuation(text, for: m.action) { return .underspecified(verb: core) }
+        if !corrected, hasConflictingContinuation(text, for: m.action) { return .underspecified(verb: core) }
         return .command(m, corrected || core.contains(" ") || !core.unicodeScalars.allSatisfy({ $0.isASCII }) ? .high : .medium)
     }
 
@@ -270,15 +283,15 @@ public struct ReflexEngine: Sendable {
     public static let shared = ReflexEngine()
 
     public static let builtInConnectors: Set<String> = [
-        "and", "then", "after", "that", "which", "to", "with", "but", "also", "while",
-        "appuram", "apram", "aprom", "piragu", "aparam", "aur", "phir", "fir", "tarvata", "pinne", "nantara",
+        "and", "or", "then", "after", "to", "with", "but", "also", "while",
+        "appuram", "apram", "aprom", "piragu", "aparam", "aur", "phir", "fir", "tarvata", "pinne", "nantara", "ya", "பின்னர்",
         "et", "puis", "und", "dann", "y", "luego", "despues", "و", "然后", "和", "그리고", "それから",
-        "அப்புறம்", "பிறகு", "और", "फिर",
+        "அப்புறம்", "பிறகு", "மற்றும்", "அல்லது", "அழுத்தி", "திறந்து", "और", "फिर", "या",
     ]
     public static let builtInFillers: Set<String> = [
         "please", "pls", "thozha", "hey", "ok", "okay", "now", "just", "can you", "could you",
-        "konjam", "konja", "da", "di", "pa", "ma", "seekiram", "zara", "jara", "na", "ji", "bitte", "por favor", "stp", "svp",
-        "கொஞ்சம்", "தோழா", "ज़रा", "जरा", "please", "請", "부탁해", "ください",
+        "konjam", "konja", "da", "di", "pa", "ma", "seekiram", "zara", "jara", "thoda", "na", "ji", "bitte", "por favor", "stp", "svp",
+        "கொஞ்சம்", "தோழா", "ज़रा", "जरा", "कृपया", "please", "請", "부탁해", "ください",
     ]
 
     /// Built-in starter dictionary. Language coverage here is *local* coverage only; the matrix in
@@ -293,7 +306,7 @@ public struct ReflexEngine: Sendable {
             (.forward, ["go forward", "forward", "next page"]),
             (.reload, ["reload", "refresh", "reload page", "refresh page", "reload the page", "refresh the page"]),
             (.stop, ["stop loading"]),
-            (.nextTab, ["next tab", "switch tab", "go to next tab"]),
+            (.nextTab, ["next tab", "go to next tab"]),
             (.previousTab, ["previous tab", "last tab", "go to previous tab"]),
             (.newTab, ["new tab", "open new tab", "open a new tab"]),
             (.closeTab, ["close tab", "close this tab", "close the tab"]),
@@ -327,8 +340,8 @@ public struct ReflexEngine: Sendable {
             (.forward, ["aage jao", "आगे जाओ"]),
             (.reload, ["refresh karo", "reload karo", "रिफ्रेश करो"]),
             (.nextTab, ["agla tab", "अगला टैब"]), (.previousTab, ["pichla tab", "पिछला टैब"]),
-            (.newTab, ["naya tab", "नया टैब"]), (.closeTab, ["tab band karo", "टैब बंद करो"]),
-            (.play, ["chalao", "play karo", "चलाओ"]), (.pause, ["roko", "pause karo", "रोको"]),
+            (.newTab, ["naya tab", "नया टैब", "नया टैब खोलो"]), (.closeTab, ["tab band karo", "टैब बंद करो"]),
+            (.play, ["chalao", "play karo", "चलाओ", "प्ले करो"]), (.pause, ["roko", "pause karo", "रोको", "पॉज़ करो", "पॉज करो"]),
         ],
         "te": [
             (.scroll(.down), ["kindiki vellu", "కిందికి వెళ్ళు", "కిందకు"]), (.scroll(.up), ["paiki vellu", "పైకి వెళ్ళు"]),

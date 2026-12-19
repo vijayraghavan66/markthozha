@@ -1,0 +1,88 @@
+{
+  "build" : "SwiftPM release",
+  "checkpoint" : "efc0c39",
+  "cpu" : {
+    "process_cpu_seconds" : 18.432683000000001,
+    "wall_seconds" : 18.794032042000001
+  },
+  "main_actor_budget_8_33_ms" : {
+    "overruns" : 51,
+    "rate" : 0.050999999999999997,
+    "samples" : 1000
+  },
+  "memory" : {
+    "delta_mb" : -0.703125,
+    "final_mb" : 9.09375,
+    "peak_sample_mb" : 9.8125,
+    "rss_after_fixture_mb" : 9.796875,
+    "rss_samples_mb" : [
+      9.8125,
+      9.8125,
+      9.8125,
+      9.8125,
+      9.8125,
+      9.8125,
+      9.8125,
+      9.78125,
+      9.703125,
+      9.703125,
+      9.671875,
+      9.28125,
+      9.28125,
+      9.28125,
+      9.28125,
+      9.28125,
+      9.203125,
+      9.09375,
+      9.09375,
+      9.09375
+    ]
+  },
+  "notes" : [
+    "Original efc0c39 production path; no queue or helper reimplementation.",
+    "No app, UI, browser, network, or provider was launched."
+  ],
+  "path" : "direct BrowserTab-style ingest on MainActor",
+  "samples" : {
+    "direct_context_available_ingest_plus_read" : {
+      "failure_rate" : 0,
+      "failures" : 0,
+      "max_ms" : 22.504874999999998,
+      "mean_ms" : 6.2337893790000063,
+      "p50_ms" : 5.8902089999999996,
+      "p95_ms" : 8.3321670000000001,
+      "p99_ms" : 10.857832999999999,
+      "samples" : 1000
+    },
+    "direct_ingest_main_actor" : {
+      "failure_rate" : 0,
+      "failures" : 0,
+      "max_ms" : 22.504249999999999,
+      "mean_ms" : 6.2336563749999989,
+      "p50_ms" : 5.8900839999999999,
+      "p95_ms" : 8.3318750000000001,
+      "p99_ms" : 10.857583,
+      "samples" : 1000
+    },
+    "semantic_descriptive_resolution" : {
+      "failure_rate" : 0,
+      "failures" : 0,
+      "max_ms" : 1.173208,
+      "mean_ms" : 0.89255611700000004,
+      "p50_ms" : 0.88908299999999996,
+      "p95_ms" : 0.97179199999999999,
+      "p99_ms" : 1.073958,
+      "samples" : 1000
+    },
+    "semantic_ordinal_resolution" : {
+      "failure_rate" : 0,
+      "failures" : 0,
+      "max_ms" : 0.11679200000000001,
+      "mean_ms" : 0.061468387999999957,
+      "p50_ms" : 0.060249999999999998,
+      "p95_ms" : 0.069375000000000006,
+      "p99_ms" : 0.092957999999999999,
+      "samples" : 1000
+    }
+  }
+}

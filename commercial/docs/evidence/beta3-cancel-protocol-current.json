@@ -1,0 +1,944 @@
+{
+  "worker": "file:///Users/vijay-25589/Projects/Thozha-3.0/commercial/browser-extension/src/service-worker.js",
+  "iterations": 20,
+  "synthetic_commit_wait_ms": 350,
+  "phases": {
+    "pre_commit": {
+      "ack_ms": {
+        "p50": 105.188334,
+        "p95": 105.734208,
+        "p99": 105.828208,
+        "max": 105.828208
+      },
+      "prevented": 20,
+      "committed": 0,
+      "precommit_ack": 20,
+      "committed_ack": 0,
+      "action_cancelled": 20,
+      "action_succeeded": 0,
+      "mean_polls_during_active_window": 2,
+      "observed_active_poll_intervals_ms": [
+        103.596334,
+        103.469333,
+        103.469958,
+        102.19275,
+        103.466917,
+        103.934708,
+        102.428875,
+        103.517625,
+        103.505416,
+        102.025792,
+        103.552958,
+        103.521166,
+        103.251125,
+        101.464792,
+        103.545375,
+        104.072833,
+        103.558125,
+        103.485208,
+        103.525875,
+        103.533666
+      ],
+      "mean_worker_event_loop_utilization": 0.014826427306408253,
+      "failure_rate": 0,
+      "raw": [
+        {
+          "ack_ms": 105.000958,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.596334
+          ],
+          "worker_event_loop_utilization": 0.013725679765432448
+        },
+        {
+          "ack_ms": 105.095958,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.469333
+          ],
+          "worker_event_loop_utilization": 0.013104777835944218
+        },
+        {
+          "ack_ms": 105.10625,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.469958
+          ],
+          "worker_event_loop_utilization": 0.012901570831944714
+        },
+        {
+          "ack_ms": 103.640584,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            102.19275
+          ],
+          "worker_event_loop_utilization": 0.0115694296646554
+        },
+        {
+          "ack_ms": 104.965333,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.466917
+          ],
+          "worker_event_loop_utilization": 0.013680870778636257
+        },
+        {
+          "ack_ms": 105.734208,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.934708
+          ],
+          "worker_event_loop_utilization": 0.019031515537211118
+        },
+        {
+          "ack_ms": 103.865333,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            102.428875
+          ],
+          "worker_event_loop_utilization": 0.01899559473218206
+        },
+        {
+          "ack_ms": 105.229541,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.517625
+          ],
+          "worker_event_loop_utilization": 0.013646269562773502
+        },
+        {
+          "ack_ms": 105.188334,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.505416
+          ],
+          "worker_event_loop_utilization": 0.013550175805329795
+        },
+        {
+          "ack_ms": 103.688834,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            102.025792
+          ],
+          "worker_event_loop_utilization": 0.015168964495316144
+        },
+        {
+          "ack_ms": 105.321958,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.552958
+          ],
+          "worker_event_loop_utilization": 0.014132335986640801
+        },
+        {
+          "ack_ms": 105.210375,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.521166
+          ],
+          "worker_event_loop_utilization": 0.013556303225971388
+        },
+        {
+          "ack_ms": 105.216417,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.251125
+          ],
+          "worker_event_loop_utilization": 0.015961841364116124
+        },
+        {
+          "ack_ms": 102.904542,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            101.464792
+          ],
+          "worker_event_loop_utilization": 0.015717284208015214
+        },
+        {
+          "ack_ms": 105.236417,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.545375
+          ],
+          "worker_event_loop_utilization": 0.014632798934258612
+        },
+        {
+          "ack_ms": 105.828208,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            104.072833
+          ],
+          "worker_event_loop_utilization": 0.017223217771711246
+        },
+        {
+          "ack_ms": 105.3775,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.558125
+          ],
+          "worker_event_loop_utilization": 0.01601675164656068
+        },
+        {
+          "ack_ms": 103.843708,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.485208
+          ],
+          "worker_event_loop_utilization": 0.014217153042025551
+        },
+        {
+          "ack_ms": 105.214709,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.525875
+          ],
+          "worker_event_loop_utilization": 0.015061722024023389
+        },
+        {
+          "ack_ms": 105.361375,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.533666
+          ],
+          "worker_event_loop_utilization": 0.014634288915416396
+        }
+      ]
+    },
+    "post_commit": {
+      "ack_ms": {
+        "p50": 105.052666,
+        "p95": 105.177625,
+        "p99": 105.432,
+        "max": 105.432
+      },
+      "prevented": 0,
+      "committed": 20,
+      "precommit_ack": 0,
+      "committed_ack": 20,
+      "action_cancelled": 0,
+      "action_succeeded": 20,
+      "mean_polls_during_active_window": 2,
+      "observed_active_poll_intervals_ms": [
+        103.492666,
+        102.533,
+        103.459917,
+        103.5065,
+        103.47675,
+        103.49525,
+        103.490459,
+        103.530542,
+        103.797875,
+        103.505584,
+        103.476792,
+        103.496958,
+        103.489834,
+        103.420625,
+        102.397541,
+        102.450459,
+        102.487084,
+        102.496834,
+        102.52,
+        102.565208
+      ],
+      "mean_worker_event_loop_utilization": 0.014072042895212685,
+      "failure_rate": 0,
+      "raw": [
+        {
+          "ack_ms": 105.161791,
+          "phase": "committed",
+          "action_ok": true,
+          "action_error": null,
+          "nav_update_count": 1,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.492666
+          ],
+          "worker_event_loop_utilization": 0.0124985953568801
+        },
+        {
+          "ack_ms": 104.183125,
+          "phase": "committed",
+          "action_ok": true,
+          "action_error": null,
+          "nav_update_count": 1,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            102.533
+          ],
+          "worker_event_loop_utilization": 0.01268187047145409
+        },
+        {
+          "ack_ms": 105.081208,
+          "phase": "committed",
+          "action_ok": true,
+          "action_error": null,
+          "nav_update_count": 1,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.459917
+          ],
+          "worker_event_loop_utilization": 0.012458666086002707
+        },
+        {
+          "ack_ms": 105.139542,
+          "phase": "committed",
+          "action_ok": true,
+          "action_error": null,
+          "nav_update_count": 1,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.5065
+          ],
+          "worker_event_loop_utilization": 0.013157388906292021
+        },
+        {
+          "ack_ms": 105.160125,
+          "phase": "committed",
+          "action_ok": true,
+          "action_error": null,
+          "nav_update_count": 1,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.47675
+          ],
+          "worker_event_loop_utilization": 0.0123667365215409
+        },
+        {
+          "ack_ms": 105.052666,
+          "phase": "committed",
+          "action_ok": true,
+          "action_error": null,
+          "nav_update_count": 1,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.49525
+          ],
+          "worker_event_loop_utilization": 0.013226312523283794
+        },
+        {
+          "ack_ms": 104.917417,
+          "phase": "committed",
+          "action_ok": true,
+          "action_error": null,
+          "nav_update_count": 1,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.490459
+          ],
+          "worker_event_loop_utilization": 0.01261549804307167
+        },
+        {
+          "ack_ms": 105.108708,
+          "phase": "committed",
+          "action_ok": true,
+          "action_error": null,
+          "nav_update_count": 1,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.530542
+          ],
+          "worker_event_loop_utilization": 0.014157496901150705
+        },
+        {
+          "ack_ms": 105.432,
+          "phase": "committed",
+          "action_ok": true,
+          "action_error": null,
+          "nav_update_count": 1,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.797875
+          ],
+          "worker_event_loop_utilization": 0.013453882348113542
+        },
+        {
+          "ack_ms": 105.127166,
+          "phase": "committed",
+          "action_ok": true,
+          "action_error": null,
+          "nav_update_count": 1,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.505584
+          ],
+          "worker_event_loop_utilization": 0.01367001256100903
+        },
+        {
+          "ack_ms": 105.1,
+          "phase": "committed",
+          "action_ok": true,
+          "action_error": null,
+          "nav_update_count": 1,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.476792
+          ],
+          "worker_event_loop_utilization": 0.012896663401964256
+        },
+        {
+          "ack_ms": 105.177625,
+          "phase": "committed",
+          "action_ok": true,
+          "action_error": null,
+          "nav_update_count": 1,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.496958
+          ],
+          "worker_event_loop_utilization": 0.014174796338644415
+        },
+        {
+          "ack_ms": 105.161333,
+          "phase": "committed",
+          "action_ok": true,
+          "action_error": null,
+          "nav_update_count": 1,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.489834
+          ],
+          "worker_event_loop_utilization": 0.013158048617345345
+        },
+        {
+          "ack_ms": 105.029458,
+          "phase": "committed",
+          "action_ok": true,
+          "action_error": null,
+          "nav_update_count": 1,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            103.420625
+          ],
+          "worker_event_loop_utilization": 0.013077532468803683
+        },
+        {
+          "ack_ms": 103.891333,
+          "phase": "committed",
+          "action_ok": true,
+          "action_error": null,
+          "nav_update_count": 1,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            102.397541
+          ],
+          "worker_event_loop_utilization": 0.014038312416221532
+        },
+        {
+          "ack_ms": 104.432291,
+          "phase": "committed",
+          "action_ok": true,
+          "action_error": null,
+          "nav_update_count": 1,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            102.450459
+          ],
+          "worker_event_loop_utilization": 0.015727790229157747
+        },
+        {
+          "ack_ms": 104.476125,
+          "phase": "committed",
+          "action_ok": true,
+          "action_error": null,
+          "nav_update_count": 1,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            102.487084
+          ],
+          "worker_event_loop_utilization": 0.016869724518188807
+        },
+        {
+          "ack_ms": 104.52625,
+          "phase": "committed",
+          "action_ok": true,
+          "action_error": null,
+          "nav_update_count": 1,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            102.496834
+          ],
+          "worker_event_loop_utilization": 0.016903072335355686
+        },
+        {
+          "ack_ms": 104.491042,
+          "phase": "committed",
+          "action_ok": true,
+          "action_error": null,
+          "nav_update_count": 1,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            102.52
+          ],
+          "worker_event_loop_utilization": 0.016341947935813863
+        },
+        {
+          "ack_ms": 104.107583,
+          "phase": "committed",
+          "action_ok": true,
+          "action_error": null,
+          "nav_update_count": 1,
+          "duplicate_error": null,
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            102.565208
+          ],
+          "worker_event_loop_utilization": 0.01796650992395986
+        }
+      ]
+    },
+    "pre_commit_with_duplicate_queued": {
+      "ack_ms": {
+        "p50": 103.847458,
+        "p95": 104.167,
+        "p99": 104.601875,
+        "max": 104.601875
+      },
+      "prevented": 20,
+      "queued_duplicate_cancelled": 20,
+      "queued_duplicate_executed": 0,
+      "failure_rate": 0,
+      "raw": [
+        {
+          "ack_ms": 103.847458,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": "cancelled",
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            102.382041
+          ],
+          "worker_event_loop_utilization": 0.01350788098062815
+        },
+        {
+          "ack_ms": 103.85675,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": "cancelled",
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            102.380416
+          ],
+          "worker_event_loop_utilization": 0.01225386649236142
+        },
+        {
+          "ack_ms": 103.915833,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": "cancelled",
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            102.407541
+          ],
+          "worker_event_loop_utilization": 0.013309862284050171
+        },
+        {
+          "ack_ms": 102.6495,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": "cancelled",
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            101.204625
+          ],
+          "worker_event_loop_utilization": 0.013017529893519552
+        },
+        {
+          "ack_ms": 103.855584,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": "cancelled",
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            102.333875
+          ],
+          "worker_event_loop_utilization": 0.011930451753017286
+        },
+        {
+          "ack_ms": 104.601875,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": "cancelled",
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            102.906958
+          ],
+          "worker_event_loop_utilization": 0.02820633622490639
+        },
+        {
+          "ack_ms": 103.525083,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": "cancelled",
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            101.941167
+          ],
+          "worker_event_loop_utilization": 0.05354402717222003
+        },
+        {
+          "ack_ms": 103.741459,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": "cancelled",
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            102.091291
+          ],
+          "worker_event_loop_utilization": 0.03221006130754861
+        },
+        {
+          "ack_ms": 103.2465,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": "cancelled",
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            101.612833
+          ],
+          "worker_event_loop_utilization": 0.017887134165823968
+        },
+        {
+          "ack_ms": 103.975458,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": "cancelled",
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            102.171209
+          ],
+          "worker_event_loop_utilization": 0.014148984565329127
+        },
+        {
+          "ack_ms": 103.814542,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": "cancelled",
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            102.454
+          ],
+          "worker_event_loop_utilization": 0.014123727132088362
+        },
+        {
+          "ack_ms": 104.071666,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": "cancelled",
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            102.391125
+          ],
+          "worker_event_loop_utilization": 0.01964305024271665
+        },
+        {
+          "ack_ms": 103.365417,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": "cancelled",
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            101.650291
+          ],
+          "worker_event_loop_utilization": 0.017787310968361628
+        },
+        {
+          "ack_ms": 104.013917,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": "cancelled",
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            102.486375
+          ],
+          "worker_event_loop_utilization": 0.019465824356105405
+        },
+        {
+          "ack_ms": 103.674625,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": "cancelled",
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            102.350834
+          ],
+          "worker_event_loop_utilization": 0.01664735839044517
+        },
+        {
+          "ack_ms": 104.100875,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": "cancelled",
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            102.757417
+          ],
+          "worker_event_loop_utilization": 0.014398141248638972
+        },
+        {
+          "ack_ms": 104.099,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": "cancelled",
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            102.537417
+          ],
+          "worker_event_loop_utilization": 0.01598471295583467
+        },
+        {
+          "ack_ms": 104.167,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": "cancelled",
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            102.733584
+          ],
+          "worker_event_loop_utilization": 0.0263971438087434
+        },
+        {
+          "ack_ms": 103.210209,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": "cancelled",
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            101.840791
+          ],
+          "worker_event_loop_utilization": 0.014937147847019583
+        },
+        {
+          "ack_ms": 102.437417,
+          "phase": "pre_commit",
+          "action_ok": false,
+          "action_error": "cancelled",
+          "nav_update_count": 0,
+          "duplicate_error": "cancelled",
+          "duplicate_ok": false,
+          "polls_during_active_window": 2,
+          "active_poll_interval_ms": [
+            100.795958
+          ],
+          "worker_event_loop_utilization": 0.02445239184491058
+        }
+      ]
+    }
+  },
+  "note": "Production service-worker.js with mocked Chrome APIs; synthetic delays only. No browser/network access."
+}

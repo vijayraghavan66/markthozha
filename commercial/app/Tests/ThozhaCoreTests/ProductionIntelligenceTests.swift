@@ -5,6 +5,28 @@ import XCTest
 /// cancellation protocol v2, off-main context pipeline, confidence-aware reflex, safe preparation.
 final class ProductionIntelligenceTests: XCTestCase {
 
+    func testBrowserCancellationReportDoesNotHideCommittedEffects() {
+        let verified = BrowserInteraction.Outcome(status: "verified", strategy: .dom, attempts: [], note: "")
+        let done = BrowserInteraction.report(verified, afterCancellation: true)
+        XCTAssertEqual(done["status"] as? String, "ok")
+        XCTAssertEqual(done["cancellation"] as? String, "too_late")
+
+        let uncertain = BrowserInteraction.Outcome(status: "unverified", strategy: .native, attempts: [], note: "")
+        let pending = BrowserInteraction.report(uncertain, afterCancellation: true)
+        XCTAssertEqual(pending["status"] as? String, "outcome_uncertain")
+        XCTAssertEqual(BrowserToolLifecycle.normalise(pending["status"] as? String ?? ""), "unverified")
+
+        let blocked = BrowserInteraction.Outcome(status: "blocked", strategy: .dom, attempts: [], note: "policy")
+        XCTAssertEqual(BrowserInteraction.report(blocked, afterCancellation: true)["status"] as? String, "cancelled")
+    }
+
+    func testWebKitNavigationCancellationReportsUnknownCommitTruthfully() {
+        let result = BrowserToolLifecycle.navigationCancellationResult(currentURL: "https://shop.example/next")
+        XCTAssertEqual(result["status"] as? String, "outcome_uncertain")
+        XCTAssertEqual(BrowserToolLifecycle.normalise(result["status"] as? String ?? ""), "unverified")
+        XCTAssertEqual(result["url"] as? String, "https://shop.example/next")
+    }
+
     // MARK: Cancellation protocol
 
     private func dispatch(_ broker: BrowserCommandBroker) async throws -> [String: NativeBridgeJSON] {
@@ -124,6 +146,44 @@ final class ProductionIntelligenceTests: XCTestCase {
         XCTAssertNil(s.checkTarget(tab: "t", element: "e1").element, "element from replaced document must not exist")
     }
 
+    func testClosedTabReleasesDocumentVersionAndReusedIDRejectsOldObservation() async {
+        let s = BrowserContextStore()
+        s.register(tab: "reuse", window: "w", isPrivate: false)
+        s.setAuthorized(tab: "reuse", true)
+        s.navigated(tab: "reuse", url: "https://shop.example/old", title: "Old", kind: "load", authorized: true)
+        let oldVersion = s.documentVersion(tab: "reuse")
+        let pipeline = ContextPipeline(store: s)
+        pipeline.submit(tab: "reuse", message: snapshot(["Stale target"]))
+        s.closeTab("reuse")
+        XCTAssertEqual(s.documentVersion(tab: "reuse"), 0, "closed tabs must not leave version-map entries behind")
+        s.register(tab: "reuse", window: "w", isPrivate: false)
+        s.setAuthorized(tab: "reuse", true)
+        s.navigated(tab: "reuse", url: "https://shop.example/new", title: "New", kind: "load", authorized: true)
+        XCTAssertGreaterThan(s.documentVersion(tab: "reuse"), oldVersion)
+        s.setActive(tab: "reuse")
+        await pipeline.flush()
+        XCTAssertNil(s.checkTarget(tab: "reuse", element: "e0").element, "queued old-document IDs must remain stale after tab-ID reuse")
+    }
+
+    func testClosedTabVersionMetadataIsReleasedAndTabIDReuseRejectsQueuedOldMessage() async {
+        let s = BrowserContextStore()
+        s.register(tab: "reused", window: "w", isPrivate: false)
+        s.setAuthorized(tab: "reused", true)
+        s.navigated(tab: "reused", url: "https://shop.example/old", title: "Old", kind: "load", authorized: true)
+        let oldVersion = s.documentVersion(tab: "reused")
+        let p = ContextPipeline(store: s)
+        p.submit(tab: "reused", message: snapshot(["Stale private target"]))
+        s.closeTab("reused")
+        XCTAssertEqual(s.documentVersion(tab: "reused"), 0)
+        s.register(tab: "reused", window: "w", isPrivate: false)
+        s.setAuthorized(tab: "reused", true)
+        s.navigated(tab: "reused", url: "https://shop.example/new", title: "New", kind: "load", authorized: true)
+        XCTAssertGreaterThan(s.documentVersion(tab: "reused"), oldVersion)
+        s.setActive(tab: "reused")
+        await p.flush()
+        XCTAssertNil(s.checkTarget(tab: "reused", element: "e0").element, "old document observation must not enter the replacement tab")
+    }
+
     func testPipelineCoalescesSnapshotsAndBoundsBacklog() async {
         let s = store(); let p = ContextPipeline(store: s, maxPendingPerTab: 4)
         for i in 0..<10 { p.submit(tab: "t", message: snapshot(["Item \(i)"], ep: "e\(i)")) }
@@ -170,6 +230,17 @@ final class ProductionIntelligenceTests: XCTestCase {
         let p = IntentPredictor()
         p.append("scroll", now: 0)
         XCTAssertNil(p.confirmIfStable(stableFor: 10, now: 10_000_000_000))
+    }
+
+    func testExactPrepositionCommandsAndAmbiguousTabSwitch() {
+        let e = ReflexEngine()
+        if case .command(let m, .high) = e.classify("scroll to top") { XCTAssertEqual(m.action, .scroll(.top)) } else { XCTFail("exact 'to' command should remain local") }
+        if case .command(let m, .high) = e.classify("go to bottom") { XCTAssertEqual(m.action, .scroll(.bottom)) } else { XCTFail("exact 'to' command should remain local") }
+        XCTAssertEqual(e.classify("switch tab"), .underspecified(verb: "switch tab"), "ambiguous tab switch must ask which tab")
+        XCTAssertNil(e.match("switch tab"))
+        XCTAssertEqual(e.classify("scroll to top and open the third one"), .compound)
+        if case .command(let m, .high) = e.classify("go forward, actually back") { XCTAssertEqual(m.action, .back) } else { XCTFail("correction marker should commit the corrected command") }
+        if case .command(let m, .high) = e.classify("thoda upar jao") { XCTAssertEqual(m.action, .scroll(.up)) } else { XCTFail("common romanized Hindi filler should be accepted") }
     }
 
     func testCorrectionsReplaceEarlierIntent() {

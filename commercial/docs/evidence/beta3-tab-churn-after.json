@@ -1,0 +1,22 @@
+{
+  "delta_from_fixture_mb" : 1.234375,
+  "environment" : "release harness process only; fixture prebuilt before baseline",
+  "first_sample_mb" : 7.625,
+  "iterations" : 10000,
+  "last_sample_mb" : 7.640625,
+  "peak_sample_mb" : 7.640625,
+  "rss_baseline_after_fixture_mb" : 6.40625,
+  "rss_samples_mb" : [
+    7.625,
+    7.640625,
+    7.640625,
+    7.640625,
+    7.640625,
+    7.640625,
+    7.640625,
+    7.640625,
+    7.640625,
+    7.640625
+  ],
+  "workload" : "BrowserContextStore register+navigate+close x 10k unique tab IDs"
+}

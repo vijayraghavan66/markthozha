@@ -240,6 +240,28 @@ public enum BrowserInteraction {
         }
     }
 
+    /// Preserve the real effect state when a stop arrives after page execution has begun.
+    /// A verified effect is still success; an executed but unverified effect is uncertain;
+    /// only a step with no dispatched effect may be reported as cancelled.
+    public static func report(_ outcome: Outcome, afterCancellation: Bool) -> [String: Any] {
+        guard afterCancellation else { return outcome.dictionary }
+        var result = outcome.dictionary
+        switch outcome.status {
+        case "verified":
+            result["status"] = "ok"
+            result["cancellation"] = "too_late"
+            result["note"] = "The action was verified before the stop request arrived. It completed; check the page before repeating."
+        case "unverified":
+            result["status"] = "outcome_uncertain"
+            result["cancellation"] = "after_dispatch"
+            result["note"] = "The action was dispatched but its effect was not confirmed before the stop request. Check the page before retrying."
+        default:
+            result["status"] = "cancelled"
+            result["note"] = "Stopped before a page effect was confirmed."
+        }
+        return result
+    }
+
     /// Runs the methods in order. A method that did not execute falls through to the next. A method that executed but whose
     /// effect could not be confirmed falls through only if repeating cannot do harm (idempotent, or a non-consequential click).
     /// Human takeover rule: the user is in control when their last trusted gesture on this tab is recent and

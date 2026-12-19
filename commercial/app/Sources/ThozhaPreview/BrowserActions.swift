@@ -310,7 +310,7 @@ extension AppModel {
                 if kind == .upload { return (await t.domCall(["k": "check", "w": "files", "id": spec.element ?? "", "n": uploads.count]))["b"] as? Bool == true || t.uploadConsumed }
                 return await ctx.awaitVerdict(token, timeout: 1.2).status == "verified"
             })
-        if t.navGeneration != gen { return ["status": "cancelled"] }
+        if t.navGeneration != gen { return BrowserInteraction.report(outcome, afterCancellation: true) }
 
         if outcome.status == "verified" || outcome.status == "unverified" {
             AgentCursorModel.shared.executed(agent: agentName, AgentCursorModel.pulse(forKind: kind.rawValue))

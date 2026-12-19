@@ -87,6 +87,11 @@ private func makeStore(elements: [[String: Any]]) -> BrowserContextStore {
 
 private struct MemorySample: Codable { let baseline_rss_mb: Double; let final_rss_mb: Double; let peak_rss_mb: Double }
 private struct CPUSample: Codable { let process_cpu_seconds: Double; let wall_seconds: Double; let average_one_core_percent: Double }
+private final class LockedCounter: @unchecked Sendable {
+    private let lock = NSLock(); private var storage = 0
+    func increment() { lock.lock(); storage += 1; lock.unlock() }
+    func read() -> Int { lock.lock(); defer { lock.unlock() }; return storage }
+}
 
 @main struct ThozhaBenchmarks {
     static func main() async {
@@ -94,9 +99,14 @@ private struct CPUSample: Codable { let process_cpu_seconds: Double; let wall_se
             await focusedAudit()
             return
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--accuracy-corpus"), CommandLine.arguments.indices.contains(i + 1) {
+            accuracyCorpus(at: CommandLine.arguments[i + 1]); return
+        }
         if CommandLine.arguments.contains("--memory-match") { sustainedMatchMemory(); return }
         if CommandLine.arguments.contains("--memory-context") { sustainedContextMemory(); return }
         if CommandLine.arguments.contains("--cancel-retention") { cancelledTaskRetention(); return }
+        if CommandLine.arguments.contains("--tab-churn") { tabChurnRetention(); return }
+        if CommandLine.arguments.contains("--context-pipeline-audit") { await contextPipelineAudit(); return }
         let processStart = ns(); var usageStart = rusage(); getrusage(RUSAGE_SELF, &usageStart)
         let baselineRSS = residentBytes()
         var metrics: [Metric] = []
@@ -318,6 +328,265 @@ private struct CPUSample: Codable { let process_cpu_seconds: Double; let wall_se
             if i.isMultiple(of: 10_000) { samples.append(Double(residentBytes()) / 1_048_576) }
         }
         memoryReport("BrowserCommandBroker.cancel x 100k unique IDs", samples, baseline, 100_000)
+    }
+
+    private static func tabChurnRetention() {
+        let store = BrowserContextStore(); let baseline = Double(residentBytes()) / 1_048_576
+        var samples: [Double] = []
+        for i in 1...10_000 {
+            autoreleasepool {
+                let id = "tab-\(i)"
+                store.register(tab: id, window: "window", isPrivate: false)
+                store.navigated(tab: id, url: "https://fixture.invalid/\(i)", title: "Page \(i)", kind: "load", authorized: true)
+                store.closeTab(id)
+            }
+            if i.isMultiple(of: 1_000) { samples.append(Double(residentBytes()) / 1_048_576) }
+        }
+        memoryReport("BrowserContextStore register+navigate+close x 10k unique tab IDs", samples, baseline, 10_000)
+    }
+
+    private static func contextPipelineAudit() async {
+        let processStart = ns(); var usageStart = rusage(); getrusage(RUSAGE_SELF, &usageStart)
+        func snapshot() -> [String: Any] {
+            ["t": "snapshot", "ep": "bench1", "els": (0..<400).map { i in
+                ["id": "e\(i + 1)", "role": "a", "label": i == 399 ? "Rose gold wedding kurta" : "Product result \(i)",
+                 "st": "viewport", "grp": "e999999", "ord": i + 1] as [String: Any]
+            }]
+        }
+        func store(_ id: String) -> BrowserContextStore {
+            let s = BrowserContextStore(); s.maxMessagesPerSecond = 1_000_000
+            s.register(tab: id, window: "pipeline-bench", isPrivate: false)
+            s.setAuthorized(tab: id, true)
+            s.navigated(tab: id, url: "https://fixture.invalid/results", title: "Results", kind: "load", authorized: true)
+            s.setActive(tab: id)
+            return s
+        }
+        let message = snapshot()
+        let directStore = store("direct")
+        let pipelineStore = store("pipeline")
+        let pipeline = ContextPipeline(store: pipelineStore)
+        for _ in 0..<100 {
+            _ = directStore.ingest(tab: "direct", message: message)
+            pipeline.submit(tab: "pipeline", message: message); await pipeline.flush()
+        }
+        let baselineRSS = Double(residentBytes()) / 1_048_576
+        var mainActorRSS: [Double] = []
+        var directMain: [Double] = [], enqueueMain: [Double] = [], bgFlush: [Double] = [], pipelineTotal: [Double] = []
+        var directOK = 0, pipelineOK = 0
+        for _ in 0..<1_000 {
+            var directDuration = 0.0
+            let directStart = ns()
+            await MainActor.run {
+                directDuration = timed { _ = directStore.ingest(tab: "direct", message: message) }
+                if (directStore.currentContext()["status"] as? String) == "ok" { directOK += 1 }
+            }
+            directMain.append(directDuration); _ = directStart
+
+            var enqueueDuration = 0.0
+            let totalStart = ns()
+            await MainActor.run { enqueueDuration = timed { pipeline.submit(tab: "pipeline", message: message) } }
+            let flushStart = ns(); await pipeline.flush()
+            bgFlush.append(Double(ns() - flushStart) / 1e6)
+            enqueueMain.append(enqueueDuration)
+            if (pipelineStore.currentContext()["status"] as? String) == "ok" { pipelineOK += 1 }
+            pipelineTotal.append(Double(ns() - totalStart) / 1e6)
+            if pipelineTotal.count.isMultiple(of: 100) { mainActorRSS.append(Double(residentBytes()) / 1_048_576) }
+        }
+
+        // Same-list resolution: direct synchronous legacy path versus current serial-queue path.
+        var directResolve: [Double] = []; var directResolveOK = 0
+        for _ in 0..<1_000 {
+            var r: [String: Any] = [:]
+            directResolve.append(await MainActor.run { timed { r = directStore.resolveReference("open the third one") } })
+            if (r["id"] as? String) == "e3" { directResolveOK += 1 }
+        }
+        var pipelineResolve: [Double] = []; var pipelineResolveOK = 0
+        for _ in 0..<1_000 {
+            let start = ns(); let r = await pipeline.resolveReference("open the third one")
+            pipelineResolve.append(Double(ns() - start) / 1e6)
+            if (r["id"] as? String) == "e3" { pipelineResolveOK += 1 }
+        }
+        var directDescriptive: [Double] = []; var directDescriptiveOK = 0
+        for _ in 0..<500 {
+            let sample = await MainActor.run { () -> (Double, String?) in
+                let start = ns(); let r = directStore.resolveReference("open the rose gold one")
+                return (Double(ns() - start) / 1e6, r["id"] as? String)
+            }
+            directDescriptive.append(sample.0); if sample.1 == "e400" { directDescriptiveOK += 1 }
+        }
+        var pipelineDescriptive: [Double] = []; var pipelineDescriptiveOK = 0
+        for _ in 0..<500 {
+            let start = ns(); let r = await pipeline.resolveReference("open the rose gold one")
+            pipelineDescriptive.append(Double(ns() - start) / 1e6)
+            if (r["id"] as? String) == "e400" { pipelineDescriptiveOK += 1 }
+        }
+
+        // Queue pressure from four concurrent page observers plus an overflow and a stale-document race.
+        let stressStore = BrowserContextStore(); stressStore.maxMessagesPerSecond = 1_000_000
+        for n in 0..<4 {
+            stressStore.register(tab: "stress-\(n)", window: "w", isPrivate: false)
+            stressStore.setAuthorized(tab: "stress-\(n)", true)
+            stressStore.navigated(tab: "stress-\(n)", url: "https://fixture.invalid/\(n)", title: "Stress", kind: "load", authorized: true)
+        }
+        stressStore.setActive(tab: "stress-0")
+        let stress = ContextPipeline(store: stressStore, maxPendingPerTab: 128)
+        for tab in 0..<4 {
+            stress.submit(tab: "stress-\(tab)", message: ["t": "snapshot", "ep": "pipe1", "els": [] as [[String: Any]]])
+        }
+        await stress.flush()
+        let resyncs = LockedCounter()
+        stressStore.setOnResyncNeeded { _ in resyncs.increment() }
+        let revisionBeforeBurst = (stressStore.currentContext()["revision"] as? Int) ?? 0
+        let submitStart = ns()
+        DispatchQueue.concurrentPerform(iterations: 4) { tab in
+            for i in 0..<2_500 {
+                let item: [String: Any] = ["id": "e\(i + 1)", "role": "button", "label": "Control \(i)", "st": "viewport"]
+                stress.submit(tab: "stress-\(tab)", message: ["t": "delta", "ep": "pipe1", "add": [item]])
+            }
+        }
+        let submitBurstMS = Double(ns() - submitStart) / 1e6
+        let pendingAtProducerEnd = stress.pendingCount()
+        let flushStart = ns(); await stress.flush(); let pressureFlushMS = Double(ns() - flushStart) / 1e6
+        let revisionAfterBurst = (stressStore.currentContext()["revision"] as? Int) ?? revisionBeforeBurst
+        let resyncStart = ns()
+        let recoverySnapshot = snapshot()
+        for tab in 0..<4 { stress.submit(tab: "stress-\(tab)", message: recoverySnapshot) }
+        await stress.flush()
+        let resyncRecoveryMS = Double(ns() - resyncStart) / 1e6
+        let resyncRecoveredTabs = (0..<4).filter { stressStore.groundingCandidates(tab: "stress-\($0)").count == 400 }.count
+        let floodStore = BrowserContextStore(); floodStore.maxMessagesPerSecond = 1_000_000
+        floodStore.register(tab: "flood", window: "pipeline-bench", isPrivate: false)
+        floodStore.setAuthorized(tab: "flood", true)
+        floodStore.navigated(tab: "flood", url: "https://fixture.invalid/flood", title: "Flood", kind: "load", authorized: true)
+        floodStore.setActive(tab: "flood")
+        let floodPipeline = ContextPipeline(store: floodStore, maxPendingPerTab: 128)
+        let emptyElements: [[String: Any]] = []
+        floodPipeline.submit(tab: "flood", message: ["t": "snapshot", "ep": "flood1", "els": emptyElements])
+        await floodPipeline.flush()
+        let floodDone = LockedCounter()
+        let floodTask = Task.detached { () -> Int in
+            let deadline = DispatchTime.now().uptimeNanoseconds + 300_000_000
+            var count = 0
+            while DispatchTime.now().uptimeNanoseconds < deadline {
+                let item: [String: Any] = ["id": "e\(count % 400 + 1)", "role": "button", "label": "Flood \(count)", "st": "viewport"]
+                floodPipeline.submit(tab: "flood", message: ["t": "delta", "ep": "flood1", "add": [item]])
+                count += 1
+                if count.isMultiple(of: 100) { await Task.yield() }
+            }
+            floodDone.increment(); return count
+        }
+        try? await Task.sleep(for: .milliseconds(20))
+        let continuousFlushStart = ns(); await floodPipeline.flush()
+        let continuousFlushMS = Double(ns() - continuousFlushStart) / 1e6
+        let flushReturnedBeforeProducerEnd = floodDone.read() == 0
+        let floodSubmitted = await floodTask.value
+        await floodPipeline.flush()
+        let staleStore = store("stale"); let stale = ContextPipeline(store: staleStore)
+        stale.submit(tab: "stale", message: snapshot())
+        staleStore.closeTab("stale")
+        staleStore.register(tab: "stale", window: "pipeline-bench", isPrivate: false)
+        staleStore.setAuthorized(tab: "stale", true)
+        staleStore.navigated(tab: "stale", url: "https://fixture.invalid/reused", title: "New", kind: "load", authorized: true)
+        staleStore.setActive(tab: "stale"); await stale.flush()
+        let staleTargetPresent = staleStore.checkTarget(tab: "stale", element: "e1").element != nil
+
+        var usageEnd = rusage(); getrusage(RUSAGE_SELF, &usageEnd)
+        let wall = Double(ns() - processStart) / 1e9
+        let cpu = timevalSeconds(usageEnd.ru_utime) + timevalSeconds(usageEnd.ru_stime) - timevalSeconds(usageStart.ru_utime) - timevalSeconds(usageStart.ru_stime)
+        let report: [String: Any] = [
+            "source_checkpoint": "284c4e7", "baseline_checkpoint": "efc0c39", "build": "SwiftPM release",
+            "context_message_main_actor_direct_ingest": metricObject(Metric("legacy_direct_ingest_400", directMain, failures: 1_000 - directOK)),
+            "context_message_main_actor_enqueue": metricObject(Metric("pipeline_submit_400", enqueueMain)),
+            "background_flush_processing_wait": metricObject(Metric("submit_to_flush_completion", bgFlush)),
+            "total_context_availability": metricObject(Metric("enqueue_to_context_read_ready", pipelineTotal, failures: 1_000 - pipelineOK)),
+            "semantic_resolution_direct_main_actor": metricObject(Metric("direct_resolveReference_400", directResolve, failures: 1_000 - directResolveOK)),
+            "semantic_resolution_pipeline": metricObject(Metric("pipeline_resolveReference_400", pipelineResolve, failures: 1_000 - pipelineResolveOK)),
+            "semantic_descriptive_direct_main_actor": metricObject(Metric("direct_store_resolve_rose_gold_400", directDescriptive, failures: 500 - directDescriptiveOK)),
+            "semantic_descriptive_pipeline": metricObject(Metric("pipeline_resolve_rose_gold_400", pipelineDescriptive, failures: 500 - pipelineDescriptiveOK)),
+            "main_actor_frame_budget_8_33_ms": ["legacy_direct_ingest_overruns": directMain.filter { $0 > 8.33 }.count,
+                                                "pipeline_submit_overruns": enqueueMain.filter { $0 > 8.33 }.count,
+                                                "samples": 1_000, "note": "CPU timing only; no rendered-frame or FPS measurement"],
+            "queue_pressure": ["tabs": 4, "submissions": 10_000, "pending_at_producer_end": pendingAtProducerEnd,
+                               "backlog_limit_per_tab": stress.maxPendingPerTab, "overflow_count": stress.overflows,
+                               "resync_requests": resyncs.read(), "applied_updates": revisionAfterBurst - revisionBeforeBurst,
+                               "simulated_resync_recovered_tabs": resyncRecoveredTabs, "resync_snapshot_flush_ms": resyncRecoveryMS,
+                               "coalesced_snapshots": stress.coalesced, "submit_burst_ms": submitBurstMS,
+                               "final_flush_ms": pressureFlushMS, "pending_after_flush": stress.pendingCount()],
+            "continuous_update_flush": ["producer_duration_ms": 300, "submitted": floodSubmitted,
+                                        "flush_wait_ms": continuousFlushMS,
+                                        "flush_returned_before_producer_end": flushReturnedBeforeProducerEnd,
+                                        "overflow_count": floodPipeline.overflows,
+                                        "pending_after_final_flush": floodPipeline.pendingCount()],
+            "stale_after_close_and_tab_id_reuse": ["stale_messages_dropped": staleStore.staleMessagesDropped, "stale_target_present": staleTargetPresent],
+            "memory": ["baseline_after_fixtures_mb": baselineRSS, "rss_samples_mb": mainActorRSS,
+                       "peak_sample_mb": mainActorRSS.max() ?? baselineRSS,
+                       "peak_process_rss_mb": Double(usageEnd.ru_maxrss) / 1_048_576,
+                       "final_mb": Double(residentBytes()) / 1_048_576],
+            "cpu": ["process_cpu_seconds": cpu, "wall_seconds": wall, "average_one_core_percent": wall > 0 ? cpu / wall * 100 : 0],
+            "notes": ["Direct path calls the production BrowserContextStore.ingest synchronously on MainActor, matching efc0c39's BrowserTab.observed path.",
+                      "Pipeline path times production MainActor submit, serial utility processing/flush, and total availability separately.",
+                      "No app, browser, microphone or network was launched."]
+        ]
+        let data = try! JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
+        print(String(data: data, encoding: .utf8)!)
+    }
+
+    private static func accuracyCorpus(at path: String) {
+        let url = URL(fileURLWithPath: path)
+        let root = (try? JSONSerialization.jsonObject(with: Data(contentsOf: url))) as? [String: Any] ?? [:]
+        let cases = root["cases"] as? [[String: Any]] ?? []
+        let engine = ReflexEngine()
+        var perLanguage: [String: [String: Int]] = [:]
+        var details: [[String: Any]] = []
+        for c in cases {
+            let lang = c["language"] as? String ?? "unknown"
+            let text = c["text"] as? String ?? ""
+            let expectedClass = c["expected_class"] as? String ?? "unknown"
+            let expectedAction = c["expected_action"] as? String
+            let expectedMatchLanguage = c["expected_match_language"] as? String
+            let expectedConfidence = c["expected_confidence"] as? String
+            let expectedResolution = c["expected_resolution"] as? String ?? "model_route"
+            let classified = engine.classify(text)
+            let actualClass: String; var action: String?; var matchLanguage: String?; var confidence: String?; var safeForLocal: Bool = false
+            switch classified {
+            case .command(let m, let conf): actualClass = "command"; action = m.action.fingerprint; matchLanguage = m.language; confidence = conf.rawValue; safeForLocal = m.action.isSideEffectFree
+            case .underspecified: actualClass = "underspecified"
+            case .compound: actualClass = "compound"
+            case .unknown: actualClass = "unknown"
+            }
+            let actualResolution = actualClass == "command" && safeForLocal ? "local_command" : (actualClass == "underspecified" ? "clarify" : "model_route")
+            let classOK = actualClass == expectedClass
+            let actionOK = expectedAction == nil || action == expectedAction
+            let languageOK = expectedMatchLanguage == nil || matchLanguage == expectedMatchLanguage
+            let confidenceOK = expectedConfidence == nil || confidence == expectedConfidence
+            let resolutionOK = actualResolution == expectedResolution
+            var l = perLanguage[lang] ?? ["total":0,"class_ok":0,"action_ok":0,"language_ok":0,"confidence_ok":0,
+                                           "resolution_ok":0,"false_positive_execution":0,"false_negative_execution":0,
+                                           "clarification_expected":0,"clarification_correct":0]
+            l["total",default:0] += 1
+            if classOK { l["class_ok",default:0] += 1 }; if actionOK { l["action_ok",default:0] += 1 }
+            if languageOK { l["language_ok",default:0] += 1 }; if confidenceOK { l["confidence_ok",default:0] += 1 }
+            if resolutionOK { l["resolution_ok",default:0] += 1 }
+            if expectedResolution != "local_command" && actualResolution == "local_command" { l["false_positive_execution",default:0] += 1 }
+            if expectedResolution == "local_command" && actualResolution != "local_command" { l["false_negative_execution",default:0] += 1 }
+            if expectedResolution == "clarify" { l["clarification_expected",default:0] += 1; if actualResolution == "clarify" { l["clarification_correct",default:0] += 1 } }
+            perLanguage[lang] = l
+            details.append(["id":c["id"] ?? "", "language":lang, "text":text, "expected_class":expectedClass,
+                            "actual_class":actualClass, "expected_action":expectedAction as Any? ?? NSNull(),
+                            "actual_action":action as Any? ?? NSNull(), "expected_match_language":expectedMatchLanguage as Any? ?? NSNull(),
+                            "actual_match_language":matchLanguage as Any? ?? NSNull(), "expected_confidence":expectedConfidence as Any? ?? NSNull(),
+                            "actual_confidence":confidence as Any? ?? NSNull(), "expected_resolution":expectedResolution,
+                            "actual_resolution":actualResolution, "class_correct":classOK, "action_correct":actionOK,
+                            "resolution_correct":resolutionOK])
+        }
+        let totals = perLanguage.values.reduce(into: [String:Int]()) { acc, item in
+            for (k,v) in item { acc[k,default:0] += v }
+        }
+        let output:[String:Any] = ["build":"SwiftPM release", "source_checkpoint":"284c4e7", "corpus_version":root["version"] ?? 1,
+                                  "case_count":cases.count, "per_language":perLanguage, "totals":totals,
+                                  "cases":details,
+                                  "note":"Deterministic text classification only. No ASR/audio, cloud-assisted understanding, or human-rated intent was measured."]
+        let data=try! JSONSerialization.data(withJSONObject:output,options:[.prettyPrinted,.sortedKeys]);print(String(data:data,encoding:.utf8)!)
     }
 
     private static func focusedAudit() async {

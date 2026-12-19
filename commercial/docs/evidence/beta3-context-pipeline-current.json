@@ -1,0 +1,154 @@
+{
+  "background_flush_processing_wait" : {
+    "failure_rate" : 0,
+    "failures" : 0,
+    "max_ms" : 30.538416999999999,
+    "mean_ms" : 5.9710650530000082,
+    "name" : "submit_to_flush_completion",
+    "p50_ms" : 5.6024159999999998,
+    "p95_ms" : 8.5250000000000004,
+    "p99_ms" : 11.569417,
+    "samples" : 1000
+  },
+  "baseline_checkpoint" : "efc0c39",
+  "build" : "SwiftPM release",
+  "context_message_main_actor_direct_ingest" : {
+    "failure_rate" : 0,
+    "failures" : 0,
+    "max_ms" : 14.496957999999999,
+    "mean_ms" : 5.4206107919999988,
+    "name" : "legacy_direct_ingest_400",
+    "p50_ms" : 5.3191670000000002,
+    "p95_ms" : 6.1677499999999998,
+    "p99_ms" : 7.4420409999999997,
+    "samples" : 1000
+  },
+  "context_message_main_actor_enqueue" : {
+    "failure_rate" : 0,
+    "failures" : 0,
+    "max_ms" : 0.22525000000000001,
+    "mean_ms" : 0.004827570999999994,
+    "name" : "pipeline_submit_400",
+    "p50_ms" : 0.0042500000000000003,
+    "p95_ms" : 0.0069589999999999999,
+    "p99_ms" : 0.014500000000000001,
+    "samples" : 1000
+  },
+  "continuous_update_flush" : {
+    "flush_returned_before_producer_end" : true,
+    "flush_wait_ms" : 234.78662499999999,
+    "overflow_count" : 476,
+    "pending_after_final_flush" : 0,
+    "producer_duration_ms" : 300,
+    "submitted" : 67363
+  },
+  "cpu" : {
+    "average_one_core_percent" : 97.832918319919088,
+    "process_cpu_seconds" : 14.605783000000001,
+    "wall_seconds" : 14.929313415999999
+  },
+  "main_actor_frame_budget_8_33_ms" : {
+    "legacy_direct_ingest_overruns" : 6,
+    "note" : "CPU timing only; no rendered-frame or FPS measurement",
+    "pipeline_submit_overruns" : 0,
+    "samples" : 1000
+  },
+  "memory" : {
+    "baseline_after_fixtures_mb" : 10.421875,
+    "final_mb" : 16.71875,
+    "peak_process_rss_mb" : 16.6875,
+    "peak_sample_mb" : 11.328125,
+    "rss_samples_mb" : [
+      11.140625,
+      11.265625,
+      11.296875,
+      11.328125,
+      11.328125,
+      10.875,
+      10.328125,
+      10.3125,
+      10.390625,
+      10.421875
+    ]
+  },
+  "notes" : [
+    "Direct path calls the production BrowserContextStore.ingest synchronously on MainActor, matching efc0c39's BrowserTab.observed path.",
+    "Pipeline path times production MainActor submit, serial utility processing\/flush, and total availability separately.",
+    "No app, browser, microphone or network was launched."
+  ],
+  "queue_pressure" : {
+    "applied_updates" : 4880,
+    "backlog_limit_per_tab" : 128,
+    "coalesced_snapshots" : 0,
+    "final_flush_ms" : 31.041125000000001,
+    "overflow_count" : 40,
+    "pending_after_flush" : 0,
+    "pending_at_producer_end" : 149,
+    "resync_requests" : 4,
+    "resync_snapshot_flush_ms" : 25.132625000000001,
+    "simulated_resync_recovered_tabs" : 4,
+    "submissions" : 10000,
+    "submit_burst_ms" : 246.10833299999999,
+    "tabs" : 4
+  },
+  "semantic_descriptive_direct_main_actor" : {
+    "failure_rate" : 0,
+    "failures" : 0,
+    "max_ms" : 1.9943329999999999,
+    "mean_ms" : 0.95245926000000036,
+    "name" : "direct_store_resolve_rose_gold_400",
+    "p50_ms" : 0.90641700000000003,
+    "p95_ms" : 1.189333,
+    "p99_ms" : 1.878708,
+    "samples" : 500
+  },
+  "semantic_descriptive_pipeline" : {
+    "failure_rate" : 0,
+    "failures" : 0,
+    "max_ms" : 1.490583,
+    "mean_ms" : 0.95659298400000059,
+    "name" : "pipeline_resolve_rose_gold_400",
+    "p50_ms" : 0.93425000000000002,
+    "p95_ms" : 1.1269579999999999,
+    "p99_ms" : 1.305083,
+    "samples" : 500
+  },
+  "semantic_resolution_direct_main_actor" : {
+    "failure_rate" : 0,
+    "failures" : 0,
+    "max_ms" : 0.18654200000000001,
+    "mean_ms" : 0.065330755999999907,
+    "name" : "direct_resolveReference_400",
+    "p50_ms" : 0.064667000000000002,
+    "p95_ms" : 0.074832999999999997,
+    "p99_ms" : 0.091457999999999998,
+    "samples" : 1000
+  },
+  "semantic_resolution_pipeline" : {
+    "failure_rate" : 0,
+    "failures" : 0,
+    "max_ms" : 0.157,
+    "mean_ms" : 0.076754493999999979,
+    "name" : "pipeline_resolveReference_400",
+    "p50_ms" : 0.075458999999999998,
+    "p95_ms" : 0.091458999999999999,
+    "p99_ms" : 0.107875,
+    "samples" : 1000
+  },
+  "source_checkpoint" : "284c4e7",
+  "stale_after_close_and_tab_id_reuse" : {
+    "stale_messages_dropped" : 1,
+    "stale_target_present" : false
+  },
+  "total_context_availability" : {
+    "failure_rate" : 0,
+    "failures" : 0,
+    "max_ms" : 31.202583000000001,
+    "mean_ms" : 6.2994415439999996,
+    "name" : "enqueue_to_context_read_ready",
+    "p50_ms" : 5.9197920000000002,
+    "p95_ms" : 8.9283339999999995,
+    "p99_ms" : 12.01,
+    "samples" : 1000
+  }
+}

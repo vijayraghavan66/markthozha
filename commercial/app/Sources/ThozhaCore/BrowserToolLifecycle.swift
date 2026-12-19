@@ -140,8 +140,17 @@ public final class BrowserToolLifecycle: @unchecked Sendable {
 
     static func normalise(_ status: String) -> String {
         switch status { case "ok", "verified", "done", "started", "queued": return "ok"
-        case "unverified", "pending": return "unverified"
+        case "unverified", "pending", "outcome_uncertain": return "unverified"
+        case "cancelled": return "cancelled"
         default: return "failed" }
+    }
+
+    /// WebKit stop is synchronous, but it cannot prove whether a dispatched navigation
+    /// committed before stopLoading took effect. Preserve uncertainty instead of returning
+    /// a false `cancelled` or `ok` result.
+    public static func navigationCancellationResult(currentURL: String?) -> [String: Any] {
+        ["status": "outcome_uncertain", "url": String((currentURL ?? "").prefix(1000)),
+         "cancellation": "dispatched_navigation", "note": "Stop arrived after navigation was dispatched; check the current page before retrying."]
     }
 
     /// The single production entry point for a browser tool call.

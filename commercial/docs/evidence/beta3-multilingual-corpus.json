@@ -1,0 +1,2548 @@
+{
+  "version": 1,
+  "authoring_note": "300 hand-authored text fixtures split by language and intent class; no audio or cloud responses. Evaluation set was written after source freeze and not used to tune the classifier.",
+  "cases": [
+    {
+      "language": "en",
+      "text": "scroll down",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-001"
+    },
+    {
+      "language": "en",
+      "text": "go down",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-002"
+    },
+    {
+      "language": "en",
+      "text": "page down",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-003"
+    },
+    {
+      "language": "en",
+      "text": "move down",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-004"
+    },
+    {
+      "language": "en",
+      "text": "scroll up",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-005"
+    },
+    {
+      "language": "en",
+      "text": "go up",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-006"
+    },
+    {
+      "language": "en",
+      "text": "page up",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-007"
+    },
+    {
+      "language": "en",
+      "text": "move up",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-008"
+    },
+    {
+      "language": "en",
+      "text": "scroll to top",
+      "expected_class": "command",
+      "expected_action": "scroll|to=top",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-009"
+    },
+    {
+      "language": "en",
+      "text": "go to bottom",
+      "expected_class": "command",
+      "expected_action": "scroll|to=bottom",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-010"
+    },
+    {
+      "language": "en",
+      "text": "go back",
+      "expected_class": "command",
+      "expected_action": "back",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-011"
+    },
+    {
+      "language": "en",
+      "text": "previous page",
+      "expected_class": "command",
+      "expected_action": "back",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-012"
+    },
+    {
+      "language": "en",
+      "text": "go forward",
+      "expected_class": "command",
+      "expected_action": "forward",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-013"
+    },
+    {
+      "language": "en",
+      "text": "next page",
+      "expected_class": "command",
+      "expected_action": "forward",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-014"
+    },
+    {
+      "language": "en",
+      "text": "reload page",
+      "expected_class": "command",
+      "expected_action": "reload",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-015"
+    },
+    {
+      "language": "en",
+      "text": "next tab",
+      "expected_class": "command",
+      "expected_action": "next_tab",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-016"
+    },
+    {
+      "language": "en",
+      "text": "previous tab",
+      "expected_class": "command",
+      "expected_action": "previous_tab",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-017"
+    },
+    {
+      "language": "en",
+      "text": "open new tab",
+      "expected_class": "command",
+      "expected_action": "new_tab",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-018"
+    },
+    {
+      "language": "en",
+      "text": "close this tab",
+      "expected_class": "command",
+      "expected_action": "close_tab",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "model_route",
+      "id": "en-019"
+    },
+    {
+      "language": "en",
+      "text": "find rose gold",
+      "expected_class": "command",
+      "expected_action": "find|text=rose gold",
+      "expected_match_language": "mul",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-020"
+    },
+    {
+      "language": "en",
+      "text": "scroll",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "en-021"
+    },
+    {
+      "language": "en",
+      "text": "please scroll",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "en-022"
+    },
+    {
+      "language": "en",
+      "text": "zoom",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "en-023"
+    },
+    {
+      "language": "en",
+      "text": "move",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "en-024"
+    },
+    {
+      "language": "en",
+      "text": "go",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "en-025"
+    },
+    {
+      "language": "en",
+      "text": "switch",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "en-026"
+    },
+    {
+      "language": "en",
+      "text": "tab",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "en-027"
+    },
+    {
+      "language": "en",
+      "text": "scroll a little",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "en-028"
+    },
+    {
+      "language": "en",
+      "text": "which tab should I use",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "en-029"
+    },
+    {
+      "language": "en",
+      "text": "zoom in a bit",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "en-030"
+    },
+    {
+      "language": "en",
+      "text": "scroll down and open the first result",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "en-031"
+    },
+    {
+      "language": "en",
+      "text": "go back then reload",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "en-032"
+    },
+    {
+      "language": "en",
+      "text": "play the video and mute it",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "en-033"
+    },
+    {
+      "language": "en",
+      "text": "open a new tab after you search",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "en-034"
+    },
+    {
+      "language": "en",
+      "text": "switch tabs and close the old one",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "en-035"
+    },
+    {
+      "language": "en",
+      "text": "scroll up while opening the third item",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "en-036"
+    },
+    {
+      "language": "en",
+      "text": "reload and then go forward",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "en-037"
+    },
+    {
+      "language": "en",
+      "text": "click this and type a name",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "en-038"
+    },
+    {
+      "language": "en",
+      "text": "open the link or save it",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "en-039"
+    },
+    {
+      "language": "en",
+      "text": "pause the video but keep scrolling",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "en-040"
+    },
+    {
+      "language": "en",
+      "text": "scroll down no up",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-041"
+    },
+    {
+      "language": "en",
+      "text": "scroll up, actually down",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-042"
+    },
+    {
+      "language": "en",
+      "text": "go back no forward",
+      "expected_class": "command",
+      "expected_action": "forward",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-043"
+    },
+    {
+      "language": "en",
+      "text": "refresh, no, reload",
+      "expected_class": "command",
+      "expected_action": "reload",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-044"
+    },
+    {
+      "language": "en",
+      "text": "play, sorry, pause",
+      "expected_class": "command",
+      "expected_action": "media|op=pause",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-045"
+    },
+    {
+      "language": "en",
+      "text": "mute, I mean unmute",
+      "expected_class": "command",
+      "expected_action": "media|op=unmute",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-046"
+    },
+    {
+      "language": "en",
+      "text": "zoom in no zoom out",
+      "expected_class": "command",
+      "expected_action": "zoom|direction=out",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-047"
+    },
+    {
+      "language": "en",
+      "text": "go forward, actually back",
+      "expected_class": "command",
+      "expected_action": "back",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-048"
+    },
+    {
+      "language": "en",
+      "text": "scroll to top, no, bottom",
+      "expected_class": "command",
+      "expected_action": "scroll|to=bottom",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-049"
+    },
+    {
+      "language": "en",
+      "text": "close tab, no, reopen tab",
+      "expected_class": "command",
+      "expected_action": "reopen_tab",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "en-050"
+    },
+    {
+      "language": "en",
+      "text": "how are you today",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "en-051"
+    },
+    {
+      "language": "en",
+      "text": "what does this page say",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "en-052"
+    },
+    {
+      "language": "en",
+      "text": "open the third one",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "en-053"
+    },
+    {
+      "language": "en",
+      "text": "which one is cheapest",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "en-054"
+    },
+    {
+      "language": "en",
+      "text": "tell me about the rose gold item",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "en-055"
+    },
+    {
+      "language": "en",
+      "text": "I changed my mind",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "en-056"
+    },
+    {
+      "language": "en",
+      "text": "do not scroll down",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "en-057"
+    },
+    {
+      "language": "en",
+      "text": "that looks good",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "en-058"
+    },
+    {
+      "language": "en",
+      "text": "what is a browser tab",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "en-059"
+    },
+    {
+      "language": "en",
+      "text": "hello Thozha",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "en-060"
+    },
+    {
+      "language": "ta_script",
+      "text": "கீழே போ",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-001"
+    },
+    {
+      "language": "ta_script",
+      "text": "கீழ போ",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-002"
+    },
+    {
+      "language": "ta_script",
+      "text": "கீழே",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-003"
+    },
+    {
+      "language": "ta_script",
+      "text": "மேலே போ",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-004"
+    },
+    {
+      "language": "ta_script",
+      "text": "மேல போ",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-005"
+    },
+    {
+      "language": "ta_script",
+      "text": "மேலே",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-006"
+    },
+    {
+      "language": "ta_script",
+      "text": "பின்னாடி போ",
+      "expected_class": "command",
+      "expected_action": "back",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-007"
+    },
+    {
+      "language": "ta_script",
+      "text": "பின்னாடி",
+      "expected_class": "command",
+      "expected_action": "back",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-008"
+    },
+    {
+      "language": "ta_script",
+      "text": "முன்னாடி போ",
+      "expected_class": "command",
+      "expected_action": "forward",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-009"
+    },
+    {
+      "language": "ta_script",
+      "text": "திரும்ப ஏத்து",
+      "expected_class": "command",
+      "expected_action": "reload",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-010"
+    },
+    {
+      "language": "ta_script",
+      "text": "அடுத்த டேப்",
+      "expected_class": "command",
+      "expected_action": "next_tab",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-011"
+    },
+    {
+      "language": "ta_script",
+      "text": "முந்தைய டேப்",
+      "expected_class": "command",
+      "expected_action": "previous_tab",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-012"
+    },
+    {
+      "language": "ta_script",
+      "text": "புது டேப்",
+      "expected_class": "command",
+      "expected_action": "new_tab",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-013"
+    },
+    {
+      "language": "ta_script",
+      "text": "டேப் மூடு",
+      "expected_class": "command",
+      "expected_action": "close_tab",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "model_route",
+      "id": "ta-script-014"
+    },
+    {
+      "language": "ta_script",
+      "text": "ஓட்டு",
+      "expected_class": "command",
+      "expected_action": "media|op=play",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-015"
+    },
+    {
+      "language": "ta_script",
+      "text": "பிளே பண்ணு",
+      "expected_class": "command",
+      "expected_action": "media|op=play",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-016"
+    },
+    {
+      "language": "ta_script",
+      "text": "நிறுத்து",
+      "expected_class": "command",
+      "expected_action": "media|op=pause",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-017"
+    },
+    {
+      "language": "ta_script",
+      "text": "பெருசா பண்ணு",
+      "expected_class": "command",
+      "expected_action": "zoom|direction=in",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-018"
+    },
+    {
+      "language": "ta_script",
+      "text": "சின்னதா பண்ணு",
+      "expected_class": "command",
+      "expected_action": "zoom|direction=out",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-019"
+    },
+    {
+      "language": "ta_script",
+      "text": "தோழா கொஞ்சம் கீழே போ",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-020"
+    },
+    {
+      "language": "ta_script",
+      "text": "ஸ்க்ரோல்",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "ta-script-021"
+    },
+    {
+      "language": "ta_script",
+      "text": "தோழா ஸ்க்ரோல்",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "ta-script-022"
+    },
+    {
+      "language": "ta_script",
+      "text": "கொஞ்சம் ஸ்க்ரோல்",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "ta-script-023"
+    },
+    {
+      "language": "ta_script",
+      "text": "ஸ்க்ரோல்.",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "ta-script-024"
+    },
+    {
+      "language": "ta_script",
+      "text": "சூம்",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "ta-script-025"
+    },
+    {
+      "language": "ta_script",
+      "text": "டேப்",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "ta-script-026"
+    },
+    {
+      "language": "ta_script",
+      "text": "மாற்று",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "ta-script-027"
+    },
+    {
+      "language": "ta_script",
+      "text": "கொஞ்சம் மேலே",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "id": "ta-script-028",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "ta",
+      "expected_confidence": "high"
+    },
+    {
+      "language": "ta_script",
+      "text": "எப்படி",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "ta-script-029"
+    },
+    {
+      "language": "ta_script",
+      "text": "எது",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "ta-script-030"
+    },
+    {
+      "language": "ta_script",
+      "text": "கீழே போ அப்புறம் முதல் லிங்க் திற",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "ta-script-031"
+    },
+    {
+      "language": "ta_script",
+      "text": "பின்னாடி போ பிறகு புதுப்பி",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "ta-script-032"
+    },
+    {
+      "language": "ta_script",
+      "text": "புது டேப் திற மற்றும் வீடியோ ப்ளே செய்",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "ta-script-033"
+    },
+    {
+      "language": "ta_script",
+      "text": "மேலே போ அப்புறம் மூன்றாவது ஒன்றைத் திற",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "ta-script-034"
+    },
+    {
+      "language": "ta_script",
+      "text": "பிளே செய் மற்றும் சத்தம் நிறுத்து",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "ta-script-035"
+    },
+    {
+      "language": "ta_script",
+      "text": "டேப் மூடு பிறகு பின்னாடி போ",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "ta-script-036"
+    },
+    {
+      "language": "ta_script",
+      "text": "முதலில் தேடு பின்னர் கீழே போ",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "ta-script-037"
+    },
+    {
+      "language": "ta_script",
+      "text": "அந்த பொத்தானை அழுத்தி புதிய பக்கம் திற",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "ta-script-038"
+    },
+    {
+      "language": "ta_script",
+      "text": "கீழே போ அல்லது மேலே போ",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "ta-script-039"
+    },
+    {
+      "language": "ta_script",
+      "text": "வீடியோ பார் அப்புறம் அடுத்த தாவல்",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "ta-script-040"
+    },
+    {
+      "language": "ta_script",
+      "text": "கீழே போ இல்லை மேலே போ",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-041"
+    },
+    {
+      "language": "ta_script",
+      "text": "மேலே போ இல்ல கீழே போ",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-042"
+    },
+    {
+      "language": "ta_script",
+      "text": "பின்னாடி போ வேண்டாம் முன்னாடி போ",
+      "expected_class": "command",
+      "expected_action": "forward",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-043"
+    },
+    {
+      "language": "ta_script",
+      "text": "ப்ளே பண்ணு இல்லை நிறுத்து",
+      "expected_class": "command",
+      "expected_action": "media|op=pause",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-044"
+    },
+    {
+      "language": "ta_script",
+      "text": "சத்தம் நிறுத்து இல்லை மீண்டும் போடு",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "ta-script-045"
+    },
+    {
+      "language": "ta_script",
+      "text": "மேலே போ இல்லை மேலே போ",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-046"
+    },
+    {
+      "language": "ta_script",
+      "text": "டேப் மூடு வேண்டாம் புது டேப்",
+      "expected_class": "command",
+      "expected_action": "new_tab",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-047"
+    },
+    {
+      "language": "ta_script",
+      "text": "திரும்ப ஏத்து இல்லை முன்னாடி போ",
+      "expected_class": "command",
+      "expected_action": "forward",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-048"
+    },
+    {
+      "language": "ta_script",
+      "text": "கீழே போ இல்லை கீழே போ",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-049"
+    },
+    {
+      "language": "ta_script",
+      "text": "சின்னதா பண்ணு இல்லை பெருசா பண்ணு",
+      "expected_class": "command",
+      "expected_action": "zoom|direction=in",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "ta-script-050"
+    },
+    {
+      "language": "ta_script",
+      "text": "எப்படி இருக்கிறாய்",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "ta-script-051"
+    },
+    {
+      "language": "ta_script",
+      "text": "இந்த பக்கம் என்ன சொல்கிறது",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "ta-script-052"
+    },
+    {
+      "language": "ta_script",
+      "text": "மூன்றாவது ஒன்றைத் திற",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "ta-script-053"
+    },
+    {
+      "language": "ta_script",
+      "text": "இதன் விலை என்ன",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "ta-script-054"
+    },
+    {
+      "language": "ta_script",
+      "text": "அந்தப் பொருள் நல்லதா",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "ta-script-055"
+    },
+    {
+      "language": "ta_script",
+      "text": "எனக்கு உதவி செய்",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "ta-script-056"
+    },
+    {
+      "language": "ta_script",
+      "text": "கீழே போக வேண்டாம்",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "ta-script-057"
+    },
+    {
+      "language": "ta_script",
+      "text": "நன்றி தோழா",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "ta-script-058"
+    },
+    {
+      "language": "ta_script",
+      "text": "இது என்ன நிறம்",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "ta-script-059"
+    },
+    {
+      "language": "ta_script",
+      "text": "அதைத் தேர்வு செய்யலாமா",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "ta-script-060"
+    },
+    {
+      "language": "tanglish",
+      "text": "keezha po",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "tanglish-001"
+    },
+    {
+      "language": "tanglish",
+      "text": "keela po",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "tanglish-002"
+    },
+    {
+      "language": "tanglish",
+      "text": "kizhe po",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "tanglish-003"
+    },
+    {
+      "language": "tanglish",
+      "text": "keezha",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "ta",
+      "expected_confidence": "medium",
+      "expected_resolution": "local_command",
+      "id": "tanglish-004"
+    },
+    {
+      "language": "tanglish",
+      "text": "mela po",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "tanglish-005"
+    },
+    {
+      "language": "tanglish",
+      "text": "mele po",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "tanglish-006"
+    },
+    {
+      "language": "tanglish",
+      "text": "pinnadi po",
+      "expected_class": "command",
+      "expected_action": "back",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "tanglish-007"
+    },
+    {
+      "language": "tanglish",
+      "text": "pinnadi",
+      "expected_class": "command",
+      "expected_action": "back",
+      "expected_match_language": "ta",
+      "expected_confidence": "medium",
+      "expected_resolution": "local_command",
+      "id": "tanglish-008"
+    },
+    {
+      "language": "tanglish",
+      "text": "munnadi po",
+      "expected_class": "command",
+      "expected_action": "forward",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "tanglish-009"
+    },
+    {
+      "language": "tanglish",
+      "text": "reload pannu",
+      "expected_class": "command",
+      "expected_action": "reload",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "tanglish-010"
+    },
+    {
+      "language": "tanglish",
+      "text": "refresh pannu",
+      "expected_class": "command",
+      "expected_action": "reload",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "tanglish-011"
+    },
+    {
+      "language": "tanglish",
+      "text": "adutha tab",
+      "expected_class": "command",
+      "expected_action": "next_tab",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "tanglish-012"
+    },
+    {
+      "language": "tanglish",
+      "text": "next tab ku po",
+      "expected_class": "command",
+      "expected_action": "next_tab",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "tanglish-013"
+    },
+    {
+      "language": "tanglish",
+      "text": "munthaya tab",
+      "expected_class": "command",
+      "expected_action": "previous_tab",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "tanglish-014"
+    },
+    {
+      "language": "tanglish",
+      "text": "pudhu tab",
+      "expected_class": "command",
+      "expected_action": "new_tab",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "tanglish-015"
+    },
+    {
+      "language": "tanglish",
+      "text": "puthu tab",
+      "expected_class": "command",
+      "expected_action": "new_tab",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "tanglish-016"
+    },
+    {
+      "language": "tanglish",
+      "text": "tab ah close pannu",
+      "expected_class": "command",
+      "expected_action": "close_tab",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "model_route",
+      "id": "tanglish-017"
+    },
+    {
+      "language": "tanglish",
+      "text": "play pannu",
+      "expected_class": "command",
+      "expected_action": "media|op=play",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "tanglish-018"
+    },
+    {
+      "language": "tanglish",
+      "text": "pause pannu",
+      "expected_class": "command",
+      "expected_action": "media|op=pause",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "tanglish-019"
+    },
+    {
+      "language": "tanglish",
+      "text": "perusa pannu",
+      "expected_class": "command",
+      "expected_action": "zoom|direction=in",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "tanglish-020"
+    },
+    {
+      "language": "tanglish",
+      "text": "scroll",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "tanglish-021"
+    },
+    {
+      "language": "tanglish",
+      "text": "scroll pannu",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "tanglish-022"
+    },
+    {
+      "language": "tanglish",
+      "text": "scroll down pannu?",
+      "expected_class": "command",
+      "expected_resolution": "local_command",
+      "id": "tanglish-023",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "ta",
+      "expected_confidence": "high"
+    },
+    {
+      "language": "tanglish",
+      "text": "zoom",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "tanglish-024"
+    },
+    {
+      "language": "tanglish",
+      "text": "zoom pannu",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "tanglish-025"
+    },
+    {
+      "language": "tanglish",
+      "text": "move",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "tanglish-026"
+    },
+    {
+      "language": "tanglish",
+      "text": "go",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "tanglish-027"
+    },
+    {
+      "language": "tanglish",
+      "text": "switch",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "tanglish-028"
+    },
+    {
+      "language": "tanglish",
+      "text": "open it",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "tanglish-029"
+    },
+    {
+      "language": "tanglish",
+      "text": "entha tab",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "tanglish-030"
+    },
+    {
+      "language": "tanglish",
+      "text": "keezha po appuram first link open pannu",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "tanglish-031"
+    },
+    {
+      "language": "tanglish",
+      "text": "pinnadi po apram reload pannu",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "tanglish-032"
+    },
+    {
+      "language": "tanglish",
+      "text": "new tab thora and video play pannu",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "tanglish-033"
+    },
+    {
+      "language": "tanglish",
+      "text": "mela po andha product select pannu",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "tanglish-034"
+    },
+    {
+      "language": "tanglish",
+      "text": "scroll down pannu then third item open pannu",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "tanglish-035"
+    },
+    {
+      "language": "tanglish",
+      "text": "tab close pannu appuram next tab po",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "tanglish-036"
+    },
+    {
+      "language": "tanglish",
+      "text": "play pannu while search pannu",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "tanglish-037"
+    },
+    {
+      "language": "tanglish",
+      "text": "first this click pannu and then type",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "tanglish-038"
+    },
+    {
+      "language": "tanglish",
+      "text": "refresh pannu apram go back",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "tanglish-039"
+    },
+    {
+      "language": "tanglish",
+      "text": "keezha po illa but open link",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "tanglish-040"
+    },
+    {
+      "language": "tanglish",
+      "text": "keezha po illa mela po",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "tanglish-041"
+    },
+    {
+      "language": "tanglish",
+      "text": "mela po illa keezha po",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "tanglish-042"
+    },
+    {
+      "language": "tanglish",
+      "text": "pinnadi po vendam munnadi po",
+      "expected_class": "command",
+      "expected_action": "forward",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "tanglish-043"
+    },
+    {
+      "language": "tanglish",
+      "text": "play pannu no pause pannu",
+      "expected_class": "command",
+      "expected_action": "media|op=pause",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "tanglish-044"
+    },
+    {
+      "language": "tanglish",
+      "text": "pause pannu illa play pannu",
+      "expected_class": "command",
+      "expected_action": "media|op=play",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "tanglish-045"
+    },
+    {
+      "language": "tanglish",
+      "text": "scroll up pannu no keezha po",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "tanglish-046"
+    },
+    {
+      "language": "tanglish",
+      "text": "munnadi po illa pinnadi po",
+      "expected_class": "command",
+      "expected_action": "back",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "tanglish-047"
+    },
+    {
+      "language": "tanglish",
+      "text": "reload pannu illa refresh pannu",
+      "expected_class": "command",
+      "expected_action": "reload",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "tanglish-048"
+    },
+    {
+      "language": "tanglish",
+      "text": "pudhu tab venam close pannu",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "tanglish-049"
+    },
+    {
+      "language": "tanglish",
+      "text": "perusa pannu illa chinnadha pannu",
+      "expected_class": "command",
+      "expected_action": "zoom|direction=out",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "tanglish-050"
+    },
+    {
+      "language": "tanglish",
+      "text": "eppadi irukka",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "tanglish-051"
+    },
+    {
+      "language": "tanglish",
+      "text": "indha page enna",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "tanglish-052"
+    },
+    {
+      "language": "tanglish",
+      "text": "moonavadhu one open pannu",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "tanglish-053"
+    },
+    {
+      "language": "tanglish",
+      "text": "rose gold one edhu",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "tanglish-054"
+    },
+    {
+      "language": "tanglish",
+      "text": "idhu nalla irukka",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "tanglish-055"
+    },
+    {
+      "language": "tanglish",
+      "text": "konjam help pannu",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "tanglish-056"
+    },
+    {
+      "language": "tanglish",
+      "text": "scroll pannanuma",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "tanglish-057"
+    },
+    {
+      "language": "tanglish",
+      "text": "thanks thozha",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "tanglish-058"
+    },
+    {
+      "language": "tanglish",
+      "text": "andha item evlo",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "tanglish-059"
+    },
+    {
+      "language": "tanglish",
+      "text": "neenga enna panreenga",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "tanglish-060"
+    },
+    {
+      "language": "hi",
+      "text": "नीचे जाओ",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "hi-181"
+    },
+    {
+      "language": "hi",
+      "text": "नीचे स्क्रॉल करो",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "hi-182"
+    },
+    {
+      "language": "hi",
+      "text": "ऊपर जाओ",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "hi-183"
+    },
+    {
+      "language": "hi",
+      "text": "ऊपर",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "hi-184"
+    },
+    {
+      "language": "hi",
+      "text": "पीछे जाओ",
+      "expected_class": "command",
+      "expected_action": "back",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "hi-185"
+    },
+    {
+      "language": "hi",
+      "text": "वापस जाओ",
+      "expected_class": "command",
+      "expected_action": "back",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "hi-186"
+    },
+    {
+      "language": "hi",
+      "text": "आगे जाओ",
+      "expected_class": "command",
+      "expected_action": "forward",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "hi-187"
+    },
+    {
+      "language": "hi",
+      "text": "रिफ्रेश करो",
+      "expected_class": "command",
+      "expected_action": "reload",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "hi-188"
+    },
+    {
+      "language": "hi",
+      "text": "अगला टैब",
+      "expected_class": "command",
+      "expected_action": "next_tab",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "hi-189"
+    },
+    {
+      "language": "hi",
+      "text": "पिछला टैब",
+      "expected_class": "command",
+      "expected_action": "previous_tab",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "hi-190"
+    },
+    {
+      "language": "hi",
+      "text": "नया टैब",
+      "expected_class": "command",
+      "expected_action": "new_tab",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "hi-191"
+    },
+    {
+      "language": "hi",
+      "text": "टैब बंद करो",
+      "expected_class": "command",
+      "expected_action": "close_tab",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "model_route",
+      "id": "hi-192"
+    },
+    {
+      "language": "hi",
+      "text": "चलाओ",
+      "expected_class": "command",
+      "expected_action": "media|op=play",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "hi-193"
+    },
+    {
+      "language": "hi",
+      "text": "प्ले करो",
+      "expected_class": "command",
+      "expected_action": "media|op=play",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "hi-194"
+    },
+    {
+      "language": "hi",
+      "text": "रोको",
+      "expected_class": "command",
+      "expected_action": "media|op=pause",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "hi-195"
+    },
+    {
+      "language": "hi",
+      "text": "पॉज़ करो",
+      "expected_class": "command",
+      "expected_action": "media|op=pause",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "hi-196"
+    },
+    {
+      "language": "hi",
+      "text": "ज़रा नीचे जाओ",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "hi-197"
+    },
+    {
+      "language": "hi",
+      "text": "कृपया पीछे जाओ",
+      "expected_class": "command",
+      "expected_action": "back",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "hi-198"
+    },
+    {
+      "language": "hi",
+      "text": "कृपया ऊपर जाओ",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "hi-199"
+    },
+    {
+      "language": "hi",
+      "text": "नया टैब खोलो",
+      "expected_class": "command",
+      "expected_action": "new_tab",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "hi-200"
+    },
+    {
+      "language": "hi",
+      "text": "स्क्रॉल",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "hi-201"
+    },
+    {
+      "language": "hi",
+      "text": "स्क्रॉल करो",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "hi-202"
+    },
+    {
+      "language": "hi",
+      "text": "ज़रा स्क्रॉल",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "hi-203"
+    },
+    {
+      "language": "hi",
+      "text": "ज़ूम",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "hi-204"
+    },
+    {
+      "language": "hi",
+      "text": "टैब",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "hi-205"
+    },
+    {
+      "language": "hi",
+      "text": "चलो",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "hi-206"
+    },
+    {
+      "language": "hi",
+      "text": "जाओ",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "hi-207"
+    },
+    {
+      "language": "hi",
+      "text": "कहाँ",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "hi-208"
+    },
+    {
+      "language": "hi",
+      "text": "कैसे",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "hi-209"
+    },
+    {
+      "language": "hi",
+      "text": "थोड़ा नीचे",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "hi-210"
+    },
+    {
+      "language": "hi",
+      "text": "नीचे जाओ और पहला लिंक खोलो",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "hi-211"
+    },
+    {
+      "language": "hi",
+      "text": "पीछे जाओ फिर रिफ्रेश करो",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "hi-212"
+    },
+    {
+      "language": "hi",
+      "text": "नया टैब खोलो और वीडियो चलाओ",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "hi-213"
+    },
+    {
+      "language": "hi",
+      "text": "ऊपर जाओ फिर तीसरा वाला खोलो",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "hi-214"
+    },
+    {
+      "language": "hi",
+      "text": "टैब बंद करो और अगला टैब खोलो",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "hi-215"
+    },
+    {
+      "language": "hi",
+      "text": "वीडियो रोको फिर खोजो",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "hi-216"
+    },
+    {
+      "language": "hi",
+      "text": "पहले खोजो और फिर नीचे जाओ",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "hi-217"
+    },
+    {
+      "language": "hi",
+      "text": "इस बटन को दबाओ और टाइप करो",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "hi-218"
+    },
+    {
+      "language": "hi",
+      "text": "वापस जाओ या आगे जाओ",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "hi-219"
+    },
+    {
+      "language": "hi",
+      "text": "नीचे जाओ फिर टैब बदलो",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "hi-220"
+    },
+    {
+      "language": "hi",
+      "text": "नीचे जाओ नहीं ऊपर जाओ",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "hi-221"
+    },
+    {
+      "language": "hi",
+      "text": "ऊपर जाओ नहीं नीचे जाओ",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "hi-222"
+    },
+    {
+      "language": "hi",
+      "text": "पीछे जाओ नहीं आगे जाओ",
+      "expected_class": "command",
+      "expected_action": "forward",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "hi-223"
+    },
+    {
+      "language": "hi",
+      "text": "चलाओ नहीं रोको",
+      "expected_class": "command",
+      "expected_action": "media|op=pause",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "hi-224"
+    },
+    {
+      "language": "hi",
+      "text": "रोको नहीं चलाओ",
+      "expected_class": "command",
+      "expected_action": "media|op=play",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "hi-225"
+    },
+    {
+      "language": "hi",
+      "text": "रिफ्रेश करो नहीं फिर से खोलो",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "hi-226"
+    },
+    {
+      "language": "hi",
+      "text": "पिछला टैब नहीं अगला टैब",
+      "expected_class": "command",
+      "expected_action": "next_tab",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "hi-227"
+    },
+    {
+      "language": "hi",
+      "text": "नया टैब नहीं टैब बंद करो",
+      "expected_class": "command",
+      "expected_action": "close_tab",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "model_route",
+      "id": "hi-228"
+    },
+    {
+      "language": "hi",
+      "text": "ज़ूम इन नहीं ज़ूम आउट",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "hi-229"
+    },
+    {
+      "language": "hi",
+      "text": "ऊपर जाओ नहीं ऊपर जाओ",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "hi-230"
+    },
+    {
+      "language": "hi",
+      "text": "आप कैसे हैं",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "hi-231"
+    },
+    {
+      "language": "hi",
+      "text": "यह पेज क्या है",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "hi-232"
+    },
+    {
+      "language": "hi",
+      "text": "दूसरा वाला खोलो",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "hi-233"
+    },
+    {
+      "language": "hi",
+      "text": "कौन सा सस्ता है",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "hi-234"
+    },
+    {
+      "language": "hi",
+      "text": "मुझे समझाओ",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "hi-235"
+    },
+    {
+      "language": "hi",
+      "text": "धन्यवाद",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "hi-236"
+    },
+    {
+      "language": "hi",
+      "text": "नीचे मत जाओ",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "hi-237"
+    },
+    {
+      "language": "hi",
+      "text": "यह किस रंग का है",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "hi-238"
+    },
+    {
+      "language": "hi",
+      "text": "क्या यह सही है",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "hi-239"
+    },
+    {
+      "language": "hi",
+      "text": "आप क्या कर सकते हैं",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "hi-240"
+    },
+    {
+      "language": "mixed",
+      "text": "please keezha po",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-241"
+    },
+    {
+      "language": "mixed",
+      "text": "Thozha scroll down pannu",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-242"
+    },
+    {
+      "language": "mixed",
+      "text": "konjam scroll up pannu",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-243"
+    },
+    {
+      "language": "mixed",
+      "text": "please neeche jao",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-244"
+    },
+    {
+      "language": "mixed",
+      "text": "thoda upar jao",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-245"
+    },
+    {
+      "language": "mixed",
+      "text": "go back please",
+      "expected_class": "command",
+      "expected_action": "back",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-246"
+    },
+    {
+      "language": "mixed",
+      "text": "please next tab",
+      "expected_class": "command",
+      "expected_action": "next_tab",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-247"
+    },
+    {
+      "language": "mixed",
+      "text": "pause pannu please",
+      "expected_class": "command",
+      "expected_action": "media|op=pause",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-248"
+    },
+    {
+      "language": "mixed",
+      "text": "refresh pannu please",
+      "expected_class": "command",
+      "expected_action": "reload",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-249"
+    },
+    {
+      "language": "mixed",
+      "text": "open new tab please",
+      "expected_class": "command",
+      "expected_action": "new_tab",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-250"
+    },
+    {
+      "language": "mixed",
+      "text": "mela po thozha",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-251"
+    },
+    {
+      "language": "mixed",
+      "text": "pinnadi po please",
+      "expected_class": "command",
+      "expected_action": "back",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-252"
+    },
+    {
+      "language": "mixed",
+      "text": "please scroll to top",
+      "expected_class": "command",
+      "expected_action": "scroll|to=top",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-253"
+    },
+    {
+      "language": "mixed",
+      "text": "keezha po now",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-254"
+    },
+    {
+      "language": "mixed",
+      "text": "please अगला टैब",
+      "expected_class": "command",
+      "expected_action": "next_tab",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-255"
+    },
+    {
+      "language": "mixed",
+      "text": "back pannu please",
+      "expected_class": "command",
+      "expected_action": "back",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-256"
+    },
+    {
+      "language": "mixed",
+      "text": "play the video please",
+      "expected_class": "command",
+      "expected_action": "media|op=play",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-257"
+    },
+    {
+      "language": "mixed",
+      "text": "please unmute video",
+      "expected_class": "command",
+      "expected_action": "media|op=unmute",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-258"
+    },
+    {
+      "language": "mixed",
+      "text": "upar jao please",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "hi",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-259"
+    },
+    {
+      "language": "mixed",
+      "text": "close this tab please",
+      "expected_class": "command",
+      "expected_action": "close_tab",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "model_route",
+      "id": "mixed-260"
+    },
+    {
+      "language": "mixed",
+      "text": "scroll",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "mixed-261"
+    },
+    {
+      "language": "mixed",
+      "text": "please zoom",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "mixed-262"
+    },
+    {
+      "language": "mixed",
+      "text": "scroll pannu",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "mixed-263"
+    },
+    {
+      "language": "mixed",
+      "text": "switch tab",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "mixed-264"
+    },
+    {
+      "language": "mixed",
+      "text": "zoom a little",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "mixed-265"
+    },
+    {
+      "language": "mixed",
+      "text": "move",
+      "expected_class": "underspecified",
+      "expected_resolution": "clarify",
+      "id": "mixed-266"
+    },
+    {
+      "language": "mixed",
+      "text": "open the third one",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "mixed-267"
+    },
+    {
+      "language": "mixed",
+      "text": "andha video",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "mixed-268"
+    },
+    {
+      "language": "mixed",
+      "text": "which one is rose gold",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "mixed-269"
+    },
+    {
+      "language": "mixed",
+      "text": "stop",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "mixed-270"
+    },
+    {
+      "language": "mixed",
+      "text": "scroll down appuram open third one",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "mixed-271"
+    },
+    {
+      "language": "mixed",
+      "text": "back and then reload pannu",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "mixed-272"
+    },
+    {
+      "language": "mixed",
+      "text": "please next tab and play video",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "mixed-273"
+    },
+    {
+      "language": "mixed",
+      "text": "neeche jao phir search karo",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "mixed-274"
+    },
+    {
+      "language": "mixed",
+      "text": "pinnadi po and close tab",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "mixed-275"
+    },
+    {
+      "language": "mixed",
+      "text": "mela po then open it",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "mixed-276"
+    },
+    {
+      "language": "mixed",
+      "text": "play pannu after that mute video",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "mixed-277"
+    },
+    {
+      "language": "mixed",
+      "text": "first select this and type name",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "mixed-278"
+    },
+    {
+      "language": "mixed",
+      "text": "scroll down and rose gold one open pannu",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "mixed-279"
+    },
+    {
+      "language": "mixed",
+      "text": "back then अगला टैब",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "mixed-280"
+    },
+    {
+      "language": "mixed",
+      "text": "scroll down no mela po",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-281"
+    },
+    {
+      "language": "mixed",
+      "text": "keezha po illa scroll up",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-282"
+    },
+    {
+      "language": "mixed",
+      "text": "neeche jao nahi scroll up",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=up",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-283"
+    },
+    {
+      "language": "mixed",
+      "text": "go back no forward",
+      "expected_class": "command",
+      "expected_action": "forward",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-284"
+    },
+    {
+      "language": "mixed",
+      "text": "refresh no reload",
+      "expected_class": "command",
+      "expected_action": "reload",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-285"
+    },
+    {
+      "language": "mixed",
+      "text": "play pannu illa pause",
+      "expected_class": "command",
+      "expected_action": "media|op=pause",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-286"
+    },
+    {
+      "language": "mixed",
+      "text": "pause no play pannu",
+      "expected_class": "command",
+      "expected_action": "media|op=play",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-287"
+    },
+    {
+      "language": "mixed",
+      "text": "next tab nahi previous tab",
+      "expected_class": "command",
+      "expected_action": "previous_tab",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-288"
+    },
+    {
+      "language": "mixed",
+      "text": "zoom in no zoom out",
+      "expected_class": "command",
+      "expected_action": "zoom|direction=out",
+      "expected_match_language": "en",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-289"
+    },
+    {
+      "language": "mixed",
+      "text": "mela po no keezha po",
+      "expected_class": "command",
+      "expected_action": "scroll|direction=down",
+      "expected_match_language": "ta",
+      "expected_confidence": "high",
+      "expected_resolution": "local_command",
+      "id": "mixed-290"
+    },
+    {
+      "language": "mixed",
+      "text": "how are you thozha",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "mixed-291"
+    },
+    {
+      "language": "mixed",
+      "text": "what is this page",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "mixed-292"
+    },
+    {
+      "language": "mixed",
+      "text": "third item open pannu",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "mixed-293"
+    },
+    {
+      "language": "mixed",
+      "text": "is rose gold available",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "mixed-294"
+    },
+    {
+      "language": "mixed",
+      "text": "tell me what you see",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "mixed-295"
+    },
+    {
+      "language": "mixed",
+      "text": "thank you",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "mixed-296"
+    },
+    {
+      "language": "mixed",
+      "text": "do not scroll",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "mixed-297"
+    },
+    {
+      "language": "mixed",
+      "text": "yeh kya hai",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "mixed-298"
+    },
+    {
+      "language": "mixed",
+      "text": "maybe later",
+      "expected_class": "unknown",
+      "expected_resolution": "model_route",
+      "id": "mixed-299"
+    },
+    {
+      "language": "mixed",
+      "text": "search kurta and tell me the price",
+      "expected_class": "compound",
+      "expected_resolution": "model_route",
+      "id": "mixed-300"
+    }
+  ]
+}
