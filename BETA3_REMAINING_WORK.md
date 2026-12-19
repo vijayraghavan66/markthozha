@@ -191,3 +191,10 @@ Open gaps, in priority order when resumed:
 - DONE (unit): confidence-aware multilingual reflex (underspecified/corrections/compound); generation-scoped preparation.
 - OPEN: live Chrome/WebKit/audio validation; Codex benchmark rerun; speechEnd + extension ack telemetry logging;
   WKWebView in-process path still uses liveCancelRegistry, not protocol v2.
+
+## Readiness round 2 (see commercial/docs/BETA3_READINESS_ROUND2.md)
+- DONE (unit): WKWebView voice actions use the broker's cancellation states via InProcessActionLedger.
+- DONE (unit): prepared references consumed on model paraphrase; hit/miss/discard logged.
+- DONE (unit): partial-execution reporting for cancelled/blocked autonomous tasks.
+- DONE: bounded coding sub-task wait; optional OpenAI onboarding + verified fallback routing; native-messaging peer UID check.
+- OPEN: full AppModel review; audio/VAD; live acceptance on an eligible Mac.

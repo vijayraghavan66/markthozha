@@ -238,6 +238,14 @@ struct QuickGeminiConnect: View {
                         .transition(.opacity)
                 }
             }
+            // Optional: OpenAI as a planning fallback. Skippable; validated by a real authenticated
+            // models-list request (no generation, no charge) before it is stored in the Keychain.
+            DisclosureGroup("Optional: add an OpenAI key as a backup planner") {
+                CredentialField(title: "OpenAI API key", account: "openai", placeholder: "sk-…", helpURL: "https://platform.openai.com/api-keys")
+                Text("Skip this if you don't use OpenAI. Thozha marks it ready only after OpenAI accepts the key.")
+                    .font(T.caption).foregroundStyle(T.muted).fixedSize(horizontal: false, vertical: true)
+            }
+            .font(T.caption).foregroundStyle(T.muted)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in inspectClipboard() }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in if waitingForCopy && NSApp.isActive { inspectClipboard() } }

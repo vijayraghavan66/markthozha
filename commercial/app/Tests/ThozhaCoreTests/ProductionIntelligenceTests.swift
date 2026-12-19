@@ -220,6 +220,16 @@ final class ProductionIntelligenceTests: XCTestCase {
         XCTAssertEqual(hit?["prepared"] as? Bool, true)
     }
 
+    func testPreparedResultIsConsumedByModelParaphraseButNotByDifferentTarget() async {
+        let s = store(); let p = ContextPipeline(store: s)
+        p.submit(tab: "t", message: snapshot(["Pink Kurta", "Rose Gold Kurta", "Beige Kurta"]))
+        await p.prepare(phrase: "open the rose gold one please", generation: 3) { $0 == 3 }
+        XCTAssertNil(p.takePrepared(phrase: "the beige one", isCurrent: { $0 == 3 }), "different target must not reuse the prepared result")
+        let hit = p.takePrepared(phrase: "rose gold one", isCurrent: { $0 == 3 })
+        XCTAssertEqual(hit?["prepared"] as? Bool, true, "model paraphrase of the spoken words reuses preparation")
+        XCTAssertGreaterThanOrEqual(p.preparationMisses, 1)
+    }
+
     // MARK: Multilingual confidence-aware understanding
 
     func testBareAmbiguousCommandsNeverExecute() {

@@ -32,6 +32,14 @@ extension AppModel {
                 health.failure(.planning, kind: .missingCredentials, provider: "Gemini")
             }
         }
+        // Optional OpenAI fallback: only counted after a real authenticated check (models list, no charge).
+        if credentialIsPresent("openai") {
+            if verified["key.openai"] != "ok" { _ = await validateStoredKey("openai") }
+            if verified["key.openai"] == "ok", health.status(.planning).state == .unavailable {
+                health.degraded(.planning, provider: "OpenAI", model: nil,
+                                detail: "Gemini planning unavailable; OpenAI key verified and used as the fallback planner.")
+            }
+        }
         await Beta2Runtime.shared.probeLocal(self)
         if let local = LocalRuntimeProbe.effectiveModel(selected: config.localReasoningModel, status: Beta2Runtime.shared.localStatus) {
             // Keep a confirmed inference result for the same model; otherwise it is only "installed".
@@ -55,7 +63,9 @@ extension AppModel {
         let localReady = LocalRuntimeProbe.effectiveModel(selected: config.localReasoningModel, status: Beta2Runtime.shared.localStatus) != nil
         let planning = CapabilityHealth.shared.status(.planning)
         let cloudUsable = geminiInferenceAllowed && planning.state != .unavailable
-        guard !cloudUsable, !localReady else { return nil }
+        // A validated OpenAI key is a real fallback planner; an unvalidated one is not counted.
+        let openAIReady = verified["key.openai"] == "ok" && credentialIsPresent("openai")
+        guard !cloudUsable, !localReady, !openAIReady else { return nil }
         let reason = planning.failure?.userMessage ?? (geminiInferenceAllowed ? "Task planning is unavailable." : "Gemini planning isn't enabled.")
         let msg = "I can't run that task right now. \(reason) No local model is installed as a fallback."
         return ["status": "unavailable", "available": false, "capability": "planning",

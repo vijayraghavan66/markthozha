@@ -699,6 +699,8 @@ final class AppModel: ObservableObject {
     /// Language of the user's most recent turn (script-based hint), used to answer in kind.
     var currentUserLanguage: String?
     private let liveCancelRegistry = LiveCancelRegistry()
+    /// Same cancellation states as the Chrome broker, for in-process WKWebView voice actions.
+    let inProcessActions = InProcessActionLedger()
 
     var guideCancel = false
     var lastAppByConversation: [String: String] = [:]
@@ -3116,7 +3118,7 @@ final class AppModel: ObservableObject {
         BrowserContextStore.shared.setOnChange(nil); contextFeedTask?.cancel()
         voiceOn = false; live?.close(); if let live { lastTransport = live.transportStats }; live = nil; voice.stop(); voice.onMic = nil
         reconnects = 0; turnSpeechAt = nil; liveInteractionInProgress = false; liveTurnAwaitingIdle = false
-        settledLiveToolIDs.removeAll(); cancelledLiveToolIDs.removeAll(); liveCancelRegistry.reset()
+        settledLiveToolIDs.removeAll(); cancelledLiveToolIDs.removeAll(); liveCancelRegistry.reset(); inProcessActions.reset()
         stopMeters(); voiceStatus = "Off"
     }
 
@@ -3197,7 +3199,12 @@ final class AppModel: ObservableObject {
             let cancelStarted = DispatchTime.now().uptimeNanoseconds
             intentPredictor.reset(); reflexConfirm?.cancel(); ContextPipeline.shared.discardPrepared()
             liveCancelRegistry.cancelAll()
+            let browserCancels = inProcessActions.cancelAll()
             LatencyTrace.shared.mark(.cancelCompleted)
+            if browserCancels.contains(where: { $0.sideEffecting && $0.state == .cancelRequested }) {
+                // An in-flight page action may still take effect; tell the model rather than claim it was stopped.
+                live?.sendContext("[background] A browser action was already running when the user interrupted; it may have taken effect. Check the page before repeating it.")
+            }
             let cancelMS = Double(DispatchTime.now().uptimeNanoseconds - cancelStarted) / 1e6
             NSLog("thozha.voice_action route=interrupt status=cancel_requested cancel_ms=%.3f %@", cancelMS, LatencyTrace.shared.reportLine())
             if let u = BrowserContextStore.shared.takeContextUpdate(fresh: true) { live?.sendContext(u) }
@@ -3229,7 +3236,7 @@ final class AppModel: ObservableObject {
         case .toolCallCancellation(let ids):
             // Withdrawn calls are skipped before they run; no transcript noise for the user.
             let cancelStarted = DispatchTime.now().uptimeNanoseconds
-            for id in ids { cancelledLiveToolIDs.insert(id); liveCancelRegistry.cancel(id) }
+            for id in ids { cancelledLiveToolIDs.insert(id); liveCancelRegistry.cancel(id); inProcessActions.cancel(id) }
             let cancelMS = Double(DispatchTime.now().uptimeNanoseconds - cancelStarted) / 1e6
             NSLog("thozha.voice_action route=provider_cancel status=requested count=%ld cancel_ms=%.3f %@",
                   ids.count, cancelMS, LatencyTrace.shared.reportLine())
@@ -3387,6 +3394,7 @@ final class AppModel: ObservableObject {
             case .stopped:
                 live?.respondTool(id: id, name: name, result: ["status": "stopped", "note": "The user said stop. No actions until they speak again."]); return
             }
+            inProcessActions.begin(id, sideEffecting: !InProcessActionLedger.readOnlyBrowserActions.contains((o["action"] as? String ?? "").lowercased()))
             LatencyTrace.shared.beginAction()
             LatencyTrace.shared.mark(.toolCallArrived, now: toolCallArrivedAt)
             LatencyTrace.shared.mark(.modelRouted, now: toolCallArrivedAt)
@@ -3395,15 +3403,29 @@ final class AppModel: ObservableObject {
                 // A withdrawn call must not still open a page (the model re-issues it, producing extra tabs).
                 // Yield one short window for a toolCallCancellation that arrives in the same burst.
                 if Self.navigatingActions.contains((o["action"] as? String ?? "").lowercased()) { try? await Task.sleep(for: .milliseconds(60)) }
+                let ledger = self.inProcessActions
                 if self.cancelledLiveToolIDs.contains(id) {
+                    ledger.cancel(id)
                     self.executionArbiter.record(toolID: id, status: "cancelled")
-                    NSLog("thozha.voice_action route=model action=%@ status=cancelled %@", (o["action"] as? String ?? "unknown").lowercased(), LatencyTrace.shared.reportLine())
+                    NSLog("thozha.voice_action route=model action=%@ status=cancelled_before_execution %@", (o["action"] as? String ?? "unknown").lowercased(), LatencyTrace.shared.reportLine())
                     return
                 }
+                var committed = false
                 var r = await self.browserLifecycle.execute(conversation: conv, action: (o["action"] as? String ?? "state").lowercased(), params: o) {
-                    if self.cancelledLiveToolIDs.contains(id) { return ["status": "cancelled", "note": "Withdrawn by the voice provider before it ran."] }
+                    // Commit boundary: a cancel seen here means the action definitively did not run.
+                    guard !self.cancelledLiveToolIDs.contains(id), ledger.commit(id) else {
+                        return ["status": "cancelled", "note": InProcessActionLedger.describe(.cancelledBeforeExecution).note]
+                    }
+                    committed = true
                     return await self.browserControl(o)
                 }
+                let rawStatus = (r["status"] as? String ?? "").lowercased()
+                if committed, let final = ledger.finish(id, succeeded: ["ok", "done", "verified", "already_done"].contains(rawStatus)),
+                   [.completedAfterCancelRequest, .outcomeUncertain].contains(final) {
+                    // Truthful outcome: never let a cancelled-but-executed action read as cancelled or plain success.
+                    let d = InProcessActionLedger.describe(final)
+                    r["cancellation"] = d.status; r["cancellation_note"] = d.note
+                } else if !committed { ledger.finish(id, succeeded: false, interrupted: true) }
                 r = WorkspaceLedger.shared.finishBrowserCall(params: o, result: r)
                 self.executionArbiter.record(toolID: id, status: r["status"] as? String ?? "done")
                 LatencyTrace.shared.mark(.browserEffect)

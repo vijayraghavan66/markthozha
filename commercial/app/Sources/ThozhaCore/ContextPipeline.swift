@@ -114,6 +114,8 @@ public final class ContextPipeline: @unchecked Sendable {
     private var prepared: Prepared?
     public private(set) var preparationHits: UInt64 = 0
     public private(set) var preparationDiscards: UInt64 = 0
+    /// Prepared result existed for the current document but the model's query did not match it.
+    public private(set) var preparationMisses: UInt64 = 0
 
     /// Cue words that make a partial utterance worth pre-resolving (multilingual, extensible).
     public static let referenceCues: Set<String> = [
@@ -150,7 +152,12 @@ public final class ContextPipeline: @unchecked Sendable {
             guard isCurrent(p.generation), let doc, doc.tab == p.tab, doc.version == p.version else {
                 prepared = nil; preparationDiscards &+= 1; return nil
             }
-            guard p.key == key || key.hasSuffix(p.key) || p.key.hasSuffix(key) else { return nil }
+            // The model usually paraphrases the spoken words ("open the rose gold one" → "rose gold one").
+            // Accept a query whose words are all contained in the prepared utterance (or vice versa).
+            let qw = Set(key.split(separator: " ")), pw = Set(p.key.split(separator: " "))
+            guard !key.isEmpty, p.key == key || key.hasSuffix(p.key) || p.key.hasSuffix(key) || qw.isSubset(of: pw) || pw.isSubset(of: qw) else {
+                preparationMisses &+= 1; return nil
+            }
             prepared = nil; preparationHits &+= 1
             var r = p.result; r["prepared"] = true; return r
         }

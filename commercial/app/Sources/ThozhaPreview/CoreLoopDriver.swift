@@ -65,8 +65,15 @@ final class CoreLoopDriver: LoopControl, @unchecked Sendable {
         var executedSteps: [PlannedStep] = []
         var lastStep: PlannedStep?
         while true {
-            if isCancelled { _ = await core(["op": "engineDiscard", "id": id]); return .cancelled }
-            guard r["ok"] as? Bool == true else { return .blocked(r["error"] as? String ?? "shared core error") }
+            if isCancelled {
+                _ = await core(["op": "engineDiscard", "id": id])
+                // Truthful partial outcome: steps that already ran are not undone by cancelling.
+                if let partial = PartialExecution.cancelled(executedSteps.map(\.target)) { return .unverified(partial) }
+                return .cancelled
+            }
+            guard r["ok"] as? Bool == true else {
+                return .blocked(PartialExecution.annotate(r["error"] as? String ?? "shared core error", executed: executedSteps.map(\.target)))
+            }
             if let say = r["say"] as? String, !say.isEmpty { onEvent?("Next: \(say)") }
             var input: [String: Any] = [:]
             switch r["cmd"] as? String {
@@ -130,8 +137,10 @@ final class CoreLoopDriver: LoopControl, @unchecked Sendable {
             case "blocked":
                 let reason = r["summary"] as? String ?? "blocked"
                 if let lastStep { strategies?.recordFailure(objective: objective, step: lastStep, detail: reason) }
-                return .blocked(reason)
-            case "cancelled": return .cancelled
+                return .blocked(PartialExecution.annotate(reason, executed: executedSteps.map(\.target)))
+            case "cancelled":
+                if let partial = PartialExecution.cancelled(executedSteps.map(\.target)) { return .unverified(partial) }
+                return .cancelled
             case "paused", "await": try? await Task.sleep(nanoseconds: 300_000_000); r = await core(["op": "engineAdvance", "id": id, "input": [String: Any]()]); continue
             default: return .blocked("unknown core command")
             }

@@ -241,12 +241,26 @@ final class Beta2Runtime: ObservableObject {
             return .failure(.init("codex", started["error"] as? String ?? "The coding agent did not start."))
         }
         m.tasks.update(child) { $0.parentID = parent }
+        // Bounded wait: a vanished child record or a coding run with no terminal state after the
+        // ceiling must not keep the parent task alive forever.
+        let deadline = Date().addingTimeInterval(45 * 60)
+        var missingPolls = 0
         while true {
             if isCancelled() || EmergencyStop.shared.isEngaged {
                 await MainActor.run { m.cancel(child) }
                 return .failure(.init("cancelled", "Coding task cancelled."))
             }
-            if let t = m.tasks.get(child), t.state.isTerminal {
+            guard let current = m.tasks.get(child) else {
+                missingPolls += 1
+                if missingPolls >= 5 { return .failure(.init("codex", "The coding task record disappeared; its outcome is unknown. Check the project before retrying.")) }
+                try? await Task.sleep(nanoseconds: 1_000_000_000); continue
+            }
+            missingPolls = 0
+            if Date() > deadline {
+                await MainActor.run { m.cancel(child) }
+                return .failure(.init("codex", "The coding task made no final progress within 45 minutes and was stopped; partial changes may exist."))
+            }
+            if current.state.isTerminal, let t = Optional(current) {
                 let files = t.artifacts.prefix(8).map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: ", ")
                 return t.state == .done ? .success("Coding task verified: \(t.result ?? "")\nFiles: \(files)")
                     : .failure(.init("codex", "Coding task \(t.state.rawValue): \(t.result ?? "")"))

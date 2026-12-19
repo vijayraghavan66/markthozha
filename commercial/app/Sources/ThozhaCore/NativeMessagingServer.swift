@@ -79,7 +79,14 @@ public final class NativeMessagingServer: @unchecked Sendable {
             lock.lock(); let active = !stopped && listener == fd; lock.unlock()
             guard active else { return }
             let client = accept(fd, nil, nil)
-            if client < 0 { continue }
+            if client < 0 {
+                // Avoid a hot spin on persistent errors (EMFILE/ENFILE); EINTR retries at once.
+                if errno != EINTR { usleep(50_000) }
+                continue
+            }
+            // Defense in depth beyond the 0600 socket mode: only the same user may connect.
+            var peerUID: uid_t = 0, peerGID: gid_t = 0
+            guard getpeereid(client, &peerUID, &peerGID) == 0, peerUID == getuid() else { close(client); continue }
             serve(client); close(client)
         }
     }

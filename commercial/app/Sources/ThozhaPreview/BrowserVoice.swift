@@ -435,6 +435,9 @@ extension AppModel {
             if let pre = ContextPipeline.shared.takePrepared(phrase: q, isCurrent: { $0 == predictor.currentGeneration }) { r = pre }
             else { r = await ContextPipeline.shared.resolveReference(q) }
             LatencyTrace.shared.mark(.semanticMatched)
+            let cp = ContextPipeline.shared
+            NSLog("thozha.predict resolve prepared=%@ hits=%llu misses=%llu discards=%llu", (r["prepared"] as? Bool) == true ? "yes" : "no",
+                  cp.preparationHits, cp.preparationMisses, cp.preparationDiscards)
             return UntrustedContent.toolWrap(r)
         case "look":
             // Authorized visual fallback: only when structured state is insufficient, the site is permitted and not sensitive,
