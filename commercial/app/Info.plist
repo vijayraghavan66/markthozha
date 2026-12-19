@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>Thozha Preview</string>
+    <string>Thozha</string>
     <key>CFBundleDisplayName</key>
-    <string>Thozha Preview</string>
+    <string>Thozha</string>
     <key>CFBundleIdentifier</key>
     <string>com.vijayraghavan.thozha.preview</string>
     <key>CFBundleVersion</key>

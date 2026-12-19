@@ -1,5 +1,6 @@
 #!/bin/bash
-# Builds, signs and installs "Thozha Preview" alongside (never over) the personal Thozha.app.
+# Builds the Beta 3 app bundle. The visible app name is Thozha; the executable
+# and bundle identifier retain their Preview-compatible internal names.
 # Isolation: bundle id com.vijayraghavan.thozha.preview, data in
 # ~/Library/Application Support/Thozha Preview, Keychain service <bundle id>.credentials.
 set -euo pipefail
@@ -40,7 +41,7 @@ if [ "$BUILD_ONLY" = 1 ]; then
   fi
   OUT="$(mktemp -d "${TMPDIR:-/tmp}/thozha-preview-build.XXXXXX")"
 fi
-APP="$OUT/Thozha Preview.app"
+APP="$OUT/Thozha.app"
 ICON="$(cd "$HERE/.." && pwd)/macos/Thozha.icns"
 if [ ! -f "$ICON" ] || [ -L "$ICON" ]; then
   echo "Official Thozha Dock icon is missing or unsafe: $ICON" >&2
@@ -81,8 +82,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>CFBundleIdentifier</key><string>com.vijayraghavan.thozha.preview</string>
-  <key>CFBundleName</key><string>Thozha Preview</string>
-  <key>CFBundleDisplayName</key><string>Thozha Preview</string>
+  <key>CFBundleName</key><string>Thozha</string>
+  <key>CFBundleDisplayName</key><string>Thozha</string>
   <key>CFBundleExecutable</key><string>Thozha Preview</string>
   <key>CFBundleIconFile</key><string>Thozha</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -117,24 +118,17 @@ if find "$APP" -iname '*credentials*.json' | grep -q .; then
 fi
 
 if [ "$MAKE_DMG" = 1 ]; then
-  rm -f "$OUT/Thozha-Preview-$VERSION.dmg"
-  # Use a unique volume name per checkpoint; repeated DMG create/verify cycles
-  # with a reused name previously failed with Resource busy on this host.
-  # Stage into a private folder and retry: Spotlight/diskarbitration can briefly hold the source ("Resource busy").
-  STAGE="$(mktemp -d)"; cp -R "$APP" "$STAGE/"; ln -s /Applications "$STAGE/Applications"
-  ok=0
-  for i in 1 2 3 4 5; do
-    if hdiutil create -volname "Thozha Preview $BUILD" -srcfolder "$STAGE" -ov -format UDZO "$OUT/Thozha-Preview-$VERSION.dmg" >/dev/null 2>&1; then ok=1; break; fi
-    sleep $((i*2)); rm -f "$OUT/Thozha-Preview-$VERSION.dmg"
-  done
-  rm -rf "$STAGE"
-  [ "$ok" = 1 ] || { echo "DMG creation failed after retries" >&2; exit 1; }
-  shasum -a 256 "$OUT/Thozha-Preview-$VERSION.dmg" > "$OUT/Thozha-Preview-$VERSION.dmg.sha256"
-  echo "DMG: $OUT/Thozha-Preview-$VERSION.dmg"
+  command -v dmgbuild >/dev/null || { echo "Install pinned DMG tooling: python3 -m pip install -r $HERE/tools/dmg-requirements.txt" >&2; exit 1; }
+  DMG="$OUT/Thozha-Beta3-$BUILD.dmg"
+  THOZHA_DMG_APP_PATH="$APP" THOZHA_DMG_BACKGROUND="$HERE/installer/background.png" \
+    dmgbuild -s "$HERE/tools/dmgbuild_settings.py" "THOZHA BETA 3" "$DMG"
+  hdiutil verify "$DMG"
+  shasum -a 256 "$DMG" > "$DMG.sha256"
+  echo "DMG: $DMG"
 fi
 if [ "$BUILD_ONLY" = 1 ]; then
   echo "Built without installing: $APP ($VERSION/$BUILD)"
   exit 0
 fi
-mkdir -p "$DEST"; rm -rf "$DEST/Thozha Preview.app"; cp -R "$APP" "$DEST/"
-echo "Installed: $DEST/Thozha Preview.app ($VERSION/$BUILD)"
+mkdir -p "$DEST"; rm -rf "$DEST/Thozha Preview.app"; cp -R "$APP" "$DEST/Thozha Preview.app"
+echo "Installed: $DEST/Thozha Preview.app ($VERSION/$BUILD; Finder name Thozha)"
