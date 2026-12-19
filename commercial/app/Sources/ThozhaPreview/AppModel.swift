@@ -3178,7 +3178,7 @@ final class AppModel: ObservableObject {
             // tool calls, and give the model a fresh page summary as *background context*, not user speech.
             LatencyTrace.shared.mark(.cancelRequested)
             let cancelStarted = DispatchTime.now().uptimeNanoseconds
-            intentPredictor.reset(); reflexConfirm?.cancel()
+            intentPredictor.reset(); reflexConfirm?.cancel(); ContextPipeline.shared.discardPrepared()
             liveCancelRegistry.cancelAll()
             LatencyTrace.shared.mark(.cancelCompleted)
             let cancelMS = Double(DispatchTime.now().uptimeNanoseconds - cancelStarted) / 1e6
@@ -3372,6 +3372,7 @@ final class AppModel: ObservableObject {
             }
             LatencyTrace.shared.beginAction()
             LatencyTrace.shared.mark(.toolCallArrived, now: toolCallArrivedAt)
+            LatencyTrace.shared.mark(.modelRouted, now: toolCallArrivedAt)
             LatencyTrace.shared.mark(.dispatch)
             Task { @MainActor in
                 // A withdrawn call must not still open a page (the model re-issues it, producing extra tabs).

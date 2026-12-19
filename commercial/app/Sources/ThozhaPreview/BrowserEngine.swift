@@ -172,6 +172,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     /// Acts on a stable element id only if the store still considers it current, and the page confirms it is the same live,
     /// visible, uncovered element. Returns nil on success or a refusal the model can act on.
     func clickElement(_ eid: String) async -> String? {
+        await ContextPipeline.shared.flush()
         let chk = BrowserContextStore.shared.checkTarget(tab: contextID, element: eid)
         guard chk.ok else { return chk.note }
         let esc = (try? String(data: JSONEncoder().encode(eid), encoding: .utf8)) ?? "\"\""
@@ -197,7 +198,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     func observed(_ m: [String: Any]) {
         guard !isPrivate, isAuthorized() else { return }
         BrowserContextStore.shared.setAuthorized(tab: contextID, true)
-        BrowserContextStore.shared.ingest(tab: contextID, message: m)
+        // Parsing/extraction runs off the main thread; ordering and document versioning are preserved.
+        ContextPipeline.shared.submit(tab: contextID, message: m)
     }
     /// Asks the page for a fresh semantic scan (used after permission is granted).
     func requestResync() {

@@ -102,6 +102,16 @@ public final class BrowserContextStore: @unchecked Sendable {
     private let lock = NSLock()
     private let clock: @Sendable () -> Date
     private var tabs: [String: Tab] = [:]
+    /// Monotonic per-tab document version: bumped on every cross-document/route navigation and on close.
+    /// Background ingestion and reference resolution compare it to reject results from a replaced document.
+    private var docVersions: [String: UInt64] = [:]
+    public func documentVersion(tab id: String) -> UInt64 { lock.withLock { docVersions[id] ?? 0 } }
+    private var staleDropped: UInt64 = 0
+    public var staleMessagesDropped: UInt64 { lock.withLock { staleDropped } }
+    /// Active tab and its document version, read atomically.
+    public func activeDocument() -> (tab: String, version: UInt64)? {
+        lock.withLock { activeTab.map { ($0, docVersions[$0] ?? 0) } }
+    }
     private var activeTab: String?
     private var revision = 0
     private var changes: [Change] = []
@@ -136,6 +146,14 @@ public final class BrowserContextStore: @unchecked Sendable {
     public func setOnChange(_ f: (@Sendable () -> Void)?) { lock.withLock { _onChange = f } }
     /// Called (outside the lock, once per document) when page deltas could not be applied and a rescan is needed.
     public func setOnResyncNeeded(_ f: (@Sendable (String) -> Void)?) { lock.withLock { _onResync = f } }
+    /// Ask a tab for one fresh scan (used by the ingestion pipeline after backpressure overflow).
+    public func requestResync(tab id: String) {
+        let fire: Bool = lock.withLock {
+            guard var t = tabs[id], !t.resyncRequested else { return false }
+            t.resyncRequested = true; tabs[id] = t; return true
+        }
+        if fire { let f = lock.withLock { _onResync }; f?(id) }
+    }
 
     public init(clock: @escaping @Sendable () -> Date = { Date() }) { self.clock = clock }
 
@@ -160,6 +178,7 @@ public final class BrowserContextStore: @unchecked Sendable {
         lock.withLock {
             if let t = tabs[id], !t.isPrivate, t.authorized, !t.fullURL.isEmpty { archive(t, closed: true) }
             tabs[id] = nil
+            docVersions[id, default: 0] &+= 1
             if activeTab == id { activeTab = nil }
             changes.removeAll { $0.tab == id }
             interactions.removeAll { $0.tab == id }
@@ -197,6 +216,7 @@ public final class BrowserContextStore: @unchecked Sendable {
             if url == t.fullURL { if allowed { t.title = Self.clean(title); t.authorized = true }; tabs[id] = t; return }
             if t.authorized, !t.fullURL.isEmpty { archive(t, closed: false) }
             let k: Change.Kind = kind == "spa" ? .spa : kind == "hash" ? .hash : .navigation
+            docVersions[id, default: 0] &+= 1
             t.authorized = allowed; t.fullURL = url; t.host = host; t.navAt = clock(); t.updated = clock(); t.structureAt = clock()
             // Any identifier from the previous document/route is invalid from here on; deltas are dropped until a new snapshot.
             t.elements = [:]; t.headings = []; t.media = [:]; t.focus = nil; t.scrollY = 0; t.selectionLength = 0
@@ -213,10 +233,12 @@ public final class BrowserContextStore: @unchecked Sendable {
 
     /// Ingests one coalesced message from the page observer. Returns false when dropped.
     @discardableResult
-    public func ingest(tab id: String, message m: [String: Any]) -> Bool {
+    public func ingest(tab id: String, message m: [String: Any], expectedVersion: UInt64? = nil) -> Bool {
         var bumped = false
         var resyncTab: String?
         let accepted: Bool = lock.withLock {
+            // Stale-result rejection: a message observed for a document that has since been replaced is dropped atomically.
+            if let expectedVersion, (docVersions[id] ?? 0) != expectedVersion { staleDropped &+= 1; return false }
             guard var t = tabs[id], !t.isPrivate, t.authorized, let kind = m["t"] as? String else { return false }
             let now = clock()
             // Rate limit: a hostile or runaway page must not be able to saturate the store.

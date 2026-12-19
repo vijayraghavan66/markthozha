@@ -200,6 +200,7 @@ async function executeBrowserRequest(method, payload, taskId) {
   if (method === 'activateTab') {
     if (!Number.isInteger(payload.tabId)) throw Object.assign(new Error('Invalid tab ID'), { code: 'invalid_request' });
     if (!await chrome.permissions.contains({ permissions: ['tabs'] })) throw Object.assign(new Error('Tab switching permission has not been granted'), { code: 'permission_unavailable' });
+    commitBoundary(taskId);
     const updated = await chrome.tabs.update(payload.tabId, { active: true });
     return { confirmed: updated.active === true, tabId: updated.id };
   }
@@ -208,6 +209,7 @@ async function executeBrowserRequest(method, payload, taskId) {
     let target;
     try { target = new URL(payload.url); } catch { throw Object.assign(new Error('Invalid tab URL'), { code: 'invalid_request' }); }
     if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password) throw Object.assign(new Error('Only credential-free HTTP(S) tabs are allowed'), { code: 'invalid_request' });
+    commitBoundary(taskId);
     const created = await chrome.tabs.create({ url: target.href, active: true });
     return { confirmed: confirmCreatedTab(created, target.href), tabId: created.id };
   }
@@ -217,6 +219,7 @@ async function executeBrowserRequest(method, payload, taskId) {
     let target;
     try { target = new URL(payload.url); } catch { throw Object.assign(new Error('Invalid navigation URL'), { code: 'invalid_request' }); }
     if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password) throw Object.assign(new Error('Only HTTP(S) navigation is allowed'), { code: 'invalid_request' });
+    commitBoundary(taskId);
     const updated = await chrome.tabs.update(tab.id, { url: target.href });
     const actual = new URL(updated.url || 'about:blank');
     const confirmed = actual.origin === target.origin && actual.pathname === target.pathname && actual.search === target.search && actual.hash === target.hash;
@@ -239,9 +242,9 @@ async function executeBrowserRequest(method, payload, taskId) {
       (payload.action.value !== undefined && (typeof payload.action.value !== 'string' || payload.action.value.length > 2000))) {
     throw Object.assign(new Error('Invalid browser command'), { code: 'invalid_request' });
   }
-  if (isCancelled(taskId)) throw Object.assign(new Error('Task was cancelled'), { code: 'cancelled' });
   const fixtureAuthorized = allowSensitiveFixture(payload, tab);
   ensurePageNotSensitive(tab, fixtureAuthorized, payload.excludedDomains);
+  commitBoundary(taskId);
   const reply = await sendContentAction(tab.id, payload.action, payload.documentToken,
                                         payload.observationToken, fixtureAuthorized, payload.excludedDomains);
   if (!reply?.ok) throw Object.assign(new Error(reply?.error || 'Browser action failed'), { code: 'action_failed' });
@@ -258,6 +261,26 @@ async function completeCommand(command, result, error) {
   await nativeCall('complete', payload);
 }
 
+// Cancellation protocol v2: one data command runs at a time on `runChain` while the poll
+// loop keeps polling, so a priority `cancel` is received mid-execution. Each data command
+// has an explicit commit boundary; cancellation before it is honoured truthfully
+// (`pre_commit`), after it the action may already have taken effect (`committed`).
+let runChain = Promise.resolve();
+let activeCommand = null; // { taskId, commandId, phase: 'pre_commit' | 'committed' }
+
+function commitBoundary(taskId) {
+  if (isCancelled(taskId)) throw Object.assign(new Error('Task was cancelled'), { code: 'cancelled' });
+  if (activeCommand && activeCommand.taskId === taskId) activeCommand.phase = 'committed';
+}
+
+async function handleControl(command) {
+  rememberCancelled(command.taskId);
+  const active = activeCommand && activeCommand.taskId === command.taskId ? activeCommand : null;
+  const ack = { cancelled: true, ...(active ? { activeCommandId: active.commandId, phase: active.phase } : {}) };
+  try { await completeCommand(command, ack); } catch {}
+  chrome.runtime.sendMessage({ type: 'thozha.task', taskId: command.taskId, state: 'cancelled' }).catch(() => {});
+}
+
 async function handleCommand(command) {
   if (!validCommand(command)) {
     if (typeof command?.taskId === 'string' && /^[a-zA-Z0-9_-]{1,96}$/.test(command.taskId) &&
@@ -266,20 +289,28 @@ async function handleCommand(command) {
     }
     return;
   }
-  if (command.method === 'cancel') {
-    rememberCancelled(command.taskId);
-    try { await completeCommand(command, { cancelled: true }); } catch {}
-    chrome.runtime.sendMessage({ type: 'thozha.task', taskId: command.taskId, state: 'cancelled' }).catch(() => {});
+  if (command.method === 'cancel') return handleControl(command);
+  if (isCancelled(command.taskId)) {
+    // Never executed: report it so the app records "cancelled before execution" truthfully.
+    await completeCommand(command, null, Object.assign(new Error('Task was cancelled'), { code: 'cancelled' })).catch(() => {});
     return;
   }
-  if (isCancelled(command.taskId)) return;
   chrome.runtime.sendMessage({ type: 'thozha.task', taskId: command.taskId, state: 'running', method: command.method }).catch(() => {});
+  activeCommand = { taskId: command.taskId, commandId: command.commandId, phase: 'pre_commit' };
   try {
     const result = await executeBrowserRequest(command.method, command.payload, command.taskId);
     await completeCommand(command, result);
   } catch (error) {
     await completeCommand(command, null, error).catch(() => {});
+  } finally {
+    if (activeCommand?.commandId === command.commandId) activeCommand = null;
   }
+}
+
+function dispatchCommand(command) {
+  if (command?.method === 'cancel') return handleCommand(command); // control lane: never queued behind work
+  runChain = runChain.then(() => handleCommand(command), () => handleCommand(command));
+  return null;
 }
 
 async function pollLoop() {
@@ -293,8 +324,9 @@ async function pollLoop() {
         chrome.runtime.sendMessage({ type: 'thozha.task', ...progress }).catch(() => {});
         if (['done', 'unverified', 'failed', 'cancelled', 'interrupted'].includes(progress.state)) cancelledTasks.delete(progress.taskId);
       }
-      if (result?.command) await handleCommand(result.command);
-      if (result?.idle) await new Promise(resolve => { pollTimer = setTimeout(resolve, 500); });
+      if (result?.command) { const control = dispatchCommand(result.command); if (control) await control; }
+      // Keep polling briefly while a command runs so a cancel arrives mid-execution.
+      if (result?.idle) await new Promise(resolve => { pollTimer = setTimeout(resolve, activeCommand || result?.busy ? 100 : 500); });
     }
   } catch (error) {
     if (error.code === 'not_paired') pollBlocked = true;

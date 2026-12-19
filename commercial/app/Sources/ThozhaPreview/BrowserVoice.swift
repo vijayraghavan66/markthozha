@@ -259,6 +259,7 @@ extension AppModel {
             if !stableID.isEmpty {
                 // Stable-id click: validated against the live context store and re-validated in the page.
                 let ctx = BrowserContextStore.shared
+                await ContextPipeline.shared.flush()   // validate against every observation already received
                 let chk = ctx.checkTarget(tab: t.contextID, element: stableID)
                 guard chk.ok else { return ["status": "stale_target", "reason": chk.reason, "error": chk.note] }
                 let label = chk.element?.label ?? ""
@@ -393,11 +394,21 @@ extension AppModel {
                     "note": "Researching in its own isolated background tab alongside any other browser agents; the user's tabs are untouched. Do not claim results until it reports."]
         case "context":
             // Fresh local semantic context for the active tab (permission-filtered; no raw DOM, no form values).
+            await ContextPipeline.shared.flush()
             return UntrustedContent.toolWrap(BrowserContextStore.shared.currentContext())
         case "resolve":
             // "this one", "that button", "the second result", "the previous product" → a stable element id.
             guard let t = store.current, store.aiAllowed(t) else { return ["status": "not_permitted", "note": "Page not shared with the assistant."] }
-            return UntrustedContent.toolWrap(BrowserContextStore.shared.resolveReference(o["query"] as? String ?? o["text"] as? String ?? ""))
+            // Resolved off the main thread; a result for a page that changed meanwhile comes back as "stale".
+            // Reuse a resolution prepared while the user was speaking only if words, document and intent still match.
+            let q = o["query"] as? String ?? o["text"] as? String ?? ""
+            LatencyTrace.shared.mark(.contextAcquired)
+            let predictor = intentPredictor
+            var r: [String: Any]
+            if let pre = ContextPipeline.shared.takePrepared(phrase: q, isCurrent: { $0 == predictor.currentGeneration }) { r = pre }
+            else { r = await ContextPipeline.shared.resolveReference(q) }
+            LatencyTrace.shared.mark(.semanticMatched)
+            return UntrustedContent.toolWrap(r)
         case "look":
             // Authorized visual fallback: only when structured state is insufficient, the site is permitted and not sensitive,
             // and the user approves this specific capture. One request; the image is never stored.

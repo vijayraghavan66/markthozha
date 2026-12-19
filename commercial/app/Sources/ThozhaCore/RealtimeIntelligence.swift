@@ -175,6 +175,63 @@ public struct ReflexEngine: Sendable {
         return nil
     }
 
+    // MARK: Confidence-aware classification
+
+    /// Result of classifying a whole utterance. Only `.command` with `.high` confidence may run locally.
+    public enum Classification: Equatable, Sendable {
+        public enum Confidence: String, Sendable { case high, medium }
+        /// Unambiguous, whole-utterance local command.
+        case command(Match, Confidence)
+        /// Names an operation but omits a required argument ("scroll", "zoom", "switch tab" with no direction).
+        /// Never guessed: the model asks one short question or uses context.
+        case underspecified(verb: String)
+        /// Multiple steps or a connector; route to the model.
+        case compound
+        /// Nothing locally known (open-ended, contextual reference, question): route to the model.
+        case unknown
+    }
+
+    /// Verbs that are meaningless without a direction/argument. Bare forms are underspecified in any language.
+    public static let underspecifiedVerbs: Set<String> = Set([
+        "scroll", "scroll pannu", "zoom", "zoom pannu", "move", "go", "switch", "tab", "scroll karo", "desplazar", "defiler", "scrollen",
+        "ஸ்க்ரோல்", "स्क्रॉल", "स्क्रॉल करो", "スクロール", "滚动", "스크롤",
+    ].map(TextNormalizer.normalize))
+
+    /// Words that mark a self-correction; only the part after the last marker is the user's intent
+    /// ("scroll down, no, up" → "up"; "keezha po illa mela po" → "mela po").
+    public static let correctionMarkers: Set<String> = Set([
+        "no", "nope", "actually", "sorry", "instead", "i mean", "illa", "illai", "venam", "vendam", "nahi", "nahin", "matlab",
+        "இல்லை", "இல்ல", "வேண்டாம்", "नहीं", "मतलब", "non", "nein", "sino", "いや", "아니",
+    ].map(TextNormalizer.normalize))
+
+    /// Strips a leading self-correction: returns the text after the last correction marker, if any.
+    public func afterCorrection(_ utterance: String) -> (text: String, corrected: Bool) {
+        let words = TextNormalizer.normalize(utterance).split(separator: " ").map(String.init)
+        var cut: Int?
+        for i in words.indices {
+            if Self.correctionMarkers.contains(words[i]) { cut = i + 1 }
+            if i + 1 < words.count, Self.correctionMarkers.contains(words[i] + " " + words[i + 1]) { cut = i + 2 }
+        }
+        guard let cut, cut < words.count else { return (words.joined(separator: " "), false) }
+        return (words[cut...].joined(separator: " "), true)
+    }
+
+    public func classify(_ utterance: String) -> Classification {
+        let (text, corrected) = afterCorrection(utterance)
+        var words = text.split(separator: " ").map(String.init)
+        guard !words.isEmpty, text.count <= 60 else { return .unknown }
+        if words.contains(where: { connectors.contains($0) }) { return .compound }
+        while let f = words.first, fillers.contains(f) { words.removeFirst() }
+        while let l = words.last, fillers.contains(l) { words.removeLast() }
+        let core = words.joined(separator: " ")
+        if Self.underspecifiedVerbs.contains(core) { return .underspecified(verb: core) }
+        guard let m = match(text) else { return .unknown }
+        // A one-word direction alone ("down", "up", "top") after a correction is still explicit; a bare
+        // one-word phrase without a correction is accepted only if it is not the prefix of another command.
+        if hasConflictingContinuation(text, for: m.action) { return .underspecified(verb: core) }
+        return .command(m, corrected || core.contains(" ") || !core.unicodeScalars.allSatisfy({ $0.isASCII }) ? .high : .medium)
+    }
+
     /// An exact local phrase is not yet safe to commit when a known longer phrase
     /// beginning with the same words maps to a different action (e.g. "scroll" vs
     /// "scroll up", or "back" vs "back to top"). Let the transcript continue; if it
@@ -228,7 +285,7 @@ public struct ReflexEngine: Sendable {
     /// the architecture doc distinguishes provider-supported vs. locally-supported vs. tested.
     public static let builtIn: Dictionary = [
         "en": [
-            (.scroll(.down), ["scroll down", "go down", "down", "scroll", "page down", "move down"]),
+            (.scroll(.down), ["scroll down", "go down", "down", "page down", "move down"]),
             (.scroll(.up), ["scroll up", "go up", "up", "page up", "move up"]),
             (.scroll(.top), ["scroll to top", "go to top", "top", "back to top"]),
             (.scroll(.bottom), ["scroll to bottom", "go to bottom", "bottom"]),
@@ -250,7 +307,7 @@ public struct ReflexEngine: Sendable {
         ],
         // Tanglish (romanized Tamil) and Tamil script.
         "ta": [
-            (.scroll(.down), ["keezha po", "keela po", "kizhe po", "keezha", "keela", "scroll pannu", "scroll down pannu", "கீழ போ", "கீழே போ", "கீழே"]),
+            (.scroll(.down), ["keezha po", "keela po", "kizhe po", "keezha", "keela", "scroll down pannu", "கீழ போ", "கீழே போ", "கீழே"]),
             (.scroll(.up), ["mela po", "mele po", "mela", "scroll up pannu", "மேல போ", "மேலே போ", "மேலே"]),
             (.back, ["pinnadi po", "pinnadi", "back po", "back pannu", "பின்னாடி போ", "பின்னாடி"]),
             (.forward, ["munnadi po", "munnadi", "முன்னாடி போ"]),
@@ -341,24 +398,46 @@ public final class IntentPredictor: @unchecked Sendable {
     private var prepared: Prepared?
     private var consumed = false
     public private(set) var discardedPredictions = 0
+    private var classification: ReflexEngine.Classification = .unknown
+    /// Monotonic preparation generation. Any change of predicted intent, correction, reset or
+    /// cancellation bumps it; preparation work tagged with an older generation must be discarded.
+    private var generation: UInt64 = 0
+    /// Medium-confidence (bare one-word) commands need a longer quiet window before they may run.
+    public var mediumConfidenceExtraNanos: UInt64 = 300_000_000
 
     public init(engine: ReflexEngine = ReflexEngine()) { self.engine = engine }
 
     /// Feed an incremental transcript fragment. Returns the current prepared intent (if any).
+    /// Classification is confidence-aware: underspecified ("scroll"), compound and unknown utterances
+    /// never produce a prepared local command; self-corrections replace the earlier intent.
     @discardableResult public func append(_ fragment: String, now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> Prepared? {
         lock.withLock {
             transcript += fragment; lastUpdate = now
-            let m = engine.match(transcript)
-            if let p = prepared, p.match != m { discardedPredictions += 1 }
+            let c = engine.classify(transcript)
+            let m: ReflexEngine.Match? = { if case .command(let m, _) = c { return m }; return nil }()
+            if prepared?.match != m {
+                if prepared != nil { discardedPredictions += 1 }
+                generation &+= 1
+            }
+            classification = c
             prepared = m.map { Prepared(match: $0, transcript: transcript, preparedAt: now) }
             return prepared
         }
     }
 
+    /// Current classification of the in-progress utterance (for routing and telemetry; never executes).
+    public var currentClassification: ReflexEngine.Classification { lock.withLock { classification } }
+    /// Current preparation generation (see `generation`).
+    public var currentGeneration: UInt64 { lock.withLock { generation } }
+    /// True when preparation started under `generation` is still for the user's current intent.
+    public func isCurrent(_ gen: UInt64) -> Bool { lock.withLock { gen == generation && !consumed } }
+
     /// Returns the prepared intent once if the transcript has been quiet for `stableFor`.
     public func confirmIfStable(stableFor: UInt64 = 350_000_000, now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> Prepared? {
         lock.withLock {
-            guard !consumed, let p = prepared, now >= lastUpdate &+ stableFor else { return nil }
+            guard !consumed, let p = prepared, case .command(_, let confidence) = classification else { return nil }
+            let required = stableFor &+ (confidence == .medium ? mediumConfidenceExtraNanos : 0)
+            guard now >= lastUpdate &+ required else { return nil }
             guard !engine.hasConflictingContinuation(transcript, for: p.match.action) else { return nil }
             consumed = true
             return p
@@ -374,6 +453,7 @@ public final class IntentPredictor: @unchecked Sendable {
         lock.withLock {
             if prepared != nil, !consumed { discardedPredictions += 1 }
             transcript = ""; prepared = nil; consumed = false; lastUpdate = 0
+            classification = .unknown; generation &+= 1
         }
     }
 }
@@ -439,7 +519,10 @@ public final class ExecutionArbiter: @unchecked Sendable {
 public final class LatencyTrace: @unchecked Sendable {
     public enum Stage: String, CaseIterable, Sendable {
         case transcriptFirst, transcriptStable, intentResolved, dispatch, browserEffect, verified,
-             toolCallArrived, toolResponse, firstAudio, cancelRequested, cancelCompleted
+             toolCallArrived, toolResponse, firstAudio, cancelRequested, cancelCompleted,
+             // Production intelligence pipeline (privacy: timestamps only, never transcript or page text).
+             speechEnd, finalIntent, preparationStarted, preparationReady, contextAcquired, semanticMatched,
+             modelRouted, actionAcknowledged, cancelAcknowledged
     }
     public static let shared = LatencyTrace()
     private let lock = NSLock()
@@ -462,7 +545,7 @@ public final class LatencyTrace: @unchecked Sendable {
     public func beginAction() {
         lock.withLock {
             var inputMarks: [Stage: UInt64] = [:]
-            for stage in [Stage.transcriptFirst, .transcriptStable, .intentResolved] {
+            for stage in [Stage.transcriptFirst, .speechEnd, .transcriptStable, .intentResolved, .finalIntent, .preparationStarted, .preparationReady] {
                 if let stamp = turn[stage] { inputMarks[stage] = stamp }
             }
             turn = inputMarks
@@ -473,7 +556,7 @@ public final class LatencyTrace: @unchecked Sendable {
         lock.withLock {
             guard turn[s] == nil else { return }
             turn[s] = now
-            for from in [Stage.transcriptFirst, .transcriptStable, .intentResolved, .dispatch, .toolCallArrived, .cancelRequested] where from != s {
+            for from in [Stage.transcriptFirst, .speechEnd, .transcriptStable, .intentResolved, .preparationStarted, .dispatch, .toolCallArrived, .cancelRequested] where from != s {
                 if let t0 = turn[from], now >= t0 {
                     let key = "\(from.rawValue)→\(s.rawValue)"
                     samples[key, default: []].append(Double(now - t0) / 1e6)

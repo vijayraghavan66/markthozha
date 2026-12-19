@@ -184,3 +184,10 @@ Open gaps, in priority order when resumed:
 9. Configurable proactive suggestions; workspace continuity + retention UI.
 10. Perf measurement (AX/OCR latency, CPU, memory) and adaptive budgets.
 11. Production-path integration tests, security audit refresh, live acceptance on an authorized (non-managed) Mac. Canonical DMG only after browser integration.
+
+## Production intelligence upgrade (source-level) — see commercial/docs/BETA3_PRODUCTION_INTELLIGENCE.md
+- DONE (unit): off-main ContextPipeline with versioned docs, stale rejection, coalescing, backpressure; async resolve.
+- DONE (unit): cancellation protocol v2 (control lane, commit boundaries, explicit states, truthful reports).
+- DONE (unit): confidence-aware multilingual reflex (underspecified/corrections/compound); generation-scoped preparation.
+- OPEN: live Chrome/WebKit/audio validation; Codex benchmark rerun; speechEnd + extension ack telemetry logging;
+  WKWebView in-process path still uses liveCancelRegistry, not protocol v2.

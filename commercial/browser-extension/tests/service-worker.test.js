@@ -300,7 +300,7 @@ test('cancellation blocks queued work and separate task IDs keep independent res
       if(request.method==='poll') result=commands.length?{command:commands.shift()}:{idle:true};
       if(request.method==='complete'){
         completions.push(request.payload);
-        if(completions.length===3) parentPort.postMessage({completions,created});
+        if(completions.length===4) parentPort.postMessage({completions,created});
       }
       setTimeout(()=>port.onMessage.emit({version:1,id:request.id,ok:true,result}),0);
     }};
@@ -319,9 +319,11 @@ test('cancellation blocks queued work and separate task IDs keep independent res
   await worker.terminate();
   assert.equal(result.fatal,undefined);
   assert.deepEqual(result.completions.map(row=>[row.taskId,row.commandId,row.ok]),[
-    ['cancelled-task','cancel-1',true],['task-a','open-a',true],['task-b','open-b',true]
+    ['cancelled-task','cancel-1',true],['cancelled-task','observe-after-cancel',false],['task-a','open-a',true],['task-b','open-b',true]
   ]);
   assert.equal(result.completions[0].result.cancelled,true);
+  // Protocol v2: work for a cancelled task is reported as cancelled-before-execution, never silently dropped.
+  assert.equal(result.completions[1].error.code,'cancelled');
   assert.equal(result.created.length,2);
 });
 

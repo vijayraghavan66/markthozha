@@ -127,6 +127,7 @@ extension AppModel {
         var label = "", href = "", action = "", submit = false
         if kind.needsElement, !(spec.element == nil && spec.index == nil) {
             if let e = spec.element {
+                await ContextPipeline.shared.flush()   // validate against every observation already received
                 let chk = ctx.checkTarget(tab: t.contextID, element: e)
                 guard chk.ok else { return ["status": "stale_target", "reason": chk.reason, "error": chk.note] }
             }

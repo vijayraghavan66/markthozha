@@ -22,16 +22,40 @@ extension AppModel {
             _ = Task { @MainActor in _ = await self.browserControl(["action": "cancel"]) }
         }
         guard browserAIEnabledForReflex else { return }
+        let genBefore = intentPredictor.currentGeneration
         let prepared = intentPredictor.append(fragment)
+        let gen = intentPredictor.currentGeneration
+        if gen != genBefore { ContextPipeline.shared.discardPrepared() }   // intent changed or corrected
         if prepared != nil { LatencyTrace.shared.mark(.intentResolved) }
         reflexConfirm?.cancel()
-        guard prepared != nil else { return }
+        guard prepared != nil else {
+            // Not a local reflex: if it reads like a reference ("the third one", "andha video"), pre-resolve the
+            // target off the main thread while the user is still speaking. Read-only; nothing is clicked.
+            let text = intentPredictor.currentTranscript
+            if case .unknown = intentPredictor.currentClassification, ContextPipeline.looksReferential(text) {
+                LatencyTrace.shared.mark(.preparationStarted)
+                let predictor = intentPredictor
+                Task.detached(priority: .utility) {
+                    await ContextPipeline.shared.prepare(phrase: text, generation: gen) { predictor.isCurrent($0) }
+                    LatencyTrace.shared.mark(.preparationReady)
+                }
+            }
+            return
+        }
         // Confirm after a short stable window (end-of-speech proxy); new fragments cancel and re-arm.
         reflexConfirm = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled, let self else { return }
             LatencyTrace.shared.mark(.transcriptStable)
-            guard let p = self.intentPredictor.confirmIfStable(stableFor: 300_000_000) else { return }
+            var confirmed = self.intentPredictor.confirmIfStable(stableFor: 300_000_000)
+            if confirmed == nil, case .command(_, .medium) = self.intentPredictor.currentClassification {
+                // Bare one-word command: wait out the extra quiet window once before committing.
+                try? await Task.sleep(for: .milliseconds(320))
+                guard !Task.isCancelled else { return }
+                confirmed = self.intentPredictor.confirmIfStable(stableFor: 300_000_000)
+            }
+            guard let p = confirmed else { return }
+            LatencyTrace.shared.mark(.finalIntent)
             await self.runReflex(p, conversation: conv)
         }
     }
