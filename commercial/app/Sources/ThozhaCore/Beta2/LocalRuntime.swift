@@ -96,6 +96,87 @@ public struct LocalRuntimeProbe: Sendable {
     }
 }
 
+/// Hardware-aware model recommendation. Candidates are suggestions only; availability is
+/// checked against the runtime's installed list and nothing is downloaded without consent.
+public enum LocalModelAdvisor {
+    public struct Recommendation: Equatable, Sendable {
+        public let model: String; public let approxGB: Double; public let reason: String
+    }
+    /// Ordered by quality within the memory class. Sizes are approximate q4 download sizes.
+    static let catalog: [(model: String, gb: Double, minRAM: Double)] = [
+        ("qwen3.5:9b", 6.6, 24), ("qwen3:8b", 5.2, 16), ("qwen3.5:4b", 3.4, 12),
+        ("qwen3:4b", 2.6, 8), ("llama3.2:3b", 2.0, 8), ("qwen3:1.7b", 1.4, 4),
+    ]
+    public static func recommend(physicalMemoryGB ram: Double, appleSilicon: Bool, installed: [String]) -> [Recommendation] {
+        // Leave room for macOS, the browser and Thozha: budget ≈ 40 % of RAM (Apple Silicon unified memory), 30 % otherwise.
+        let budget = ram * (appleSilicon ? 0.4 : 0.3)
+        return catalog.filter { $0.minRAM <= ram && $0.gb <= budget }.prefix(3).map { c in
+            let have = installed.contains { $0 == c.model || $0.hasPrefix(c.model + "-") }
+            return .init(model: c.model, approxGB: c.gb,
+                         reason: (have ? "Installed. " : "") + String(format: "~%.1f GB; fits a %.0f GB %@Mac.", c.gb, ram, appleSilicon ? "Apple Silicon " : ""))
+        }
+    }
+}
+
+/// Explicit model management against the loopback Ollama runtime: a real inference readiness
+/// check, user-authorized pulls with progress and cancellation, and unloading to free memory.
+public struct LocalModelManager: Sendable {
+    public let baseURL: URL
+    let session: URLSession
+    public init(baseURL: URL = URL(string: "http://127.0.0.1:11434")!, session: URLSession = .shared) {
+        self.baseURL = baseURL; self.session = session
+    }
+    private func guardLocal() throws {
+        guard PrivacyBoundary.destination(for: baseURL) == .localhostRuntime else {
+            throw ProviderError.http(0, "Local runtime must be on this Mac (loopback address).")
+        }
+    }
+
+    /// A model is "ready" only after it actually produced output — listing it is not enough.
+    public func verifyInference(model: String) async -> (ready: Bool, detail: String, ms: Int) {
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        do {
+            let reply = try await OllamaReasoningProvider(model: model, baseURL: baseURL, session: session)
+                .complete(system: "Reply with the single word OK.", user: "ping", effort: "low")
+            let ms = Int((DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000)
+            let ok = !reply.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return (ok, ok ? "Answered locally in \(ms) ms." : "The model returned an empty reply.", ms)
+        } catch {
+            return (false, "Local inference failed: \(String(describing: error).prefix(160))", 0)
+        }
+    }
+
+    /// Streams `/api/pull`. Call only after the user explicitly approves the download.
+    /// Cancelling the surrounding Task stops the transfer; Ollama keeps partial blobs for resume.
+    public func pull(model: String, progress: @Sendable (Double?, String) -> Void) async throws {
+        try guardLocal()
+        var req = URLRequest(url: baseURL.appendingPathComponent("api/pull"), timeoutInterval: 3600)
+        req.httpMethod = "POST"; req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: ["model": model, "stream": true])
+        let (bytes, resp) = try await session.bytes(for: req)
+        guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw ProviderError.http((resp as? HTTPURLResponse)?.statusCode ?? 0, "Pull rejected.") }
+        for try await line in bytes.lines {
+            try Task.checkCancellation()
+            guard let o = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
+            if let e = o["error"] as? String { throw ProviderError.http(0, e) }
+            let status = o["status"] as? String ?? ""
+            let frac: Double? = { if let t = o["total"] as? Double, t > 0, let c = o["completed"] as? Double { return c / t }; return nil }()
+            progress(frac, status)
+            if status == "success" { return }
+        }
+        throw ProviderError.malformed
+    }
+
+    /// Asks the runtime to release the model from memory now (keep_alive 0).
+    public func unload(model: String) async {
+        guard (try? guardLocal()) != nil else { return }
+        var req = URLRequest(url: baseURL.appendingPathComponent("api/generate"), timeoutInterval: 5)
+        req.httpMethod = "POST"; req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["model": model, "keep_alive": 0])
+        _ = try? await session.data(for: req)
+    }
+}
+
 /// Local inference is optional: Cloud mode never contacts a local runtime on its own.
 public enum LocalRuntimePolicy {
     public static func shouldAutoProbe(mode: OperatingMode) -> Bool { mode != .cloud }

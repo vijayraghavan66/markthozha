@@ -54,24 +54,57 @@ public final class ContextPipeline: @unchecked Sendable {
     }
 
     /// Waits until everything submitted so far has been applied (tests, and before a verifying read).
-    public func flush() async {
-        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in queue.async { self.drainNow(); c.resume() } }
+    /// Bounded: applies only messages submitted *before* this call (a watermark), so a continuous
+    /// producer can never starve it. Equivalent to `consistent(within:)` with no deadline.
+    public func flush() async { _ = await consistent(within: nil) }
+
+    /// Applies every message submitted before this call. Returns false if `deadline` elapsed first;
+    /// callers must then treat the context as stale and refuse to act (never act to meet a deadline).
+    public func consistent(within deadline: Duration?) async -> Bool {
+        let watermark = lock.withLock { seq }
+        let work = Task<Bool, Never> {
+            await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+                queue.async { self.drain(upTo: watermark); c.resume(returning: true) }
+            }
+        }
+        guard let deadline else { return await work.value }
+        return await withTaskGroup(of: Bool.self) { g in
+            g.addTask { await work.value }
+            g.addTask { try? await Task.sleep(for: deadline); return false }
+            let first = await g.next() ?? false
+            g.cancelAll(); return first
+        }
     }
 
     public func pendingCount() -> Int { lock.withLock { pending.values.reduce(0) { $0 + $1.count } } }
 
-    private func drain() { drainNow() }
-
-    private func drainNow() {
-        while true {
-            let batch: [Item] = lock.withLock {
-                let all = pending.values.flatMap { $0 }.sorted { $0.seq < $1.seq }
-                pending.removeAll()
-                if all.isEmpty { scheduled = false }
-                return all
-            }
-            if batch.isEmpty { return }
+    /// Background drain: one batch per queue turn, then yields so flush requests interleave.
+    private func drain() {
+        let more: Bool = {
+            let batch = take(upTo: .max)
             for item in batch { store.ingest(tab: item.tab, message: item.message, expectedVersion: item.version) }
+            return lock.withLock {
+                let remaining = pending.values.contains { !$0.isEmpty }
+                if !remaining { scheduled = false }
+                return remaining
+            }
+        }()
+        if more { queue.async { [weak self] in self?.drain() } }
+    }
+
+    private func drain(upTo watermark: UInt64) {
+        let batch = take(upTo: watermark)
+        for item in batch { store.ingest(tab: item.tab, message: item.message, expectedVersion: item.version) }
+    }
+
+    private func take(upTo watermark: UInt64) -> [Item] {
+        lock.withLock {
+            var out: [Item] = []
+            for (tab, list) in pending {
+                let (now, later) = (list.filter { $0.seq <= watermark }, list.filter { $0.seq > watermark })
+                out += now; pending[tab] = later.isEmpty ? nil : later
+            }
+            return out.sorted { $0.seq < $1.seq }
         }
     }
 

@@ -487,8 +487,10 @@ struct Onboarding: View {
         switch stage {
         case .personalize: !m.config.assistantName.trimmingCharacters(in: .whitespaces).isEmpty
         case .conversation: m.config.conversationSkipped || (m.verified["key.gemini"] == "ok" && m.config.geminiFreeTierConfirmed == true)
-        case .reasoning: m.hasGeminiKey
-        case .authentication: m.reasoningReady || m.hasGeminiKey
+        // Navigation only; readiness itself is decided by the live checks at `.checks`.
+        // Skipping cloud conversation must not trap the user on the reasoning stage (offline setup).
+        case .reasoning: m.hasGeminiKey || m.config.conversationSkipped
+        case .authentication: m.reasoningReady || m.hasGeminiKey || m.config.conversationSkipped
         case .checks, .done: m.setupCanFinish
         default: true
         }
@@ -580,6 +582,7 @@ struct Onboarding: View {
         case .reasoning:
             Heading(kicker: "REASONING ENGINE", title: "Choose who does the heavy thinking.", sub: "Complex tasks, background agents and computer control use this engine. Everyday conversation stays on Gemini Live.")
             ReasoningCards()
+            LocalModelSetupView()
         case .authentication:
             Heading(kicker: "SIGN IN", title: "Connect your reasoning engine.", sub: "Each connection is checked with a real, minimal request. Nothing is marked ready until it answers.")
             if let p = m.config.primary { ReasoningAuthPanel(choice: p, role: "Coding engine") }

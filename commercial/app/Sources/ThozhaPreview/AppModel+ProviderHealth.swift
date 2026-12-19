@@ -34,7 +34,11 @@ extension AppModel {
         }
         await Beta2Runtime.shared.probeLocal(self)
         if let local = LocalRuntimeProbe.effectiveModel(selected: config.localReasoningModel, status: Beta2Runtime.shared.localStatus) {
-            health.degraded(.localModel, provider: "Ollama", model: local, detail: "Installed on this Mac; used when cloud planning is unavailable.")
+            // Keep a confirmed inference result for the same model; otherwise it is only "installed".
+            let s = health.status(.localModel)
+            if !(s.state == .available && s.model == local) {
+                health.degraded(.localModel, provider: "Ollama", model: local, detail: "Installed on this Mac; used when cloud planning is unavailable.")
+            }
         } else {
             health.failure(.localModel, kind: .notConfigured, provider: "Ollama",
                            detail: Beta2Runtime.shared.localStatus?.detail ?? "Ollama isn't running.")
@@ -64,6 +68,99 @@ extension AppModel {
         if failed, text.localizedCaseInsensitiveContains("planner unavailable") || text.localizedCaseInsensitiveContains("verifier unavailable") {
             CapabilityHealth.shared.failure(.planning, kind: ProviderFailureKind.classify(text: text), provider: "Shared core",
                                             detail: String(Redactor.redact(text).prefix(160)))
+        }
+    }
+}
+
+/// Offline model setup shared by onboarding and Settings: hardware-aware recommendation,
+/// explicitly authorized download with progress/cancel, and a real inference check.
+struct LocalModelSetupView: View {
+    @EnvironmentObject var m: AppModel
+    @ObservedObject var rt = Beta2Runtime.shared
+    @State private var pullTask: Task<Void, Never>?
+    @State private var pulling: String?
+    @State private var progress: Double?
+    @State private var status = ""
+    @State private var confirm: LocalModelAdvisor.Recommendation?
+    @State private var verifying = false
+
+    private var ramGB: Double { Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824 }
+    private var appleSilicon: Bool {
+        #if arch(arm64)
+        true
+        #else
+        false
+        #endif
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Offline model (optional)").font(T.body)
+            if let s = rt.localStatus, s.reachable {
+                let recs = LocalModelAdvisor.recommend(physicalMemoryGB: ramGB, appleSilicon: appleSilicon, installed: s.models)
+                Text(String(format: "This Mac: %.0f GB memory%@. Suggested:", ramGB, appleSilicon ? ", Apple Silicon" : ""))
+                    .font(T.caption).foregroundStyle(T.muted)
+                ForEach(recs, id: \.model) { r in
+                    HStack {
+                        Text("\(r.model) — \(r.reason)").font(T.caption)
+                        Spacer()
+                        if !r.reason.hasPrefix("Installed") {
+                            Button("Download…") { confirm = r }.disabled(pulling != nil)
+                        }
+                    }
+                }
+                if let pulling {
+                    HStack {
+                        if let progress { ProgressView(value: progress).frame(width: 200) } else { ProgressView().controlSize(.small) }
+                        Text("\(pulling): \(status)").font(T.caption).foregroundStyle(T.muted)
+                        Button("Cancel") { pullTask?.cancel() }
+                    }
+                }
+                if let model = LocalRuntimeProbe.effectiveModel(selected: m.config.localReasoningModel, status: s) {
+                    Button(verifying ? "Testing…" : "Test \(model)") {
+                        verifying = true
+                        Task {
+                            let r = await LocalModelManager().verifyInference(model: model)
+                            if r.ready { CapabilityHealth.shared.success(.localModel, provider: "Ollama", model: model, detail: r.detail) }
+                            else { CapabilityHealth.shared.failure(.localModel, kind: .serverError, provider: "Ollama", detail: r.detail) }
+                            status = r.detail; verifying = false; m.refresh()
+                        }
+                    }.disabled(verifying)
+                }
+                if pulling == nil, !status.isEmpty { Text(status).font(T.caption).foregroundStyle(T.muted) }
+            } else {
+                Text(rt.localStatus?.detail ?? "Ollama not detected. Install it from ollama.com to use Thozha offline; you can skip this.")
+                    .font(T.caption).foregroundStyle(T.muted)
+                Button("Detect Ollama") { Task { await m.refreshProviderHealth() } }
+            }
+        }
+        .alert("Download \(confirm?.model ?? "")?", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
+            Button("Download") { if let c = confirm { start(c.model) }; confirm = nil }
+            Button("Cancel", role: .cancel) { confirm = nil }
+        } message: {
+            Text(String(format: "About %.1f GB will be downloaded by Ollama from its model library. Nothing downloads without this confirmation.", confirm?.approxGB ?? 0))
+        }
+    }
+
+    private func start(_ model: String) {
+        pulling = model; progress = nil; status = "starting"
+        pullTask = Task {
+            do {
+                try await LocalModelManager().pull(model: model) { f, s in
+                    Task { @MainActor in progress = f; status = s }
+                }
+                status = "Downloaded. Testing…"
+                await m.refreshProviderHealth()
+                let r = await LocalModelManager().verifyInference(model: model)
+                status = r.detail
+                if r.ready { m.configure { $0.localReasoningModel = model }
+                    CapabilityHealth.shared.success(.localModel, provider: "Ollama", model: model, detail: r.detail) }
+            } catch is CancellationError {
+                status = "Download cancelled."
+            } catch {
+                status = Task.isCancelled ? "Download cancelled." : "Download failed: \(String(describing: error).prefix(120))"
+            }
+            pulling = nil; m.refresh()
         }
     }
 }
@@ -98,10 +195,18 @@ struct ProviderHealthPanel: View {
                 if let s = rt.localStatus, s.reachable, !LocalRuntimeProbe.chatModels(s.models).isEmpty {
                     Picker("Offline model", selection: Binding(
                         get: { LocalRuntimeProbe.effectiveModel(selected: m.config.localReasoningModel, status: s) ?? "" },
-                        set: { v in m.configure { $0.localReasoningModel = v.isEmpty ? nil : v }; Task { await m.refreshProviderHealth() } })) {
+                        set: { v in
+                            let previous = LocalRuntimeProbe.effectiveModel(selected: m.config.localReasoningModel, status: s)
+                            m.configure { $0.localReasoningModel = v.isEmpty ? nil : v }
+                            Task {
+                                if let previous, previous != v { await LocalModelManager().unload(model: previous) }  // free memory
+                                await m.refreshProviderHealth()
+                            }
+                        })) {
                         ForEach(LocalRuntimeProbe.chatModels(s.models), id: \.self) { Text($0).tag($0) }
                     }.frame(width: 360)
                 }
+                LocalModelSetupView()
                 Button(checking ? "Checking…" : "Check providers") {
                     checking = true
                     Task { await m.refreshProviderHealth(); checking = false }

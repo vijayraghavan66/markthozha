@@ -342,7 +342,7 @@ final class Beta2Runtime: ObservableObject {
     /// between a direct answer and a Beta 2 task. No cloud provider is ever consulted.
     func offlineRequest(_ text: String, conversation conv: String, model m: AppModel) {
         if m.runLocal(text, conversation: conv) { return }
-        guard let local = localStatus?.reasoningModel.map({ OllamaReasoningProvider(model: m.config.localReasoningModel ?? $0) }) else {
+        guard let local = LocalRuntimeProbe.effectiveModel(selected: m.config.localReasoningModel, status: localStatus).map({ OllamaReasoningProvider(model: $0) }) else {
             m.conversations.append(Message(role: .system, text: "Offline mode needs a local model. \(localStatus?.detail ?? "Start Ollama.")"), to: conv)
             m.refresh(); return
         }

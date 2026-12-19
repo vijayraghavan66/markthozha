@@ -268,7 +268,9 @@ extension AppModel {
             if !stableID.isEmpty {
                 // Stable-id click: validated against the live context store and re-validated in the page.
                 let ctx = BrowserContextStore.shared
-                await ContextPipeline.shared.flush()   // validate against every observation already received
+                guard await ContextPipeline.shared.consistent(within: .milliseconds(1500)) else {
+                    return ["status": "stale_target", "reason": "context_busy", "error": "The page is changing too fast to verify the target. Re-read the page and retry."]
+                }
                 let chk = ctx.checkTarget(tab: t.contextID, element: stableID)
                 guard chk.ok else { return ["status": "stale_target", "reason": chk.reason, "error": chk.note] }
                 let label = chk.element?.label ?? ""
@@ -417,8 +419,10 @@ extension AppModel {
                     "note": "Researching in its own isolated background tab alongside any other browser agents; the user's tabs are untouched. Do not claim results until it reports."]
         case "context":
             // Fresh local semantic context for the active tab (permission-filtered; no raw DOM, no form values).
-            await ContextPipeline.shared.flush()
-            return UntrustedContent.toolWrap(BrowserContextStore.shared.currentContext())
+            let fresh = await ContextPipeline.shared.consistent(within: .milliseconds(1500))
+            var ctxOut = BrowserContextStore.shared.currentContext()
+            if !fresh { ctxOut["freshness"] = "updating — some recent page changes are not yet reflected" }
+            return UntrustedContent.toolWrap(ctxOut)
         case "resolve":
             // "this one", "that button", "the second result", "the previous product" → a stable element id.
             guard let t = store.current, store.aiAllowed(t) else { return ["status": "not_permitted", "note": "Page not shared with the assistant."] }
