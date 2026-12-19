@@ -577,8 +577,13 @@ final class AppModel: ObservableObject {
         // status command this session) keeps computer tasks usable through Gemini 429s/outages.
         let codex: ReasoningProvider? = (Self.cliAllowed && verified["cli.openai"] == "ok")
             ? CLIReasoningProvider(tool: .codex) : nil
-        let chain = PlanningRoute.chain(gemini: gemini, codex: codex,
+        // Offline-capable fallback: an installed Ollama model on loopback (no cloud egress, no charge).
+        let localPlanner: ReasoningProvider? = LocalRuntimeProbe.effectiveModel(
+            selected: config.localReasoningModel, status: Beta2Runtime.shared.localStatus).map { OllamaReasoningProvider(model: $0) }
+        var chain = PlanningRoute.chain(gemini: gemini, codex: codex,
                                         apiFallback: fallbackAllowed ? fallback : nil)
+        if let localPlanner { chain.append(localPlanner) }
+        if gemini == nil, chain.count == 1, let only = chain.first, only is OllamaReasoningProvider { return only }
         if chain.count > 1 { return MeteredProvider(inner: PlanningFailoverProvider(chain: chain), ledger: ledger) }
         if gemini == nil, let codex { return codex }
         let selected = AssistantProviderPolicy.general(gemini: gemini, fallback: fallback,
@@ -1813,7 +1818,18 @@ final class AppModel: ObservableObject {
         // route. The regex tier runs only as an offline fallback, so it cannot override Gemini's
         // reading of the sentence (e.g. "Thanks. Calculator open ..." was misread locally).
         // Offline mode never reaches the cloud router: local tier, then the local model.
+        // Pure calculations are answered exactly on this Mac, in every mode, with no planner call.
+        if let value = LocalDeterministicAnswer.answer(text) {
+            conversations.append(Message(role: .assistant, text: "\(value)"), to: conv); refresh(); return
+        }
         if operatingMode == .offline { Beta2Runtime.shared.offlineRequest(text, conversation: conv, model: self); return }
+        // Cloud planning is down and a local model is installed: route through the offline path
+        // (deterministic local actions first, then the local model) instead of failing.
+        if CapabilityHealth.shared.status(.planning).state == .unavailable,
+           LocalRuntimeProbe.effectiveModel(selected: config.localReasoningModel, status: Beta2Runtime.shared.localStatus) != nil {
+            Beta2Runtime.shared.offlineRequest(text, conversation: conv, model: self); return
+        }
+        if CapabilityHealth.shared.status(.planning).state == .unavailable, runLocal(text, conversation: conv) { return }
         if !geminiInferenceAllowed, !reasoningReady, runLocal(text, conversation: conv) { return }
         busy = true
         let history = (conversations.get(conv)?.messages.suffix(16) ?? []).map { "\($0.role.rawValue): \($0.text)" }.joined(separator: "\n")
@@ -3141,6 +3157,7 @@ final class AppModel: ObservableObject {
         }
         switch e {
         case .ready: reconnects = 0; voiceStatus = "Listening"; voiceWatchdog?.cancel(); scheduleVoiceOutcome()
+            CapabilityHealth.shared.success(.voice, provider: "Gemini Live", model: config.liveModel)
         case .audio(let d):
             if let at = turnSpeechAt {
                 firstNativeAudioMS = max(0, Int(Date().timeIntervalSince(at) * 1000)); turnSpeechAt = nil
@@ -3444,6 +3461,18 @@ final class AppModel: ObservableObject {
                 ])
                 return
             }
+            // Deterministic answers never wait for a cloud planner.
+            if let value = LocalDeterministicAnswer.answer(i.objective) {
+                live?.respondTool(id: id, name: name, result: ["status": "done", "verified": true, "result": value,
+                                                               "note": "Computed exactly on this Mac. Tell the user the result is \(value)."])
+                return
+            }
+            if [.computer, .browser].contains(i.route), let block = planningUnavailableResult() {
+                conversations.append(Message(role: .system, text: block["user_message"] as? String ?? "Planner unavailable."), to: conv)
+                refresh()
+                live?.respondTool(id: id, name: name, result: block)
+                return
+            }
             if [.computer, .browser].contains(i.route) {
                 let configuredPlanner = makePlanner()
                 if let avail = ObjectiveEngine.providerAvailability(for: configuredPlanner), !avail.available {
@@ -3481,6 +3510,8 @@ final class AppModel: ObservableObject {
             reconnects += 1
             // Quota / auth / permission closures are not fixed by reconnecting; stop and offer the real fix.
             let plan = VoiceRecoveryPlan.plan(error: why, status: "", attempt: attempt)
+            CapabilityHealth.shared.failure(.voice, kind: ProviderFailureKind.classify(text: why), provider: "Gemini Live",
+                                            model: config.liveModel, detail: String(Redactor.redact(why).prefix(160)))
             if [.openMicrophoneSettings, .switchProvider].contains(plan.action) { stopVoice(); fail("Gemini Live stopped: \(why)"); return }
             guard reconnects <= 3 else { stopVoice(); fail("Gemini Live disconnected: \(why) (network)"); return }
             voiceWatchdog?.cancel(); voiceRetry?.cancel(); voiceChange?.cancel(); voiceChange = nil

@@ -19,9 +19,10 @@ struct IntelligenceModePanel: View {
                 if let s = rt.localStatus, s.reachable {
                     Text("Reasoning: \(s.reasoningModel ?? "none") · Grounding: \(s.groundingModel ?? "none")").font(T.caption)
                 }
-                Button("Check again") { Task { await rt.probeLocal(m) } }.buttonStyle(PearlButton())
+                Button("Check again") { Task { await m.refreshProviderHealth() } }.buttonStyle(PearlButton())
             }
         }
+        ProviderHealthPanel()
         Heading(kicker: "LEARNING", title: "Execution strategies", sub: "What worked, what failed and your corrections. No typed text, passwords or screenshots are stored.")
         Stepper("Keep for \(rt.strategies.retentionDays) days", value: Binding(get: { rt.strategies.retentionDays },
                                                                                set: { rt.strategies.setRetention(days: $0); m.refresh() }), in: 1...365)

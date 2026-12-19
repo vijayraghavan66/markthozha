@@ -56,6 +56,18 @@ public struct LocalRuntimeProbe: Sendable {
     /// is used only if the user installs it themselves (weight licence unverified).
     public static let preferredGrounding = ["qwen3.5:4b", "qwen2.5vl:3b", "mertkayacs/deixis-4b:q4_k_m", "mertkayacs/deixis-0.8b:q4_k_m"]
 
+    /// Installed models that can hold a chat (embedding-only models excluded), for user selection.
+    public static func chatModels(_ installed: [String]) -> [String] {
+        installed.filter { n in !["embed", "bge-", "nomic-embed", "mxbai", "all-minilm"].contains { n.lowercased().contains($0) } }
+    }
+
+    /// The user's selection wins only while it is still installed; otherwise the probe's pick.
+    public static func effectiveModel(selected: String?, status: Status?) -> String? {
+        guard let status, status.reachable else { return nil }
+        if let s = selected, status.models.contains(s) { return s }
+        return status.reasoningModel
+    }
+
     public static func pick(_ preferred: [String], from installed: [String]) -> String? {
         preferred.first { p in installed.contains { $0 == p || $0.hasPrefix(p.split(separator: ":").first.map(String.init) ?? p) && $0.contains(p.split(separator: ":").last ?? "") } }
     }
@@ -70,7 +82,9 @@ public struct LocalRuntimeProbe: Sendable {
                 return .init(reachable: false, models: [], reasoningModel: nil, groundingModel: nil, detail: "Local runtime responded unexpectedly.")
             }
             let names = (obj["models"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
-            let r = Self.pick(Self.preferredReasoning, from: names), g = Self.pick(Self.preferredGrounding, from: names)
+            // Any installed chat model is usable for offline fallback; preferred ones rank first.
+            let r = Self.pick(Self.preferredReasoning, from: names) ?? Self.chatModels(names).first
+            let g = Self.pick(Self.preferredGrounding, from: names)
             var detail = "Ollama is running with \(names.count) model(s)."
             if r == nil { detail += " Install a reasoning model: `ollama pull qwen3.5:4b`." }
             if g == nil { detail += " Install a grounding model: `ollama pull mertkayacs/deixis-4b:q4_k_m`." }

@@ -29,25 +29,73 @@ fn first_json(t: &str) -> Value {
 fn ollama(cfg: &Value, sys: &str, user: &str) -> Result<String, String> {
     let host = cfg["ollamaHost"].as_str().unwrap_or("http://127.0.0.1:11434");
     if !is_loopback_url(host) { return Err("Ollama host must be a loopback URL".into()) }
-    let model = cfg["localModel"].as_str().ok_or("no local model configured")?;
+    let model = cfg["localModel"].as_str().ok_or("not_configured (no local model installed/selected)")?;
     let r: Value = agent().post(&format!("{host}/api/chat")).send_json(json!({"model": model, "stream": false, "think": false, "format": "json",
         "messages": [{"role":"system","content":sys},{"role":"user","content":user}]})).map_err(|e| e.to_string())?.into_json().map_err(|e| e.to_string())?;
     r["message"]["content"].as_str().map(String::from).ok_or_else(|| "empty local reply".into())
 }
 fn openai(cfg: &Value, sys: &str, user: &str) -> Result<String, String> {
-    let key = cfg["openaiKey"].as_str().ok_or("no OpenAI key")?;
+    let key = cfg["openaiKey"].as_str().ok_or("missing_credentials")?;
     let r: Value = agent().post("https://api.openai.com/v1/chat/completions").set("Authorization", &format!("Bearer {key}"))
         .send_json(json!({"model": cfg["openaiModel"].as_str().unwrap_or("gpt-5-mini"), "response_format": {"type":"json_object"},
             "messages": [{"role":"system","content":sys},{"role":"user","content":user}]})).map_err(|e| e.to_string())?.into_json().map_err(|e| e.to_string())?;
     r["choices"][0]["message"]["content"].as_str().map(String::from).ok_or_else(|| "empty reply".into())
 }
+/// Last-resort candidates when the host supplied no discovered list. The host normally passes
+/// `geminiModels` from a live ListModels discovery, so these are only a fallback ladder.
+pub const DEFAULT_GEMINI_MODELS: &[&str] = &["gemini-flash-lite-latest", "gemini-flash-latest", "gemini-2.5-flash-lite"];
+
+/// Ordered Gemini candidates: discovered list first, then the explicit model, then defaults.
+pub fn gemini_candidates(cfg: &Value) -> Vec<String> {
+    fn push(out: &mut Vec<String>, m: &str) {
+        let m = m.trim().trim_start_matches("models/");
+        if !m.is_empty() && !out.iter().any(|x| x == m) { out.push(m.to_string()) }
+    }
+    let mut out: Vec<String> = vec![];
+    if let Some(list) = cfg["geminiModels"].as_array() { for m in list.iter().filter_map(Value::as_str) { push(&mut out, m) } }
+    if let Some(m) = cfg["geminiModel"].as_str() { push(&mut out, m) }
+    if out.is_empty() { for m in DEFAULT_GEMINI_MODELS { push(&mut out, m) } }
+    out
+}
+
+/// Classifies a provider failure so callers can recover truthfully (and the host can show it).
+pub fn classify_error(status: u16, body: &str) -> &'static str {
+    let b = body.to_ascii_lowercase();
+    match status {
+        404 => "model_unavailable",
+        400 if b.contains("model") && (b.contains("not found") || b.contains("not supported")) => "model_unavailable",
+        401 => "credential_rejected",
+        403 => "access_denied",
+        429 if b.contains("quota") || b.contains("exhausted") || b.contains("per day") => "quota_exhausted",
+        429 => "rate_limited",
+        500..=599 => "server_error",
+        _ => "request_failed",
+    }
+}
+
 fn gemini(cfg: &Value, sys: &str, user: &str) -> Result<String, String> {
-    let key = cfg["geminiKey"].as_str().ok_or("no Gemini key")?;
-    let model = cfg["geminiModel"].as_str().unwrap_or("gemini-2.5-flash");
-    let r: Value = agent().post(&format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent")).set("x-goog-api-key", key)
-        .send_json(json!({"systemInstruction":{"parts":[{"text":sys}]},"contents":[{"role":"user","parts":[{"text":user}]}],"generationConfig":{"responseMimeType":"application/json"}}))
-        .map_err(|e| e.to_string())?.into_json().map_err(|e| e.to_string())?;
-    r["candidates"][0]["content"]["parts"][0]["text"].as_str().map(String::from).ok_or_else(|| "empty reply".into())
+    let key = cfg["geminiKey"].as_str().ok_or("gemini: missing_credentials")?;
+    let mut errs: Vec<String> = vec![];
+    for model in gemini_candidates(cfg) {
+        let resp = agent().post(&format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent")).set("x-goog-api-key", key)
+            .send_json(json!({"systemInstruction":{"parts":[{"text":sys}]},"contents":[{"role":"user","parts":[{"text":user}]}],"generationConfig":{"responseMimeType":"application/json"}}));
+        match resp {
+            Ok(r) => {
+                let r: Value = r.into_json().map_err(|e| e.to_string())?;
+                return r["candidates"][0]["content"]["parts"][0]["text"].as_str().map(String::from).ok_or_else(|| "empty reply".into());
+            }
+            Err(ureq::Error::Status(code, r)) => {
+                let body = r.into_string().unwrap_or_default();
+                let kind = classify_error(code, &body);
+                errs.push(format!("{model}: HTTP {code} {kind}"));
+                // Only an unavailable model or a per-model overload/rate limit justifies the next model.
+                // Credential and access failures apply to every model; stop rather than hammer the API.
+                match kind { "model_unavailable" | "rate_limited" | "server_error" => continue, _ => break }
+            }
+            Err(e) => { errs.push(format!("{model}: network {e}")); continue }
+        }
+    }
+    Err(errs.join(", "))
 }
 
 /// Provider order by mode and task class. Offline: local only. Hybrid/Cloud: reasoning-heavy goes
@@ -114,7 +162,7 @@ pub fn ground(mode: Mode, cfg: &Value, png_b64: &str, target: &str) -> Result<Va
         } else {
             (|| {
                 let key = cfg["geminiKey"].as_str().ok_or("no Gemini key")?;
-                let model = cfg["geminiModel"].as_str().unwrap_or("gemini-2.5-flash");
+                let model = gemini_candidates(cfg).into_iter().next().unwrap_or_default();
                 let r: Value = agent().post(&format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent")).set("x-goog-api-key", key)
                     .send_json(json!({"systemInstruction":{"parts":[{"text":SYS}]},"contents":[{"role":"user","parts":[{"text":user},{"inlineData":{"mimeType":"image/png","data":png_b64}}]}],"generationConfig":{"responseMimeType":"application/json"}}))
                     .map_err(|e| e.to_string())?.into_json().map_err(|e| e.to_string())?;
@@ -144,5 +192,19 @@ mod tests {
         assert!(!is_loopback_url("http://localhost.evil.example:11434"));
         assert!(!is_loopback_url("http://127.0.0.1.evil.example:11434"));
         assert!(!is_loopback_url("http://10.1.2.3:11434"));
+    }
+
+    #[test]
+    fn gemini_candidates_prefer_discovered_list_and_never_hardcode_retired_model() {
+        use super::{gemini_candidates, classify_error};
+        use serde_json::json;
+        let c = gemini_candidates(&json!({"geminiModels": ["models/gemini-x", "gemini-y"], "geminiModel": "gemini-x"}));
+        assert_eq!(c, vec!["gemini-x", "gemini-y"]);
+        let d = gemini_candidates(&json!({}));
+        assert!(!d.is_empty() && !d.iter().any(|m| m == "gemini-2.5-flash"));
+        assert_eq!(classify_error(404, ""), "model_unavailable");
+        assert_eq!(classify_error(429, "Quota exceeded per day"), "quota_exhausted");
+        assert_eq!(classify_error(429, ""), "rate_limited");
+        assert_eq!(classify_error(401, ""), "credential_rejected");
     }
 }

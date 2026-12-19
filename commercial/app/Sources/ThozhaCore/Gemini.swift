@@ -57,11 +57,16 @@ public struct GeminiProvider: ReasoningProvider {
         "gemini-3.1-flash-lite",
         "gemini-2.5-flash-lite"
     ]
-    public static func modelCandidates(primary: String, allowFallback: Bool) -> [String] {
+    public static func modelCandidates(primary: String, allowFallback: Bool,
+                                       catalog: GeminiModelCatalog = .shared) -> [String] {
         guard allowFallback else { return [primary] }
-        var out = [primary]
-        for m in compatibleFallbackModels where !out.contains(m) { out.append(m) }
-        return out
+        // Discovered models are authoritative: a configured/hard-coded id the key can't use is
+        // dropped instead of producing a 404 on every request.
+        var out: [String] = []
+        if !catalog.isKnownUnavailable(primary) { out.append(primary) }
+        for m in catalog.planningModels.prefix(4) where !out.contains(m) { out.append(m) }
+        for m in compatibleFallbackModels where !out.contains(m) && !catalog.isKnownUnavailable(m) { out.append(m) }
+        return out.isEmpty ? [primary] : out
     }
     /// A retired or unavailable model must not disable the whole Gemini provider.
     /// Keep this narrow: credential, permission, and malformed-request errors must
@@ -90,6 +95,19 @@ public struct GeminiProvider: ReasoningProvider {
     }
 
     public func complete(system: String, user: String, effort: String) async throws -> ModelReply {
+        do {
+            let (reply, served) = try await completeTracked(system: system, user: user, effort: effort)
+            CapabilityHealth.shared.success(.planning, provider: name, model: served)
+            return reply
+        } catch {
+            if !(error is CancellationError) {
+                CapabilityHealth.shared.failure(.planning, kind: ProviderFailureKind.classify(error), provider: name, model: model)
+            }
+            throw error
+        }
+    }
+
+    private func completeTracked(system: String, user: String, effort: String) async throws -> (ModelReply, String) {
         guard let key = secrets.get("gemini"), !key.isEmpty else { throw ProviderError.missingKey("Gemini") }
         let candidates = Self.modelCandidates(primary: model, allowFallback: allowModelFallback)
         var lastError: Error = ProviderError.rateLimited
@@ -111,7 +129,7 @@ public struct GeminiProvider: ReasoningProvider {
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
             do {
                 let attempts = candidates.count > 1 ? 2 : 3
-                return try Self.parse(try await ProviderHTTP.send(req, provider: healthKey, session: session, maxAttempts: attempts))
+                return (try Self.parse(try await ProviderHTTP.send(req, provider: healthKey, session: session, maxAttempts: attempts)), candidate)
             } catch ProviderError.rateLimited {
                 lastError = ProviderError.rateLimited
                 continue
@@ -121,7 +139,13 @@ public struct GeminiProvider: ReasoningProvider {
                 lastError = ProviderError.http(code, detail)
                 continue
             } catch let error as ProviderError where Self.isUnavailableModel(error, candidate: candidate) {
+                GeminiModelCatalog.shared.markUnavailable(candidate)
                 lastError = error
+                continue
+            } catch ProviderError.http(404, let detail) {
+                // Any 404 on generateContent is a model-path failure, never a credential one.
+                GeminiModelCatalog.shared.markUnavailable(candidate)
+                lastError = ProviderError.http(404, detail)
                 continue
             } catch let e as URLError where Self.transientNetworkCodes.contains(e.code) {
                 lastError = e
@@ -172,7 +196,11 @@ public struct GeminiProvider: ReasoningProvider {
             } catch ProviderError.http(let code, let detail) where code >= 500 {
                 lastError = ProviderError.http(code, detail); continue
             } catch let error as ProviderError where Self.isUnavailableModel(error, candidate: candidate) {
+                GeminiModelCatalog.shared.markUnavailable(candidate)
                 lastError = error; continue
+            } catch ProviderError.http(404, let detail) {
+                GeminiModelCatalog.shared.markUnavailable(candidate)
+                lastError = ProviderError.http(404, detail); continue
             } catch let e as URLError where Self.transientNetworkCodes.contains(e.code) {
                 lastError = e; continue
             }

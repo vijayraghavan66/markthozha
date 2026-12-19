@@ -44,7 +44,9 @@ final class Beta2Runtime: ObservableObject {
         EgressGuard.mode = m.operatingMode
         installTakeoverMonitor()
         CompanionBridge.shared.start(m)
-        if LocalRuntimePolicy.shouldAutoProbe(mode: m.operatingMode) { Task { await probeLocal(m) } }
+        CapabilityHealth.shared.onChange = { [weak m] in Task { @MainActor in m?.refresh() } }
+        // Model discovery is a free metadata call; local probe is loopback only.
+        Task { await m.refreshProviderHealth() }
         refreshMCPServers(mode: m.operatingMode)
     }
 
@@ -128,7 +130,7 @@ final class Beta2Runtime: ObservableObject {
     }
 
     func reasoning(_ m: AppModel) -> ReasoningProvider? {
-        let local = localStatus?.reasoningModel.map { OllamaReasoningProvider(model: m.config.localReasoningModel ?? $0) }
+        let local = LocalRuntimeProbe.effectiveModel(selected: m.config.localReasoningModel, status: localStatus).map { OllamaReasoningProvider(model: $0) }
         let cloud: ReasoningProvider? = m.geminiInferenceAllowed ? m.provider : nil
         return ModeProviderPolicy.reasoning(mode: m.operatingMode, cloud: cloud, local: local)
     }
@@ -198,9 +200,12 @@ final class Beta2Runtime: ObservableObject {
         if m.operatingMode != .offline {
             if m.geminiInferenceAllowed, let k = m.secrets.get("gemini"), !k.isEmpty { c["geminiKey"] = k }
             if let k = m.secrets.get("openai"), !k.isEmpty { c["openaiKey"] = k }
-            if let g = UserDefaults.standard.string(forKey: "geminiModel") { c["geminiModel"] = g }
+            // Discovered, ranked candidates (no hard-coded model the key may not have).
+            let candidates = GeminiProvider.modelCandidates(primary: GeminiProvider.defaultModel, allowFallback: true)
+            c["geminiModels"] = candidates
+            c["geminiModel"] = candidates.first ?? GeminiProvider.defaultModel
         }
-        if let lm = m.config.localReasoningModel ?? localStatus?.reasoningModel { c["localModel"] = lm }
+        if let lm = LocalRuntimeProbe.effectiveModel(selected: m.config.localReasoningModel, status: localStatus) { c["localModel"] = lm }
         return c
     }
     static func isHeavy(_ o: String) -> Bool {
@@ -255,7 +260,12 @@ final class Beta2Runtime: ObservableObject {
         switch outcome {
         case .completed(let s): (state, text) = (.done, s)
         case .unverified(let s): (state, text) = (.unverified, "Not verified: \(s)")
-        case .blocked(let s): (state, text) = (.failed, "Blocked: \(s)")
+        case .blocked(let s):
+            m.recordPlannerOutcome(s, failed: true)
+            let kind = ProviderFailureKind.classify(text: s)
+            // Planner failures are reported as such (with recovery), not as a vague block.
+            (state, text) = (.failed, s.localizedCaseInsensitiveContains("planner unavailable")
+                ? "I couldn't run this task: \(kind.userMessage) Nothing was changed on your Mac." : "Blocked: \(s)")
         case .budgetExhausted(let s): (state, text) = (.unverified, s)
         case .cancelled: (state, text) = (.cancelled, "Cancelled.")
         case .needsApproval(let why, let action):
