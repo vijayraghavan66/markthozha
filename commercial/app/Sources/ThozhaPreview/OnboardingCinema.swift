@@ -11,38 +11,46 @@ extension Notification.Name {
 /// Reduce Motion or when resuming an interrupted setup.
 struct BrandIntro: View {
     let name: String
+    @Binding var reveal: Double
     let done: () -> Void
-    @State private var phase = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dismissed = false
+    private func finish() {
+        guard !dismissed else { return }
+        dismissed = true
+        done()
+    }
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            Color.black.opacity(1 - reveal * 0.66).ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+            RadialGradient(colors: [T.amber.opacity(0.18 * reveal), .clear], center: .center,
+                           startRadius: 18, endRadius: 440)
+                .ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
             VStack(spacing: 18) {
                 Text(name.uppercased())
-                    .font(.system(size: 44, weight: .ultraLight, design: .default))
-                    .tracking(phase >= 1 ? 14 : 40)
+                    .font(.system(size: 46, weight: .ultraLight, design: .default))
+                    .tracking(14 + (1 - reveal) * 28)
                     .foregroundStyle(T.pearl)
-                    .opacity(phase >= 1 ? 1 : 0)
-                    .blur(radius: phase >= 1 ? 0 : 12)
-                Capsule().fill(LinearGradient(colors: [.clear, T.pearl.opacity(0.9), .clear], startPoint: .leading, endPoint: .trailing))
-                    .frame(width: phase >= 2 ? 260 : 0, height: 1)
-                Text("Your personal intelligence is waking up.")
+                    .opacity(reveal)
+                    .blur(radius: (1 - reveal) * 12)
+                    .accessibilityAddTraits(.isHeader)
+                Capsule().fill(LinearGradient(colors: [.clear, T.amber.opacity(0.9), .clear], startPoint: .leading, endPoint: .trailing))
+                    .frame(width: 260 * reveal, height: 1)
+                Text("A personal intelligence, coming online.")
                     .font(.system(size: 13, weight: .regular)).foregroundStyle(T.muted)
-                    .opacity(phase >= 2 ? 1 : 0)
+                    .opacity(max(0, (reveal - 0.28) / 0.72))
             }
-            VStack { Spacer(); Text("Click or press any key to continue").font(T.caption).foregroundStyle(T.muted.opacity(0.6)).padding(.bottom, 28) }
+            VStack {
+                HStack { Spacer(); Button("Skip intro") { reveal = 1; finish() }.buttonStyle(.plain).foregroundStyle(T.muted).font(T.caption).keyboardShortcut(.escape) }
+                Spacer()
+            }.padding(28)
         }
-        .contentShape(Rectangle())
-        .onTapGesture { done() }
-        .focusable()
-        .onKeyPress { _ in done(); return .handled }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(name). Your personal intelligence is waking up.")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { done() }
         .onAppear {
-            withAnimation(.spring(response: 1.4, dampingFraction: 0.9)) { phase = 1 }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { withAnimation(.easeInOut(duration: 0.9)) { phase = 2 } }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) { done() }
+            guard !reduceMotion else { reveal = 1; finish(); return }
+            reveal = 0
+            withAnimation(.easeInOut(duration: 2.1)) { reveal = 1 }
+            // The visual reveal is not initialization progress; setup remains live underneath.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.15) { finish() }
         }
     }
 }

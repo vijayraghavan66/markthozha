@@ -395,13 +395,20 @@ struct Onboarding: View {
     var stage: SetupStage { m.config.stage }
     /// Brand intro plays only on a true first launch (welcome, never resumed mid-setup).
     @State private var showIntro = true
+    @State private var introReveal = 1.0
 
     var coreState: CoreState {
         let caps = [m.permissions.accessibility, m.permissions.microphone, m.permissions.automation, m.permissions.notifications]
             .filter { $0 == .granted }.count
         let connected = (m.verified["key.gemini"] == "ok" || m.verified["voice.preview"] == "ok" ? 1 : 0) + (m.reasoningReady ? 1 : 0)
+        let required = m.setupResults.filter { m.config.selectedCapabilities.contains($0.capability) && !$0.capability.isOptional }
+        let verified = required.filter { $0.state == .verified }.count
+        let progress = required.isEmpty ? (m.setupCanFinish ? 1 : 0) : Double(verified) / Double(required.count)
+        let environment = m.setupEnvironment
         return CoreState(stage: stage.rawValue, level: min(1, sqrt(Double(max(m.micLevel, m.playLevel))) * 2.2),
-                         connected: connected, capabilities: caps, error: false, reduceMotion: reduceMotion)
+                         connected: connected, capabilities: caps, error: false, reduceMotion: reduceMotion,
+                         setupProgress: progress, reveal: introReveal,
+                         hardwareReady: environment.hasInputDevice || environment.hasOutputDevice)
     }
 
     var body: some View {
@@ -446,7 +453,7 @@ struct Onboarding: View {
                 }
             }
         }
-        .overlay { if showIntro { BrandIntro(name: m.assistantName) { withAnimation(.easeOut(duration: 0.6)) { showIntro = false } }.transition(.opacity) } }
+        .overlay { if showIntro { BrandIntro(name: m.assistantName, reveal: $introReveal) { withAnimation(.easeOut(duration: 0.6)) { showIntro = false } }.transition(.opacity) } }
         .animation(reduceMotion ? nil : T.pane, value: stage)   // velocity-preserving: Back/Continue mid-transition re-targets smoothly
         .onAppear {
             m.permissions.refresh(); FrameStats.shared.reset()

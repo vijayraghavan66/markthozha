@@ -19,7 +19,19 @@ struct Workspace: View {
     @State var pane: Pane = .chat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var persistenceMessages: [String] = []
+    @State private var reactorHandoff = false
+    @State private var reactorHandoffEnding = false
     var body: some View {
+        workspaceContent
+            .overlay { if reactorHandoff { ReactorHandoff(model: m, ending: reactorHandoffEnding) } }
+            .onAppear(perform: configureWorkspace)
+            .onReceive(NotificationCenter.default.publisher(for: .thozhaActivated)) { _ in startReactorHandoff() }
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("ThozhaPersistenceFailure"))) { _ in
+                DispatchQueue.main.async { persistenceMessages = PersistenceHealth.shared.messages }
+            }
+    }
+
+    private var workspaceContent: some View {
         VStack(spacing: 0) {
             if !persistenceMessages.isEmpty {
                 Text(persistenceMessages.joined(separator: "\n") + " Recent changes may not survive a restart. Check Diagnostics and preserve your data before repair.")
@@ -61,11 +73,50 @@ struct Workspace: View {
         .onReceive(BrowserStore.shared.$wantsFront.dropFirst()) { _ in pane = .browser }
         .onChange(of: pane) { _, p in WorkspaceLedger.shared.setFront(browserVisible: p == .browser, nativeApp: p == .browser ? nil : "Thozha \(p.rawValue)") }
         .frame(minWidth: 860, minHeight: 560)
-        .onAppear { persistenceMessages = PersistenceHealth.shared.messages; AppModelHandle.shared.model = m; BrowserStore.shared.configure(root: m.paths.root); DreamController.shared.configure(root: m.paths.root, model: m) }
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("ThozhaPersistenceFailure"))) { _ in
-            // Store callbacks can happen under a store lock; read asynchronously.
-            DispatchQueue.main.async { persistenceMessages = PersistenceHealth.shared.messages }
+    }
+
+    private func configureWorkspace() {
+        persistenceMessages = PersistenceHealth.shared.messages
+        AppModelHandle.shared.model = m
+        BrowserStore.shared.configure(root: m.paths.root)
+        DreamController.shared.configure(root: m.paths.root, model: m)
+    }
+
+    private func startReactorHandoff() {
+        guard !reduceMotion else { return }
+        reactorHandoff = true
+        withAnimation(.easeInOut(duration: 0.9)) { reactorHandoffEnding = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.95) {
+            reactorHandoff = false
+            reactorHandoffEnding = false
         }
+    }
+}
+
+private struct ReactorHandoff: View {
+    @ObservedObject var model: AppModel
+    let ending: Bool
+
+    var body: some View {
+        GeometryReader { geometry in
+            IntelligenceCoreView(state: coreState)
+                .frame(width: ending ? 190 : min(560, geometry.size.width * 0.7),
+                       height: ending ? 190 : min(560, geometry.size.height * 0.9))
+                .scaleEffect(ending ? 0.32 : 1)
+                .position(x: ending ? 102 : geometry.size.width / 2,
+                          y: ending ? 52 : geometry.size.height / 2)
+                .opacity(ending ? 0 : 1)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private var coreState: CoreState {
+        let permissions = [model.permissions.accessibility, model.permissions.microphone,
+                           model.permissions.automation, model.permissions.notifications]
+        let granted = permissions.filter { $0 == .granted }.count
+        return CoreState(stage: 9, connected: model.reasoningReady ? 2 : 1,
+                         capabilities: granted, setupProgress: model.setupCanFinish ? 1 : 0, reveal: 1)
     }
 }
 

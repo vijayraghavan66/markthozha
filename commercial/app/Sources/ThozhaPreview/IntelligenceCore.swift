@@ -2,6 +2,7 @@ import SwiftUI
 import SceneKit
 import AppKit
 import QuartzCore
+import Metal
 
 /// Original Thozha intelligence entity (C2.2). A procedurally deformed obsidian
 /// body (GPU geometry shader on a dense sphere), physically based liquid-metal
@@ -16,6 +17,9 @@ struct CoreState: Equatable {
     var capabilities: Int = 0     // number of granted permissions
     var error = false
     var reduceMotion = false
+    var setupProgress: Double = 0 // fraction of actual verified, required checks
+    var reveal: Double = 1        // cinematic reveal; never presented as loading progress
+    var hardwareReady = false     // CoreAudio hardware presence, read-only
 }
 
 /// Real frame pacing measured from SceneKit's render loop (not estimated).
@@ -95,6 +99,7 @@ struct IntelligenceCoreView: NSViewRepresentable {
         let body = SCNNode(), cameraRig = SCNNode(), camera = SCNNode()
         let particles = SCNParticleSystem()
         let particleNode = SCNNode()
+        let reactorRings: [SCNNode] = (0..<3).map { _ in SCNNode() }
         var material = SCNMaterial()
         var last = CoreState(stage: -1)
         var level: CGFloat = 0
@@ -104,8 +109,9 @@ struct IntelligenceCoreView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> SCNView {
         let v = SCNView(); let c = context.coordinator
-        v.scene = c.scene; v.backgroundColor = .clear; v.antialiasingMode = .multisampling4X
-        v.allowsCameraControl = false; v.preferredFramesPerSecond = 120; v.rendersContinuously = true
+        let lowPower = MTLCreateSystemDefaultDevice()?.isLowPower ?? false
+        v.scene = c.scene; v.backgroundColor = .clear; v.antialiasingMode = lowPower ? .none : .multisampling4X
+        v.allowsCameraControl = false; v.preferredFramesPerSecond = 60; v.rendersContinuously = true
         v.delegate = c; v.isPlaying = true
 
         c.scene.lightingEnvironment.contents = studioEnvironment(); c.scene.lightingEnvironment.intensity = 2.4
@@ -126,8 +132,32 @@ struct IntelligenceCoreView: NSViewRepresentable {
         m.setValue(0.0, forKey: "uMorph"); m.setValue(0.0, forKey: "uLevel"); m.setValue(0.0, forKey: "uForm")
         m.setValue(0.35, forKey: "uGlow"); m.setValue(0.0, forKey: "uWarm")
         c.material = m
-        let sphere = SCNSphere(radius: 1.0); sphere.segmentCount = 192; sphere.isGeodesic = false; sphere.materials = [m]
+        let sphere = SCNSphere(radius: 1.0); sphere.segmentCount = lowPower ? 128 : 192; sphere.isGeodesic = false; sphere.materials = [m]
         c.body.geometry = sphere; c.scene.rootNode.addChildNode(c.body)
+
+        // Machined concentric gyroscopic rings, built from live SceneKit geometry.
+        let ringSpecs: [(CGFloat, CGFloat, CGFloat, NSColor)] = [
+            (1.42, 0.018, 0.14, NSColor(red: 0.78, green: 0.67, blue: 0.48, alpha: 1)),
+            (1.62, 0.012, -0.22, NSColor(white: 0.82, alpha: 1)),
+            (1.82, 0.009, 0.31, NSColor(red: 0.72, green: 0.58, blue: 0.34, alpha: 1)),
+        ]
+        for (i, spec) in ringSpecs.enumerated() {
+            let torus = SCNTorus(ringRadius: spec.0, pipeRadius: spec.1)
+            torus.ringSegmentCount = 160; torus.pipeSegmentCount = 8
+            let metal = SCNMaterial(); metal.lightingModel = .physicallyBased
+            metal.diffuse.contents = spec.3; metal.metalness.contents = 0.94
+            metal.roughness.contents = i == 0 ? 0.18 : 0.28
+            metal.emission.contents = spec.3.withAlphaComponent(0.045)
+            torus.materials = [metal]
+            let node = c.reactorRings[i]; node.geometry = torus
+            node.eulerAngles = SCNVector3(CGFloat.pi / 2 + spec.2, spec.2, spec.2)
+            node.scale = SCNVector3(0.01, 0.01, 0.01)
+            c.scene.rootNode.addChildNode(node)
+            let direction: CGFloat = i.isMultiple(of: 2) ? 1 : -1
+            node.runAction(.repeatForever(.rotateBy(x: 0.10, y: direction * CGFloat.pi * 2,
+                                                    z: 0.08, duration: Double(34 + i * 13))),
+                           forKey: "reactor-spin-\(i)")
+        }
 
         let key = SCNNode(); key.light = SCNLight(); key.light?.type = .directional; key.light?.intensity = 260
         key.light?.color = NSColor(red: 0.96, green: 0.94, blue: 0.90, alpha: 1); key.eulerAngles = SCNVector3(-0.6, 0.5, 0)
@@ -165,20 +195,35 @@ struct IntelligenceCoreView: NSViewRepresentable {
         let c = context.coordinator; let s = state
         let visible = v.window?.isVisible ?? true
         v.isPlaying = visible; v.rendersContinuously = visible && !s.reduceMotion
-        if s.reduceMotion { v.preferredFramesPerSecond = 30 } else { v.preferredFramesPerSecond = 120 }
+        let refresh = v.window?.screen?.maximumFramesPerSecond ?? 60
+        v.preferredFramesPerSecond = s.reduceMotion ? 60 : (refresh >= 120 ? 120 : 60)
+        for ring in c.reactorRings { ring.isPaused = s.reduceMotion }
 
         if s != c.last && (s.stage != c.last.stage || s.connected != c.last.connected || s.capabilities != c.last.capabilities
-                           || s.error != c.last.error || s.reduceMotion != c.last.reduceMotion) {
+                           || s.error != c.last.error || s.reduceMotion != c.last.reduceMotion
+                           || s.setupProgress != c.last.setupProgress || s.reveal != c.last.reveal
+                           || s.hardwareReady != c.last.hardwareReady) {
             let dur = s.reduceMotion ? 0 : 1.4
             // Form: the entity condenses from a small seed (welcome) into its full self as setup progresses.
             let form = min(1.0, 0.25 + Double(s.stage) * 0.09)
             let morph = s.stage >= 9 ? 0.15 : (s.stage == 0 ? 0.9 : 0.45)
-            let warm = Double(min(2, s.connected)) / 2.0
+            let warm = max(Double(min(2, s.connected)) / 2.0, s.hardwareReady ? 0.16 : 0)
             animate(c.material, "uForm", to: form, duration: dur)
             animate(c.material, "uMorph", to: s.reduceMotion ? 0 : morph, duration: dur)
             animate(c.material, "uWarm", to: warm, duration: dur)
             animate(c.material, "uGlow", to: s.error ? 0.9 : (0.25 + 0.18 * Double(s.connected)), duration: dur)
-            c.particles.birthRate = s.reduceMotion ? 0 : CGFloat(3 + s.capabilities * 6)
+            let reveal = min(1.0, max(0.0, s.reveal))
+            let progress = min(1.0, max(0.0, s.setupProgress))
+            let scaleValue: Double = 0.78 + reveal * 0.22 + progress * 0.04
+            let ringScale = CGFloat(scaleValue)
+            for (i, ring) in c.reactorRings.enumerated() {
+                let scale = ringScale + CGFloat(i) * 0.035
+                SCNTransaction.begin(); SCNTransaction.animationDuration = dur
+                ring.scale = SCNVector3(scale, scale, scale)
+                ring.opacity = s.reduceMotion ? 0.68 : 0.55 + min(0.32, s.setupProgress * 0.32)
+                SCNTransaction.commit()
+            }
+            c.particles.birthRate = s.reduceMotion ? 0 : CGFloat(3 + s.capabilities * 6 + Int(s.setupProgress * 12))
             // Camera framing per stage: slow, purposeful orbit moves (not continuous spin).
             let angles: [(CGFloat, CGFloat, CGFloat)] = [
                 (0, 0, 8.6), (0.10, -0.25, 7.6), (-0.06, 0.28, 7.0), (0.12, 0.42, 7.2), (-0.10, -0.40, 7.4),
