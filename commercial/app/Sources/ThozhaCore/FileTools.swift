@@ -172,13 +172,16 @@ public struct FileToolPolicy: Sendable {
     public func read(path raw: String) -> AgentToolResult {
         do {
             let u = try authorize(raw)
-            var isDir: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: u.path, isDirectory: &isDir) else { throw FileToolError.missing(raw) }
-            guard !isDir.boolValue else { throw FileToolError.invalid("that is a folder; use files find or info") }
-            let attrs = try FileManager.default.attributesOfItem(atPath: u.path)
-            let size = (attrs[.size] as? NSNumber)?.intValue ?? 0
+            guard let root = anchorRoot(for: u) else { throw FileToolError.outsideScope(raw) }
+            // Opened through a no-follow fd chain: a component swapped for a symlink after
+            // `authorize` fails here instead of escaping the root (check-to-use race).
+            let r: (data: Data, size: Int, isDirectory: Bool)
+            do { r = try AnchoredFS.read(u, root: root, limit: maxReadBytes) }
+            catch let f as AnchoredFS.Failure { throw Self.anchoredError(f, raw: raw, path: u.path) }
+            guard !r.isDirectory else { throw FileToolError.invalid("that is a folder; use files find or info") }
+            let size = r.size
             guard size <= maxReadBytes else { throw FileToolError.tooLarge(maxReadBytes) }
-            let data = try Data(contentsOf: u, options: [.mappedIfSafe])
+            let data = r.data
             guard !data.contains(0) else { throw FileToolError.notText }
             guard let text = String(data: data, encoding: .utf8) else { throw FileToolError.notText }
             return AgentToolResult(status: .ok, summary: "Read \(text.count) characters from \(u.lastPathComponent).",
@@ -191,12 +194,17 @@ public struct FileToolPolicy: Sendable {
         do {
             guard !text.isEmpty else { throw FileToolError.invalid("text is empty") }
             let u = try authorize(raw, forWriting: true)
-            let existing = FileManager.default.fileExists(atPath: u.path)
-            if existing && !overwrite { throw FileToolError.exists(raw) }
+            guard let root = anchorRoot(for: u) else { throw FileToolError.outsideScope(raw) }
             let bytes = Data(text.utf8)
             guard bytes.count <= maxWriteBytes else { throw FileToolError.tooLarge(maxWriteBytes) }
-            try bytes.write(to: u, options: [.atomic])
-            let back = try Data(contentsOf: u)
+            // Existence check and create are one atomic rename (RENAME_EXCL when !overwrite) inside a
+            // parent pinned by no-follow fds, so neither can be raced with a symlink or a new file.
+            let existing: Bool
+            do { existing = try AnchoredFS.write(bytes, to: u, root: root, overwrite: overwrite) }
+            catch let f as AnchoredFS.Failure { throw Self.anchoredError(f, raw: raw, path: u.path) }
+            let back: Data
+            do { back = try AnchoredFS.read(u, root: root, limit: maxWriteBytes).data }
+            catch let f as AnchoredFS.Failure { throw Self.anchoredError(f, raw: raw, path: u.path) }
             guard back == bytes else {
                 return AgentToolResult(status: .unverified, summary: "Wrote \(u.lastPathComponent), but it could not be re-read with identical bytes.",
                                        data: ["path": (u.path as NSString).abbreviatingWithTildeInPath])
@@ -209,17 +217,11 @@ public struct FileToolPolicy: Sendable {
     public func makeDirectory(path raw: String) -> AgentToolResult {
         do {
             let u = try authorize(raw, forWriting: true)
-            if FileManager.default.fileExists(atPath: u.path) {
-                var d: ObjCBool = false
-                _ = FileManager.default.fileExists(atPath: u.path, isDirectory: &d)
-                if d.boolValue { return AgentToolResult(status: .ok, summary: "\(u.lastPathComponent) already exists as a folder.", verified: true) }
-                throw FileToolError.exists(raw)
-            }
-            try FileManager.default.createDirectory(at: u, withIntermediateDirectories: false)
-            var d: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: u.path, isDirectory: &d), d.boolValue else {
-                throw FileToolError.io("folder was not present after creation")
-            }
+            guard let root = anchorRoot(for: u) else { throw FileToolError.outsideScope(raw) }
+            let created: Bool
+            do { created = try AnchoredFS.makeDirectory(u, root: root) }
+            catch let f as AnchoredFS.Failure { throw Self.anchoredError(f, raw: raw, path: u.path) }
+            if !created { return AgentToolResult(status: .ok, summary: "\(u.lastPathComponent) already exists as a folder.", verified: true) }
             return AgentToolResult(status: .ok, summary: "Created folder \(u.lastPathComponent); verified.", verified: true,
                                    data: ["path": (u.path as NSString).abbreviatingWithTildeInPath])
         } catch { return Self.failure(error) }

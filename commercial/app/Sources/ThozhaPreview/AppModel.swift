@@ -58,35 +58,6 @@ private final class BrowserAcceptanceBridgeControl: @unchecked Sendable {
     }
 }
 
-private final class LiveCancelRegistry: @unchecked Sendable {
-    private let lock = NSLock()
-    private var cancelled = Set<String>()
-    func cancel(_ id: String) { lock.lock(); cancelled.insert(id); if cancelled.count > 512 { cancelled.removeFirst() }; lock.unlock() }
-    private var firstSeen: [String: UInt64] = [:]
-    private var cutoff: UInt64 = 0
-    /// Stamp a tool call when it arrives. Previously the stamp was taken lazily at the first
-    /// cancellation check, so a call that had not yet checked when the user barged in was
-    /// stamped *after* the cutoff and escaped cancellation.
-    func register(_ id: String) {
-        lock.lock(); defer { lock.unlock() }
-        if firstSeen[id] == nil { firstSeen[id] = DispatchTime.now().uptimeNanoseconds }
-    }
-    func isCancelled(_ id: String) -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        // Unregistered (unknown) ids are treated as seen at time zero: any barge-in cancels them.
-        let seen = firstSeen[id] ?? 0
-        return cancelled.contains(id) || (cutoff > 0 && seen < cutoff)
-    }
-    /// Barge-in: every quick tool call already running is cancelled at its next checkpoint.
-    /// Entries older than the cutoff are already cancelled by `seen < cutoff`, so pruning them is safe.
-    func cancelAll() {
-        lock.lock(); defer { lock.unlock() }
-        cutoff = DispatchTime.now().uptimeNanoseconds
-        if firstSeen.count > 512 { firstSeen = firstSeen.filter { $0.value >= cutoff } }
-    }
-    func reset() { lock.lock(); cancelled.removeAll(); firstSeen.removeAll(); cutoff = 0; lock.unlock() }
-}
-
 private final class WeakAppModelBox: @unchecked Sendable {
     weak var value: AppModel?
 }
@@ -703,15 +674,13 @@ final class AppModel: ObservableObject {
     private var liveUsageSessionActive = false
     private var liveInputCharacters = 0
     private var liveOutputCharacters = 0
-    private var settledLiveToolIDs = BoundedIdentifierCache(capacity: 512)
-    private var cancelledLiveToolIDs = Set<String>()
     /// Predictive reflex engine + shared exactly-once arbiter (REALTIME_BROWSER_ARCHITECTURE.md §8).
     let intentPredictor = IntentPredictor()
     let executionArbiter = ExecutionArbiter()
     var reflexConfirm: Task<Void, Never>?
     /// Language of the user's most recent turn (script-based hint), used to answer in kind.
     var currentUserLanguage: String?
-    private let liveCancelRegistry = LiveCancelRegistry()
+    private let liveCancelRegistry = LiveToolCallTracker()
     /// Same cancellation states as the Chrome broker, for in-process WKWebView voice actions.
     let inProcessActions = InProcessActionLedger()
 
@@ -3131,7 +3100,7 @@ final class AppModel: ObservableObject {
         BrowserContextStore.shared.setOnChange(nil); contextFeedTask?.cancel()
         voiceOn = false; live?.close(); if let live { lastTransport = live.transportStats }; live = nil; voice.stop(); voice.onMic = nil
         reconnects = 0; turnSpeechAt = nil; liveInteractionInProgress = false; liveTurnAwaitingIdle = false
-        settledLiveToolIDs.removeAll(); cancelledLiveToolIDs.removeAll(); liveCancelRegistry.reset(); inProcessActions.reset()
+        liveCancelRegistry.reset(); inProcessActions.reset()
         stopMeters(); voiceStatus = "Off"
     }
 
@@ -3153,21 +3122,30 @@ final class AppModel: ObservableObject {
         refresh()
     }
 
+    /// Every Live tool response goes through here so the call leaves the active set exactly once.
+    private func respondLive(id: String, name: String, result: [String: Any]) {
+        liveCancelRegistry.finish(id)
+        live?.respondTool(id: id, name: name, result: result)
+    }
+
+    /// False when the result must be dropped; the call is then finished so it cannot stay active forever.
+    private func liveToolMayRespond(_ id: String, generation: UUID) -> Bool {
+        guard voiceGeneration == generation, !liveCancelRegistry.isCancelled(id) else { liveCancelRegistry.finish(id); return false }
+        return true
+    }
+
     func onLive(_ e: LiveSession.Event) {
         let conv = voiceConversation.isEmpty ? currentID : voiceConversation
         if case .toolCall(let id, _, _) = e, !id.isEmpty {
-            if settledLiveToolIDs.contains(id) || cancelledLiveToolIDs.contains(id) { return }
-            settledLiveToolIDs.insert(id); liveCancelRegistry.register(id)
-            // Long voice sessions must not retain every tool id forever.
-            if settledLiveToolIDs.count > 1024 { settledLiveToolIDs.removeAll(); settledLiveToolIDs.insert(id) }
-            if cancelledLiveToolIDs.count > 1024 { cancelledLiveToolIDs.removeAll() }
+            // Lifecycle-aware: active calls are never evicted; finished calls live in a bounded history.
+            guard liveCancelRegistry.register(id) else { return }
         }
         if case .toolCall(let id, let name, _) = e,
            !speechGate.shouldAuthorizeToolCall(name: name, transcript: voiceTurnAuthorization.transcript,
                                                mode: listeningMode, assistantName: assistantName,
                                                pushToTalkActive: pushToTalkActive,
                                                pushToTalkTurnAuthorized: voiceTurnAuthorization.pushToTalkAuthorized()) {
-            live?.respondTool(id: id, name: name, result: [
+            respondLive(id: id, name: name, result: [
                 "status": "ignored_unaddressed_speech",
                 "note": "No tool ran. In wake-word mode, say the assistant name in the same request; in push-to-talk mode, hold the hotkey while speaking."
             ])
@@ -3252,7 +3230,7 @@ final class AppModel: ObservableObject {
         case .toolCallCancellation(let ids):
             // Withdrawn calls are skipped before they run; no transcript noise for the user.
             let cancelStarted = DispatchTime.now().uptimeNanoseconds
-            for id in ids { cancelledLiveToolIDs.insert(id); liveCancelRegistry.cancel(id); inProcessActions.cancel(id) }
+            for id in ids { liveCancelRegistry.cancel(id); inProcessActions.cancel(id) }
             let cancelMS = Double(DispatchTime.now().uptimeNanoseconds - cancelStarted) / 1e6
             NSLog("thozha.voice_action route=provider_cancel status=requested count=%ld cancel_ms=%.3f %@",
                   ids.count, cancelMS, LatencyTrace.shared.reportLine())
@@ -3260,7 +3238,7 @@ final class AppModel: ObservableObject {
         case .toolCall(let id, let name, let args) where name == "pause_listening":
             let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
             let reason = (o["reason"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            live?.respondTool(id: id, name: name, result: ["status": "paused", "note": "Microphone listening stopped."])
+            respondLive(id: id, name: name, result: ["status": "paused", "note": "Microphone listening stopped."])
             pauseListening(reason: reason.isEmpty ? "User asked Thozha to stay quiet" : reason)
         case .toolCall(let id, let name, let args) where name == "set_voice":
             flushTurn(conv)
@@ -3273,7 +3251,7 @@ final class AppModel: ObservableObject {
             }
             if let l = (o["language"] as? String).flatMap(SpeechLanguage.init(rawValue:)) { configure { $0.language = l }; changed.append("language \(l.label)") }
             if let st = (o["style"] as? String).flatMap(SpeakingStyle.init(rawValue:)) { configure { $0.style = st }; changed.append("style \(st.rawValue)") }
-            live?.respondTool(id: id, name: name, result: ["status": changed.isEmpty ? "unchanged" : "saved", "changed": changed.joined(separator: ", ")])
+            respondLive(id: id, name: name, result: ["status": changed.isEmpty ? "unchanged" : "saved", "changed": changed.joined(separator: ", ")])
             if !changed.isEmpty {
                 conversations.append(Message(role: .system, text: "Voice preferences updated: \(changed.joined(separator: ", "))."), to: conv); refresh()
                 // Usually switch at turn completion. Bound the wait if the provider never finishes.
@@ -3292,8 +3270,8 @@ final class AppModel: ObservableObject {
                 let query = (o["query"] as? String) ?? (o["about"] as? String) ?? ""
                 let snap = await DesktopAwareness.snapshot(includeTabs: (o["include_tabs"] as? Bool) ?? true)
                     .scoped(to: query, broad: (o["broad"] as? Bool) == true && Self.requestsBroadObservation(self.lastUserUtterance(conv)))
-                guard self.voiceGeneration == generation, !self.cancelledLiveToolIDs.contains(id) else { return }
-                self.live?.respondTool(id: id, name: name, result: UntrustedContent.toolWrap(snap.toolResult()))
+                guard self.liveToolMayRespond(id, generation: generation) else { return }
+                self.respondLive(id: id, name: name, result: UntrustedContent.toolWrap(snap.toolResult()))
             }
         case .toolCall(let id, let name, let args) where name == "browser":
             flushTurn(conv)
@@ -3302,14 +3280,14 @@ final class AppModel: ObservableObject {
             Task { @MainActor in
                 let r = await self.browserTool(o, conversation: conv)
                 // A withdrawn call's result must not reach the model as if it were current.
-                guard self.voiceGeneration == generation, !self.cancelledLiveToolIDs.contains(id) else { return }
-                self.live?.respondTool(id: id, name: name, result: r)
+                guard self.liveToolMayRespond(id, generation: generation) else { return }
+                self.respondLive(id: id, name: name, result: r)
             }
         case .toolCall(let id, let name, let args) where name == "computer":
             flushTurn(conv)
             let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
             if let stop = toolGuard.check(tool: name, arguments: o) {
-                live?.respondTool(id: id, name: name, result: AgentToolResult(status: .repeatedFailure, summary: stop).payload())
+                respondLive(id: id, name: name, result: AgentToolResult(status: .repeatedFailure, summary: stop).payload())
                 return
             }
             let generation = voiceGeneration
@@ -3326,8 +3304,8 @@ final class AppModel: ObservableObject {
                     })
                     guard acquired, self.voiceGeneration == generation, !cancelReg.isCancelled(id) else {
                         if acquired { DesktopInputLock.shared.release(lockID) }
-                        guard self.voiceGeneration == generation, !cancelReg.isCancelled(id) else { return }
-                        self.live?.respondTool(id: id, name: name, result: AgentToolResult(status: .failed, summary: DesktopInputLock.busyMessage).payload())
+                        guard self.liveToolMayRespond(id, generation: generation) else { return }
+                        self.respondLive(id: id, name: name, result: AgentToolResult(status: .failed, summary: DesktopInputLock.busyMessage).payload())
                         return
                     }
                     defer { DesktopInputLock.shared.release(lockID) }
@@ -3340,18 +3318,18 @@ final class AppModel: ObservableObject {
                     }
                 }
                 WorkspaceLedger.shared.record(.native, action: "mac \(actionName)", status: "\(result.status)" == "ok" || "\(result.status)" == "verified" ? "ok" : "\(result.status)")
-                guard self.voiceGeneration == generation, !self.cancelledLiveToolIDs.contains(id) else { return }
+                guard self.liveToolMayRespond(id, generation: generation) else { return }
                 let digest = (result.data["observation_digest"] as? String).flatMap { UInt64($0) }
                 guardBox.record(tool: name, arguments: o, status: result.status, observationDigest: digest)
                 var payload = result.payload()
                 if let h = WorkspaceLedger.shared.handoff(after: .native, status: "\(result.status)") { payload["handoff"] = h }
-                self.live?.respondTool(id: id, name: name, result: UntrustedContent.toolWrap(payload))
+                self.respondLive(id: id, name: name, result: UntrustedContent.toolWrap(payload))
             }
         case .toolCall(let id, let name, let args) where name == "files":
             flushTurn(conv)
             let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
             if let stop = toolGuard.check(tool: name, arguments: o) {
-                live?.respondTool(id: id, name: name, result: AgentToolResult(status: .repeatedFailure, summary: stop).payload())
+                respondLive(id: id, name: name, result: AgentToolResult(status: .repeatedFailure, summary: stop).payload())
                 return
             }
             let generation = voiceGeneration
@@ -3363,14 +3341,14 @@ final class AppModel: ObservableObject {
                         policy.execute(AgentToolArguments(o))
                     }.value
                 }
-                guard self.voiceGeneration == generation, !self.cancelledLiveToolIDs.contains(id) else { return }
+                guard self.liveToolMayRespond(id, generation: generation) else { return }
                 guardBox.record(tool: name, arguments: o, status: result.status)
-                self.live?.respondTool(id: id, name: name, result: UntrustedContent.toolWrap(result.payload()))
+                self.respondLive(id: id, name: name, result: UntrustedContent.toolWrap(result.payload()))
             }
         case .toolCall(let id, let name, let args) where name == "mac_action":
             flushTurn(conv)
             let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
-            live?.respondTool(id: id, name: name, result: macAction(o, conversation: conv))
+            respondLive(id: id, name: name, result: macAction(o, conversation: conv))
         case .toolCall(let id, let name, let args) where name == "click_control":
             flushTurn(conv)
             let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
@@ -3382,8 +3360,8 @@ final class AppModel: ObservableObject {
                 let r = target.isEmpty ? ["status": "rejected", "error": "target required"]
                     : await self.clickControl(target, app: o["app"] as? String, showOnly: (o["show_only"] as? Bool) == true, conversation: conv,
                                              userUtterance: self.lastUserUtterance(conv))
-                guard self.voiceGeneration == generation, !self.cancelledLiveToolIDs.contains(id) else { return }
-                self.live?.respondTool(id: id, name: name, result: r)
+                guard self.liveToolMayRespond(id, generation: generation) else { return }
+                self.respondLive(id: id, name: name, result: r)
             }
         case .toolCall(let id, let name, let args) where name == "coding_agent":
             flushTurn(conv)
@@ -3391,11 +3369,11 @@ final class AppModel: ObservableObject {
             let objective = (o["objective"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let r = objective.isEmpty ? ["status": "rejected", "error": "objective required"]
                 : startCoding(objective, operation: o["operation"] as? String, useSelectedProject: o["use_selected_project"] as? Bool, conversation: conv)
-            live?.respondTool(id: id, name: name, result: r)
+            respondLive(id: id, name: name, result: r)
         case .toolCall(let id, let name, let args) where name == "task_control":
             flushTurn(conv)
             let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
-            live?.respondTool(id: id, name: name, result: taskControl(o["action"] as? String ?? "status", taskID: o["task_id"] as? String, conversation: conv, text: o["text"] as? String))
+            respondLive(id: id, name: name, result: taskControl(o["action"] as? String ?? "status", taskID: o["task_id"] as? String, conversation: conv, text: o["text"] as? String))
         case .toolCall(let id, let name, let args) where name == "browser_control":
             let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
             let generation = voiceGeneration
@@ -3405,11 +3383,11 @@ final class AppModel: ObservableObject {
             switch executionArbiter.decide(toolID: id, fingerprint: CanonicalAction.fingerprint(params: o), source: .model) {
             case .execute: break
             case .replay:
-                live?.respondTool(id: id, name: name, result: ["status": executionArbiter.cached(id)?["status"] ?? "already_handled", "note": "This call already ran; not running it again."]); return
+                respondLive(id: id, name: name, result: ["status": executionArbiter.cached(id)?["status"] ?? "already_handled", "note": "This call already ran; not running it again."]); return
             case .duplicate(let src):
-                live?.respondTool(id: id, name: name, result: ["status": "already_done", "note": "Thozha already did this (\(src)). Do not repeat it; just continue the conversation."]); return
+                respondLive(id: id, name: name, result: ["status": "already_done", "note": "Thozha already did this (\(src)). Do not repeat it; just continue the conversation."]); return
             case .stopped:
-                live?.respondTool(id: id, name: name, result: ["status": "stopped", "note": "The user said stop. No actions until they speak again."]); return
+                respondLive(id: id, name: name, result: ["status": "stopped", "note": "The user said stop. No actions until they speak again."]); return
             }
             inProcessActions.begin(id, sideEffecting: !InProcessActionLedger.readOnlyBrowserActions.contains((o["action"] as? String ?? "").lowercased()))
             LatencyTrace.shared.beginAction()
@@ -3421,16 +3399,17 @@ final class AppModel: ObservableObject {
                 // Yield one short window for a toolCallCancellation that arrives in the same burst.
                 if Self.navigatingActions.contains((o["action"] as? String ?? "").lowercased()) { try? await Task.sleep(for: .milliseconds(60)) }
                 let ledger = self.inProcessActions
-                if self.cancelledLiveToolIDs.contains(id) {
+                if self.liveCancelRegistry.isCancelled(id) {
                     ledger.cancel(id)
                     self.executionArbiter.record(toolID: id, status: "cancelled")
                     NSLog("thozha.voice_action route=model action=%@ status=cancelled_before_execution %@", (o["action"] as? String ?? "unknown").lowercased(), LatencyTrace.shared.reportLine())
+                    self.liveCancelRegistry.finish(id)
                     return
                 }
                 var committed = false
                 var r = await self.browserLifecycle.execute(conversation: conv, action: (o["action"] as? String ?? "state").lowercased(), params: o) {
                     // Commit boundary: a cancel seen here means the action definitively did not run.
-                    guard !self.cancelledLiveToolIDs.contains(id), ledger.commit(id) else {
+                    guard !self.liveCancelRegistry.isCancelled(id), ledger.commit(id) else {
                         return ["status": "cancelled", "note": InProcessActionLedger.describe(.cancelledBeforeExecution).note]
                     }
                     committed = true
@@ -3450,35 +3429,35 @@ final class AppModel: ObservableObject {
                 LatencyTrace.shared.mark(.toolResponse)
                 NSLog("thozha.voice_action route=model action=%@ status=%@ %@",
                       (o["action"] as? String ?? "unknown").lowercased(), (r["status"] as? String ?? "unknown"), LatencyTrace.shared.reportLine())
-                guard self.voiceGeneration == generation, !self.cancelledLiveToolIDs.contains(id) else { return }
-                self.live?.respondTool(id: id, name: name, result: r)
+                guard self.liveToolMayRespond(id, generation: generation) else { return }
+                self.respondLive(id: id, name: name, result: r)
             }
         case .toolCall(let id, let name, _) where name == "browser_page":
             let generation = voiceGeneration
             Task { @MainActor in
                 let r = await BrowserStore.shared.voicePageContext()
-                guard self.voiceGeneration == generation, !self.cancelledLiveToolIDs.contains(id) else { return }
-                self.live?.respondTool(id: id, name: name, result: UntrustedContent.toolWrap(r))
+                guard self.liveToolMayRespond(id, generation: generation) else { return }
+                self.respondLive(id: id, name: name, result: UntrustedContent.toolWrap(r))
             }
         case .toolCall(let id, let name, _) where name == "screen_status":
-            live?.respondTool(id: id, name: name, result: ScreenVision.capabilities(visionAvailable: visionAvailable).toolResult)
+            respondLive(id: id, name: name, result: ScreenVision.capabilities(visionAvailable: visionAvailable).toolResult)
         case .toolCall(let id, let name, let args) where name == "look_at_screen":
             let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
             let q = (o["question"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "What is on my screen?"
             let generation = voiceGeneration
             Task { @MainActor in
                 let r = await self.lookAtScreen(q, conversation: conv)
-                guard self.voiceGeneration == generation, !self.cancelledLiveToolIDs.contains(id) else { return }
-                self.live?.respondTool(id: id, name: name, result: r)
+                guard self.liveToolMayRespond(id, generation: generation) else { return }
+                self.respondLive(id: id, name: name, result: r)
             }
         case .toolCall(let id, let name, let args) where name == "remember":
             let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
             let text = (o["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { live?.respondTool(id: id, name: name, result: ["status": "rejected"]); return }
+            guard !text.isEmpty else { respondLive(id: id, name: name, result: ["status": "rejected"]); return }
             let kind = (o["kind"] as? String).flatMap(MemoryItem.Kind.init(rawValue:)) ?? .fact
             memoryReview = MemoryReview(kind: kind, text: text, conversation: conv)
             conversations.append(Message(role: .system, text: "Memory proposed by voice — review it in Memory before it is saved."), to: conv); refresh()
-            live?.respondTool(id: id, name: name, result: ["status": "awaiting_user_review", "note": "Tell the user it will be saved once they approve it in Memory."])
+            respondLive(id: id, name: name, result: ["status": "awaiting_user_review", "note": "Tell the user it will be saved once they approve it in Memory."])
         case .toolCall(let id, let name, let args):
             flushTurn(conv)
             var i = (try? IntentRouter.decode(args)) ?? RoutedIntent(route: .chat)
@@ -3489,12 +3468,12 @@ final class AppModel: ObservableObject {
             i.reply = ""
             guard name == "delegate", i.route != .chat,
                   !i.objective.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                live?.respondTool(id: id, name: name, result: ["status": "rejected", "note": "No valid executable objective"])
+                respondLive(id: id, name: name, result: ["status": "rejected", "note": "No valid executable objective"])
                 return
             }
             if i.route == .agents,
                !BackgroundObjectivePolicy.requiresBackgroundWork(i.objective, originatingRequest: lastUserUtterance(conv)) {
-                live?.respondTool(id: id, name: name, result: [
+                respondLive(id: id, name: name, result: [
                     "status": "conversational",
                     "note": "This is a short conversational request. Do not start a background agent; answer the user directly in the current Live turn. For a joke request, make a brief harmless original joke in the requested language instead of searching for existing jokes."
                 ])
@@ -3502,14 +3481,14 @@ final class AppModel: ObservableObject {
             }
             // Deterministic answers never wait for a cloud planner.
             if let value = LocalDeterministicAnswer.answer(i.objective) {
-                live?.respondTool(id: id, name: name, result: ["status": "done", "verified": true, "result": value,
+                respondLive(id: id, name: name, result: ["status": "done", "verified": true, "result": value,
                                                                "note": "Computed exactly on this Mac. Tell the user the result is \(value)."])
                 return
             }
             if [.computer, .browser].contains(i.route), let block = planningUnavailableResult() {
                 conversations.append(Message(role: .system, text: block["user_message"] as? String ?? "Planner unavailable."), to: conv)
                 refresh()
-                live?.respondTool(id: id, name: name, result: block)
+                respondLive(id: id, name: name, result: block)
                 return
             }
             if [.computer, .browser].contains(i.route) {
@@ -3519,7 +3498,7 @@ final class AppModel: ObservableObject {
                     let kind = avail.kind?.rawValue ?? "unknown"
                     conversations.append(Message(role: .system, text: "Action planner temporarily rate-limited (\(kind); retry in ~\(waitSecs)s)."), to: conv)
                     refresh()
-                    live?.respondTool(id: id, name: name, result: [
+                    respondLive(id: id, name: name, result: [
                         "status": "rate_limited",
                         "available": false,
                         "quota_kind": kind,
@@ -3531,7 +3510,7 @@ final class AppModel: ObservableObject {
             }
             if let clarification = Self.applicationTargetClarification(i, userRequest: lastUserUtterance(conv)) {
                 conversations.append(Message(role: .assistant, text: clarification), to: conv)
-                live?.respondTool(id: id, name: name, result: ["status": "clarification_required", "note": clarification])
+                respondLive(id: id, name: name, result: ["status": "clarification_required", "note": clarification])
                 refresh(); return
             }
             // Report the real task the dispatch created (if any), not a generic "submitted".
@@ -3541,7 +3520,7 @@ final class AppModel: ObservableObject {
             var r: [String: Any] = ["status": created?.state.rawValue ?? "handled_locally_or_awaiting_input",
                                     "note": "Do not claim success; the verified result is announced when it finishes. Use task_control status to check."]
             if let created { r["task_id"] = created.id; r["role"] = created.role }
-            live?.respondTool(id: id, name: name, result: r)
+            respondLive(id: id, name: name, result: r)
         case .closed(let why):
             guard voiceOn else { return }
             let resume = voiceChange == nil ? live?.resumptionHandle : nil
