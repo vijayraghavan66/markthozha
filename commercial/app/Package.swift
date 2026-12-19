@@ -19,6 +19,7 @@ let package = Package(
         .executable(name: "thozha-license", targets: ["ThozhaLicenseTool"]),
         .executable(name: "thozha-backup", targets: ["ThozhaBackupTool"]),
         .executable(name: "thozha-native-host", targets: ["ThozhaNativeHost"]),
+        .executable(name: "thozha-benchmarks", targets: ["ThozhaBenchmarks"]),
     ],
     targets: [
         .systemLibrary(name: "CThozhaCore", path: "Sources/CThozhaCore"),
@@ -32,6 +33,7 @@ let package = Package(
         .executableTarget(name: "ThozhaBackupTool", dependencies: ["ThozhaCore"],
                           path: "Sources/ThozhaBackupTool"),
         .executableTarget(name: "ThozhaNativeHost", dependencies: [], path: "Sources/ThozhaNativeHost"),
+        .executableTarget(name: "ThozhaBenchmarks", dependencies: ["ThozhaCore"], path: "Sources/ThozhaBenchmarks"),
         .executableTarget(name: "ThozhaAcceptance", dependencies: ["ThozhaCore", "ThozhaAX"],
                           path: "Sources/ThozhaAcceptance"),
         .testTarget(name: "ThozhaCoreTests", dependencies: ["ThozhaCore", "ThozhaAX", "ThozhaPreview"], path: "Tests/ThozhaCoreTests"),

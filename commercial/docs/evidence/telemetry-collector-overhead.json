@@ -1,0 +1,18 @@
+{
+  "format_check": "pass",
+  "notes": "Synthetic local log event only; no Unified Log capture, app, or external service.",
+  "parse_serialize_write_flush": {
+    "max_ms": 0.244208,
+    "p50_ms": 0.017417,
+    "p95_ms": 0.021583,
+    "p99_ms": 0.028208,
+    "samples": 5000
+  },
+  "parser_only": {
+    "max_ms": 0.063375,
+    "p50_ms": 0.006916,
+    "p95_ms": 0.009,
+    "p99_ms": 0.014416,
+    "samples": 10000
+  }
+}

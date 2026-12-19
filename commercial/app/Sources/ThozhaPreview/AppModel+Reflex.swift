@@ -50,6 +50,7 @@ extension AppModel {
         case .execute: break
         default: return
         }
+        LatencyTrace.shared.beginAction()
         LatencyTrace.shared.mark(.dispatch)
         let name = (params["action"] as? String) ?? "state"
         let r = await browserLifecycle.execute(conversation: conv, action: name, params: params) {

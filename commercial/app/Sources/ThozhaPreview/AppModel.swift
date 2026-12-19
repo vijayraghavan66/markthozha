@@ -3142,7 +3142,10 @@ final class AppModel: ObservableObject {
         switch e {
         case .ready: reconnects = 0; voiceStatus = "Listening"; voiceWatchdog?.cancel(); scheduleVoiceOutcome()
         case .audio(let d):
-            if let at = turnSpeechAt { firstNativeAudioMS = max(0, Int(Date().timeIntervalSince(at) * 1000)); turnSpeechAt = nil }
+            if let at = turnSpeechAt {
+                firstNativeAudioMS = max(0, Int(Date().timeIntervalSince(at) * 1000)); turnSpeechAt = nil
+                LatencyTrace.shared.mark(.firstAudio)
+            }
             voice.play(d); voiceStatus = "Speaking"
         case .usage(let u):
             if let delta = liveUsage.consume(u) {
@@ -3173,8 +3176,13 @@ final class AppModel: ObservableObject {
         case .interrupted:
             // The user barged in or changed topic: drop obsolete predictions, cancel in-flight quick
             // tool calls, and give the model a fresh page summary as *background context*, not user speech.
+            LatencyTrace.shared.mark(.cancelRequested)
+            let cancelStarted = DispatchTime.now().uptimeNanoseconds
             intentPredictor.reset(); reflexConfirm?.cancel()
             liveCancelRegistry.cancelAll()
+            LatencyTrace.shared.mark(.cancelCompleted)
+            let cancelMS = Double(DispatchTime.now().uptimeNanoseconds - cancelStarted) / 1e6
+            NSLog("thozha.voice_action route=interrupt status=cancel_requested cancel_ms=%.3f %@", cancelMS, LatencyTrace.shared.reportLine())
             if let u = BrowserContextStore.shared.takeContextUpdate(fresh: true) { live?.sendContext(u) }
             WorkspaceLedger.shared.forgetLastSent()
             if let w = WorkspaceLedger.shared.takeUpdate() { live?.sendContext(w) }
@@ -3203,7 +3211,11 @@ final class AppModel: ObservableObject {
             }
         case .toolCallCancellation(let ids):
             // Withdrawn calls are skipped before they run; no transcript noise for the user.
+            let cancelStarted = DispatchTime.now().uptimeNanoseconds
             for id in ids { cancelledLiveToolIDs.insert(id); liveCancelRegistry.cancel(id) }
+            let cancelMS = Double(DispatchTime.now().uptimeNanoseconds - cancelStarted) / 1e6
+            NSLog("thozha.voice_action route=provider_cancel status=requested count=%ld cancel_ms=%.3f %@",
+                  ids.count, cancelMS, LatencyTrace.shared.reportLine())
             _ = conv
         case .toolCall(let id, let name, let args) where name == "pause_listening":
             let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
@@ -3346,7 +3358,7 @@ final class AppModel: ObservableObject {
         case .toolCall(let id, let name, let args) where name == "browser_control":
             let o = (try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? [String: Any]) ?? [:]
             let generation = voiceGeneration
-            LatencyTrace.shared.mark(.toolCallArrived)
+            let toolCallArrivedAt = DispatchTime.now().uptimeNanoseconds
             // Exactly-once: the shared arbiter refuses replays, a model duplicate of a command the local
             // reflex engine already ran, and any action while the spoken "stop" latch is set.
             switch executionArbiter.decide(toolID: id, fingerprint: CanonicalAction.fingerprint(params: o), source: .model) {
@@ -3358,18 +3370,29 @@ final class AppModel: ObservableObject {
             case .stopped:
                 live?.respondTool(id: id, name: name, result: ["status": "stopped", "note": "The user said stop. No actions until they speak again."]); return
             }
+            LatencyTrace.shared.beginAction()
+            LatencyTrace.shared.mark(.toolCallArrived, now: toolCallArrivedAt)
+            LatencyTrace.shared.mark(.dispatch)
             Task { @MainActor in
                 // A withdrawn call must not still open a page (the model re-issues it, producing extra tabs).
                 // Yield one short window for a toolCallCancellation that arrives in the same burst.
                 if Self.navigatingActions.contains((o["action"] as? String ?? "").lowercased()) { try? await Task.sleep(for: .milliseconds(60)) }
-                if self.cancelledLiveToolIDs.contains(id) { self.executionArbiter.record(toolID: id, status: "cancelled"); return }
+                if self.cancelledLiveToolIDs.contains(id) {
+                    self.executionArbiter.record(toolID: id, status: "cancelled")
+                    NSLog("thozha.voice_action route=model action=%@ status=cancelled %@", (o["action"] as? String ?? "unknown").lowercased(), LatencyTrace.shared.reportLine())
+                    return
+                }
                 var r = await self.browserLifecycle.execute(conversation: conv, action: (o["action"] as? String ?? "state").lowercased(), params: o) {
                     if self.cancelledLiveToolIDs.contains(id) { return ["status": "cancelled", "note": "Withdrawn by the voice provider before it ran."] }
                     return await self.browserControl(o)
                 }
                 r = WorkspaceLedger.shared.finishBrowserCall(params: o, result: r)
                 self.executionArbiter.record(toolID: id, status: r["status"] as? String ?? "done")
+                LatencyTrace.shared.mark(.browserEffect)
+                if (r["status"] as? String) == "ok" { LatencyTrace.shared.mark(.verified) }
                 LatencyTrace.shared.mark(.toolResponse)
+                NSLog("thozha.voice_action route=model action=%@ status=%@ %@",
+                      (o["action"] as? String ?? "unknown").lowercased(), (r["status"] as? String ?? "unknown"), LatencyTrace.shared.reportLine())
                 guard self.voiceGeneration == generation else { return }
                 self.live?.respondTool(id: id, name: name, result: r)
             }

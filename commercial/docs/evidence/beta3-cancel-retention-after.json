@@ -1,0 +1,22 @@
+{
+  "delta_from_fixture_mb" : 0.46875,
+  "environment" : "release harness process only; fixture prebuilt before baseline",
+  "first_sample_mb" : 6.890625,
+  "iterations" : 100000,
+  "last_sample_mb" : 6.90625,
+  "peak_sample_mb" : 6.90625,
+  "rss_baseline_after_fixture_mb" : 6.4375,
+  "rss_samples_mb" : [
+    6.890625,
+    6.90625,
+    6.90625,
+    6.90625,
+    6.90625,
+    6.90625,
+    6.90625,
+    6.90625,
+    6.90625,
+    6.90625
+  ],
+  "workload" : "BrowserCommandBroker.cancel x 100k unique IDs"
+}

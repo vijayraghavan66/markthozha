@@ -155,6 +155,26 @@ final class BrowserCommandBrokerTests: XCTestCase {
         guard case .object(let command)? = broker.poll()["command"],
               case .string("cancel")? = command["method"] else { return XCTFail("Expected browser worker cancellation") }
     }
+    func testActiveCommandCancellationResumesCallerAndQueuesRelay() async throws {
+        let broker = BrowserCommandBroker(commandTimeout: .seconds(5))
+        let work = Task { try await broker.perform(taskID: "active-cancel", method: "act", payload: [:]) }
+        var active: [String: NativeBridgeJSON]?
+        for _ in 0..<100 {
+            if case .object(let values)? = broker.poll()["command"] { active = values; break }
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        XCTAssertEqual(active?["method"], .string("act"))
+        broker.cancel(taskID: "active-cancel")
+        do { _ = try await work.value; XCTFail("Expected active command cancellation") }
+        catch is CancellationError { }
+        guard case .object(let relay)? = broker.poll()["command"] else { return XCTFail("Expected active cancel relay") }
+        XCTAssertEqual(relay["method"], .string("cancel"))
+    }
+    func testCancelledTaskTombstonesStayBounded() {
+        let broker = BrowserCommandBroker()
+        for i in 0..<10_000 { broker.cancel(taskID: "bounded-\(i)") }
+        XCTAssertLessThanOrEqual(broker.retainedCancelledTaskCount, 512)
+    }
     func testPauseStopsDispatchAtCommandBoundaryAndResumeContinues() async throws {
         let broker = BrowserCommandBroker(), id = "pause-me"
         broker.pause(taskID: id)

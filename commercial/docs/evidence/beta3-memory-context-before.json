@@ -1,0 +1,32 @@
+{
+  "delta_from_fixture_mb" : -0.75,
+  "environment" : "release harness process only; fixture prebuilt before baseline",
+  "first_sample_mb" : 9.578125,
+  "iterations" : 2000,
+  "last_sample_mb" : 9.5625,
+  "peak_sample_mb" : 9.578125,
+  "rss_baseline_after_fixture_mb" : 10.3125,
+  "rss_samples_mb" : [
+    9.578125,
+    9.375,
+    9.390625,
+    9.5625,
+    9.46875,
+    9.421875,
+    9.421875,
+    9.421875,
+    9.5625,
+    9.5625,
+    9.421875,
+    9.421875,
+    9.421875,
+    9.421875,
+    9.421875,
+    9.421875,
+    9.421875,
+    9.390625,
+    9.5625,
+    9.5625
+  ],
+  "workload" : "BrowserContextStore 400-element snapshot+read x 2k after 100 warmups; accepted=2000"
+}

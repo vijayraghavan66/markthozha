@@ -1,0 +1,32 @@
+{
+  "delta_from_fixture_mb" : -0.375,
+  "environment" : "release harness process only; fixture prebuilt before baseline",
+  "first_sample_mb" : 6.890625,
+  "iterations" : 2000,
+  "last_sample_mb" : 6.515625,
+  "peak_sample_mb" : 6.90625,
+  "rss_baseline_after_fixture_mb" : 6.890625,
+  "rss_samples_mb" : [
+    6.890625,
+    6.90625,
+    6.90625,
+    6.890625,
+    6.796875,
+    6.46875,
+    6.515625,
+    6.515625,
+    6.515625,
+    6.546875,
+    6.515625,
+    6.515625,
+    6.515625,
+    6.515625,
+    6.515625,
+    6.515625,
+    6.515625,
+    6.515625,
+    6.515625,
+    6.515625
+  ],
+  "workload" : "semantic matcher 10k candidates x 2k after 100 warmups; correct=2000"
+}

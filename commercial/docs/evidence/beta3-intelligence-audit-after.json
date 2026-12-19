@@ -1,0 +1,179 @@
+{
+  "active_cancel_probe" : {
+    "active_command_polled" : true,
+    "caller_continuation_cancelled" : true,
+    "cancel_relay_queued_after_active_command" : true,
+    "cancel_request_to_caller_cancellation_ms" : 0.153416
+  },
+  "broker_cancelled_task_retention" : {
+    "duration_ms" : 176.50566699999999,
+    "rss_samples_mb" : [
+      10.328125,
+      10.328125,
+      10.328125,
+      10.328125,
+      10.328125,
+      10.328125,
+      10.328125,
+      10.328125,
+      10.328125,
+      10.328125
+    ],
+    "rss_start_mb" : 10.21875,
+    "rss_trend" : {
+      "delta_rss_mb" : 0,
+      "first_rss_mb" : 10.328125,
+      "last_rss_mb" : 10.328125,
+      "max_rss_mb" : 10.328125,
+      "sample_points" : 10
+    },
+    "unique_cancel_ids" : 100000
+  },
+  "build_configuration" : "SwiftPM -c release",
+  "cpu" : {
+    "average_one_core_percent" : 97.651906504238681,
+    "process_cpu_seconds" : 40.121430999999994,
+    "wall_seconds" : 41.086172750000003
+  },
+  "harness" : "Thozha focused production intelligence audit",
+  "intent_accuracy" : {
+    "cases" : 16,
+    "changed_compound_invalidated_before_confirmation" : true,
+    "correct" : 15,
+    "false_negatives" : 0,
+    "false_positives" : 1,
+    "incomplete_scroll_would_confirm_after_stable_pause" : false,
+    "wrong_actions" : 0
+  },
+  "main_actor_context_resolution" : {
+    "all_on_main_thread" : true,
+    "calls" : 1000,
+    "correct_target" : 1000,
+    "latency" : {
+      "failure_rate" : 0,
+      "failures" : 0,
+      "max_ms" : 1.3402499999999999,
+      "mean_ms" : 1.0154781670000006,
+      "name" : "BrowserContextStore.resolveReference 400 elements",
+      "p50_ms" : 1.0162500000000001,
+      "p95_ms" : 1.0683750000000001,
+      "p99_ms" : 1.1160840000000001,
+      "samples" : 1000
+    }
+  },
+  "note" : "Resident memory includes benchmark fixtures and Swift allocator retention. No GUI, browser, microphone, network or provider was used.",
+  "predictor_confirmation_latency" : {
+    "conflicting_prefix" : {
+      "failure_rate" : 0,
+      "failures" : 0,
+      "max_ms" : 0.10308299999999999,
+      "mean_ms" : 0.0028112438000000585,
+      "name" : "predictor_conflicting_prefix_defer",
+      "p50_ms" : 0.0025409999999999999,
+      "p95_ms" : 0.0032919999999999998,
+      "p99_ms" : 0.0080000000000000002,
+      "samples" : 5000
+    },
+    "unambiguous_command" : {
+      "failure_rate" : 0,
+      "failures" : 0,
+      "max_ms" : 0.060249999999999998,
+      "mean_ms" : 0.010234823400000032,
+      "name" : "predictor_unambiguous_confirm",
+      "p50_ms" : 0.010083,
+      "p95_ms" : 0.010999999999999999,
+      "p99_ms" : 0.013875,
+      "samples" : 5000
+    }
+  },
+  "repeated_context_ingestion" : {
+    "accepted_and_read" : 1000,
+    "latency" : {
+      "failure_rate" : 0,
+      "failures" : 0,
+      "max_ms" : 13.505875,
+      "mean_ms" : 6.2926322180000094,
+      "name" : "audit_context_snapshot_400_and_read",
+      "p50_ms" : 6.010834,
+      "p95_ms" : 7.9346249999999996,
+      "p99_ms" : 8.9453750000000003,
+      "samples" : 1000
+    },
+    "rss_samples_mb" : [
+      9.8125,
+      10.125,
+      10.125,
+      10.140625,
+      10.140625,
+      10.140625,
+      10.140625,
+      10.140625,
+      10.140625,
+      10.140625
+    ],
+    "rss_trend" : {
+      "delta_rss_mb" : 0.328125,
+      "first_rss_mb" : 9.8125,
+      "last_rss_mb" : 10.140625,
+      "max_rss_mb" : 10.140625,
+      "sample_points" : 10
+    },
+    "snapshots" : 1000
+  },
+  "repeated_semantic_match" : {
+    "calls" : 1000,
+    "correct" : 1000,
+    "latency" : {
+      "failure_rate" : 0,
+      "failures" : 0,
+      "max_ms" : 78.930583999999996,
+      "mean_ms" : 23.640150032999994,
+      "name" : "audit_semantic_match_10000_repeated",
+      "p50_ms" : 22.670500000000001,
+      "p95_ms" : 29.233833000000001,
+      "p99_ms" : 41.420749999999998,
+      "samples" : 1000
+    },
+    "rss_after_warmup_mb" : 10.046875,
+    "rss_samples_mb" : [
+      8.75,
+      8.765625,
+      7.59375,
+      7.53125,
+      6.765625,
+      6.765625,
+      6.796875,
+      6.8125,
+      6.8125,
+      6.828125
+    ],
+    "rss_trend" : {
+      "delta_rss_mb" : -1.921875,
+      "first_rss_mb" : 8.75,
+      "last_rss_mb" : 6.828125,
+      "max_rss_mb" : 8.765625,
+      "sample_points" : 10
+    }
+  },
+  "target_accuracy" : {
+    "cases" : 7,
+    "clarification_cases" : 4,
+    "clarification_errors" : 0,
+    "clarifications_correct" : 4,
+    "context_followups_correct" : true,
+    "correct" : 7,
+    "wrong_target_or_status" : 0
+  },
+  "telemetry_report_line_overhead" : {
+    "failure_rate" : 0,
+    "failures" : 0,
+    "max_ms" : 0.52600000000000002,
+    "mean_ms" : 0.11976076850000021,
+    "name" : "LatencyTrace.reportLine with 500-sample rolling windows",
+    "p50_ms" : 0.11895799999999999,
+    "p95_ms" : 0.122542,
+    "p99_ms" : 0.136625,
+    "samples" : 2000
+  },
+  "timestamp_utc" : "2026-12-19T04:31:17Z"
+}

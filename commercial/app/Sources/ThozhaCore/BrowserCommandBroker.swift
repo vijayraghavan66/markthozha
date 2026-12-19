@@ -13,7 +13,10 @@ public final class BrowserCommandBroker: @unchecked Sendable {
     private let lock = NSLock()
     private var queue: [Pending] = []
     private var inFlight: [String: Pending] = [:]
-    private var cancelledTasks = Set<String>()
+    private var cancelledTasks: [String: UInt64] = [:]
+    private var cancelledTaskOrder: [(id: String, expires: UInt64)] = []
+    private let cancelledTaskTTL: UInt64 = 60_000_000_000
+    private let maxCancelledTasks = 512
     private var pausedTasks = Set<String>()
     private var lastPoll = Date.distantPast
     private var pollSequence: UInt64 = 0
@@ -22,6 +25,8 @@ public final class BrowserCommandBroker: @unchecked Sendable {
     private let commandTimeout: Duration
 
     public init(commandTimeout: Duration = .seconds(30)) { self.commandTimeout = commandTimeout }
+
+    var retainedCancelledTaskCount: Int { lock.withLock { cancelledTasks.count } }
 
     public func perform(taskID: String, method: String, payload: [String: NativeBridgeJSON]) async throws -> NativeBridgeJSON {
         guard !taskID.isEmpty, taskID.utf8.count <= 96,
@@ -42,7 +47,7 @@ public final class BrowserCommandBroker: @unchecked Sendable {
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 lock.lock()
-                guard !cancelledTasks.contains(taskID) else {
+                guard !isCancelled(taskID, now: DispatchTime.now().uptimeNanoseconds) else {
                     lock.unlock(); continuation.resume(throwing: CancellationError()); return
                 }
                 guard queue.count + inFlight.count < maxCommands else {
@@ -99,7 +104,7 @@ public final class BrowserCommandBroker: @unchecked Sendable {
 
     public func cancel(taskID: String) {
         lock.lock()
-        cancelledTasks.insert(taskID)
+        rememberCancelled(taskID, now: DispatchTime.now().uptimeNanoseconds)
         pausedTasks.remove(taskID)
         let queued = queue.filter { $0.taskID == taskID }; queue.removeAll { $0.taskID == taskID }
         let active = inFlight.values.filter { $0.taskID == taskID }
@@ -137,6 +142,37 @@ public final class BrowserCommandBroker: @unchecked Sendable {
         }
         lock.unlock()
         item?.continuation?.resume(throwing: CancellationError())
+    }
+
+    /// Keep cancellation tombstones long enough to reject late enqueues, while bounding
+    /// retained IDs for a long-running Preview session (mirrors the extension's 512/60s cap).
+    private func rememberCancelled(_ taskID: String, now: UInt64) {
+        pruneCancelled(now: now)
+        guard cancelledTasks[taskID] == nil else { return }
+        while cancelledTasks.count >= maxCancelledTasks, !cancelledTaskOrder.isEmpty {
+            let oldest = cancelledTaskOrder.removeFirst()
+            if cancelledTasks[oldest.id] == oldest.expires { cancelledTasks.removeValue(forKey: oldest.id) }
+        }
+        let expiry = now &+ cancelledTaskTTL
+        cancelledTasks[taskID] = expiry
+        cancelledTaskOrder.append((taskID, expiry))
+    }
+
+    /// Must be called while `lock` is held.
+    private func isCancelled(_ taskID: String, now: UInt64) -> Bool {
+        pruneCancelled(now: now)
+        return cancelledTasks[taskID] != nil
+    }
+
+    /// Must be called while `lock` is held. Expiry/order storage never exceeds the tombstone cap plus stale renewals.
+    private func pruneCancelled(now: UInt64) {
+        while let oldest = cancelledTaskOrder.first, oldest.expires <= now {
+            cancelledTaskOrder.removeFirst()
+            if cancelledTasks[oldest.id] == oldest.expires { cancelledTasks.removeValue(forKey: oldest.id) }
+        }
+        if cancelledTaskOrder.count > maxCancelledTasks * 2 {
+            cancelledTaskOrder = cancelledTaskOrder.filter { cancelledTasks[$0.id] == $0.expires }
+        }
     }
 
     public enum BrokerError: Error { case invalid, full, timeout, remote(String) }

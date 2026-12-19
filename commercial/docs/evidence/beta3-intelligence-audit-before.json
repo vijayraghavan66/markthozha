@@ -1,0 +1,128 @@
+{
+  "active_cancel_probe" : {
+    "active_command_polled" : true,
+    "caller_continuation_cancelled" : true,
+    "cancel_relay_queued_after_active_command" : true,
+    "cancel_request_to_caller_cancellation_ms" : 0.044416999999999998
+  },
+  "broker_cancelled_task_retention_before_fix" : {
+    "duration_ms" : 181.27212499999999,
+    "rss_samples_mb" : [
+      74.890625,
+      76.015625,
+      77.640625,
+      78.25,
+      80.90625,
+      81.53125,
+      82.140625,
+      82.75,
+      83.359375,
+      88.03125
+    ],
+    "rss_start_mb" : 74.0625,
+    "rss_trend" : {
+      "delta_rss_mb" : 13.140625,
+      "first_rss_mb" : 74.890625,
+      "last_rss_mb" : 88.03125,
+      "max_rss_mb" : 88.03125,
+      "sample_points" : 10
+    },
+    "unique_cancel_ids" : 100000
+  },
+  "build_configuration" : "SwiftPM -c release",
+  "cpu" : {
+    "average_one_core_percent" : 96.101889946904933,
+    "process_cpu_seconds" : 31.885584000000001,
+    "wall_seconds" : 33.178935416999998
+  },
+  "harness" : "Thozha focused production intelligence audit",
+  "intent_accuracy" : {
+    "cases" : 16,
+    "changed_compound_invalidated_before_confirmation" : true,
+    "correct" : 15,
+    "false_negatives" : 0,
+    "false_positives" : 1,
+    "incomplete_scroll_would_confirm_after_stable_pause" : true,
+    "wrong_actions" : 0
+  },
+  "note" : "Resident memory includes benchmark fixtures and Swift allocator retention. No GUI, browser, microphone, network or provider was used.",
+  "repeated_context_ingestion" : {
+    "accepted_and_read" : 1000,
+    "latency" : {
+      "failure_rate" : 0,
+      "failures" : 0,
+      "max_ms" : 44.585042000000001,
+      "mean_ms" : 6.8483766270000048,
+      "name" : "audit_context_snapshot_400_and_read",
+      "p50_ms" : 6.2505410000000001,
+      "p95_ms" : 8.9496249999999993,
+      "p99_ms" : 14.607875,
+      "samples" : 1000
+    },
+    "rss_samples_mb" : [
+      42.640625,
+      64.203125,
+      56.921875,
+      88.671875,
+      121.859375,
+      151.578125,
+      184.671875,
+      39.65625,
+      40.515625,
+      73.84375
+    ],
+    "rss_trend" : {
+      "delta_rss_mb" : 31.203125,
+      "first_rss_mb" : 42.640625,
+      "last_rss_mb" : 73.84375,
+      "max_rss_mb" : 184.671875,
+      "sample_points" : 10
+    },
+    "snapshots" : 1000
+  },
+  "repeated_semantic_match" : {
+    "calls" : 1000,
+    "correct" : 1000,
+    "latency" : {
+      "failure_rate" : 0,
+      "failures" : 0,
+      "max_ms" : 75.350875000000002,
+      "mean_ms" : 23.698834155000004,
+      "name" : "audit_semantic_match_10000_repeated",
+      "p50_ms" : 22.767707999999999,
+      "p95_ms" : 29.105917000000002,
+      "p99_ms" : 33.844334000000003,
+      "samples" : 1000
+    },
+    "rss_after_warmup_mb" : 9.78125,
+    "rss_samples_mb" : [
+      9.78125,
+      9.78125,
+      9.78125,
+      9.78125,
+      7.875,
+      7.875,
+      7.90625,
+      7.90625,
+      7.90625,
+      7.890625
+    ],
+    "rss_trend" : {
+      "delta_rss_mb" : -1.890625,
+      "first_rss_mb" : 9.78125,
+      "last_rss_mb" : 7.890625,
+      "max_rss_mb" : 9.78125,
+      "sample_points" : 10
+    }
+  },
+  "target_accuracy" : {
+    "cases" : 7,
+    "clarification_cases" : 4,
+    "clarification_errors" : 0,
+    "clarifications_correct" : 4,
+    "context_followups_correct" : true,
+    "correct" : 7,
+    "wrong_target_or_status" : 0
+  },
+  "timestamp_utc" : "2026-12-19T04:11:48Z"
+}

@@ -175,6 +175,20 @@ public struct ReflexEngine: Sendable {
         return nil
     }
 
+    /// An exact local phrase is not yet safe to commit when a known longer phrase
+    /// beginning with the same words maps to a different action (e.g. "scroll" vs
+    /// "scroll up", or "back" vs "back to top"). Let the transcript continue; if it
+    /// remains only the ambiguous prefix, it falls back to the model instead of acting.
+    func hasConflictingContinuation(_ utterance: String, for action: CanonicalAction) -> Bool {
+        var words = TextNormalizer.normalize(utterance).split(separator: " ").map(String.init)
+        while let first = words.first, fillers.contains(first) { words.removeFirst() }
+        while let last = words.last, fillers.contains(last) { words.removeLast() }
+        let phrase = words.joined(separator: " ")
+        guard !phrase.isEmpty else { return false }
+        let prefix = phrase + " "
+        return table.contains { $0.key.hasPrefix(prefix) && $0.value.0 != action }
+    }
+
     /// Whole-utterance "stop" in any built-in language. Latches the arbiter until the user speaks again.
     public static let stopPhrases: Set<String> = Set([
         "stop", "stop it", "stop everything", "cancel", "wait", "hold on", "nirutthu", "niruthu", "podhum", "pothum",
@@ -345,6 +359,7 @@ public final class IntentPredictor: @unchecked Sendable {
     public func confirmIfStable(stableFor: UInt64 = 350_000_000, now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> Prepared? {
         lock.withLock {
             guard !consumed, let p = prepared, now >= lastUpdate &+ stableFor else { return nil }
+            guard !engine.hasConflictingContinuation(transcript, for: p.match.action) else { return nil }
             consumed = true
             return p
         }
@@ -423,22 +438,42 @@ public final class ExecutionArbiter: @unchecked Sendable {
 
 public final class LatencyTrace: @unchecked Sendable {
     public enum Stage: String, CaseIterable, Sendable {
-        case speechStart, transcriptFirst, transcriptStable, intentResolved, dispatch, browserEffect, verified,
-             toolCallArrived, toolResponse, firstAudio
+        case transcriptFirst, transcriptStable, intentResolved, dispatch, browserEffect, verified,
+             toolCallArrived, toolResponse, firstAudio, cancelRequested, cancelCompleted
     }
     public static let shared = LatencyTrace()
     private let lock = NSLock()
     private var turn: [Stage: UInt64] = [:]
+    private var turnID = UUID().uuidString
+    private var reportSequence: UInt64 = 0
+    private var actionSequence: UInt64 = 0
     private var samples: [String: [Double]] = [:]   // "a→b" → ms
 
     public init() {}
 
-    public func begin(now: UInt64 = DispatchTime.now().uptimeNanoseconds) { lock.withLock { turn = [.speechStart: now] } }
+    // Gemini Live exposes partial transcription but not a client-side VAD timestamp here.
+    // Start the observable latency clock at the first transcript fragment; do not label it speech start.
+    public func begin(now: UInt64 = DispatchTime.now().uptimeNanoseconds) {
+        lock.withLock { turnID = UUID().uuidString; reportSequence = 0; actionSequence = 0; turn = [.transcriptFirst: now] }
+    }
+
+    /// Start an independent executable action span in the current voice turn so a second
+    /// browser tool call cannot inherit the first call's dispatch/effect timestamps.
+    public func beginAction() {
+        lock.withLock {
+            var inputMarks: [Stage: UInt64] = [:]
+            for stage in [Stage.transcriptFirst, .transcriptStable, .intentResolved] {
+                if let stamp = turn[stage] { inputMarks[stage] = stamp }
+            }
+            turn = inputMarks
+            actionSequence &+= 1
+        }
+    }
     public func mark(_ s: Stage, now: UInt64 = DispatchTime.now().uptimeNanoseconds) {
         lock.withLock {
             guard turn[s] == nil else { return }
             turn[s] = now
-            for from in [Stage.speechStart, .transcriptStable, .intentResolved, .dispatch, .toolCallArrived] where from != s {
+            for from in [Stage.transcriptFirst, .transcriptStable, .intentResolved, .dispatch, .toolCallArrived, .cancelRequested] where from != s {
                 if let t0 = turn[from], now >= t0 {
                     let key = "\(from.rawValue)→\(s.rawValue)"
                     samples[key, default: []].append(Double(now - t0) / 1e6)
@@ -448,20 +483,29 @@ public final class LatencyTrace: @unchecked Sendable {
         }
     }
 
-    public struct Summary: Sendable { public let key: String; public let count: Int; public let p50: Double; public let p95: Double; public let max: Double }
+    public struct Summary: Sendable { public let key: String; public let count: Int; public let p50: Double; public let p95: Double; public let p99: Double; public let max: Double }
 
     public func summary() -> [Summary] {
         lock.withLock {
             samples.keys.sorted().compactMap { k in
                 let v = samples[k]!.sorted(); guard !v.isEmpty else { return nil }
                 func pct(_ p: Double) -> Double { v[min(v.count - 1, Int((Double(v.count - 1) * p).rounded()))] }
-                return Summary(key: k, count: v.count, p50: pct(0.5), p95: pct(0.95), max: v.last!)
+                return Summary(key: k, count: v.count, p50: pct(0.5), p95: pct(0.95), p99: pct(0.99), max: v.last!)
             }
         }
     }
 
     public func reportLine() -> String {
-        summary().map { String(format: "%@ n=%d p50=%.0fms p95=%.0fms max=%.0fms", $0.key, $0.count, $0.p50, $0.p95, $0.max) }.joined(separator: "; ")
+        let correlation = lock.withLock { () -> String in
+            reportSequence &+= 1
+            let marks = turn.sorted { $0.key.rawValue < $1.key.rawValue }
+                .map { "\($0.key.rawValue):\($0.value)" }.joined(separator: ",")
+            return "turn_id=\(turnID) action_seq=\(actionSequence) event_seq=\(reportSequence) stage_ns=\(marks)"
+        }
+        let summaries = summary().map {
+            String(format: "%@ n=%d p50=%.0fms p95=%.0fms p99=%.0fms max=%.0fms", $0.key, $0.count, $0.p50, $0.p95, $0.p99, $0.max)
+        }.joined(separator: "; ")
+        return correlation + (summaries.isEmpty ? "" : " " + summaries)
     }
 }
 

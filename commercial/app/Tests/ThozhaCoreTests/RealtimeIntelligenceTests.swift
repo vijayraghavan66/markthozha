@@ -75,6 +75,18 @@ final class RealtimeIntelligenceTests: XCTestCase {
         XCTAssertFalse(p.consumedThisTurn)
     }
 
+    func testPredictorDoesNotCommitExactPrefixWithConflictingContinuation() {
+        let p = IntentPredictor()
+        p.append("scroll", now: 1)
+        XCTAssertNil(p.confirmIfStable(stableFor: 300, now: 500), "bare 'scroll' is also the start of scroll-up/top commands")
+        p.append(" up", now: 600)
+        XCTAssertEqual(p.confirmIfStable(stableFor: 300, now: 901)?.match.action, .scroll(.up))
+
+        let back = IntentPredictor()
+        back.append("back", now: 1)
+        XCTAssertNil(back.confirmIfStable(stableFor: 300, now: 500), "bare 'back' is also the start of 'back to top'")
+    }
+
     // MARK: arbiter
 
     func testModelDuplicateOfReflexIsSuppressed() {
@@ -103,7 +115,7 @@ final class RealtimeIntelligenceTests: XCTestCase {
     func testLatencyPercentiles() {
         let t = LatencyTrace()
         for i in 1...10 { t.begin(now: 0); t.mark(.dispatch, now: UInt64(i) * 1_000_000) }
-        let s = t.summary().first { $0.key == "speechStart→dispatch" }!
+        let s = t.summary().first { $0.key == "transcriptFirst→dispatch" }!
         XCTAssertEqual(s.count, 10); XCTAssertEqual(s.max, 10); XCTAssertEqual(s.p50, 6, accuracy: 1)
     }
 
